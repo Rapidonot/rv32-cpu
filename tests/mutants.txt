@@ -100,7 +100,7 @@
 # now the required behaviour; the mutants for it are under "misaligned
 # accesses" below.)
 
-== mul_decodes_as_add: any funct7 is accepted for OP (MUL runs as ADD)
+== mul_decodes_as_add: any funct7 is accepted for OP (an unknown one runs as ADD)
 @rtl/rv32_decode.v
 -wire op_ok        = (funct7 == 7'b0000000) ||
 +wire op_ok        = 1'b1 || (funct7 == 7'b0000000) ||
@@ -118,8 +118,8 @@
 +wire mem_kills_ex = (mem_valid && (mem_trap || mem_is_mret || mem_is_csr));
 
 == fetch_error_ignored: an instruction-bus error is executed as an instruction
--wire       id_trap  = id_fetch_err || id_illegal || id_is_ecall || id_is_ebreak;
-+wire       id_trap  = id_illegal || id_is_ecall || id_is_ebreak;
+-wire       id_no_exec = id_fetch_err || pmp_f_deny;
++wire       id_no_exec = pmp_f_deny;
 
 == trap_no_redirect: a trap is recorded but execution just carries on
 -wire mem_flush    = take_trap || do_mret || do_csr;
@@ -487,7 +487,7 @@
 +wire [31:0] ex_tval_now  = ex_irq  ? ex_pc :
 
 == irq_exception_first: an instruction's own exception is taken although an interrupt is pending
--wire [3:0]  ex_cause_now = ex_irq  ? irq_code :
+-wire [3:0]  ex_cause_now = ex_irq       ? irq_code :
 +wire [3:0]  ex_cause_now = (ex_irq && !ex_trap) ? irq_code :
 -wire [31:0] ex_tval_now  = ex_irq  ? 32'd0 :
 +wire [31:0] ex_tval_now  = (ex_irq && !ex_trap) ? 32'd0 :
@@ -627,3 +627,107 @@
 == pmp_extra_entry: a fifth PMP entry exists
 -parameter        PMP_ENTRIES = 4
 +parameter        PMP_ENTRIES = 5
+
+# ------------------------------------------------------- multiply / divide
+# (Bugs in the multi-cycle multiplier exist only in the MUL_FAST=0 build;
+# the runner tries that build for anything the default build does not catch.)
+
+== md_mulh_b_unsigned: MULH treats rs2 as unsigned
+@rtl/rv32_muldiv.v
+-wire b_signed = is_div ? !funct3[0] : (funct3[1:0] == 2'b01);
++wire b_signed = is_div ? !funct3[0] : 1'b0;
+
+== md_mulhsu_b_signed: MULHSU treats rs2 as signed
+@rtl/rv32_muldiv.v
+-wire b_signed = is_div ? !funct3[0] : (funct3[1:0] == 2'b01);
++wire b_signed = is_div ? !funct3[0] : (funct3[1:0] == 2'b01 || funct3[1:0] == 2'b10);
+
+== md_mulhu_a_signed: MULHU treats rs1 as signed
+@rtl/rv32_muldiv.v
+-wire a_signed = is_div ? !funct3[0] : (funct3[1:0] == 2'b01 || funct3[1:0] == 2'b10);
++wire a_signed = is_div ? !funct3[0] : (funct3[1:0] != 2'b00);
+
+== md_mul_high_half: MUL returns the high half of the product
+@rtl/rv32_muldiv.v
+-(funct3[1:0] == 2'b00) ? p[31:0] : p[63:32];
++p[63:32];
+
+== md_divu_signed: DIVU and REMU treat rs1 as signed
+@rtl/rv32_muldiv.v
+-wire a_signed = is_div ? !funct3[0] : (funct3[1:0] == 2'b01 || funct3[1:0] == 2'b10);
++wire a_signed = is_div ? 1'b1 : (funct3[1:0] == 2'b01 || funct3[1:0] == 2'b10);
+
+== md_div_zero_negated: signed division by zero negates the quotient for a negative dividend
+@rtl/rv32_muldiv.v
+-neg_lo   <= (a_neg != b_neg) && b != 32'd0;
++neg_lo   <= (a_neg != b_neg);
+
+== md_rem_sign_divisor: the remainder takes the sign of the divisor
+@rtl/rv32_muldiv.v
+-neg_hi   <= a_neg;
++neg_hi   <= b_neg;
+
+== md_div_no_abs: the dividend's magnitude is not taken
+@rtl/rv32_muldiv.v
+-wire [31:0] a_mag = a_neg ? -a : a;
++wire [31:0] a_mag = a;
+
+== md_div_short: the divider stops one step early
+@rtl/rv32_muldiv.v
+-if (count == 5'd31)
++if (count == 5'd30)
+
+# Tried and dropped: "the divider's trial subtraction loses the top remainder
+# bit". It survived because it is not a bug: that bit is always zero while
+# steps remain. The RTL was simplified accordingly (div_t is 32 bits).
+
+== md_div_borrow_ignored: the divider's trial subtraction ignores the borrow
+@rtl/rv32_muldiv.v
+-if (div_diff[32]) begin         // does not fit: quotient bit 0
++if (div_diff[31]) begin         // does not fit: quotient bit 0
+
+== md_rem_is_quotient: REM and REMU return the quotient
+@rtl/rv32_muldiv.v
+-funct3[1]         ? remainder : quotient;
++funct3[1]         ? quotient : quotient;
+
+== md_no_wait: the pipeline does not wait for the divider
+-assign      md_wait  = md_valid && !md_done;
++assign      md_wait  = 1'b0;
+
+# Tried and dropped: "a discarded divide leaves its result for the next one"
+# (.leave without ex_kill). Not a bug as the pipeline stands: every flush
+# puts at least one empty cycle into EX, and an empty EX "advances", which
+# resets the unit before another M instruction can arrive. ex_kill stays in
+# the RTL so that this does not depend on that accident. The handlers of
+# muldiv_pipeline.S and of the random programs do a divide of their own, so
+# a stale result would be seen if the pipeline ever changes.
+
+== md_result_unused: an M instruction gets the ALU's result
+-ex_is_muldiv             ? md_result :
++1'b0                     ? md_result :
+
+== md_mul_illegal: the M instructions are illegal
+@rtl/rv32_decode.v
+-wire op_ok        = (funct7 == 7'b0000000) || (funct7 == 7'b0000001) ||
++wire op_ok        = (funct7 == 7'b0000000) ||
+
+== md_misa_no_m: misa does not show the M extension
+@rtl/rv32_csr.v
+-localparam [31:0] MISA_VALUE = 32'h4000_1100;   // RV32IM
++localparam [31:0] MISA_VALUE = 32'h4000_0100;   // RV32IM
+
+== md_slow_no_negate: (multi-cycle multiplier) the product's sign is not restored
+@rtl/rv32_muldiv.v
+-wire [63:0] product   = neg_prod ? -{hi, lo} : {hi, lo};
++wire [63:0] product   = {hi, lo};
+
+== md_slow_carry_lost: (multi-cycle multiplier) the carry out of an addition is dropped
+@rtl/rv32_muldiv.v
+-hi <= mul_sum[32:1];
++hi <= {1'b0, mul_sum[31:1]};
+
+== md_slow_squares: (multi-cycle multiplier) rs1 is used as both operands
+@rtl/rv32_muldiv.v
+-lo       <= is_div ? a_mag : b_mag;
++lo       <= a_mag;

@@ -6,10 +6,19 @@ Usage: scripts/run_mutants.py [--only SUBSTR] [--seeds A:B] [-j N]
 
 For every mutant: copy rtl/ to build/mutants/<name>/rtl, apply the change, build the Verilator simulator from the copy, and run the ISA suite
 (with trace comparison), the directed tests, the random difftest, and all
-three again with random bus wait states. Prints which caught it. Exits
+three again with random bus wait states. A mutant that survives all of
+those is also tried on the build with the multi-cycle multiplier (`make
+mulslow`), since a bug in that multiplier does not exist in the default
+build. Prints which caught it. Exits
 non-zero if a mutant survives them all,
 or if a mutant no longer applies (the RTL changed; update tests/mutants.txt).
 rtl/ itself is never modified.
+
+Before any mutant, the unchanged RTL goes through exactly the same machinery
+and must pass every check (the "baseline"). Without that, something wrong
+with the machinery itself, such as a file that cannot be opened, makes every
+run fail and every mutant look caught. That has happened: see PROGRESS.md,
+2026-12-06, second run.
 """
 import argparse
 import concurrent.futures as cf
@@ -20,6 +29,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+BASELINE = "baseline_unchanged"
 CHECKS = [("isa", "isa"), ("directed", "directed-verilator"), ("random", "random-verilator"),
           ("stall", "stall-verilator")]
 
@@ -55,10 +65,10 @@ def main():
         shutil.copytree(ROOT / "rtl", work / "rtl")
         target = work / m["file"]
         text = target.read_text()
-        bad = [old for old, _ in m["edits"] if text.count(old) != 1]
+        bad = [old for old, _ in m.get("edits", []) if text.count(old) != 1]
         if bad:
             return "BROKEN", f"not exactly one match in {m['file']} for: {bad[0]}"
-        for old, new in m["edits"]:
+        for old, new in m.get("edits", []):
             text = text.replace(old, new)
         target.write_text(text)
         env = dict(os.environ, BUILD=str(work / "build"))
@@ -71,11 +81,18 @@ def main():
             shutil.rmtree(work / "build", ignore_errors=True)
 
     def run_checks(m, work, env, caught):
-        for label, goal in CHECKS:
+        for label, goal in CHECKS + [("mulslow", "mulslow")]:
+            if label == "mulslow" and caught and m["name"] != BASELINE:
+                break
             r = subprocess.run(["make", "-C", str(ROOT), goal, f"RTL_DIR={work / 'rtl'}",
                                 f"BUILD={work / 'build'}", f"SEEDS={a.seeds}"],
                                env=env, capture_output=True, text=True)
             (work / f"{label}.log").write_text(r.stdout + r.stderr)
+            # Failures of the machinery are not catches.
+            for sign in ("cannot open", "BUILD_ERROR", "NO_RESULT", "HOST_TIMEOUT", "missing +hex",
+                         "log missing", "trace file missing"):
+                if sign in r.stdout + r.stderr:
+                    return "BROKEN", f"'{goal}' hit an infrastructure error: {sign} (see {work}/{label}.log)"
             if r.returncode != 0:
                 # A mutant that does not even build proves nothing.
                 if "passed" not in r.stdout and "seeds match" not in r.stdout:
@@ -84,6 +101,12 @@ def main():
         if caught:
             return "CAUGHT", f"by {', '.join(caught):30} ({m['desc']})"
         return "SURVIVED", f"({m['desc']})"
+
+    status, msg = one({"name": BASELINE, "desc": "the RTL as it is", "file": "rtl/rv32_core.v"})
+    if status != "SURVIVED":
+        sys.exit(f"error: the unchanged RTL does not pass in the mutant machinery: {status} {msg}\n"
+                 f"       (logs in {base / BASELINE}); no mutant result would mean anything")
+    print(f"  baseline: the unchanged RTL passes every check here", flush=True)
 
     survivors, broken = [], []
     with cf.ThreadPoolExecutor(max_workers=a.jobs) as ex:

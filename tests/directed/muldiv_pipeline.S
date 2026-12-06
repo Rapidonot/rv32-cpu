@@ -77,6 +77,11 @@ trap_handler:
         bne t5, t3, bad
         li t3, 55
         bne t2, t3, bad                 // the divide behind the ECALL did nothing
+        li t3, 91                       // nor may it leave its result behind
+        li t4, 7                        // for a different divide
+        divu t3, t3, t4
+        li t4, 13
+        bne t3, t4, bad
         csrr t5, mepc
         addi t5, t5, 4
         csrw mepc, t5

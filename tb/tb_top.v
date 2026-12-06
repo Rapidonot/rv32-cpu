@@ -103,7 +103,9 @@ module tb_top (
     );
 
     // ------------------------------------------------------------ plusargs
-    reg [1023:0] hex_file;
+    // File names: room for 1023 characters. (They were 128 characters once,
+    // and a build directory with a long path made every run fail.)
+    reg [8191:0] hex_file;
     reg [31:0]   tohost_addr;
     reg [63:0]   max_cycles;
     reg [63:0]   cycles;
@@ -111,10 +113,10 @@ module tb_top (
     reg [63:0]   lines;         // trace lines so far: retired + trapped
     reg [31:0]   irq_seed;
     reg [31:0]   irq_lfsr;
-    reg [1023:0] irqlog_file;
+    reg [8191:0] irqlog_file;
     integer      irqlog_fd;
     reg          done;
-    reg [1023:0] trace_file;
+    reg [8191:0] trace_file;
     integer      trace_fd;
     integer      i;
     reg [31:0]   stall_seed;

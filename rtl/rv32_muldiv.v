@@ -57,8 +57,10 @@ module rv32_muldiv #(
     wire        iterative = is_div || MUL_FAST == 0;
     wire        start     = valid && iterative && state == IDLE;
 
-    wire [32:0] div_t    = {hi, lo[31]};
-    wire [32:0] div_diff = div_t - {1'b0, opb};
+    // The remainder after k steps is below 2^k, so while steps remain its
+    // top bit is clear and shifting in the next dividend bit cannot overflow.
+    wire [31:0] div_t    = {hi[30:0], lo[31]};
+    wire [32:0] div_diff = {1'b0, div_t} - {1'b0, opb};
     wire [32:0] mul_sum  = {1'b0, hi} + (lo[0] ? {1'b0, opb} : 33'd0);
 
     always @(posedge clk) begin
@@ -77,7 +79,7 @@ module rv32_muldiv #(
         end else if (state == BUSY) begin
             if (dividing) begin
                 if (div_diff[32]) begin         // does not fit: quotient bit 0
-                    hi <= div_t[31:0];
+                    hi <= div_t;
                     lo <= {lo[30:0], 1'b0};
                 end else begin
                     hi <= div_diff[31:0];
