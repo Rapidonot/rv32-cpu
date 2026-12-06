@@ -54,6 +54,11 @@ def build(prefix, seed, size):
             f.write(f"{w:08x}\n")
     nm = subprocess.run([prefix + "nm", str(elf)], capture_output=True, text=True, check=True)
     tohost = next(l.split()[0] for l in nm.stdout.splitlines() if l.endswith(" tohost"))
+    # The generator's PMP regions assume the data region starts on a 4 KiB
+    # boundary (see gen_random.py, pmp_lock).
+    rnd_data = next(l.split()[0] for l in nm.stdout.splitlines() if l.endswith(" rnd_data"))
+    if int(rnd_data, 16) & 0xfff:
+        return None, None, f"BUILD_ERROR rnd_data at {rnd_data} is not 4 KiB aligned"
     return hexf, tohost[-8:], None
 
 

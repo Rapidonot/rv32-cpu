@@ -161,8 +161,8 @@
 
 == vectored_exception: exceptions use mtvec without masking the mode bits
 @rtl/rv32_csr.v
--assign trap_vector = {mtvec[31:2], 2'b00};
-+assign trap_vector = mtvec;
+-wire [31:0] mtvec_base = {mtvec[31:2], 2'b00};
++wire [31:0] mtvec_base = mtvec;
 
 == mpie_not_saved: trap entry does not copy MIE to MPIE
 @rtl/rv32_csr.v

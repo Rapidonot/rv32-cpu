@@ -29,6 +29,14 @@ The same seed always gives the same program. Programs are built from:
     handler removes the request it was called for (msip, extirq, or
     mtimecmp back to all ones) and returns. Odd seeds use a vectored mtvec.
 
+  * PMP: random writes to the PMP registers that restrict nothing (machine
+    mode ignores unlocked entries), and, at a few places, a sequence that
+    locks one entry (NA4, NAPOT, TOR or OFF, random permissions) over part
+    of the data region. From then on loads and stores there may be refused,
+    which the handler treats like any other access fault. Locked regions
+    never reach outside the data region, so code, `tohost` and the device
+    registers stay usable.
+
 x31 belongs to the trap handler and is never written by the program itself.
 The handler borrows mscratch to save x30 while it rearms the timer, so the
 program's own value in mscratch does not survive a timer interrupt (the
@@ -58,7 +66,10 @@ HANDLER_REG = 31
 # CSRs the program may read and write freely. Not mtvec (the handler lives
 # there) and not mcycle (the reference model does not count cycles).
 CSR_RW = ["mscratch", "mepc", "mcause", "mtval", "mie", "mstatus", "minstret",
-          "minstreth", "misa", "mip", "mstatush", "tselect", "tdata1", "tdata2"]
+          "minstreth", "misa", "mip", "mstatush", "tselect", "tdata1", "tdata2",
+          "pmpaddr0", "pmpaddr1", "pmpaddr2", "pmpaddr3", "pmpcfg0",
+          "pmpaddr9", "pmpcfg2"]            # the last two: entries that are not implemented
+PMP_ENTRIES = 4
 CSR_RO = ["mvendorid", "marchid", "mimpid", "mhartid", "instret", "instreth"]
 CSR_NEVER = {0x305, 0xb00, 0xb80, 0xc00, 0xc80}
 CSR_OPS = ["csrrw", "csrrs", "csrrc"]
@@ -77,6 +88,7 @@ class Gen:
         self.nlabel = 0
         self.reserved = {HANDLER_REG}   # registers a block must not write
         self.subs = []              # (label, link register, body lines)
+        self.pmp_locked = {}        # entry -> mode it was locked with
 
     # ---- helpers
     def emit(self, text):
@@ -161,7 +173,10 @@ class Gen:
         # knows to the nearest instruction or two, so its value must not
         # reach a register (directed tests read it under known conditions).
         rd = "x0" if name == "mip" else self.dst()
-        if self.r.random() < 0.5:
+        # pmpcfg0 only with a 5-bit immediate: that can set A, X, W, R of
+        # entry 0 but never a lock bit. An entry locked at random could put
+        # the program's own code out of reach.
+        if name != "pmpcfg0" and self.r.random() < 0.5:
             self.emit(f"{op} {rd}, {name}, {self.src()}")
         else:
             self.emit(f"{op}i {rd}, {name}, {self.r.choice([0, 0, 1, 8, 31, self.r.randrange(32)])}")
@@ -208,6 +223,56 @@ class Gen:
             self.budget -= 1
             self.emit(f"jalr {self.dst()}, {self.r.choice([0, 1])}({base})")
             self.place(here)
+
+    def pmp_lock(self):
+        """Lock one PMP entry over part of the data region. Only called at
+        the top level of the program, so these sequences run in the order
+        they are generated, which the bookkeeping below relies on.
+
+        Every locked entry gets an address inside the data region, whatever
+        its mode: a later TOR entry above it uses that address as its lower
+        bound. A TOR entry writes the address below it for the same reason."""
+        free = [i for i in range(PMP_ENTRIES) if i not in self.pmp_locked]
+        if not free:
+            return self.arith()
+        i = self.r.choice(free)
+        modes = ["na4", "off"] + (["tor", "tor"] if i > 0 else [])
+        # pmpaddr[i] cannot be written any more if entry i+1 is a locked TOR
+        # entry; it then holds a plain data address, which must not be read
+        # as a NAPOT pattern (the region could reach beyond the data).
+        if self.pmp_locked.get(i + 1) != "tor":
+            modes += ["napot", "napot", "napot"]
+        mode = self.r.choice(modes)
+        reg = self.dst(allow_zero=False)
+
+        def set_addr(entry, off, napot_bits=None):
+            self.emit(f"la {reg}, rnd_data + {off}")
+            self.budget -= 1
+            self.emit(f"srli {reg}, {reg}, 2")
+            if napot_bits is not None:          # region of 8 << napot_bits bytes
+                self.emit(f"srli {reg}, {reg}, {napot_bits + 1}")
+                self.emit(f"slli {reg}, {reg}, {napot_bits + 1}")
+                if napot_bits:
+                    self.emit(f"ori {reg}, {reg}, {(1 << napot_bits) - 1}")
+            self.emit(f"csrw pmpaddr{entry}, {reg}")
+
+        if mode == "tor":
+            lo, hi = (self.r.randrange(0, DATA_BYTES + 4, 4) for _ in range(2))
+            if lo > hi and self.r.random() < 0.8:   # mostly a real range, sometimes inverted
+                lo, hi = hi, lo
+            set_addr(i - 1, lo)
+            set_addr(i, hi)
+        elif mode == "napot":
+            set_addr(i, self.r.randrange(0, DATA_BYTES, 4), self.r.randint(0, 6))
+        else:
+            set_addr(i, self.r.randrange(0, DATA_BYTES, 4))
+        a = {"off": 0, "tor": 1, "na4": 2, "napot": 3}[mode]
+        perms = self.r.choice([0, 1, 1, 3, 3, 5, 7, 2, 6, 4])   # X W R; W without R is reserved
+        self.emit(f"li {reg}, {0xff << (8 * i):#x}")
+        self.emit(f"csrc pmpcfg0, {reg}")
+        self.emit(f"li {reg}, {(0x80 | a << 3 | perms) << (8 * i):#x}")
+        self.emit(f"csrs pmpcfg0, {reg}")
+        self.pmp_locked[i] = mode
 
     def branch(self, depth):
         skip = self.label()
@@ -284,6 +349,8 @@ class Gen:
                 self.trap()
             elif k < 0.75:
                 self.irq_ctl()
+            elif k < 0.78 and depth == 0:
+                self.pmp_lock()
             elif k < 0.85 and depth < 4:
                 self.branch(depth)
             elif k < 0.90 and depth < 3:

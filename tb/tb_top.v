@@ -361,7 +361,8 @@ module tb_top (
     // an error.)
     wire [31:0] tval_word = {rvfi_tval[31:2], 2'b00};
     wire        trap_q_ok = !trap_acc    ? q_empty :
-                            last_refused ? ((q_count == 3'd1 || q_count == 3'd2) && q_last[31:0] == tval_word)
+                            (!q_empty && last_refused) ?
+                                           ((q_count == 3'd1 || q_count == 3'd2) && q_last[31:0] == tval_word)
                                          : (q_empty || (q_count == 3'd1 && q_last[31:0] + 32'd4 == tval_word));
 
     always @(posedge clk) begin
