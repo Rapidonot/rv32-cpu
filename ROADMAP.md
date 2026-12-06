@@ -10,7 +10,7 @@ Targets marked "aim" are goals to measure against, not gates.
   official riscv-tests `rv32ui` bodies in a bare environment.
   *Done when:* `make check` passes (42 of 43 rv32ui; `ma_data` waits for M3).
 
-- [ ] **M1 - Reference model and differential testing.**
+- [x] **M1 - Reference model and differential testing.**
   - `ref/`: an instruction-set simulator in plain C (no dependencies) that
     loads the same hex images and prints the same `RESULT` line. It is the
     golden model from here on; extend it with every later feature.

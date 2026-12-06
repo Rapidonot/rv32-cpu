@@ -35,9 +35,11 @@ lint:
 sim: $(BUILD)/sim/Vtb_top
 $(BUILD)/sim/Vtb_top: $(RTL) $(TB) tb/sim_main.cpp
 	@mkdir -p $(BUILD)/sim
-	verilator --cc --exe --build -j $(NPROC) -O2 $(VFLAGS) -Mdir $(BUILD)/sim -o Vtb_top \
-		$(TB) $(RTL) $(abspath tb/sim_main.cpp) > build_sim.log 2>&1 || (cat build_sim.log; rm -f build_sim.log; exit 1)
-	@rm -f build_sim.log
+	@# Verilate and compile as two steps: Verilator 5.020's own --build
+	@# sometimes aborts with "attempted to destroy locked Thread Pool".
+	verilator --cc --exe -O2 $(VFLAGS) -Mdir $(BUILD)/sim -o Vtb_top \
+		$(TB) $(RTL) $(abspath tb/sim_main.cpp) > $(BUILD)/sim/verilate.log 2>&1 || (cat $(BUILD)/sim/verilate.log; exit 1)
+	$(MAKE) -s -C $(BUILD)/sim -f Vtb_top.mk -j $(NPROC) > $(BUILD)/sim/compile.log 2>&1 || (cat $(BUILD)/sim/compile.log; exit 1)
 
 sim-iverilog: $(BUILD)/sim_iverilog/tb.vvp
 $(BUILD)/sim_iverilog/tb.vvp: $(RTL) $(TB) tb/tb_iverilog.v

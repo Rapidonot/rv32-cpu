@@ -25,7 +25,7 @@ FIELDS = ["pc", "insn", "rd", "rd_wdata", "mem_addr", "rmask", "wmask",
 
 def result_key(line):
     """A RESULT line with the cycle count removed, for comparing outcomes."""
-    return " ".join(t for t in line.split() if not t.startswith("cycles="))
+    return " ".join(t for t in line.split() if not t.startswith(("cycles=", "insns=")))
 
 
 def compare(dut_path, ref_path, context=4):
