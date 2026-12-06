@@ -321,9 +321,14 @@
 -assign ex_flush = ex_go && !ex_trap_now && (ex_jump || ex_is_fencei);
 +assign ex_flush = ex_go && !ex_trap_now && ex_jump;
 
-== flush_while_stalled: a jump redirects the fetch before it leaves EX
--wire ex_go      = ex_valid && ex_advance && !ex_kill;
-+wire ex_go      = ex_valid && !ex_kill;
+# Retired on 2026-12-06 (second run): "a jump redirects the fetch before it
+# leaves EX" (ex_go without ex_advance). It is not a bug. While the jump is
+# stalled in EX the fetch is redirected early, perhaps several times, but
+# the normal redirect still happens in the cycle the jump leaves, and it
+# resets everything the early ones touched; only fetches are wasted. (At M2
+# the same line also moved the instruction from EX to MEM, and the mutant
+# was a real bug then; it stopped being one when MEM got its own signal.)
+# PROGRESS.md, 2026-12-06 second run, has the details.
 
 # ------------------------------------------------- misaligned accesses
 

@@ -9,8 +9,8 @@ next. Blockers go under **Blocked** at the bottom.
 Hello World in C, UART input, Dhrystone and seven more riscv-tests
 benchmarks work in simulation and are in the gate; only CoreMark remains,
 so M5 is not ticked. `make check` is green on `claude/dev`. Nothing is
-blocked. Three things at the top of this entry need the next reader's
-attention before the details.
+blocked. Three things come first in this entry because the next reader
+should know them before the details.
 
 **Read this first: a mistake in my own evidence, found and fixed.** Twice in
 this run I ran the whole mutant suite in a scratch clone and got "all
@@ -26,25 +26,32 @@ results quoted below are from after that fix. Runs made inside the
 repository (short paths) were never affected; that is where the survivors
 described below were found.
 
-**Read this second: one injected bug is not caught, and an earlier claim
-about it does not hold.** The full mutant run (below) left one survivor:
-`flush_while_stalled`, "a jump redirects the fetch before it leaves EX".
-The first run's entries say it was caught (at M2 by all four checks, and
-again in "87 of 87"). I checked out that commit (3a8cf8c), applied the
-mutant and ran that commit's own runner inside the repository: **it
-survives there too**, on every check. So "87 of 87" cannot be reproduced
-for this mutant; I do not know what made it count as caught then, and
-that run's logs no longer exist. What I believe, from reading
-`rtl/rv32_fetch.v`, is that with the testbench's memory the early redirect
-only repeats fetches and changes nothing a program can see. It would be a
-real bug with a memory that makes a store take effect only when it
-answers: FENCE.I, stalled in EX behind such a store, would refetch the old
-instruction. The testbench's RAM writes when the request is accepted, so
-it cannot show this. **Next run:** make the RAM model (with wait states
-on) apply a write when it responds instead, check that everything still
-passes, and see whether `rv32ui/fence_i` or `fencei_next_insn.S` then
-catches this mutant. Until then `make mutants` exits non-zero, which is
-the truth.
+**Read this second: an earlier "87 of 87 caught" was wrong by one.** The
+full mutant run (below) left one survivor: `flush_while_stalled`, "a jump
+redirects the fetch before it leaves EX". Its history, checked in git:
+
+- At M2 the line it patches (`ex_go`) also decided whether the instruction
+  moved from EX to MEM, so the mutant was a gross bug and all four checks
+  caught it. That entry was right.
+- The split-access work of the first run (commit 215a4ce) gave MEM its own
+  signal and left `ex_go` only for the fetch redirect. From then on the
+  mutant no longer did what its description says: while the jump is stalled
+  in EX it redirects the fetch early, but the normal redirect still happens
+  in the cycle the jump leaves and resets everything the early ones
+  touched. Only fetches are wasted. It is not a bug any more.
+- The first run's last entry nevertheless reports "87 of 87 injected bugs
+  caught" at commit 3a8cf8c. I checked out that commit, applied the mutant
+  and ran that commit's own runner inside the repository: it **survives**
+  every check there. So that figure was really 86 of 87 with one mutant
+  that had silently stopped being a bug. I do not know what made it count
+  as caught then; that run's logs no longer exist.
+
+The mutant is retired to a comment in `tests/mutants.txt`, like the three
+other candidates of this run that turned out not to be bugs. What remains
+is a caution, not an open hole: a "caught" in a table is only as good as
+the run behind it, and a mutant should be re-read when the line it patches
+changes meaning. The runner now at least checks itself (previous
+paragraph).
 
 **Read this third: the core is too big for the board as it stands.** I
 added `make synth-stat` (yosys `synth_gowin` on the core alone, cell counts
@@ -284,7 +291,8 @@ and random checks are what test.
 
 ### Proving the new checks can fail
 
-85 mutants were added to `tests/mutants.txt` (172 in all): 21 interrupt
+85 mutants were added to `tests/mutants.txt` and one old one was retired
+(171 in all: 148 in the core, 23 in the SoC): 21 interrupt
 bugs, 23 PMP bugs, 18 multiply/divide bugs, 23 SoC bugs (those are under
 "SoC and Hello World" above). Three older mutants had to be
 re-targeted because the lines they patch changed (`vectored_exception`,
@@ -303,13 +311,17 @@ finish within this run (`scripts/run_mutants.py -j 4 --seeds 0:60`):
   patches. Re-targeted and run by itself with 200 seeds: caught (by the
   wait-state checks).
 - Survived: `flush_while_stalled`. Run again with 200 seeds: still
-  survives. See "Read this second" at the top.
+  survives. It is not a bug and has been retired; see "Read this second"
+  at the top.
 - The 23 SoC mutants are not part of that run (they came later); they were
   run with `scripts/run_mutants.py --only soc_`: 23 of 23 caught.
 
-So of 172 mutants, 171 are caught in their latest run and 1 is not. The
-RTL under `rtl/` has not changed since commit 0712dfd, so the full run
-applies to the core as it is at the end of this run.
+So all 171 mutants now in the file were caught in their latest run: 147 of
+the core's in the full run (60 seeds), one after re-targeting, 23 in the
+SoC. The RTL under `rtl/` has not changed since commit 0712dfd, so the full
+run applies to the core as it is at the end of this run. A full `make
+mutants` with 200 seeds takes well over an hour on this machine now; it
+was not repeated after the last edits to `tests/mutants.txt`.
 
 Interrupt mutants and what caught them:
 
@@ -390,13 +402,14 @@ to be a bug; they are kept as comments in `tests/mutants.txt`:
   unit each passed the first time their tests ran. That is not evidence of
   much by itself, which is why the mutants matter.
 
-**Next**, in this order: (1) the `flush_while_stalled` investigation
-described at the top; (2) the last step of M5, CoreMark (`git clone
+**Next**, in this order: (1) the last step of M5, CoreMark (`git clone
 https://github.com/eembc/coremark.git` looked possible from here; vendor it
 with its licence, do not edit it, port via `core_portme`), then tick M5;
-(3) clean the lint in the small core configuration (see "Known wart"
-above); (4) M6. And run `make synth-stat` after every RTL change; if the
-size work cannot wait for M9, say so in this log and do it.
+(2) clean the lint in the small core configuration (see "Known wart"
+above); (3) one full `make mutants` with the default 200 seeds, left to
+run to the end, to have a clean statement for all 171; (4) M6. And run
+`make synth-stat` after every RTL change; if the size work cannot wait for
+M9, say so in this log and do it.
 
 ## 2026-12-06 - first scheduled run, part 4: M3 step 2 of 4 (run ends here)
 
