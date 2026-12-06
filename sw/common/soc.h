@@ -15,13 +15,18 @@
 #define MTIME_HI      REG32(0x0200bffc)
 
 #define UART_TXDATA   REG32(0x10000000)     /* write: send a byte; read: bit 31 = busy */
+#define UART_RXDATA   REG32(0x10000004)     /* read: bit 31 = empty, bit 30 = overrun, 7:0 = byte */
 #define UART_DIV      REG32(0x10000008)     /* clock cycles per bit, minus one */
+#define UART_CTRL     REG32(0x1000000c)     /* bit 0: interrupt while a received byte waits */
+#define UART_RX_EMPTY   0x80000000u
+#define UART_RX_OVERRUN 0x40000000u
 
 #define GPIO_OUT      REG32(0x10010000)     /* six LEDs */
 #define GPIO_IN       REG32(0x10010004)     /* two buttons */
 
 #define MIE_MSIE      0x008u
 #define MIE_MTIE      0x080u
+#define MIE_MEIE      0x800u
 #define MSTATUS_MIE   0x008u
 
 #define read_csr(name)        ({ uint32_t v_; __asm__ volatile("csrr %0, " #name : "=r"(v_)); v_; })

@@ -9,8 +9,16 @@
 // A wrong stop bit ends it with RESULT ERROR, the cycle limit with RESULT
 // TIMEOUT.
 //
+// It can also type: +uart_in=<text> is what a user at the terminal would
+// enter, lines separated by '|'. Each time the program sends the prompt
+// character '>', the next line is sent to the SoC's receiver, followed by a
+// newline, with pauses of 300 clock cycles between characters. A line that
+// starts with '!' is sent without pauses (the '!' itself is not sent), to
+// show what happens when the program does not keep up. The character after
+// a '~' is sent with a low stop bit, a framing error (the '~' is not sent).
+//
 // Plusargs: +hex=<file> (32-bit words, loaded at 0x8000_0000),
-//           +max_cycles=<n> (default 5,000,000)
+//           +max_cycles=<n> (default 5,000,000), +uart_in=<text>
 //
 // The UART runs at 4 clock cycles per bit here (UART_DIV = 3) to keep
 // simulations short; the program does not know and must not care.
@@ -27,6 +35,7 @@ module tb_soc (
     parameter        MUL_FAST    = 0;
 
     wire       uart_tx;
+    reg        uart_rx;             // the line into the SoC, driven below
     wire [5:0] leds;
 
     rv32_soc #(
@@ -39,6 +48,7 @@ module tb_soc (
         .clk      (clk),
         .rst      (rst),
         .uart_tx  (uart_tx),
+        .uart_rx  (uart_rx),
         .gpio_out (leds),
         .gpio_in  (2'b10)
     );
@@ -66,6 +76,75 @@ module tb_soc (
         end
         cycles = 0;
         done   = 0;
+        typed  = 0;
+        in_len = 0;
+        if ($value$plusargs("uart_in=%s", typed)) begin
+            for (i = 0; i < 256; i = i + 1)
+                if (typed[8*i +: 8] != 8'd0)
+                    in_len = i + 1;
+        end
+        in_pos = 0;
+    end
+
+    // ------------------------------------------------- typing to the SoC
+    reg [8*256-1:0] typed;          // +uart_in, right-aligned as Verilog strings are
+    integer         in_len, in_pos; // characters in all, characters used
+    reg             prompt;         // the monitor below saw '>' in this cycle
+    reg             line_open;      // a line is being sent
+    reg             burst;          // ... without pauses
+    reg             bad_stop;       // the next character gets a low stop bit
+    reg  [9:0]      tx_sh;          // stop bit, data, start bit; LSB first
+    reg  [3:0]      tx_left;
+    reg  [15:0]     tx_cnt, pause;
+    reg  [7:0]      ch;
+
+    always @(posedge clk) begin
+        if (rst) begin
+            uart_rx   <= 1'b1;
+            line_open <= 1'b0;
+            burst     <= 1'b0;
+            bad_stop  <= 1'b0;
+            tx_left   <= 4'd0;
+            pause     <= 16'd0;
+        end else begin
+            if (prompt && in_pos < in_len)
+                line_open <= 1'b1;
+            if (tx_left != 4'd0) begin
+                if (tx_cnt == 16'd0) begin
+                    tx_cnt  <= BIT - 16'd1;
+                    tx_sh   <= {1'b1, tx_sh[9:1]};
+                    uart_rx <= tx_sh[1];
+                    tx_left <= tx_left - 4'd1;
+                    if (tx_left == 4'd1) begin
+                        uart_rx <= 1'b1;
+                        pause   <= burst ? 16'd0 : 16'd300;
+                    end
+                end else begin
+                    tx_cnt <= tx_cnt - 16'd1;
+                end
+            end else if (pause != 16'd0) begin
+                pause <= pause - 16'd1;
+            end else if (line_open) begin
+                ch = (in_pos < in_len) ? typed[8*(in_len-1-in_pos) +: 8] : "|";
+                in_pos = in_pos + 1;
+                if (ch == "!") begin
+                    burst <= 1'b1;                  // not sent; the next cycle sends on
+                end else if (ch == "~") begin
+                    bad_stop <= 1'b1;
+                end else begin
+                    if (ch == "|") begin            // end of the line
+                        ch = 8'h0a;
+                        line_open <= 1'b0;
+                        burst     <= 1'b0;
+                    end
+                    tx_sh    <= {!bad_stop, ch, 1'b0};
+                    bad_stop <= 1'b0;
+                    uart_rx  <= 1'b0;               // start bit
+                    tx_left <= 4'd10;
+                    tx_cnt  <= BIT - 16'd1;
+                end
+            end
+        end
     end
 
     // ------------------------------------------------------ UART receiver
@@ -78,6 +157,7 @@ module tb_soc (
     reg [7:0]  rx_sh;
 
     always @(posedge clk) begin
+        prompt <= 1'b0;
         if (rst) begin
             rx_busy <= 1'b0;
         end else if (!done) begin
@@ -106,6 +186,8 @@ module tb_soc (
                     $finish;
                 end else begin
                     $write("%c", rx_sh);
+                    if (rx_sh == ">")
+                        prompt <= 1'b1;
                 end
             end
             if (cycles >= max_cycles) begin

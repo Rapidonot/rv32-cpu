@@ -10,8 +10,9 @@
 #   make random  random programs, RTL vs reference model, on both simulators
 #   make stall   the ISA, directed and random checks again with pseudo-random
 #                wait states on both buses, on both simulators
-#   make hello   a C program (sw/hello) on the whole SoC (soc/), on both
-#                simulators; its UART output must equal sw/hello/expected.txt
+#   make soc-test  C programs on the whole SoC (soc/), on both simulators;
+#                their UART output must equal sw/<name>/expected.txt.
+#                hello: output, GPIO, interrupts, faults. echo: UART input
 #   make bench   Dhrystone on the simulated SoC, in two core configurations;
 #                prints cycles per run and DMIPS/MHz, after checking the
 #                benchmark's output (scripts/bench.py)
@@ -41,9 +42,9 @@ NPROC    := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4
 VEXTRA   ?=
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top $(VEXTRA)
 
-.PHONY: check lint mulslow synth-stat bench hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: check lint mulslow synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
-check: lint isa-ref isa isa-iverilog directed random stall mulslow hello bench
+check: lint isa-ref isa isa-iverilog directed random stall mulslow soc-test bench
 	@echo "CHECK PASSED"
 
 lint:
@@ -78,9 +79,11 @@ $(BUILD)/sim_soc_iverilog/tb.vvp: $(RTL) $(SOC) tb/tb_soc.v tb/tb_soc_iverilog.v
 	@mkdir -p $(BUILD)/sim_soc_iverilog
 	iverilog -g2005 -Wall -s tb_soc_iverilog -o $@ tb/tb_soc_iverilog.v tb/tb_soc.v $(SOC) $(RTL)
 
-hello: sim-soc sim-soc-iverilog
+soc-test hello: sim-soc sim-soc-iverilog
 	python3 scripts/run_soc.py hello --sim verilator
 	python3 scripts/run_soc.py hello --sim iverilog
+	python3 scripts/run_soc.py echo --sim verilator
+	python3 scripts/run_soc.py echo --sim iverilog
 
 # The SoC as it is built by default (iterative multiplier, no PMP), and with
 # the single-cycle multiplier. Benchmark compiler flags: sw/dhrystone/build.txt.

@@ -33,15 +33,19 @@ when moving it down, as `sw/hello/hello.c` does.
 
 ### UART, `0x1000_0000`
 
-Transmitter only so far: 8 data bits, no parity, one stop bit.
+8 data bits, no parity, one stop bit.
 
 | Offset | Register | |
 |---|---|---|
 | `0x0` | `TXDATA` | write: send the low byte if the transmitter is free (a write while it is busy is ignored). Read: bit 31 = busy |
-| `0x8` | `DIV` | clock cycles per bit, minus one, 16 bits. Resets to the `UART_DIV` parameter (233: 27 MHz / 115200) |
+| `0x4` | `RXDATA` | read: bit 31 = empty, bit 30 = overrun, bits 7:0 = the received byte. Reading takes the byte and clears overrun |
+| `0x8` | `DIV` | clock cycles per bit, minus one, 16 bits, for both directions. Resets to the `UART_DIV` parameter (233: 27 MHz / 115200) |
+| `0xc` | `CTRL` | bit 0: request the external interrupt (`mip.MEIP`) while a received byte is waiting |
 
-Offsets `0x4` and `0xc` are reserved for the receiver and answer with a bus
-error until it exists.
+The receiver holds a single byte: one that arrives while another is still
+waiting is lost and sets the overrun bit, and one without a stop bit is
+dropped. That is enough for a person typing; loading programs over the UART
+(the bootloader of M9) will want a FIFO or a faster reader.
 
 ### GPIO, `0x1001_0000`
 
@@ -56,8 +60,8 @@ The core's two buses (`docs/ARCHITECTURE.md`, "Bus protocol") go straight to
 the devices. Everything is always ready and answers in the cycle after the
 request, which is block-RAM timing; so the SoC never makes the core wait.
 The instruction bus reaches RAM only. Interrupts: the timer block drives
-`irq_timer` and `irq_software`; `irq_external` is tied low until a device
-needs it.
+`irq_timer` and `irq_software`; the UART's receive interrupt is
+`irq_external`.
 
 RAM is four arrays of bytes, one per byte lane, each with two ports (the
 instruction port reads, the data port reads and writes), read synchronously
@@ -81,7 +85,8 @@ The core parameters default to the small configuration because of what
 `sw/common/` has what a C program needs: `crt0.S` (stack, trap entry, clear
 `.bss`, call `main`), `link.ld`, `soc.h` (register addresses, CSR access)
 and `libc.c` (`putchar`, `puts`, a small `printf`, `memcpy`, `memset`,
-`strlen`, `strcmp`, `exit`). There is no heap and no input yet.
+`strlen`, `strcmp`, `strcpy`, `exit`). There is no heap, and no input
+functions: `sw/echo/echo.c` reads the UART register directly.
 
 A trap or interrupt calls `trap_handler(mcause, mepc, mtval)`, which returns
 the address to resume at. `libc.c` has a default that prints the three values
@@ -93,8 +98,8 @@ prints what arrives, and stops at that byte. It runs the UART at 4 clock
 cycles per bit to keep simulations short.
 
 ```
-make hello                              # build sw/hello, run it on both simulators, compare the output
-scripts/run_soc.py hello -v             # the same on Verilator, showing the output
+make soc-test                           # build sw/hello and sw/echo, run them on both simulators, compare the output
+scripts/run_soc.py hello -v             # one of them on Verilator, showing the output
 ```
 
 `make bench` runs Dhrystone (`sw/dhrystone/`: the unmodified source from
@@ -106,6 +111,7 @@ score is computed. It then runs the small benchmarks listed in
 
 A program lives in `sw/<name>/` (`*.c`, `*.S`) with the UART output it must
 produce in `expected.txt` and, optionally, the final LED value in
-`expected_leds.txt`. In `expected.txt`, `<n>` stands for any decimal number
+`expected_leds.txt`, and what the testbench should type on the UART in
+`uart_in.txt` (format in `tb/tb_soc.v`). In `expected.txt`, `<n>` stands for any decimal number
 and `<x>` for any hex number. `build.txt` can add sources, include
 directories and compiler flags (`scripts/run_soc.py` describes it).

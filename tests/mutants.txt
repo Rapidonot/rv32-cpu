@@ -374,8 +374,8 @@
 +wire mem_wait    = 1'b0 && mem_access && !dbus_rsp_valid;
 
 == ex_wait_ignored: EX does not wait for the data-bus request to be accepted
--wire ex_step     = mem_advance && !ex_wait;
-+wire ex_step     = mem_advance;
+-wire ex_step     = mem_advance && !ex_wait && !md_wait;
++wire ex_step     = mem_advance && !md_wait;
 
 == request_while_mem_waits: EX issues its request while MEM is still waiting
 -wire ex_req      = ex_access && mem_advance && !mem_kills_ex;
@@ -807,3 +807,48 @@
 +.irq_software   (irq_timer),
 -.irq_timer      (irq_timer),
 +.irq_timer      (irq_software),
+
+== soc_rx_never_full: the UART receiver never reports a byte
+@soc/soc_uart.v
+-rx_full <= 1'b1;
++rx_full <= 1'b0;
+
+== soc_rx_msb_first: received bits are assembled in the wrong order
+@soc/soc_uart.v
+-rx_shift <= {rx_s2, rx_shift[7:1]};
++rx_shift <= {rx_shift[6:0], rx_s2};
+
+== soc_rx_bit_long: the receiver's bit time is one clock cycle too long
+@soc/soc_uart.v
+-rx_cnt <= div;
++rx_cnt <= div + 16'd1;
+
+== soc_rx_read_keeps: reading RXDATA does not take the byte
+@soc/soc_uart.v
+-wire       rx_read = sel && addr == 2'd1 && wstrb == 2'd0;
++wire       rx_read = 1'b0;
+
+== soc_rx_no_overrun: a lost byte does not set the overrun flag
+@soc/soc_uart.v
+-rx_overrun <= 1'b1;
++rx_overrun <= 1'b0;
+
+== soc_rx_overwrites: a new byte replaces the one still waiting
+@soc/soc_uart.v
+-if (rx_full && !rx_read) begin
++if (1'b0) begin
+
+== soc_rx_irq_always: the receive interrupt ignores its enable bit
+@soc/soc_uart.v
+-assign irq = rx_full && rx_irq_en;
++assign irq = rx_full;
+
+== soc_rx_irq_never: the UART never requests an interrupt
+@soc/soc_uart.v
+-assign irq = rx_full && rx_irq_en;
++assign irq = 1'b0;
+
+== soc_rx_no_stop_check: a byte without a stop bit is accepted
+@soc/soc_uart.v
+-if (rx_s2) begin                    // a proper stop bit
++if (1'b1) begin                    // a proper stop bit

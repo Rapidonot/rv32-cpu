@@ -9,8 +9,8 @@ For every mutant: copy rtl/ and soc/ to build/mutants/<name>/, apply the change,
 three again with random bus wait states. A mutant that survives all of
 those is also tried on the build with the multi-cycle multiplier (`make
 mulslow`), since a bug in that multiplier does not exist in the default
-build, and then on the C program that runs on the whole SoC (`make hello`).
-A mutant of a file under soc/ is tried on `make hello` only: the other
+build, and then on the C programs that run on the whole SoC (`make
+soc-test`). A mutant of a file under soc/ is tried on `make soc-test` only: the other
 checks do not contain the SoC. Prints which caught it. Exits
 non-zero if a mutant survives them all,
 or if a mutant no longer applies (the RTL changed; update tests/mutants.txt).
@@ -33,7 +33,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = "baseline_unchanged"
 # Tried only on what the checks above let through (they cost a build each).
-EXTRA = [("mulslow", "mulslow"), ("soc", "hello")]
+EXTRA = [("mulslow", "mulslow"), ("soc", "soc-test")]
 CHECKS = [("isa", "isa"), ("directed", "directed-verilator"), ("random", "random-verilator"),
           ("stall", "stall-verilator")]
 
@@ -88,7 +88,7 @@ def main():
     def run_checks(m, work, env, caught):
         checks = CHECKS + EXTRA
         if m["file"].startswith("soc/"):
-            checks = [("soc", "hello")]
+            checks = [("soc", "soc-test")]
         for label, goal in checks:
             if (label, goal) in EXTRA and caught and m["name"] != BASELINE:
                 break

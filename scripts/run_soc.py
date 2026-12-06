@@ -8,8 +8,9 @@ of the size the SoC testbench has, loaded into the simulated SoC
 (tb/tb_soc.v) and run. What it sends over the UART is compared, byte for
 byte, with sw/<name>/expected.txt, and the run must end with "RESULT EXIT"
 (the program reached exit()). If sw/<name>/expected_leds.txt exists, the
-LED outputs at the end must equal the hex value in it. Exits non-zero
-otherwise.
+LED outputs at the end must equal the hex value in it. If
+sw/<name>/uart_in.txt exists, the testbench types its contents on the UART
+(tb/tb_soc.v explains the format). Exits non-zero otherwise.
 
 In expected.txt, "<n>" stands for any decimal number and "<x>" for any hex
 number: for output that depends on timing or on where the linker put
@@ -94,6 +95,10 @@ def run_program(name, sim="verilator", max_cycles=5_000_000, sim_dir=None):
     """Build and run; return (result line, program output, program size, problems)."""
     hexf, size = build(isa.find_prefix(), name)
     args = [f"+hex={hexf}", f"+max_cycles={max_cycles}"]
+    typed = SW / name.partition(":")[0] / "uart_in.txt"
+    if typed.exists():
+        # What the testbench types on the UART, see tb/tb_soc.v.
+        args.append(f"+uart_in={typed.read_text().strip()}")
     if sim == "verilator":
         cmd = [str((sim_dir or isa.BUILD / "sim_soc") / "Vtb_soc")] + args
     else:

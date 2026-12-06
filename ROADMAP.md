@@ -67,7 +67,8 @@ Targets marked "aim" are goals to measure against, not gates.
   - [x] `soc/` with RAM, UART transmitter, CLINT-style timer and GPIO;
     memory map in `docs/SOC.md`; `sw/common` (crt0, linker script, small
     libc); Hello World in C on both simulators, in the gate (`make hello`).
-  - [ ] UART receiver (and its interrupt), with a test that sends bytes in.
+  - [x] UART receiver and its interrupt; `sw/echo` reads lines the
+    testbench types, by polling and by interrupt (`make soc-test`).
   - [x] Dhrystone (the vendored source, unmodified) on the simulated SoC;
     `make bench` prints DMIPS/MHz after verifying the program's output;
     numbers in the README.

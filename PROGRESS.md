@@ -3,12 +3,14 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
-## 2026-12-06 - second scheduled run: M3 finished (interrupts, PMP), M4 done (M extension), M5 half done
+## 2026-12-06 - second scheduled run: M3 finished (interrupts, PMP), M4 done (M extension), M5 nearly done
 
-**State:** M0 to M4 done. M5: the SoC, Hello World in C, Dhrystone and
-seven more riscv-tests benchmarks work in simulation and are in the gate;
-the UART receiver and CoreMark remain. `make check` is green on `claude/dev`.
-Nothing is blocked.
+**State:** M0 to M4 done. M5: the SoC (RAM, UART both ways, timer, GPIO),
+Hello World in C, UART input, Dhrystone and seven more riscv-tests
+benchmarks work in simulation and are in the gate; only CoreMark remains,
+so M5 is not ticked. `make check` is green on `claude/dev`. Nothing is
+blocked. Three things at the top of this entry need the next reader's
+attention before the details.
 
 **Read this first: a mistake in my own evidence, found and fixed.** Twice in
 this run I ran the whole mutant suite in a scratch clone and got "all
@@ -24,7 +26,27 @@ results quoted below are from after that fix. Runs made inside the
 repository (short paths) were never affected; that is where the survivors
 described below were found.
 
-**Read this second: the core is too big for the board as it stands.** I
+**Read this second: one injected bug is not caught, and an earlier claim
+about it does not hold.** The full mutant run (below) left one survivor:
+`flush_while_stalled`, "a jump redirects the fetch before it leaves EX".
+The first run's entries say it was caught (at M2 by all four checks, and
+again in "87 of 87"). I checked out that commit (3a8cf8c), applied the
+mutant and ran that commit's own runner inside the repository: **it
+survives there too**, on every check. So "87 of 87" cannot be reproduced
+for this mutant; I do not know what made it count as caught then, and
+that run's logs no longer exist. What I believe, from reading
+`rtl/rv32_fetch.v`, is that with the testbench's memory the early redirect
+only repeats fetches and changes nothing a program can see. It would be a
+real bug with a memory that makes a store take effect only when it
+answers: FENCE.I, stalled in EX behind such a store, would refetch the old
+instruction. The testbench's RAM writes when the request is accepted, so
+it cannot show this. **Next run:** make the RAM model (with wait states
+on) apply a write when it responds instead, check that everything still
+passes, and see whether `rv32ui/fence_i` or `fencei_next_insn.S` then
+catches this mutant. Until then `make mutants` exits non-zero, which is
+the truth.
+
+**Read this third: the core is too big for the board as it stands.** I
 added `make synth-stat` (yosys `synth_gowin` on the core alone, cell counts
 before place and route; Yosys 0.33 from apt). It is not M9's answer, since
 there is no place and route yet and a newer yosys maps better, but the
@@ -159,10 +181,21 @@ the core's size, doing the size work first is justified.
   register reads returning RAM, a RAM byte lane, swapped interrupt lines):
   **14 of 14 caught** by `make hello` (`scripts/run_mutants.py --only
   soc_`, which first passed its baseline on the unchanged design).
-- **Not done / not tested:** no UART receiver (so no input, no bootloader);
-  `irq_external` is tied low; the SoC has never been synthesized; the
+- **UART receiver, added later in the run** (M5 step 2): one byte of
+  buffer, overrun flag, stop-bit check, receive interrupt on
+  `irq_external`. The testbench can type: each time the program sends the
+  prompt `>` it sends the next line of `sw/<name>/uart_in.txt`, optionally
+  in a burst or with a broken stop bit. `sw/echo` reads one line by
+  polling (with one mis-framed character that must not arrive), one
+  through the interrupt, and lets a burst overrun. `make soc-test` runs
+  `hello` and `echo` on both simulators. Nine more SoC mutants for the
+  receiver; with them **23 of 23 SoC mutants are caught**. One of the nine
+  survived at first, the stop-bit check, because nothing sent a bad frame;
+  that is why the testbench can now send one.
+- **Not done / not tested:** the SoC has never been synthesized; the
   testbench runs the UART at 4 clock cycles per bit, not the 234 the board
-  would use, so the default divider value is untested.
+  would use, so the default divider value is untested; the one-byte
+  receive buffer will not do for loading programs (M9's bootloader).
 - **Known wart:** `make lint` checks the SoC with the core in its default
   configuration only. With `PMP_ENTRIES = 0` or `MUL_FAST = 0`, which is
   what the SoC actually instantiates, Verilator reports unused signals
@@ -251,8 +284,8 @@ and random checks are what test.
 
 ### Proving the new checks can fail
 
-76 mutants were added to `tests/mutants.txt` (163 in all): 21 interrupt
-bugs, 23 PMP bugs, 18 multiply/divide bugs, 14 SoC bugs (those are under
+85 mutants were added to `tests/mutants.txt` (172 in all): 21 interrupt
+bugs, 23 PMP bugs, 18 multiply/divide bugs, 23 SoC bugs (those are under
 "SoC and Hello World" above). Three older mutants had to be
 re-targeted because the lines they patch changed (`vectored_exception`,
 `fetch_error_ignored`, `irq_exception_first`); the bugs they inject are the
@@ -261,8 +294,22 @@ same.
 All the new mutants were run in the repository, in groups
 (`scripts/run_mutants.py --only irq`, `--only mip`, `--only pmp`,
 `--only md_`, `--only soc_`), and all are caught. The full run of the 149
-core mutants with the repaired runner: started at commit 0712dfd, not finished when this
-was written (see the end of this entry if it has been updated).
+core mutants with the repaired runner was made at commit 0712dfd in a clean clone, baseline
+first, with 60 random seeds per mutant instead of 200 so that it would
+finish within this run (`scripts/run_mutants.py -j 4 --seeds 0:60`):
+**147 of 149 caught, 1 survived, 1 broken.**
+
+- Broken: `ex_wait_ignored`. The M4 change had altered the line it
+  patches. Re-targeted and run by itself with 200 seeds: caught (by the
+  wait-state checks).
+- Survived: `flush_while_stalled`. Run again with 200 seeds: still
+  survives. See "Read this second" at the top.
+- The 23 SoC mutants are not part of that run (they came later); they were
+  run with `scripts/run_mutants.py --only soc_`: 23 of 23 caught.
+
+So of 172 mutants, 171 are caught in their latest run and 1 is not. The
+RTL under `rtl/` has not changed since commit 0712dfd, so the full run
+applies to the core as it is at the end of this run.
 
 Interrupt mutants and what caught them:
 
@@ -333,16 +380,23 @@ to be a bug; they are kept as comments in `tests/mutants.txt`:
 - The testbench's "a trapping instruction made no bus request" check had to
   learn that a PMP fault makes none at all, and my first version kept a
   stale flag. Fixed.
-- No RTL bug was found by the tests in this run: interrupts, PMP and the M
+- The baseline step added to the mutant runner earned its keep within the
+  hour: it refused to run the receiver's mutants because the unchanged SoC
+  failed `echo` on Icarus. Cause: the receive data register had no reset
+  value, software reads it before any byte has arrived (to see "empty"),
+  and gcc tested the empty bit with a signed comparison of the whole word,
+  which is X in a four-state simulator. The register is reset now.
+- No RTL bug in the core was found by the tests in this run: interrupts, PMP and the M
   unit each passed the first time their tests ran. That is not evidence of
   much by itself, which is why the mutants matter.
 
-**Next:** the unticked steps under M5 in `ROADMAP.md`: UART receiver with
-a test that sends bytes in; CoreMark (`git clone
+**Next**, in this order: (1) the `flush_while_stalled` investigation
+described at the top; (2) the last step of M5, CoreMark (`git clone
 https://github.com/eembc/coremark.git` looked possible from here; vendor it
-with its licence, do not edit it, port via `core_portme`). First, though,
-clean the lint in the small core configuration (see "Known wart" above).
-And keep running `make synth-stat`.
+with its licence, do not edit it, port via `core_portme`), then tick M5;
+(3) clean the lint in the small core configuration (see "Known wart"
+above); (4) M6. And run `make synth-stat` after every RTL change; if the
+size work cannot wait for M9, say so in this log and do it.
 
 ## 2026-12-06 - first scheduled run, part 4: M3 step 2 of 4 (run ends here)
 

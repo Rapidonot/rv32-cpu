@@ -1,0 +1,8 @@
+polling:
+>got "hello"
+interrupts:
+>got "world", mcause 8000000b
+overrun:
+>first byte 'a', empty 0, overrun 1
+after that: empty 1, overrun 0
+[exit 0]

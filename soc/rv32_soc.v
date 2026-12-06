@@ -2,7 +2,7 @@
 //
 // Memory map (docs/SOC.md has the register details):
 //   0x0200_0000  timer and software interrupt (CLINT layout)   soc_timer.v
-//   0x1000_0000  UART                                          soc_uart.v
+//   0x1000_0000  UART (its receive interrupt is the external interrupt) soc_uart.v
 //   0x1001_0000  GPIO: 0x0 outputs (LEDs), 0x4 inputs (buttons)
 //   0x8000_0000  RAM, RAM_WORDS * 4 bytes; execution starts here
 // Anything else answers with a bus error, which the core turns into an
@@ -22,6 +22,7 @@ module rv32_soc #(
     input  wire       clk,
     input  wire       rst,
     output wire       uart_tx,
+    input  wire       uart_rx,
     output wire [5:0] gpio_out,
     input  wire [1:0] gpio_in
 );
@@ -35,7 +36,7 @@ module rv32_soc #(
     wire [31:0] ibus_req_addr, dbus_req_addr;
     /* verilator lint_on UNUSEDSIGNAL */
     wire [3:0]  dbus_req_wstrb;
-    wire        irq_software, irq_timer;
+    wire        irq_software, irq_timer, irq_uart;
 
     reg         ibus_rsp_valid, dbus_rsp_valid;
     reg         i_err_q;
@@ -70,7 +71,7 @@ module rv32_soc #(
         .dbus_rsp_rdata (dbus_rsp_rdata),
         .irq_software   (irq_software),
         .irq_timer      (irq_timer),
-        .irq_external   (1'b0),
+        .irq_external   (irq_uart),
         /* verilator lint_off PINCONNECTEMPTY */
         // The retire trace is for simulation testbenches of the core alone.
         .rvfi_valid     (), .rvfi_trap      (), .rvfi_cause     (), .rvfi_tval      (),
@@ -92,8 +93,7 @@ module rv32_soc #(
     wire        d_in_ram = d_word < RAM_WORDS;
 
     wire        d_timer  = dbus_req_addr[31:16] == 16'h0200;
-    wire        d_uart   = dbus_req_addr[31:4]  == 28'h1000_000 && dbus_req_addr[3:2] != 2'd3 &&
-                           dbus_req_addr[3:2] != 2'd1;
+    wire        d_uart   = dbus_req_addr[31:4]  == 28'h1000_000;
     wire        d_gpio   = dbus_req_addr[31:3]  == 29'h0200_2000;       // 0x1001_0000, 0x1001_0004
     wire        d_fire   = dbus_req_valid;
 
@@ -134,7 +134,9 @@ module rv32_soc #(
         .wstrb (dbus_req_wstrb[1:0]),
         .wdata (dbus_req_wdata[15:0]),
         .rdata (uart_rdata),
-        .tx    (uart_tx)
+        .tx    (uart_tx),
+        .rx    (uart_rx),
+        .irq   (irq_uart)
     );
 
     // GPIO: outputs are a register; inputs go through two flip-flops because
