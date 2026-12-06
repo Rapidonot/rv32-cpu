@@ -33,7 +33,7 @@ Targets marked "aim" are goals to measure against, not gates.
   *Done when:* all M1 checks pass on the pipeline, with and without random
   memory stalls.
 
-- [ ] **M3 - Privileged architecture.** Zicsr; machine-mode traps (illegal
+- [x] **M3 - Privileged architecture.** Zicsr; machine-mode traps (illegal
   instruction, ecall, ebreak, misaligned and access faults); `mret`, `wfi`;
   the standard M-mode CSRs including `mcycle`/`minstret`; timer, software and
   external interrupts with a CLINT-style timer.
@@ -43,11 +43,14 @@ Targets marked "aim" are goals to measure against, not gates.
     instructions and exceptions.
   - [x] Hardware support for misaligned loads and stores. `rv32ui/ma_data`
     requires them to succeed; `tests/isa_skip.txt` is now empty.
-  - [ ] Interrupts: `mip`/`mie`, timer/software/external inputs, vectored
-    `mtvec`, CLINT-style timer in the testbench, `wfi` that waits; random
-    programs with randomly timed interrupts against the reference model.
-  - [ ] PMP. `rv32mi/pmpaddr` requires it (the other 15 `rv32mi` tests pass
-    already). Then add `rv32mi` to `tests/isa_suites.txt`.
+  - [x] Interrupts: `mip`/`mie`, timer/software/external inputs, vectored
+    `mtvec`, CLINT-style timer in the testbench; random programs with
+    randomly timed interrupts against the reference model. (`wfi` stays a
+    no-op, which the spec allows: `rv32mi/illegal` executes it with nothing
+    pending on a machine-mode-only core and must get past it.)
+  - [x] PMP: 4 entries by default (parameter), TOR/NA4/NAPOT, locking,
+    enforced on fetches, loads and stores. `rv32mi` is in
+    `tests/isa_suites.txt`.
   *Done when:* `rv32ui` runs in the official `p` environment with no skips,
   `rv32mi` passes, and random programs with randomly timed interrupts match
   the reference model.

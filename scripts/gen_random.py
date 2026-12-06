@@ -89,6 +89,7 @@ class Gen:
         self.reserved = {HANDLER_REG}   # registers a block must not write
         self.subs = []              # (label, link register, body lines)
         self.pmp_locked = {}        # entry -> mode it was locked with
+        self.pmp_edges = []         # data offsets where a locked region starts or ends
 
     # ---- helpers
     def emit(self, text):
@@ -149,6 +150,10 @@ class Gen:
         target = self.r.randrange(0, DATA_BYTES, size)       # naturally aligned
         if self.r.random() < 0.25:
             target = self.r.randrange(0, DATA_BYTES - 4)     # any byte offset
+        if self.pmp_edges and self.r.random() < 0.3:
+            # At or across the edge of a locked PMP region, any alignment.
+            target = self.r.choice(self.pmp_edges) + self.r.randint(-5, 4)
+            target = min(max(target, 0), DATA_BYTES - 4)
         off = self.imm12()
         self.emit(f"la {base}, rnd_data + {target - off}")   # auipc + addi
         self.budget -= 1
@@ -262,10 +267,16 @@ class Gen:
                 lo, hi = hi, lo
             set_addr(i - 1, lo)
             set_addr(i, hi)
+            self.pmp_edges += [lo, hi]
         elif mode == "napot":
-            set_addr(i, self.r.randrange(0, DATA_BYTES, 4), self.r.randint(0, 6))
+            off, bits = self.r.randrange(0, DATA_BYTES, 4), self.r.randint(0, 6)
+            set_addr(i, off, bits)
+            size = 8 << bits
+            self.pmp_edges += [off - off % size, off - off % size + size]
         else:
-            set_addr(i, self.r.randrange(0, DATA_BYTES, 4))
+            off = self.r.randrange(0, DATA_BYTES, 4)
+            set_addr(i, off)
+            self.pmp_edges += [off, off + 4]
         a = {"off": 0, "tor": 1, "na4": 2, "napot": 3}[mode]
         perms = self.r.choice([0, 1, 1, 3, 3, 5, 7, 2, 6, 4])   # X W R; W without R is reserved
         self.emit(f"li {reg}, {0xff << (8 * i):#x}")

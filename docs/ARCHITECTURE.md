@@ -5,7 +5,7 @@ change to the design; `PROGRESS.md` has the history.
 
 Current state: RV32I + Zicsr, five-stage pipeline, machine mode only,
 exceptions, the three machine interrupts and MRET, misaligned loads and
-stores. Not yet: PMP (the last part of M3), and the M/A/C extensions.
+stores, PMP. Not yet: the M/A/C extensions, user mode.
 
 ## Files
 
@@ -16,6 +16,8 @@ stores. Not yet: PMP (the last part of M3), and the M/A/C extensions.
 | `rtl/rv32_decode.v` | Combinational decoder: instruction word to control signals and immediate |
 | `rtl/rv32_alu.v` | ALU selected by funct3 |
 | `rtl/rv32_csr.v` | Machine-mode CSRs; trap entry and MRET state changes; which interrupt is due |
+| `rtl/rv32_pmp.v` | PMP registers (`pmpcfg`, `pmpaddr`) and the two checks: fetch and data |
+| `rtl/rv32_pmp_match.v` | One PMP check: which entry covers a word, and does it deny the access |
 | `ref/rv32_ref.c` | The golden model the RTL is compared against. Shares nothing with the RTL |
 
 ## Pipeline
@@ -187,11 +189,12 @@ Where traps are detected:
 
 | Cause | Detected in | `mtval` |
 |---|---|---|
-| 1 instruction access fault (`ibus` error) | ID | the pc |
+| 1 instruction access fault (`ibus` error, or PMP forbids execution) | ID | the pc |
 | 2 illegal instruction (also: CSR that does not exist, write to a read-only CSR) | ID | the instruction word |
 | 3 breakpoint (EBREAK), 11 ECALL from M-mode | ID | 0 |
 | 0 instruction address misaligned (jump target not a multiple of 4) | EX, on the jump; rd is not written | the target |
 | 5 / 7 load / store access fault (`dbus` error) | MEM | the address, or the start of the second word if that half failed |
+| 5 / 7 load / store access fault (PMP forbids the access) | EX, before any bus request | the same |
 
 Causes 4 and 6 (misaligned load/store) never occur: those accesses work.
 
@@ -212,6 +215,7 @@ CSRs (`rtl/rv32_csr.v`; anything not listed is an illegal instruction):
 | `cycle[h]`, `instret[h]` | read-only views of the above |
 | `mvendorid`, `marchid`, `mimpid`, `mhartid`, `mconfigptr` | read 0 |
 | `tselect`, `tdata1`, `tdata2` | read 0, writes ignored: there are no debug triggers |
+| `pmpcfg0`-`pmpcfg3`, `pmpaddr0`-`pmpaddr15` | see "Physical memory protection"; entries that are not implemented read 0 |
 
 WFI is legal and completes at once, as the privileged spec allows. It does
 not wait: `rv32mi/illegal` executes WFI on a machine-mode-only core with no
@@ -220,6 +224,43 @@ until an interrupt would hang an official test. Software that wants to idle
 loops around it. Whether a CSR exists and may be written is decided in ID
 from the instruction word alone; this will have to move once user mode makes
 it depend on the privilege level.
+
+## Physical memory protection
+
+`rtl/rv32_pmp.v` implements `PMP_ENTRIES` entries (a parameter of the core,
+0 to 16, default 4; with 0 the PMP registers do not exist and no logic is
+built). Granularity is four bytes, so all three modes exist: TOR, NA4 and
+NAPOT. The registers follow the privileged spec:
+
+- A `pmpcfg` byte holds L, A (2 bits), X, W, R. Bits 6:5 read 0. W without R
+  is reserved; a write of that combination stores W = 0.
+- A locked entry (L) cannot be changed until reset: neither its `pmpcfg`
+  byte nor its `pmpaddr`. If it is a TOR entry, the `pmpaddr` below it, its
+  lower bound, is frozen too.
+- The lowest-numbered entry whose region contains the word decides. There is
+  only machine mode, so an entry restricts an access only if it is locked;
+  an unlocked match, or no match, allows it.
+
+Where it is checked:
+
+| Access | Checked in | On the address | If denied |
+|---|---|---|---|
+| instruction | ID | the instruction's pc | instruction access fault (1), `mtval` = pc. The word has been read from the bus but is not executed |
+| load, store | EX | the word about to be requested | load/store access fault (5/7); **no bus request is made** |
+
+Both buses carry one word per request and no region covers part of a word,
+so one check per request is exact. A load or store that spans two words is
+checked as the two requests it is made as: if the second word is refused,
+the fault reports the start of that word in `mtval`, and a store has already
+written its first half. The privileged spec explicitly allows a misaligned
+access to be decomposed this way; the reference model does the same.
+
+The checks always see current PMP registers, by the argument used for all
+CSR state: a CSR write flushes everything younger when it commits.
+
+Cost: per entry and per check one 32-bit magnitude comparison (two for TOR),
+one equality and a mask. The data check sits between the address adder in EX
+and `dbus_req_valid`; see "Decisions to revisit".
 
 ## Interrupts
 
@@ -294,4 +335,13 @@ unnoticed.
 - **Bus-error path.** `dbus_rsp_err` in MEM redirects the fetch in the same
   cycle, so there is a combinational path from the data-bus response to the
   instruction-bus address. Register it if it shows up in timing.
+- **PMP size and timing.** Four entries by default. The data check is in
+  series with the EX address adder on the way to the data-bus request; if
+  that path limits fmax on the GW1NR-9 (M9), the check can move to a
+  registered address at the cost of a cycle per load/store, or the FPGA
+  build can set `PMP_ENTRIES` to 0 until user mode (S0) needs it. LUT cost
+  to be measured in M9.
+- **WFI** is a no-op (see "Traps and CSRs"). A WFI that gates the pipeline
+  until an interrupt is pending would save power on the board; it needs an
+  answer to `rv32mi/illegal` first.
 - **Branch prediction** is M7; the fetch unit will be reworked then.

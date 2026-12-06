@@ -10,13 +10,13 @@ the rules it follows and `ROADMAP.md` for the plan.
 <!-- STATUS:BEGIN (the agent rewrites this block at the end of every run) -->
 | | |
 |---|---|
-| Last run | 2026-12-06 (first scheduled run) |
-| Current milestone | M3 - privileged architecture: steps 1 and 2 of 4 done (CSRs, exceptions, MRET, misaligned accesses); interrupts and PMP remain |
-| Milestones done | 3 of 11 CPU (M0, M1, M2), 0 of 5 OS |
-| Core | five-stage pipeline, RV32I + Zicsr, machine-mode exceptions, misaligned loads/stores |
-| Official ISA tests | rv32ui in the official `p` environment: 43 passed, 0 failed, 0 skipped (`make isa`). rv32mi, not gated yet: 15 passed, 1 failed, needs PMP (`scripts/run_isa_tests.py --try-suite rv32mi`) |
-| Other checks in `make check` | 48 directed tests; 200 random programs (172,112 trace lines) compared with the C reference model; everything repeated with random bus wait states; all on both simulators |
-| Do the checks catch bugs? | 87 of 87 injected RTL bugs caught (`make mutants`) |
+| Last run | 2026-12-06 (second scheduled run) |
+| Current milestone | M4 - M extension (multiply/divide): not started |
+| Milestones done | 4 of 11 CPU (M0, M1, M2, M3), 0 of 5 OS |
+| Core | five-stage pipeline, RV32I + Zicsr, machine mode: exceptions, software/timer/external interrupts, vectored `mtvec`, PMP (4 entries), misaligned loads/stores |
+| Official ISA tests | 59 passed, 0 failed, 0 skipped: rv32ui (43) and rv32mi (16) in the official `p` environment (`make isa`) |
+| Other checks in `make check` | 61 directed tests; 200 random programs with randomly timed interrupts and PMP regions (248,783 trace lines, 4,291 interrupts) compared with the C reference model; everything repeated with random bus wait states; all on both simulators |
+| Do the checks catch bugs? | 131 injected RTL bugs in `tests/mutants.txt` (`make mutants`); result of the latest full run is in PROGRESS.md |
 | Cycles per instruction | no benchmark yet (M5); figures for the random test programs are in PROGRESS.md |
 | Simulators | Verilator, Icarus Verilog |
 | Benchmarks | not yet (M5) |
@@ -39,8 +39,8 @@ make check         # the gate: everything below except `make mutants`
 | `make lint` | Verilator `-Wall` on the RTL, no warnings allowed |
 | `make isa-ref` | official riscv-tests on the C reference model |
 | `make isa`, `make isa-iverilog` | official riscv-tests on the RTL; every retired instruction compared with the reference model |
-| `make directed` | hand-written tests of traps, bus errors and pipeline hazards |
-| `make random` | 200 random programs, RTL against reference model |
+| `make directed` | hand-written tests of traps, interrupts, PMP, bus errors and pipeline hazards |
+| `make random` | 200 random programs with random interrupts, RTL against reference model |
 | `make stall` | all of the above again with random wait states on both buses |
 | `make mutants` | injects each bug in `tests/mutants.txt` into a copy of the RTL and requires the checks to catch it (slow, not part of `make check`) |
 

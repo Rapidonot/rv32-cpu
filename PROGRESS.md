@@ -3,6 +3,143 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-06 - second scheduled run: M3 finished (interrupts, PMP)
+
+**State:** M0 to M3 done. `make check` is green on `claude/dev`. Nothing is
+blocked. `make mutants`: see "Proving the new checks can fail" below.
+
+### Interrupts (M3 step 3)
+
+- **Core.** Inputs `irq_software`, `irq_timer`, `irq_external` (levels);
+  `mip` shows them, `mie` and `mstatus.MIE` enable them. While one is due,
+  the instruction in EX is marked as trapping before it can reach the data
+  bus and commits as a trap with `mepc` = its own pc; the cause is chosen at
+  commit (external, software, timer). Vectored `mtvec` works for interrupts.
+  Described in `docs/ARCHITECTURE.md`, "Interrupts".
+- **Testbench.** CLINT-style `msip`, `mtimecmp`, `mtime` and a one-bit
+  external request register. `+irq=<seed>` raises requests at random times.
+  It also checks that the request line is high when an interrupt retires.
+- **How the reference model keeps up.** It has no clock, so it cannot know
+  when a request arrives. The testbench logs, counted in trace lines, when
+  the generator raised a request and where each interrupt was taken. The
+  model replays the log and refuses (RESULT ERROR) an interrupt that was
+  taken with `MIE` clear, not pending-and-enabled, or more than two
+  instructions late; it picks the cause itself by priority, so a wrong
+  `mcause` is a trace mismatch. Details in the header of `ref/rv32_ref.c`.
+- **Tests.** Nine directed tests (`tests/directed/irq_*.S`,
+  `dev_registers.S`): each source, masking, priority order, vectoring, MRET
+  re-enabling, the real timer, and an interrupt landing on each kind of
+  instruction (store, split store, load, jump, branch, CSR, ECALL, illegal).
+  Random programs now run with the generator on, enable and disable
+  interrupts at random, and odd seeds use vectored `mtvec`.
+- **WFI stays a no-op**, deliberately. The plan was a WFI that waits, but
+  `rv32mi/illegal` executes WFI on a machine-mode-only core with no machine
+  interrupt pending and must continue; a waiting WFI would hang an official
+  test. The spec allows a no-op. Recorded in the roadmap and architecture.
+
+### PMP (M3 step 4)
+
+- `rtl/rv32_pmp.v`, `rtl/rv32_pmp_match.v`: `PMP_ENTRIES` entries (parameter,
+  default 4, 0 removes PMP), TOR/NA4/NAPOT at 4-byte granularity, locking
+  including the TOR lower-bound rule. Fetches are checked in ID, loads and
+  stores in EX before any bus request. Only locked entries restrict, since
+  there is only machine mode. `docs/ARCHITECTURE.md`, "Physical memory
+  protection".
+- **`rv32mi` passes, 16 of 16, and is in the gate** (`tests/isa_suites.txt`),
+  on the reference model and both simulators, with and without wait states.
+- Four directed tests (`pmp_csr`, `pmp_data`, `pmp_tor`, `pmp_exec`). Random
+  programs write the PMP registers at random and lock entries over parts of
+  the data region, so later loads and stores are refused.
+- LUT cost and the effect on fmax are **not measured yet** (M9). The data
+  check is in series with the EX address adder; noted under "Decisions to
+  revisit".
+
+### Evidence (commands anyone can rerun)
+
+- `make check`: lint clean. ISA: 59 passed, 0 failed, 0 skipped (rv32ui 43 +
+  rv32mi 16) on the reference model, Verilator and Icarus, with and without
+  bus wait states. Directed: 61 of 61, same four ways.
+- `make random`, seeds 0-199, both simulators: 248,783 trace lines, 4,291
+  interrupts taken (1,482 external, 1,461 software, 1,348 timer), 5,151
+  exceptions, of which 835 are loads or stores refused by PMP. With wait
+  states (`make stall`): 300,148 lines, 8,541 interrupts.
+- Beyond the gate, once: seeds 200-1199 on Verilator, 1,000 of 1,000 match
+  with and without wait states (`scripts/run_random.py --seeds 200:1200
+  [--stall 55]`).
+- Cycles per instruction on these random programs, no wait states: 379,923
+  cycles / 239,341 instructions = 1.59. Higher than before only because one
+  line in 26 is now a trap or interrupt entry plus an MRET, each a
+  three-cycle refetch. Not a benchmark; those come with M5.
+
+### Proving the new checks can fail
+
+44 mutants were added to `tests/mutants.txt` (131 in all): 21 interrupt bugs
+and 23 PMP bugs. Full runs of
+`make mutants`, each in a clean clone so that work in progress could not
+leak in: at commit 1e77115 (before PMP) 107 of 108 caught and 1 reported
+BROKEN, because the interrupt work had changed the line it patches
+(`vectored_exception`, re-targeted since); the run of all 131 on the final
+RTL was still going when this entry was first written. FULL_RUN_RESULT
+
+Interrupt mutants and what caught them (`scripts/run_mutants.py --only irq`,
+`--only mip`):
+
+| Injected bug | Caught by |
+|---|---|
+| interrupts taken with `mstatus.MIE` clear | directed, random, stall |
+| software interrupt ignores `mie.MSIE` | directed, random, stall |
+| interrupts never taken | directed, random, stall |
+| timer outranks software | directed, random, stall |
+| software outranks external | directed, random, stall |
+| `mcause` bit 31 clear for an interrupt | directed, random, stall |
+| interrupts not vectored in vectored mode | directed, random, stall |
+| exceptions vectored too | directed, random, stall |
+| vector offset is cause x 1 | directed, random, stall |
+| interrupt withdraws a bus request not yet accepted | stall |
+| interrupt taken between the halves of a split access | random, stall |
+| interrupted load/store still goes to the bus | directed, random, stall |
+| `mepc` = next instruction | directed, random, stall |
+| cause is the one seen in EX, not the one pending at commit | random, stall |
+| `mtval` = pc for an interrupt | directed, random, stall |
+| the instruction's own exception wins over the interrupt | directed, stall |
+| interrupted instruction counts in `minstret` | random, stall |
+| external interrupt enabled by `mie.MTIE` | directed, random, stall |
+| taking an interrupt leaves `MIE` set | directed, random, stall |
+| `mip` reads 0 | directed, random, stall |
+| `mip` bits swapped | directed, random, stall |
+
+One candidate was dropped because it is not a bug: "an interrupted jump still
+redirects the fetch". The trap's own redirect follows a cycle later and wins;
+the only effect is a wasted fetch. It is kept as a comment in the file.
+
+PMP mutants (`scripts/run_mutants.py --only pmp`): 23 of 23 caught, every one
+by the directed tests. At first only 16 were also caught by the random
+programs; three of the misses (NA4 entries matching nothing, the `mtval` of
+a refused second half, the second half checked against the first word) were
+a real weakness, so random loads and stores are now also aimed at the edges
+of the locked regions, and those three are caught by random programs too.
+The four that random programs still cannot see: the two about instruction
+fetch (random programs lock only data regions), bits 6:5 of `pmpcfg`, and a
+fifth entry existing.
+
+### Mistakes found on the way (all in tests, none in the RTL)
+
+- `scripts/gen_random.py` had an old bug: a store meant to fault at
+  `0x7fffff00 + offset` could, with a large offset, land inside RAM and
+  overwrite code. It never bit until the programs changed. Fixed (offsets
+  stay below 0xf8).
+- Icarus again showed where a test depended on reset state: a counter
+  register used before being set (`irq_timer.S`), and the random handler
+  saving a not yet initialised x30. Both fixed in the tests; interrupts are
+  now enabled only after every register has a value.
+- The testbench's "a trapping instruction made no bus request" check had to
+  learn that a PMP fault makes none at all, and my first version kept a
+  stale flag. Fixed.
+
+**Next:** M4, the M extension: iterative divider, multiplier selectable
+between single-cycle and multi-cycle; reference model first, then
+`rv32um`, then M instructions in the random generator.
+
 ## 2026-12-06 - first scheduled run, part 4: M3 step 2 of 4 (run ends here)
 
 **State at the end of this run:** M0, M1, M2 done. M3 half done: steps 1 and
