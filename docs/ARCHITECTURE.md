@@ -76,10 +76,10 @@ them.
   EX therefore copies its forwarded operands into its own operand registers
   every cycle.
 
-Measured: 1.15 cycles per instruction over the 200 random programs of
-`make random` (202,895 cycles for 176,419 instructions, no wait states). This
-is a number for random code with many taken branches, not a benchmark score;
-benchmarks arrive with M5.
+Measured with `make bench`: 1.33 cycles per instruction on Dhrystone with
+the iterative multiplier, 1.27 with the single-cycle one (one divide per
+run accounts for 34 of the 737 cycles). The smaller benchmarks range from
+1.03 to 1.29; `PROGRESS.md` has the table.
 
 ### Stage movement
 
