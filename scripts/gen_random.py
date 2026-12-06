@@ -14,10 +14,18 @@ The same seed always gives the same program. Programs are built from:
   * counted loops (backward branches) with a reserved counter register
   * forward JAL, JALR through a computed address (including an odd target
     address, whose bit 0 the core must clear), and calls to leaf subroutines
-  * FENCE as a no-op
+  * FENCE and WFI as no-ops
+  * CSR instructions (all six forms) on the machine-mode CSRs whose values
+    are the same in the RTL and the reference model, including writes to
+    read-only CSRs and accesses to CSRs that do not exist (both trap)
+  * instructions that trap: ECALL, EBREAK, illegal encodings, misaligned and
+    out-of-range loads and stores, jumps to misaligned addresses. A handler
+    installed at the start returns to the instruction after the trap.
 
-Every register is given a random value first, so the result does not depend
-on reset state. The program ends by storing 1 to `tohost` (RESULT PASS).
+x31 belongs to the trap handler and is never written by the program itself.
+Every other register is given a random value first, so the result does not
+depend on reset state. The program ends by storing 1 to `tohost` (RESULT
+PASS).
 Correctness is judged by comparing the retire trace with the reference
 model, not by the program itself.
 """
@@ -35,6 +43,18 @@ I_OPS = ["addi", "slti", "sltiu", "xori", "ori", "andi"]
 SH_OPS = ["slli", "srli", "srai"]
 BR_OPS = ["beq", "bne", "blt", "bge", "bltu", "bgeu"]
 LOADS = [("lb", 1), ("lbu", 1), ("lh", 2), ("lhu", 2), ("lw", 4)]
+HANDLER_REG = 31
+
+# CSRs the program may read and write freely. Not mtvec (the handler lives
+# there) and not mcycle (the reference model does not count cycles).
+CSR_RW = ["mscratch", "mepc", "mcause", "mtval", "mie", "mstatus", "minstret",
+          "minstreth", "misa", "mip", "mstatush", "tselect", "tdata1", "tdata2"]
+CSR_RO = ["mvendorid", "marchid", "mimpid", "mhartid", "instret", "instreth"]
+CSR_NEVER = {0x305, 0xb00, 0xb80, 0xc00, 0xc80}
+CSR_OPS = ["csrrw", "csrrs", "csrrc"]
+ILLEGAL_WORDS = [0x00000000, 0xffffffff, 0x02a50533, 0x40a54533, 0x02051513,
+                 0x00053503, 0x00a53023, 0x00002463, 0x0000200f, 0x10200073,
+                 0x34004073, 0x0000007f]
 STORES = [("sb", 1), ("sh", 2), ("sw", 4)]
 
 
@@ -45,7 +65,7 @@ class Gen:
         self.budget = size          # static instructions left to emit
         self.lines = []
         self.nlabel = 0
-        self.reserved = set()       # registers a block must not write
+        self.reserved = {HANDLER_REG}   # registers a block must not write
         self.subs = []              # (label, link register, body lines)
 
     # ---- helpers
@@ -94,10 +114,10 @@ class Gen:
             self.emit(f"{self.r.choice(SH_OPS)} {self.dst()}, {self.src()}, {self.r.randrange(32)}")
         elif k < 0.95:
             self.emit(f"lui {self.dst()}, {self.r.getrandbits(20)}")
-        elif k < 0.99:
+        elif k < 0.985:
             self.emit(f"auipc {self.dst()}, {self.r.getrandbits(20)}")
         else:
-            self.emit("fence")
+            self.emit(self.r.choice(["fence", "wfi"]))
 
     def mem(self):
         """A load or store through a base register set up just before it."""
@@ -113,6 +133,57 @@ class Gen:
         else:
             self.emit(f"{op} {self.dst()}, {off}({base})")
 
+    def csr(self):
+        k = self.r.random()
+        op = self.r.choice(CSR_OPS)
+        if k < 0.70:
+            name = self.r.choice(CSR_RW)
+        elif k < 0.90:
+            name = self.r.choice(CSR_RO)        # traps if the instruction writes
+        else:
+            addr = self.r.getrandbits(12)       # most likely does not exist: traps
+            while addr in CSR_NEVER:
+                addr = self.r.getrandbits(12)
+            name = f"{addr:#x}"
+        if self.r.random() < 0.5:
+            self.emit(f"{op} {self.dst()}, {name}, {self.src()}")
+        else:
+            self.emit(f"{op}i {self.dst()}, {name}, {self.r.choice([0, 0, 1, 8, 31, self.r.randrange(32)])}")
+
+    def trap(self):
+        """An instruction that raises an exception. The handler skips it."""
+        k = self.r.randrange(8)
+        if k == 0:
+            self.emit("ecall")
+        elif k == 1:
+            self.emit("ebreak")
+        elif k == 2:
+            self.emit(f".word {self.r.choice(ILLEGAL_WORDS):#010x}")
+        elif k in (3, 4):                                   # misaligned access
+            base = self.dst(allow_zero=False)
+            op, size = self.r.choice([("lh", 2), ("lhu", 2), ("lw", 4), ("sh", 2), ("sw", 4)])
+            target = self.r.randrange(0, DATA_BYTES - 4, size) + self.r.randrange(1, size)
+            off = self.imm12()
+            self.emit(f"la {base}, rnd_data + {target - off}")
+            self.budget -= 1
+            reg = self.src() if op[0] == "s" else self.dst()
+            self.emit(f"{op} {reg}, {off}({base})")
+        elif k in (5, 6):                                   # access fault
+            base = self.dst(allow_zero=False)
+            op, _ = self.r.choice(LOADS + STORES)
+            addr = self.r.choice([0x00000000, 0x40000000, 0x7ffffffc, 0x80100000, 0xfffff000])
+            self.emit(f"li {base}, {addr:#x}")
+            self.budget -= 1
+            reg = self.src() if op[0] == "s" else self.dst()
+            self.emit(f"{op} {reg}, {self.r.randrange(0, 2044, 4)}({base})")
+        else:                                               # misaligned jump target
+            base = self.dst(allow_zero=False)
+            here = self.label()
+            self.emit(f"la {base}, {here} + 2")
+            self.budget -= 1
+            self.emit(f"jalr {self.dst()}, {self.r.choice([0, 1])}({base})")
+            self.place(here)
+
     def branch(self, depth):
         skip = self.label()
         a, b = self.src(), self.src()
@@ -123,7 +194,7 @@ class Gen:
         self.place(skip)
 
     def loop(self, depth):
-        free = [n for n in range(1, 32) if n not in self.reserved]
+        free = [n for n in range(1, 31) if n not in self.reserved]
         ctr = self.r.choice(free)
         top = self.label()
         self.emit(f"li x{ctr}, {self.r.randint(1, 6)}")
@@ -158,7 +229,7 @@ class Gen:
 
     def call(self):
         """Call a leaf subroutine placed after the main program."""
-        free = [n for n in range(1, 32) if n not in self.reserved]
+        free = [n for n in range(1, 31) if n not in self.reserved]
         link = self.r.choice(free)
         name = self.label()
         self.emit(f"jal x{link}, {name}")
@@ -166,7 +237,8 @@ class Gen:
         saved, self.lines = self.lines, []
         self.reserved.add(link)
         for _ in range(self.r.randint(1, 6)):
-            self.arith() if self.r.random() < 0.7 else self.mem()
+            k = self.r.random()
+            self.arith() if k < 0.65 else self.mem() if k < 0.9 else self.csr() if k < 0.95 else self.trap()
         self.emit(f"jalr {self.dst()}, 0(x{link})")
         self.reserved.discard(link)
         self.subs.append((name, self.lines))
@@ -177,11 +249,15 @@ class Gen:
             if self.budget <= 0:
                 return
             k = self.r.random()
-            if k < 0.50:
+            if k < 0.44:
                 self.arith()
-            elif k < 0.72:
+            elif k < 0.64:
                 self.mem()
-            elif k < 0.84 and depth < 4:
+            elif k < 0.70:
+                self.csr()
+            elif k < 0.74:
+                self.trap()
+            elif k < 0.85 and depth < 4:
                 self.branch(depth)
             elif k < 0.90 and depth < 3:
                 self.loop(depth)
@@ -197,7 +273,9 @@ class Gen:
         out = [f"# Random RV32I program, seed {self.seed}. Generated by scripts/gen_random.py.",
                "        .section .text.init",
                "        .globl _start",
-               "_start:"]
+               "_start:",
+               f"        la x{HANDLER_REG}, rnd_handler",
+               f"        csrw mtvec, x{HANDLER_REG}"]
         for n in range(1, 32):
             out.append(f"        li x{n}, {self.word():#010x}")
         while self.budget > 0:
@@ -212,6 +290,13 @@ class Gen:
             out.append(f"{name}:")
             out += body
         out += ["        .word 0        # never reached",
+                "",
+                "        .balign 4",
+                "rnd_handler:           # skip the instruction that trapped",
+                f"        csrr x{HANDLER_REG}, mepc",
+                f"        addi x{HANDLER_REG}, x{HANDLER_REG}, 4",
+                f"        csrw mepc, x{HANDLER_REG}",
+                "        mret",
                 "",
                 '        .pushsection .tohost,"aw",@progbits',
                 "        .align 6",

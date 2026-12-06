@@ -32,9 +32,13 @@ def build(prefix, seed, size):
     src, elf = OUT / f"seed{seed}.S", OUT / f"seed{seed}.elf"
     binf, hexf = OUT / f"seed{seed}.bin", OUT / f"seed{seed}.hex"
     src.write_text(gen_random.generate(seed, size))
-    r = subprocess.run([prefix + "gcc", "-march=rv32i", "-mabi=ilp32", "-static", "-nostdlib",
-                        "-nostartfiles", f"-T{isa.LINK}", str(src), "-o", str(elf)],
-                       capture_output=True, text=True)
+    cmd = [prefix + "gcc", "-march=rv32i_zicsr", "-mabi=ilp32", "-static", "-nostdlib",
+           "-nostartfiles", f"-T{isa.LINK}", str(src), "-o", str(elf)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        # Older toolchains do not know the Zicsr name; CSR instructions are in rv32i there.
+        cmd[1] = "-march=rv32i"
+        r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         return None, None, "BUILD_ERROR " + r.stderr.strip()[-300:]
     subprocess.run([prefix + "objcopy", "-O", "binary", str(elf), str(binf)], check=True)

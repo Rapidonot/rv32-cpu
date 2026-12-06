@@ -87,10 +87,10 @@
 +wire        wb_wen  = wb_valid && !wb_trap && wb_rd_wen;
 
 == x0_forwarded: a result destined for x0 is forwarded from MEM
--wire mem_fwd = mem_valid && !mem_trap && mem_rd_wen && !mem_is_load && mem_rd != 5'd0;
-+wire mem_fwd = mem_valid && !mem_trap && mem_rd_wen && !mem_is_load;
+-mem_rd != 5'd0;
++1'b1;
 
-# ------------------------------------------------------------------ traps
+# ------------------------------------------------------- traps and CSRs
 
 == no_jump_align_trap: misaligned jump targets do not trap
 -wire ex_jump_misaligned = ex_jump && ex_target[1];
@@ -109,17 +109,160 @@
 -wire ex_access   = ex_valid && !ex_trap_now && (ex_is_load || ex_is_store);
 +wire ex_access   = ex_valid && (ex_is_load || ex_is_store);
 
-== trap_not_killing_younger: the instruction behind a trap in EX executes
--!(ex_go && ex_trap_now);
-+1'b1;
+== trap_not_killing_younger: a store behind a trapping instruction reaches the bus
+-wire mem_kills_ex = (mem_valid && (mem_trap || mem_is_mret || mem_is_csr)) || mem_bus_err;
++wire mem_kills_ex = (mem_valid && (mem_is_mret || mem_is_csr)) || mem_bus_err;
 
 == buserr_not_killing_younger: a store behind a faulting access reaches the bus
--wire ex_req      = ex_access && mem_advance && !mem_bus_err;
-+wire ex_req      = ex_access && mem_advance;
+-wire mem_kills_ex = (mem_valid && (mem_trap || mem_is_mret || mem_is_csr)) || mem_bus_err;
++wire mem_kills_ex = (mem_valid && (mem_trap || mem_is_mret || mem_is_csr));
 
 == fetch_error_ignored: an instruction-bus error is executed as an instruction
--wire id_trap = id_fetch_err || id_illegal;
-+wire id_trap = id_illegal;
+-wire       id_trap  = id_fetch_err || id_illegal || id_is_ecall || id_is_ebreak;
++wire       id_trap  = id_illegal || id_is_ecall || id_is_ebreak;
+
+== trap_no_redirect: a trap is recorded but execution just carries on
+-wire mem_flush    = take_trap || do_mret || do_csr;
++wire mem_flush    = do_mret || do_csr;
+
+== mret_no_redirect: MRET does not jump
+-wire mem_flush    = take_trap || do_mret || do_csr;
++wire mem_flush    = take_trap || do_csr;
+
+== csr_no_flush: instructions behind a CSR instruction are not refetched
+-wire mem_flush    = take_trap || do_mret || do_csr;
++wire mem_flush    = take_trap || do_mret;
+
+== ex_flush_beats_trap: a jump in EX overrides the trap committing in MEM
+-assign flush_pc = mem_flush ? mem_flush_pc : ex_npc;
++assign flush_pc = (mem_flush && !ex_flush) ? mem_flush_pc : ex_npc;
+-wire ex_kill     = mem_flush;
++wire ex_kill     = 1'b0;
+
+== mepc_next_pc: mepc gets the address after the trapping instruction
+-.trap_epc     (mem_pc),
++.trap_epc     (mem_npc),
+
+== ecall_ebreak_swapped: ECALL and EBREAK report each other's cause
+-id_is_ecall  ? CAUSE_ECALL_M : CAUSE_BREAKPOINT;
++id_is_ecall  ? CAUSE_BREAKPOINT : CAUSE_ECALL_M;
+
+== mtval_illegal_pc: mtval of an illegal instruction is its pc
+-ex_cause == CAUSE_ILLEGAL      ? ex_insn : 32'd0) :
++ex_cause == CAUSE_ILLEGAL      ? ex_pc : 32'd0) :
+
+== mtval_fault_aligned: mtval of an access fault loses its low bits
+-wire [31:0] trap_tval  = mem_trap    ? mem_tval : mem_addr;
++wire [31:0] trap_tval  = mem_trap    ? mem_tval : {mem_addr[31:2], 2'b00};
+
+== store_fault_as_load: a store access fault reports the load cause
+-mem_is_load ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS;
++mem_is_load ? CAUSE_LOAD_ACCESS : CAUSE_LOAD_ACCESS;
+
+== vectored_exception: exceptions use mtvec without masking the mode bits
+@rtl/rv32_csr.v
+-assign trap_vector = {mtvec[31:2], 2'b00};
++assign trap_vector = mtvec;
+
+== mpie_not_saved: trap entry does not copy MIE to MPIE
+@rtl/rv32_csr.v
+-mstatus_mpie <= mstatus_mie;
++mstatus_mpie <= 1'b0;
+
+== mret_mie_not_restored: MRET does not copy MPIE to MIE
+@rtl/rv32_csr.v
+-mstatus_mie  <= mstatus_mpie;
++mstatus_mie  <= 1'b0;
+
+== mret_mpie_not_set: MRET leaves MPIE unchanged
+@rtl/rv32_csr.v
+-mstatus_mpie <= 1'b1;
++mstatus_mpie <= mstatus_mpie;
+
+== trap_keeps_mie: trap entry does not clear MIE
+@rtl/rv32_csr.v
+-                mstatus_mie  <= 1'b0;
++                mstatus_mie  <= mstatus_mie;
+
+== csrrs_as_csrrw: CSRRS overwrites instead of setting bits
+-(mem_funct3[1:0] == 2'b10) ? (csr_rdata |  mem_result) :
++(mem_funct3[1:0] == 2'b10) ? mem_result :
+
+== csrrc_keeps_bits: CSRRC keeps the selected bits instead of clearing them
+-(csr_rdata & ~mem_result);
++(csr_rdata & mem_result);
+
+== csr_imm_as_reg: the immediate forms use register rs1
+-ex_is_csr                ? (ex_csr_imm ? {27'd0, ex_rs1} : ex_a) :
++ex_is_csr                ? ex_a :
+
+== csr_rd_stale: a CSR instruction writes its operand to rd, not the CSR value
+-mem_is_csr  ? csr_rdata : mem_result;
++mem_result;
+
+== csr_always_writes: CSRRS/CSRRC with x0 count as writes
+@rtl/rv32_decode.v
+-assign csr_writes = funct3[1:0] == 2'b01 || rs1 != 5'd0;
++assign csr_writes = 1'b1;
+
+== csr_readonly_writable: writing a read-only CSR does not trap
+@rtl/rv32_decode.v
+-wire   csr_ok    = csr_exists && !(csr_writes && insn[31:30] == 2'b11);
++wire   csr_ok    = csr_exists;
+
+== csr_any_address: CSRs that do not exist read as zero instead of trapping
+@rtl/rv32_decode.v
+-wire   csr_ok    = csr_exists && !(csr_writes && insn[31:30] == 2'b11);
++wire   csr_ok    = !(csr_writes && insn[31:30] == 2'b11);
+
+== wfi_illegal: WFI traps
+@rtl/rv32_decode.v
+-is_ecall | is_ebreak | is_mret | is_wfi);
++is_ecall | is_ebreak | is_mret);
+
+== system_funct3_4: SYSTEM funct3=4 is decoded as a CSR instruction
+@rtl/rv32_decode.v
+-assign is_csr    = is_system && funct3[1:0] != 2'b00;
++assign is_csr    = is_system && funct3 != 3'b000;
+
+== minstret_counts_traps: minstret also counts instructions that trap
+-.instr_commit (mem_commit && !mem_trap_any),
++.instr_commit (mem_commit),
+
+== minstret_write_increments: a write to minstret is followed by its own increment
+@rtl/rv32_csr.v
+-MINSTRET:  minstret <= {minstret[63:32], wdata};
++MINSTRET:  minstret <= {minstret[63:32], wdata + 32'd1};
+
+== minstret_no_carry: minstret does not carry into its high word
+@rtl/rv32_csr.v
+-minstret <= minstret + 64'd1;
++minstret <= {minstret[63:32], minstret[31:0] + 32'd1};
+
+== mepc_low_bits: mepc bits 1:0 are writable
+@rtl/rv32_csr.v
+-MEPC:      mepc     <= {wdata[31:2], 2'b00};           // IALIGN = 32
++MEPC:      mepc     <= wdata;
+
+== mtvec_mode_bit1: mtvec bit 1 is writable
+@rtl/rv32_csr.v
+-MTVEC:     mtvec    <= {wdata[31:2], 1'b0, wdata[0]};  // modes 0 and 1 only
++MTVEC:     mtvec    <= wdata;
+
+== mie_wrong_bit: mie.MTIE is taken from the wrong write-data bit
+@rtl/rv32_csr.v
+-mie_mtie <= wdata[7];
++mie_mtie <= wdata[5];
+
+== mstatus_mpp_zero: mstatus.MPP reads as 0
+@rtl/rv32_csr.v
+-MSTATUS:           rdata = {19'd0, 2'b11, 3'd0, mstatus_mpie, 3'd0, mstatus_mie, 3'd0};
++MSTATUS:           rdata = {19'd0, 2'b00, 3'd0, mstatus_mpie, 3'd0, mstatus_mie, 3'd0};
+
+== trap_overridden_by_csr_write: mcause keeps the old value when a trap is taken
+@rtl/rv32_csr.v
+-                mcause_code  <= trap_code;
++                mcause_code  <= mcause_code;
 
 # --------------------------------------------------------------- pipeline
 
@@ -160,8 +303,8 @@
 +((id_uses_rs1 && id_rs1 == ex_rd));
 
 == load_forwarded_from_mem: a load's address is forwarded as if it were its data
--wire mem_fwd = mem_valid && !mem_trap && mem_rd_wen && !mem_is_load && mem_rd != 5'd0;
-+wire mem_fwd = mem_valid && !mem_trap && mem_rd_wen && mem_rd != 5'd0;
+-wire mem_fwd = mem_valid && !mem_trap && mem_rd_wen && !mem_is_load && !mem_is_csr &&
++wire mem_fwd = mem_valid && !mem_trap && mem_rd_wen && !mem_is_csr &&
 -assign load_use = id_valid &&
 +assign load_use = 1'b0 && id_valid &&
 
@@ -175,8 +318,8 @@
 +assign out_valid = (count != 2'd0 || arriving);
 
 == fencei_no_flush: FENCE.I does not refetch
--assign flush    = ex_go && !ex_trap_now && (ex_jump || ex_is_fencei);
-+assign flush    = ex_go && !ex_trap_now && ex_jump;
+-assign ex_flush = ex_go && !ex_trap_now && (ex_jump || ex_is_fencei);
++assign ex_flush = ex_go && !ex_trap_now && ex_jump;
 
 == flush_while_stalled: a jump redirects the fetch before it leaves EX
 -wire ex_go = ex_valid && ex_advance && !ex_kill;
@@ -193,8 +336,8 @@
 +wire ex_advance  = mem_advance;
 
 == request_while_mem_waits: EX issues its request while MEM is still waiting
--wire ex_req      = ex_access && mem_advance && !mem_bus_err;
-+wire ex_req      = ex_access && !mem_bus_err;
+-wire ex_req      = ex_access && mem_advance && !mem_kills_ex;
++wire ex_req      = ex_access && !mem_kills_ex;
 
 == no_operand_capture: operands forwarded to a stalled EX are lost
 -ex_rs1v <= ex_a;

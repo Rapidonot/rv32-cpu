@@ -14,6 +14,8 @@
 //     to the expected mepc). The handler then reports PASS if mcause and
 //     mepc are as stated, FAIL testnum = 0x100 + mcause for a wrong cause
 //     and FAIL testnum = 0x200 for a wrong mepc.
+//   * A test that handles traps itself defines CUSTOM_HANDLER and provides
+//     the label trap_handler (4-byte aligned).
 // The handler uses t5, t6 and gp.
 #ifndef DIRECTED_H
 #define DIRECTED_H
@@ -52,7 +54,9 @@ _start:                                                                 \
         sw gp, 0(t5);                                                   \
         j .;
 
-#ifdef EXPECT_CAUSE
+#if defined(CUSTOM_HANDLER)
+#define TRAP_HANDLER    /* the test defines trap_handler itself */
+#elif defined(EXPECT_CAUSE)
 #define TRAP_HANDLER                                                    \
         .balign 4;                                                      \
 trap_handler:                                                           \
