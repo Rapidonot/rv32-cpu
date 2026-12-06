@@ -1,0 +1,16 @@
+# Benchmarks from third_party/riscv-tests/benchmarks that `make bench` runs,
+# one per line. Each verifies its own result.
+#
+# Not here, and why:
+#   dhrystone                      has its own port (sw/dhrystone)
+#   mm, spmv                       floating point (the core has no F/D)
+#   mt-matmul, mt-memcpy, mt-vvadd need several harts
+#   vec-*                          need the vector extension
+#   pmp                            needs user mode
+median
+multiply
+qsort
+rsort
+towers
+vvadd
+memcpy

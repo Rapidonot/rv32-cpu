@@ -5,9 +5,9 @@ next. Blockers go under **Blocked** at the bottom.
 
 ## 2026-12-06 - second scheduled run: M3 finished (interrupts, PMP), M4 done (M extension), M5 half done
 
-**State:** M0 to M4 done. M5: the SoC, Hello World in C and Dhrystone work
-in simulation and are in the gate; the UART receiver, the other riscv-tests
-benchmarks and CoreMark remain. `make check` is green on `claude/dev`.
+**State:** M0 to M4 done. M5: the SoC, Hello World in C, Dhrystone and
+seven more riscv-tests benchmarks work in simulation and are in the gate;
+the UART receiver and CoreMark remain. `make check` is green on `claude/dev`.
 Nothing is blocked.
 
 **Read this first: a mistake in my own evidence, found and fixed.** Twice in
@@ -198,6 +198,35 @@ the core's size, doing the size work first is justified.
 - These are simulation figures in cycles. Nothing here says what clock the
   FPGA will reach.
 
+### The other riscv-tests benchmarks (M5 step 3, second part)
+
+`sw/rvbench/` is one build recipe for the small benchmarks in
+`third_party/riscv-tests/benchmarks`, again unmodified, using the suite's
+own `util.h` (so its `verify`) and a `port.c` for `setStats`. Each must
+exit with the 0 its own verification returns. From `make bench`, measured
+region only, SoC as built by default:
+
+| Benchmark | Cycles | Instructions | Cycles per instruction |
+|---|---|---|---|
+| median | 5,101 | 4,251 | 1.20 |
+| multiply (a software multiply, so the same on both multipliers) | 27,017 | 20,896 | 1.29 |
+| qsort | 150,335 | 123,503 | 1.22 |
+| rsort | 176,763 | 171,130 | 1.03 |
+| towers | 3,988 | 3,750 | 1.06 |
+| vvadd | 2,721 | 2,416 | 1.13 |
+| memcpy (this repo's byte-at-a-time `memcpy`) | 96,035 | 80,028 | 1.20 |
+
+Left out, with reasons in `sw/rvbench/benchmarks.txt`: mm and spmv
+(floating point), mt-* (several harts), vec-* (vector), pmp (user mode).
+
+**How much these runs prove about correctness: little.** I ran `make bench`
+against three deliberately broken copies of the RTL. "BLT compares
+unsigned" was caught at once (garbled UART output: the busy-wait in
+`putchar` is a signed comparison). "SLTU is less-or-equal" and "SRA does
+not sign-extend" went through all eight programs with every result
+verified and identical cycle counts. Benchmarks measure; the ISA, directed
+and random checks are what test.
+
 ### Evidence (commands anyone can rerun)
 
 - `make check`: lint clean. ISA: 67 passed, 0 failed, 0 skipped (rv32ui 43,
@@ -309,9 +338,7 @@ to be a bug; they are kept as comments in `tests/mutants.txt`:
   much by itself, which is why the mutants matter.
 
 **Next:** the unticked steps under M5 in `ROADMAP.md`: UART receiver with
-a test that sends bytes in; the other riscv-tests benchmarks (they use
-`setStats` and `verify` from that suite's `util.h`; `sw/dhrystone` shows
-how to stand in for it); CoreMark (`git clone
+a test that sends bytes in; CoreMark (`git clone
 https://github.com/eembc/coremark.git` looked possible from here; vendor it
 with its licence, do not edit it, port via `core_portme`). First, though,
 clean the lint in the small core configuration (see "Known wart" above).

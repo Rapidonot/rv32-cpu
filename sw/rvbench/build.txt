@@ -1,0 +1,10 @@
+# One build recipe for several benchmarks: {bench} is replaced by the name
+# given to scripts/run_soc.py as "rvbench:<name>" (see benchmarks.txt).
+srcglob third_party/riscv-tests/benchmarks/{bench}/*.c
+include sw/rvbench/include
+include third_party/riscv-tests/benchmarks/{bench}
+include third_party/riscv-tests/benchmarks/common
+include third_party/riscv-tests/env
+# The suite's sources are not warning-free under -Wall (unused helpers in
+# util.h), so warnings are off for them.
+cflags -O2 -w

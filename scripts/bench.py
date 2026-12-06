@@ -15,6 +15,11 @@ timed region (mcycle, read just inside it):
     DMIPS/MHz                     = that / 1757
 
 (1757 Dhrystones per second is the VAX 11/780, the 1 MIPS reference.)
+After Dhrystone come the small benchmarks listed in sw/rvbench/
+benchmarks.txt (also vendored and unmodified). Each verifies its own result
+and must exit with 0; for those only cycle and instruction counts of the
+measured region are printed, since they have no score of their own.
+
 These are simulation figures: cycles, not seconds. They say nothing about
 the clock frequency the design reaches on the FPGA.
 """
@@ -53,6 +58,22 @@ def main():
           f"{cycles / RUNS:.1f} cycles and {instret / RUNS:.1f} instructions per run "
           f"({cycles / instret:.2f} cycles per instruction); "
           f"{per_mhz:.0f} Dhrystones/s per MHz = {per_mhz / 1757:.3f} DMIPS/MHz")
+
+    failed = False
+    names = [l.split("#", 1)[0].strip() for l in (run_soc.SW / "rvbench/benchmarks.txt").read_text().splitlines()]
+    for name in filter(None, names):
+        result, output, _, problems = run_soc.run_program(
+            f"rvbench:{name}", "verilator", max_cycles=50_000_000,
+            sim_dir=Path(a.sim_dir) if a.sim_dir else None)
+        m = re.search(r"^BENCH cycles=(\d+) instret=(\d+)$", output, re.M)
+        if problems or not m:
+            failed = True
+            print(f"  {name:9} FAILED: " + "; ".join(problems or ["no BENCH line"]).replace("\n", " "))
+            continue
+        cycles, instret = int(m.group(1)), int(m.group(2))
+        print(f"  {name:9} result verified; {cycles:8} cycles, {instret:8} instructions, "
+              f"{cycles / instret:.2f} cycles per instruction")
+    sys.exit(1 if failed else 0)
 
 
 if __name__ == "__main__":

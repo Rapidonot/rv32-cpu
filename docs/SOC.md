@@ -100,7 +100,9 @@ scripts/run_soc.py hello -v             # the same on Verilator, showing the out
 `make bench` runs Dhrystone (`sw/dhrystone/`: the unmodified source from
 `third_party/riscv-tests/benchmarks/dhrystone` plus a small `port.c` and
 stand-in headers) and prints its score; `scripts/bench.py` explains how the
-score is computed.
+score is computed. It then runs the small benchmarks listed in
+`sw/rvbench/benchmarks.txt`, which share one build recipe
+(`scripts/run_soc.py rvbench:qsort -v` runs one of them).
 
 A program lives in `sw/<name>/` (`*.c`, `*.S`) with the UART output it must
 produce in `expected.txt` and, optionally, the final LED value in

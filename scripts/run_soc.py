@@ -16,8 +16,12 @@ number: for output that depends on timing or on where the linker put
 something.
 
 sw/<name>/build.txt, if present, adds to the build: lines "src <file>",
-"include <dir>" (both relative to the repository) and "cflags <flags>"
-(replacing the default "-O2 -Wall -Wextra -Werror").
+"srcglob <pattern>", "include <dir>" (all relative to the repository) and
+"cflags <flags>" (replacing the default "-O2 -Wall -Wextra -Werror").
+
+A name of the form "<name>:<variant>" builds sw/<name>/ with "{bench}" in
+its build.txt replaced by <variant>: one recipe for a family of programs
+(sw/rvbench, the small benchmarks of riscv-tests).
 """
 import argparse
 import re
@@ -35,9 +39,11 @@ RAM_BYTES = 16384 * 4       # RAM_WORDS in tb/tb_soc.v
 
 
 def build(prefix, name):
-    out = OUT / name
+    name, _, variant = name.partition(":")
+    tag = f"{name}-{variant}" if variant else name
+    out = OUT / tag
     out.mkdir(parents=True, exist_ok=True)
-    elf, binf, hexf = out / f"{name}.elf", out / f"{name}.bin", out / f"{name}.hex"
+    elf, binf, hexf = out / f"{tag}.elf", out / f"{tag}.bin", out / f"{tag}.hex"
     srcs = ([SW / "common/crt0.S", SW / "common/libc.c"] + sorted((SW / name).glob("*.c")) +
             sorted((SW / name).glob("*.S")))
     cflags, includes = ["-O2", "-Wall", "-Wextra", "-Werror"], []
@@ -45,8 +51,14 @@ def build(prefix, name):
     if extra.exists():
         for line in extra.read_text().splitlines():
             key, _, val = line.split("#", 1)[0].strip().partition(" ")
+            val = val.replace("{bench}", variant)
             if key == "src":
                 srcs.append(isa.ROOT / val.strip())
+            elif key == "srcglob":
+                found = sorted(isa.ROOT.glob(val.strip()))
+                if not found:
+                    sys.exit(f"error: nothing matches {val.strip()}")
+                srcs += found
             elif key == "include":
                 includes.append(f"-I{isa.ROOT / val.strip()}")
             elif key == "cflags":
@@ -94,6 +106,7 @@ def run_program(name, sim="verilator", max_cycles=5_000_000, sim_dir=None):
     cut = next((i for i, l in enumerate(lines) if l.startswith("RESULT ")), len(lines))
     output = "".join(lines[:cut])
 
+    name = name.partition(":")[0]
     expected = (SW / name / "expected.txt").read_text()
     problems = []
     if not result.startswith("RESULT EXIT"):
@@ -123,7 +136,7 @@ def main():
     result, output, size, problems = run_program(a.name, a.sim, a.max_cycles)
     if a.verbose:
         sys.stdout.write(output)
-    expected = (SW / a.name / "expected.txt").read_text()
+    expected = (SW / a.name.partition(":")[0] / "expected.txt").read_text()
 
     label = f"SoC program {a.name} ({a.sim})"
     if problems:

@@ -11,15 +11,15 @@ the rules it follows and `ROADMAP.md` for the plan.
 | | |
 |---|---|
 | Last run | 2026-12-06 (second scheduled run) |
-| Current milestone | M5 - SoC and C programs: SoC (RAM, UART transmitter, timer, GPIO), Hello World and Dhrystone run in simulation; UART receiver, the other riscv-tests benchmarks and CoreMark remain |
+| Current milestone | M5 - SoC and C programs: SoC (RAM, UART transmitter, timer, GPIO), Hello World, Dhrystone and seven more riscv-tests benchmarks run in simulation; UART receiver and CoreMark remain |
 | Milestones done | 5 of 11 CPU (M0 to M4), 0 of 5 OS |
 | Core | five-stage pipeline, RV32IM + Zicsr, machine mode: exceptions, software/timer/external interrupts, vectored `mtvec`, PMP (4 entries), misaligned loads/stores; iterative divider, multiplier single-cycle or iterative by parameter |
 | Official ISA tests | 67 passed, 0 failed, 0 skipped: rv32ui (43), rv32mi (16), rv32um (8) in the official `p` environment (`make isa`) |
-| Other checks in `make check` | 62 directed tests; 200 random programs with randomly timed interrupts, PMP regions and M instructions (382,091 trace lines, 11,236 interrupts) compared with the C reference model; everything repeated with random bus wait states; all on both simulators; ISA, directed and random again on the build with the iterative multiplier; a C program on the whole SoC whose UART output is compared with the expected text; Dhrystone with its output verified |
+| Other checks in `make check` | 62 directed tests; 200 random programs with randomly timed interrupts, PMP regions and M instructions (382,091 trace lines, 11,236 interrupts) compared with the C reference model; everything repeated with random bus wait states; all on both simulators; ISA, directed and random again on the build with the iterative multiplier; a C program on the whole SoC whose UART output is compared with the expected text; Dhrystone and seven smaller benchmarks with their results verified |
 | Do the checks catch bugs? | 163 injected RTL bugs in `tests/mutants.txt` (`make mutants`); the result of the latest full run is in PROGRESS.md |
 | Cycles per instruction | 1.33 on Dhrystone (1.27 with the single-cycle multiplier), from `make bench` |
 | Simulators | Verilator, Icarus Verilog |
-| Benchmarks | Dhrystone 2.2, simulation, gcc 13.2 `-O2`, no inlining, this repo's own small libc: **0.772 DMIPS/MHz** with the iterative multiplier (737.1 cycles per run), **0.808 DMIPS/MHz** with the single-cycle multiplier (704.1 cycles per run). `make bench`. CoreMark: not yet |
+| Benchmarks | Dhrystone 2.2, simulation, gcc 13.2 `-O2`, no inlining, this repo's own small libc: **0.772 DMIPS/MHz** with the iterative multiplier (737.1 cycles per run), **0.808 DMIPS/MHz** with the single-cycle multiplier (704.1 cycles per run). `make bench`, which also runs median, multiply, qsort, rsort, towers, vvadd and memcpy from riscv-tests (results verified; cycle counts in PROGRESS.md). CoreMark: not yet |
 | FPGA target | Sipeed Tang Nano 9K. No place and route yet (M9). Early warning from `make synth-stat` (yosys cell counts, core alone): 14,817 LUT cells in the default configuration, 5,369 in the leanest (`SYNTH_PMP=0 SYNTH_MUL_FAST=0`); the device has about 8,640. See PROGRESS.md |
 
 **Needs owner:** nothing yet.
@@ -43,7 +43,7 @@ make check         # the gate: everything below except `make mutants`
 | `make random` | 200 random programs with random interrupts, RTL against reference model |
 | `make stall` | all of the above again with random wait states on both buses |
 | `make hello` | a C program (`sw/hello`) on the whole SoC, both simulators; its UART output must match `sw/hello/expected.txt` |
-| `make bench` | Dhrystone on the simulated SoC: checks its output, prints cycles per run and DMIPS/MHz |
+| `make bench` | Dhrystone and seven smaller riscv-tests benchmarks on the simulated SoC: checks their results, prints cycle counts and DMIPS/MHz |
 | `make mulslow` | ISA, directed and random checks on the core built with the iterative multiplier (`MUL_FAST=0`) |
 | `make synth-stat` | not a check: yosys `synth_gowin` cell counts for the core, to watch its size (needs yosys) |
 | `make mutants` | injects each bug in `tests/mutants.txt` into a copy of the RTL and requires the checks to catch it (slow, not part of `make check`) |

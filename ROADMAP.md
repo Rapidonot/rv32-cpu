@@ -71,10 +71,11 @@ Targets marked "aim" are goals to measure against, not gates.
   - [x] Dhrystone (the vendored source, unmodified) on the simulated SoC;
     `make bench` prints DMIPS/MHz after verifying the program's output;
     numbers in the README.
-  - [ ] The other programs in `third_party/riscv-tests/benchmarks` that
-    make sense without floating point or multiple harts (median, qsort,
-    rsort, towers, multiply, vvadd, memcpy, mm?), with their own result
-    checks.
+  - [x] The other programs in `third_party/riscv-tests/benchmarks` that
+    this core can run: median, multiply, qsort, rsort, towers, vvadd,
+    memcpy, each verifying its own result, in `make bench`. Left out, with
+    reasons in `sw/rvbench/benchmarks.txt`: mm and spmv (floating point),
+    mt-* (several harts), vec-* (vector extension), pmp (user mode).
   - [ ] CoreMark, if its source can be obtained: `git ls-remote
     https://github.com/eembc/coremark.git` answered from the cloud
     environment on 2026-12-06 (an archive download did not), so vendor it
