@@ -76,6 +76,7 @@ flow really does is for M9 to confirm.
 | `UART_DIV` | 233 | reset value of the UART divider |
 | `PMP_ENTRIES` | 0 | passed to the core |
 | `MUL_FAST` | 0 | passed to the core: the iterative multiplier |
+| `MUL_BITS` | 4 | passed to the core: the iterative multiplier does four bits per cycle |
 | `RVC` | 1 | passed to the core: the C extension, so programs may be compiled to compressed code (`-march=rv32imac`) |
 | `BPRED` | 1 | passed to the core: static branch prediction |
 

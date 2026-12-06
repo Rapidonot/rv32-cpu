@@ -21,9 +21,8 @@
 # may be raised only for a stated reason that is not "it got slower by
 # accident", written here next to the entry.
 
-
-small    dhrystone     273398   # measured 268037
-small    coremark    26792204   # measured 26266866
+small    dhrystone     246878   # measured 242037
+small    coremark    16058213   # measured 15743346
 small    median          4824   # measured 4729
 small    multiply       24295   # measured 23818
 small    qsort         141417   # measured 138644
@@ -31,10 +30,10 @@ small    rsort         174586   # measured 171162
 small    towers          3977   # measured 3899
 small    vvadd           2471   # measured 2422
 small    memcpy         20454   # measured 20052
-small    spmv         2151620   # measured 2109431
+small    spmv         1057658   # measured 1036919
 
-small-c  dhrystone     284620   # measured 279039
-small-c  coremark    27272220   # measured 26737470
+small-c  dhrystone     258100   # measured 253039
+small-c  coremark    16538230   # measured 16213950
 small-c  median          5029   # measured 4930
 small-c  multiply       27559   # measured 27018
 small-c  qsort         158003   # measured 154904
@@ -42,9 +41,9 @@ small-c  rsort         179803   # measured 176277
 small-c  towers          3984   # measured 3905
 small-c  vvadd           2472   # measured 2423
 small-c  memcpy         24535   # measured 24053
-small-c  spmv         2164675   # measured 2122230
+small-c  spmv         1070713   # measured 1049718
 
-fast     dhrystone     256568   # measured 251537
+fast     dhrystone     244328   # measured 239537
 fast     coremark    14141429   # measured 13864146
 fast     median          4824   # measured 4729
 fast     multiply       24295   # measured 23818
@@ -55,7 +54,7 @@ fast     vvadd           2471   # measured 2422
 fast     memcpy         20454   # measured 20052
 fast     spmv          862307   # measured 845399
 
-fast-c   dhrystone     267790   # measured 262539
+fast-c   dhrystone     255550   # measured 250539
 fast-c   coremark    14621446   # measured 14334750
 fast-c   median          5029   # measured 4930
 fast-c   multiply       27559   # measured 27018

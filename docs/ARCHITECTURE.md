@@ -242,9 +242,28 @@ the instruction's first cycle in EX, when forwarding is valid.
 
 | Operation | Cycles in EX | How |
 |---|---|---|
-| DIV, DIVU, REM, REMU | 34 | restoring division on magnitudes, one quotient bit per cycle; signs restored at the end |
+| DIV, DIVU, REM, REMU | 34; 18 if the dividend's magnitude is below 2^16; 10 if it is below 2^8 | restoring division on magnitudes, one quotient bit per cycle; signs restored at the end |
 | MUL, MULH, MULHSU, MULHU with `MUL_FAST = 1` (default) | 1 | one 33 x 33-bit signed multiplier |
-| the same with `MUL_FAST = 0` | 34 | shift-and-add on magnitudes in the divider's registers; no multiplier |
+| the same with `MUL_FAST = 0`, `MUL_BITS = 4` (default) | 10; 6 if either magnitude is below 2^16 | shift-and-add on magnitudes in the divider's registers, four multiplier bits per cycle; no multiplier |
+| the same with `MUL_FAST = 0`, `MUL_BITS = 1` | 34 | one multiplier bit per cycle |
+
+(Cycles in EX: one to load the operands, one per step, one to hand over
+the result.)
+
+The short cuts cost little because they only choose where to start:
+
+- A dividend below 2^16 (2^8) has 16 (24) leading zeros. The steps that
+  would process them shift zeros into a remainder that stays zero and find
+  quotient bits of 0, so the divider starts with the dividend already
+  shifted up and 16 (8) steps to go. Not when the divisor is zero: then
+  every quotient bit is 1 (the quotient must be all ones), and all 32 steps
+  run.
+- The 4-bit multiplier adds up to four shifted copies of the multiplicand
+  per step. If one operand's magnitude is below 2^16 it is made the
+  multiplier (the operands are swapped if necessary), four steps consume
+  it, and the product is read 16 bits further up than after eight steps.
+- With one bit per cycle there is no short cut: stopping early would need
+  a variable shift at the end.
 
 Division by zero (quotient all ones, remainder = dividend) and the signed
 overflow -2^31 / -1 (quotient -2^31, remainder 0) fall out of the algorithm;
@@ -258,8 +277,19 @@ left and starts from scratch for the next one. The instruction runs again
 from the beginning after the handler. So a divide adds nothing to interrupt
 latency.
 
-`make mulslow` (part of `make check`) runs the ISA, directed and random
-checks on the `MUL_FAST = 0` build as well.
+Each of the three multipliers is in `make check` once: the single-cycle one
+in the default build, four bits per cycle in `make mulslow`, one bit per
+cycle in `make norvc`. `tests/directed/muldiv_sizes.S` runs every M
+instruction on every pair of 16 values on both sides of 2^8 and 2^16, of
+both signs.
+
+What the four-bit multiplier and the short cuts bought (`make bench`, the
+SoC's configuration, rv32im code): CoreMark from 656,672 to 393,584 cycles
+per iteration, Dhrystone from 536.1 to 484.1 cycles per run (its one divide
+per run has a small dividend), spmv from 2,109,431 to 1,036,919 cycles. What
+they cost: about 315 LUT cells by `synth_gowin -nowidelut` (4,178 to 4,493
+for the lean core; 4,222 with `MUL_BITS = 1`, which keeps the divider's
+short cuts).
 
 ## Bus protocol
 
@@ -528,9 +558,9 @@ second run. Several items below are about that.
   and what it costs in LUTs if not, is to be measured in M9. `MUL_FAST = 0`
   is the fallback and is kept tested. The iterative path negates a 64-bit
   product combinationally; that adder could be shared if it shows in area.
-- **Divider speed.** Always 34 cycles. Skipping leading zeros of the
-  dividend would shorten typical divides; consider in M7 if Dhrystone or
-  CoreMark show it matters.
+- **Divider speed.** 34 cycles, or 18 or 10 for small dividends (see
+  "Multiply and divide"). A full count of leading zeros would shorten the
+  cases in between; nothing measured asks for it yet.
 - **Branch prediction** is static for now (see "Branch prediction"). A
   return-address stack and a table of counters are measured there and
   postponed until the LUT budget is known.

@@ -43,6 +43,7 @@ module tb_top (
     parameter [31:0] RAM_BASE  = 32'h8000_0000;
     parameter        RAM_WORDS = 1 << 18;          // 1 MiB
     parameter        MUL_FAST  = 1;                // passed to the core
+    parameter        MUL_BITS  = 4;                // passed to the core
     parameter        RVC       = 1;                // passed to the core
     parameter        BPRED     = 1;                // passed to the core
 
@@ -65,7 +66,7 @@ module tb_top (
     reg [63:0]  mtimecmp, mtime;
     wire        mtip = mtime >= mtimecmp;
 
-    rv32_core #(.RESET_PC(RAM_BASE), .MUL_FAST(MUL_FAST), .RVC(RVC), .BPRED(BPRED)) dut (
+    rv32_core #(.RESET_PC(RAM_BASE), .MUL_FAST(MUL_FAST), .MUL_BITS(MUL_BITS), .RVC(RVC), .BPRED(BPRED)) dut (
         .clk            (clk),
         .rst            (rst),
         .ibus_req_valid (ibus_req_valid),

@@ -3,18 +3,22 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
-## 2026-12-06 - third scheduled run: M6 done (A and C extensions), M7 started (profile, library, static branch prediction)
+## 2026-12-06 - third scheduled run: M6 done (A and C extensions), M7 started (profile, library, static branch prediction, faster multiplier and divider)
 
-**State:** M0 to M6 done. M7 (performance) is under way: three of its steps
-are done, the next is the iterative multiplier (see ROADMAP.md). `make
-check` is green on `claude/dev`. Nothing is blocked.
+**State:** M0 to M6 done. M7 (performance) is under way: four of its steps
+are done; what is left is listed in ROADMAP.md (the extra lost cycle of
+compressed code at jump targets, load-use, dynamic prediction if LUTs
+allow). `make check` is green on `claude/dev`. Nothing is blocked. The run
+took about 2 hours 35 minutes.
 
 Headline: the core is RV32IMAC. 78 official ISA tests pass (rv32ui 43,
 rv32mi 16, rv32um 8, rv32ua 10, rv32uc 1). Dhrystone went from 0.772 to
-1.062 DMIPS/MHz in the configuration that fits the board (1.131 with the
-single-cycle multiplier), CoreMark's program from 1.465 to 1.523 (2.683 to
-2.885) iterations/s per MHz. Three things the next reader should know
-before the details:
+1.176 DMIPS/MHz in the configuration that fits the board (1.188 with the
+single-cycle multiplier), CoreMark's program from 1.465 to 2.541 (2.683 to
+2.885) iterations/s per MHz, which is M7's aim on the board's configuration.
+Of Dhrystone's gain, 0.772 to 1.011 is the C library (string functions),
+the rest the core. Three things the next reader should know before the
+details:
 
 **Read this first: C is correct but not free.** Compiled to compressed code
 the benchmarks are 18 to 26% smaller and a few percent *slower* (Dhrystone
@@ -41,8 +45,8 @@ which is nonsense as a cost; the same two builds are 4,150 and 4,178 with
 a thousand cells on small changes. From here on I quote the `-nowidelut`
 figure for comparisons and treat both as provisional until nextpnr (M9).
 `make synth-stat` should get a switch for it; it does not have one yet.
-(As the tree is now, `make synth-stat` gives 15,664 LUT cells for the
-core's defaults and 6,760 with `SYNTH_PMP=0 SYNTH_MUL_FAST=0`.)
+(As the tree is now, `make synth-stat` gives 16,012 LUT cells for the
+core's defaults and 7,505 with `SYNTH_PMP=0 SYNTH_MUL_FAST=0`.)
 
 ### A extension (M6 step 1)
 
@@ -239,54 +243,56 @@ of 32-bit instructions at jump targets that are 2 mod 4.
   `make bench` fails above it. Without the predictor Dhrystone is 5% and
   CoreMark 4% over. `make mulslow` now also sets `BPRED=0`, so the core
   without the predictor stays tested.
-- The aim of M7 (2.5 CoreMark/MHz or 1.5 DMIPS/MHz) is met only with the
-  single-cycle multiplier, which does not fit the board. On the
-  configuration that does, CoreMark is at 1.52 and the multiplier is what
-  to fix next.
+- After this step the aim of M7 (2.5 CoreMark/MHz or 1.5 DMIPS/MHz) was
+  met only with the single-cycle multiplier, which does not fit the board;
+  on the configuration that does, CoreMark was at 1.52. The next step
+  changes that.
 
-### M7, not on `claude/dev` yet: a faster iterative multiplier (branch `claude/wip-fast-multiplier`)
+### M7 step: a faster iterative multiplier, and a divider that skips leading zeros
 
-Built and measured in this run, parked on a branch because its proof is
-not complete. **The next run should start here.**
+`MUL_BITS` parameter: with `MUL_FAST = 0` the multiplier does four bits per
+cycle (three more adders, 8 steps instead of 32), and if either operand's
+magnitude is below 2^16 that operand becomes the multiplier and 4 steps are
+enough. The divider starts 16 or 24 steps in when the dividend's magnitude
+is below 2^16 or 2^8 (never for a zero divisor). `docs/ARCHITECTURE.md`,
+"Multiply and divide".
 
-- What it is (one commit on top of `c2be98d`): `MUL_BITS` parameter, 1 or
-  4 multiplier bits per cycle when `MUL_FAST = 0` (three more adders, 8
-  steps instead of 32); if either operand's magnitude is below 2^16 that
-  operand becomes the multiplier and 4 steps are enough; the divider skips
-  the leading 16 or 24 steps when the dividend's magnitude is below 2^16 or
-  2^8 (not for a zero divisor).
-- What I measured on that branch (`make bench`, budgets all met):
-
-| | `claude/dev` | wip branch |
+| `make bench` | before | after |
 |---|---|---|
 | CoreMark, iterative multiplier: cycles per iteration, iterations/s per MHz | 656,672, 1.523 | 393,584, **2.541** |
 | the same, compressed code | 668,437, 1.496 | 405,349, 2.467 |
 | Dhrystone, iterative multiplier: cycles per run, DMIPS/MHz | 536.1, 1.062 | 484.1, **1.176** |
-| Dhrystone, single-cycle multiplier (gains from the divider only) | 503.1, 1.131 | 479.1, 1.188 |
+| Dhrystone, single-cycle multiplier (gains from the divider only) | 503.1, 1.131 | 479.1, **1.188** |
 | spmv, iterative multiplier, cycles | 2,109,431 | 1,036,919 |
 | lean core, `synth_gowin -nowidelut`, LUT cells | 4,178 | 4,493 (4,222 with `MUL_BITS=1`) |
 
-  That would meet M7's aim of 2.5 on the configuration that fits the
-  board, for about 315 LUT cells.
-- What passed there: ISA 78 of 78, directed 64 of 64, random 200 of 200 in
-  each of three builds (default; `-GMUL_FAST=0`; `-GMUL_FAST=0
-  -GMUL_BITS=1`), lint clean in all three.
-- **What is missing before it may go to `claude/dev`:**
-  1. Mutants for the new logic (the short-cut conditions, the operand
-     swap, the 16-bit product alignment, each of the four partial
-     products, the divider's two short starts, the zero-divisor
-     exception) and a run showing them caught. The random generator
-     already picks operands of 4, 16 and 32 bits, which should reach every
-     case, but "should" is what mutants are for.
-  2. `MUL_BITS = 1` in the gate. Suggestion: give `make norvc` the flags
-     `-GMUL_FAST=0 -GMUL_BITS=1`, so that each alternative is tested once
-     (default build: single-cycle; `mulslow`: four bits, no predictor;
-     `norvc`: one bit, no C).
-  3. A directed test with operands on both sides of 2^16 and 2^8 for every
-     M instruction, signs included, so that the short cuts do not depend on
-     the random programs alone.
-  4. Lower the budgets in `tests/perf_budget.txt` to the new counts, update
-     `docs/ARCHITECTURE.md` ("Multiply and divide"), README and SOC.md.
+- **Kept**: every benchmark improved, every check passes; about 315 LUT
+  cells, and `MUL_BITS = 1` remains for a build that cannot afford them.
+- I had parked this on the branch `claude/wip-fast-multiplier` in the
+  middle of the run, when it looked as if the mutant runs would take the
+  rest of the time, and finished it when they did not. The branch is
+  merged into `claude/dev`; nothing is left on it.
+- **Each of the three multipliers is in the gate once**: single-cycle in
+  the default build, four bits per cycle in `make mulslow`, one bit per
+  cycle in `make norvc` (which got the flags `-GMUL_FAST=0 -GMUL_BITS=1`).
+- New directed test `muldiv_sizes`: all eight M instructions on every pair
+  of 16 values on both sides of 2^8 and 2^16, both signs, zero.
+- **Mutants: 33 of 33 caught** on the RTL as it is
+  (`scripts/run_mutants.py --match '^(md_|mq_)' -j 3`, baseline passed
+  first): the 18 older multiply and divide mutants, three of them ported,
+  and 15 new ones (`mq_`: each short-cut condition and its off-by-one, the
+  operand swap, the 16-bit alignment of a short product, each of the four
+  partial products, the step counts, the divider's two short starts, the
+  zero-divisor exception). The ten that concern the four-bit multiplier
+  are caught by `make mulslow` only, `md_slow_carry_lost` by `make norvc`
+  only: without those two builds in the gate they would be invisible.
+  `mq_div8_off_by_one` is caught by the new directed test and the
+  wait-state run but not by the plain random programs.
+- The budgets in `tests/perf_budget.txt` are lowered to the new counts.
+- The other 240 mutants were last run on the RTL before this step (next
+  section but one). This step changed `rtl/rv32_muldiv.v` and parameter
+  lists only, and `make mutants-apply` confirms they all still apply, but
+  they were not rerun after it.
 
 ### Size (`make synth-stat`, Yosys 0.33, core alone, no place and route)
 
@@ -336,7 +342,8 @@ cells for the SoC's configuration, 4,150 with `BPRED=0`.)
 
 ### Proving the new checks can fail
 
-`tests/mutants.txt` has 258 mutants now (235 in the core, 23 in the SoC):
+`tests/mutants.txt` had 258 mutants at this point (235 in the core, 23 in
+the SoC; the multiplier step above added 15 more afterwards, 273 in all):
 22 for A (`a_`), 54 for C (`c_`: 18 in the fetch unit, the core and the
 CSRs; `cx_`: 36 in the expander, at least one for every instruction), 3
 that only exist on the `RVC = 0` build (`norvc_`), 8 for the branch
@@ -344,8 +351,8 @@ predictor (`bp_`), the rest from earlier runs. The runner tries survivors
 on `make norvc` and on `make bench` as well, and takes `--match REGEX` and
 `--first` (stop at the first check that catches).
 
-**Result for the RTL as it is now (commit `8ac7805` and later, which only
-changed the testbench and scripts): 258 of 258 caught**, in two runs, each
+**Result for the RTL of commit `8ac7805` (everything in this entry except
+the multiplier step): 258 of 258 caught**, in two runs, each
 of which first passed its baseline on the unchanged RTL:
 
 - 37 mutants that touch what this run changed last (the 23 older ones

@@ -11,8 +11,8 @@
 //
 // Hazards: results are forwarded from MEM and WB into EX; an instruction that
 // needs the result of a load directly ahead of it waits one cycle in ID;
-// branches are predicted not-taken and resolved in EX, so a taken branch or
-// jump discards the two younger instructions.
+// jumps and branches are resolved in EX, and one that the fetch did not
+// follow (see BPRED) discards the instruction behind it: one cycle lost.
 //
 // Traps and CSRs: an instruction commits when it leaves MEM. Up to that point
 // it has changed nothing but (for a load or store) the data bus, and an
@@ -37,6 +37,8 @@ module rv32_core #(
     // 1: MUL* take one cycle in a 33 x 33 multiplier. 0: they take 33 cycles
     // of shift-and-add in the divider's datapath (see rv32_muldiv.v).
     parameter        MUL_FAST = 1,
+    // With MUL_FAST = 0: multiplier bits per cycle, 1 or 4.
+    parameter        MUL_BITS = 4,
     // 1: the C extension. Instructions are 16 or 32 bits long and start at
     // any even address. 0: 16-bit encodings are illegal instructions, and a
     // jump to an address that is not a multiple of four traps (see
@@ -481,7 +483,7 @@ module rv32_core #(
     wire [31:0] md_result;
     assign      md_wait  = md_valid && !md_done;
 
-    rv32_muldiv #(.MUL_FAST(MUL_FAST)) muldiv (
+    rv32_muldiv #(.MUL_FAST(MUL_FAST), .MUL_BITS(MUL_BITS)) muldiv (
         .clk    (clk),
         .rst    (rst),
         .valid  (md_valid),

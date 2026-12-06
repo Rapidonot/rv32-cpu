@@ -34,6 +34,7 @@ module tb_soc (
     parameter [15:0] UART_DIV    = 16'd3;
     parameter        PMP_ENTRIES = 0;
     parameter        MUL_FAST    = 0;
+    parameter        MUL_BITS    = 4;
     parameter        RVC         = 1;
     parameter        BPRED       = 1;
 
@@ -47,6 +48,7 @@ module tb_soc (
         .UART_DIV    (UART_DIV),
         .PMP_ENTRIES (PMP_ENTRIES),
         .MUL_FAST    (MUL_FAST),
+        .MUL_BITS    (MUL_BITS),
         .RVC         (RVC),
         .BPRED       (BPRED)
     ) soc (

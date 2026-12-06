@@ -666,12 +666,8 @@
 
 == md_div_short: the divider stops one step early
 @rtl/rv32_muldiv.v
--if (count == 5'd31)
-+if (count == 5'd30)
-
-# Tried and dropped: "the divider's trial subtraction loses the top remainder
-# bit". It survived because it is not a bug: that bit is always zero while
-# steps remain. The RTL was simplified accordingly (div_t is 32 bits).
+-if (count == 5'd0)
++if (count == 5'd1)
 
 == md_div_borrow_ignored: the divider's trial subtraction ignores the borrow
 @rtl/rv32_muldiv.v
@@ -711,8 +707,8 @@
 
 == md_slow_no_negate: (multi-cycle multiplier) the product's sign is not restored
 @rtl/rv32_muldiv.v
--wire [63:0] product   = neg_prod ? -{hi, lo} : {hi, lo};
-+wire [63:0] product   = {hi, lo};
+-wire [63:0] product   = neg_prod ? -prod_mag : prod_mag;
++wire [63:0] product   = prod_mag;
 
 == md_slow_carry_lost: (multi-cycle multiplier) the carry out of an addition is dropped
 @rtl/rv32_muldiv.v
@@ -721,8 +717,8 @@
 
 == md_slow_squares: (multi-cycle multiplier) rs1 is used as both operands
 @rtl/rv32_muldiv.v
--lo       <= is_div ? a_mag : b_mag;
-+lo       <= a_mag;
+-lo    <= mul_swap ? a_mag : b_mag;
++lo    <= a_mag;
 
 # --------------------------------------------------------------------- SoC
 # Bugs in soc/. Only `make hello` (a C program on the whole SoC, its UART
@@ -1265,3 +1261,80 @@
 @rtl/rv32_fetch.v
 -end else if (restart && pending) begin
 +end else if (flush && pending) begin
+
+# ------------------------------- multiplier and divider short cuts (M7)
+
+== mq_no_swap: (4-bit multiplier) a short rs1 is not made the multiplier
+@rtl/rv32_muldiv.v
+-wire mul_swap  = mul4 && a_lt16 && !b_lt16;
++wire mul_swap  = 1'b0;
+
+== mq_short_align: (4-bit multiplier) the product of a short multiply is not moved down
+@rtl/rv32_muldiv.v
+-wire [63:0] prod_mag  = short ? {16'd0, hi, lo[31:16]} : {hi, lo};
++wire [63:0] prod_mag  = {hi, lo};
+
+== mq_short_always: (4-bit multiplier) every multiply takes the short cut
+@rtl/rv32_muldiv.v
+-wire mul_short = mul4 && (a_lt16 || b_lt16);
++wire mul_short = mul4;
+
+== mq_short_steps: (4-bit multiplier) a short multiply does three steps
+@rtl/rv32_muldiv.v
+-count <= !mul4 ? 5'd31 : mul_short ? 5'd3 : 5'd7;
++count <= !mul4 ? 5'd31 : mul_short ? 5'd2 : 5'd7;
+
+== mq_long_steps: (4-bit multiplier) a long multiply does seven steps
+@rtl/rv32_muldiv.v
+-count <= !mul4 ? 5'd31 : mul_short ? 5'd3 : 5'd7;
++count <= !mul4 ? 5'd31 : mul_short ? 5'd3 : 5'd6;
+
+== mq_pp0: (4-bit multiplier) multiplier bit 0 of each group is ignored
+@rtl/rv32_muldiv.v
+-{4'd0, hi} + (lo[0] ? {4'd0, opb}       : 36'd0)
++{4'd0, hi} + 36'd0
+
+== mq_pp1: (4-bit multiplier) multiplier bit 1 of each group is ignored
+@rtl/rv32_muldiv.v
+-+ (lo[1] ? {3'd0, opb, 1'd0} : 36'd0)
+++ 36'd0
+
+== mq_pp2: (4-bit multiplier) multiplier bit 2 of each group is ignored
+@rtl/rv32_muldiv.v
+-+ (lo[2] ? {2'd0, opb, 2'd0} : 36'd0)
+++ 36'd0
+
+== mq_pp3_weight: (4-bit multiplier) multiplier bit 3 of each group counts as bit 2
+@rtl/rv32_muldiv.v
+-+ (lo[3] ? {1'd0, opb, 3'd0} : 36'd0);
+++ (lo[3] ? {2'd0, opb, 2'd0} : 36'd0);
+
+== mq_lt16_off_by_one: magnitudes up to 2^17 - 1 are taken as below 2^16
+@rtl/rv32_muldiv.v
+-wire a_lt16 = a_mag[31:16] == 16'd0;
++wire a_lt16 = a_mag[31:17] == 15'd0;
+
+== mq_b_lt16_off_by_one: (4-bit multiplier) an rs2 up to 2^17 - 1 is taken as below 2^16
+@rtl/rv32_muldiv.v
+-wire b_lt16 = b_mag[31:16] == 16'd0;
++wire b_lt16 = b_mag[31:17] == 15'd0;
+
+== mq_div16_zero_divisor: the divider's short cut is taken for a zero divisor
+@rtl/rv32_muldiv.v
+-wire div16     = a_lt16 && b != 32'd0;
++wire div16     = a_lt16;
+
+== mq_div8_off_by_one: dividends up to 511 are taken as below 2^8
+@rtl/rv32_muldiv.v
+-wire div8      = div16 && a_mag[15:8] == 8'd0;
++wire div8      = div16 && a_mag[15:9] == 7'd0;
+
+== mq_div8_steps: a divide with a dividend below 2^8 does 16 steps
+@rtl/rv32_muldiv.v
+-count <= div8 ? 5'd7 : div16 ? 5'd15 : 5'd31;
++count <= div8 ? 5'd15 : div16 ? 5'd15 : 5'd31;
+
+== mq_div16_start: a divide with a dividend below 2^16 starts with the dividend in the wrong place
+@rtl/rv32_muldiv.v
+-lo    <= div8 ? {a_mag[7:0], 24'd0} : div16 ? {a_mag[15:0], 16'd0} : a_mag;
++lo    <= div8 ? {a_mag[7:0], 24'd0} : div16 ? {8'd0, a_mag[15:0], 8'd0} : a_mag;

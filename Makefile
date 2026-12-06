@@ -23,7 +23,8 @@
 #                multi-cycle multiplier (MUL_FAST=0) and without branch
 #                prediction (BPRED=0), on Verilator
 #   make norvc   the ISA, directed and random checks on a core built without
-#                the C extension (RVC=0), on Verilator
+#                the C extension (RVC=0) and with the one-bit-per-cycle
+#                multiplier (MUL_FAST=0 MUL_BITS=1), on Verilator
 #   make mutants prove the checks catch bugs: inject each RTL bug in
 #                tests/mutants.txt and require a failure (slow; not in check)
 #   make profile PROG=<name>  not a check: cycles by function and lost cycles
@@ -64,6 +65,8 @@ lint:
 	verilator --lint-only -Wall --top-module rv32_core $(RTL)
 	verilator --lint-only -Wall -GRVC=0 --top-module rv32_core $(RTL)
 	verilator --lint-only -Wall -GBPRED=0 --top-module rv32_core $(RTL)
+	verilator --lint-only -Wall -GMUL_FAST=0 --top-module rv32_core $(RTL)
+	verilator --lint-only -Wall -GMUL_FAST=0 -GMUL_BITS=1 --top-module rv32_core $(RTL)
 	@# The SoC, with the core in its default configuration. (The core is
 	@# not lint-clean yet with PMP_ENTRIES=0 or MUL_FAST=0: unused signals.)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module rv32_soc $(RTL) $(SOC)
@@ -175,18 +178,22 @@ mulslow:
 # The core without the C extension (RVC=0): 16-bit encodings are illegal and
 # jumps to addresses that are 2 mod 4 trap. The tests of that behaviour only
 # run here; rv32uc and the tests of compressed code only on the default build.
+# This build also has the smallest multiplier (MUL_FAST=0, MUL_BITS=1), so
+# that each of the three multipliers is in the gate once: single-cycle in
+# the default build, four bits per cycle in 'mulslow', one bit here.
 norvc:
-	$(MAKE) --no-print-directory BUILD=$(BUILD)/norvc RVC=0 isa directed-verilator random-verilator
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/norvc RVC=0 VEXTRA="-GMUL_FAST=0 -GMUL_BITS=1" isa directed-verilator random-verilator
 
 SYNTH_PMP      ?= 4
 SYNTH_MUL_FAST ?= 1
 SYNTH_RVC      ?= 1
 SYNTH_BPRED    ?= 1
+SYNTH_MUL_BITS ?= 4
 synth-stat:
 	@mkdir -p $(BUILD)/synth
-	yosys -q -p "read_verilog $(RTL); chparam -set PMP_ENTRIES $(SYNTH_PMP) -set MUL_FAST $(SYNTH_MUL_FAST) -set RVC $(SYNTH_RVC) -set BPRED $(SYNTH_BPRED) rv32_core; synth_gowin -top rv32_core; tee -o $(BUILD)/synth/stat.txt stat" \
+	yosys -q -p "read_verilog $(RTL); chparam -set PMP_ENTRIES $(SYNTH_PMP) -set MUL_FAST $(SYNTH_MUL_FAST) -set RVC $(SYNTH_RVC) -set BPRED $(SYNTH_BPRED) -set MUL_BITS $(SYNTH_MUL_BITS) rv32_core; synth_gowin -top rv32_core; tee -o $(BUILD)/synth/stat.txt stat" \
 		> $(BUILD)/synth/yosys.log 2>&1 || (tail -20 $(BUILD)/synth/yosys.log; exit 1)
-	@python3 scripts/synth_summary.py $(BUILD)/synth/stat.txt "PMP_ENTRIES=$(SYNTH_PMP) MUL_FAST=$(SYNTH_MUL_FAST) RVC=$(SYNTH_RVC) BPRED=$(SYNTH_BPRED)"
+	@python3 scripts/synth_summary.py $(BUILD)/synth/stat.txt "PMP_ENTRIES=$(SYNTH_PMP) MUL_FAST=$(SYNTH_MUL_FAST) RVC=$(SYNTH_RVC) BPRED=$(SYNTH_BPRED) MUL_BITS=$(SYNTH_MUL_BITS)"
 
 mutants:
 	python3 scripts/run_mutants.py

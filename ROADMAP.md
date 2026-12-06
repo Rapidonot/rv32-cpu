@@ -112,13 +112,11 @@ Targets marked "aim" are goals to measure against, not gates.
   - [x] Static branch prediction in ID (`BPRED`): JAL and backward branches
     cost no cycle when predicted right. Cycle budgets in
     `tests/perf_budget.txt` make `make bench` fail if a gain is lost.
-  - [ ] The iterative multiplier: 45% of CoreMark's cycles in the
-    configuration that fits the board. Four bits per cycle and short cuts
-    for small operands, and the divider skipping the leading zeros of small
-    dividends, are written and measured (CoreMark 1.523 to 2.541, Dhrystone
-    1.062 to 1.176) on the branch `claude/wip-fast-multiplier`. To finish:
-    the list in PROGRESS.md (mutants, `MUL_BITS=1` in the gate, a directed
-    test, budgets, docs), then merge.
+  - [x] The iterative multiplier (45% of CoreMark's cycles in the
+    configuration that fits the board): four bits per cycle (`MUL_BITS`)
+    and a short cut when an operand is below 2^16; the divider skips the
+    leading zeros of dividends below 2^16 and 2^8. CoreMark 1.523 to 2.541
+    iterations/s per MHz, Dhrystone 1.062 to 1.176 DMIPS/MHz.
   - [ ] Jumps to 32-bit instructions at 2 mod 4 (compressed code): the extra
     lost cycle.
   - [ ] Dynamic prediction (counters, return stack): only if place and

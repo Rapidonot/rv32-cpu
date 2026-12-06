@@ -7,19 +7,27 @@
 // or was discarded. An operation that was started always runs to its end.
 //
 // Divide: restoring division, one quotient bit per cycle, on magnitudes with
-// the signs put back at the end: 32 cycles plus one to start. Division by
-// zero gives quotient -1 and remainder = dividend; the one signed overflow,
-// -2^31 / -1, gives quotient -2^31 and remainder 0, both without special
-// hardware beyond "do not negate the quotient when the divisor is zero".
+// the signs put back at the end: 32 steps, plus one cycle to start and one
+// to hand over the result. Division by zero gives quotient -1 and remainder
+// = dividend; the one signed overflow, -2^31 / -1, gives quotient -2^31 and
+// remainder 0, both without special hardware beyond "do not negate the
+// quotient when the divisor is zero". A dividend whose magnitude is below
+// 2^16 (2^8) needs only its last 16 (8) steps: the steps before those would
+// shift in zeros and find quotient bits of 0. (Not when the divisor is 0:
+// then every quotient bit is 1.)
 //
 // Multiply: with MUL_FAST = 1 a 33 x 33-bit signed multiplier, result in the
 // same cycle (meant for a DSP block). With MUL_FAST = 0 shift-and-add on
-// magnitudes in the divider's registers: 32 cycles plus one to start, and
-// no multiplier at all.
+// magnitudes in the divider's registers, and no multiplier at all:
+//   MUL_BITS = 1: one multiplier bit per cycle, 32 steps.
+//   MUL_BITS = 4: four bits per cycle (three more adders), 8 steps; and if
+//                 either magnitude is below 2^16 that operand is taken as
+//                 the multiplier and 4 steps are enough.
 `default_nettype none
 
 module rv32_muldiv #(
-    parameter MUL_FAST = 1
+    parameter MUL_FAST = 1,
+    parameter MUL_BITS = 4      // 1 or 4; only matters with MUL_FAST = 0
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -47,9 +55,10 @@ module rv32_muldiv #(
     //           opb = multiplicand.
     localparam [1:0] IDLE = 2'd0, BUSY = 2'd1, DONE = 2'd2;
     reg  [1:0]  state;
-    reg  [4:0]  count;
+    reg  [4:0]  count;      // steps still to do after this one
     reg  [31:0] hi, lo, opb;
     reg         dividing;
+    reg         short;      // multiply by a 16-bit multiplier: the product is {hi, lo} >> 16
     reg         neg_lo;     // negate the quotient
     reg         neg_hi;     // negate the remainder
     reg         neg_prod;   // negate the 64-bit product
@@ -62,17 +71,40 @@ module rv32_muldiv #(
     wire [31:0] div_t    = {hi[30:0], lo[31]};
     wire [32:0] div_diff = {1'b0, div_t} - {1'b0, opb};
     wire [32:0] mul_sum  = {1'b0, hi} + (lo[0] ? {1'b0, opb} : 33'd0);
+    // Four multiplier bits at once. hi < 2^32 and opb < 2^32, so the sum is
+    // below 2^32 + 15 * 2^32 = 2^36, and the new hi (the sum / 16) is again
+    // below 2^32.
+    wire [35:0] mul_sum4 = {4'd0, hi} + (lo[0] ? {4'd0, opb}       : 36'd0)
+                                      + (lo[1] ? {3'd0, opb, 1'd0} : 36'd0)
+                                      + (lo[2] ? {2'd0, opb, 2'd0} : 36'd0)
+                                      + (lo[3] ? {1'd0, opb, 3'd0} : 36'd0);
+
+    // Short cuts, decided from the operands at the start.
+    wire a_lt16 = a_mag[31:16] == 16'd0;
+    wire b_lt16 = b_mag[31:16] == 16'd0;
+    wire mul4      = MUL_BITS == 4;
+    wire mul_short = mul4 && (a_lt16 || b_lt16);
+    wire mul_swap  = mul4 && a_lt16 && !b_lt16;     // rs1 is the short one: it is the multiplier
+    wire div16     = a_lt16 && b != 32'd0;
+    wire div8      = div16 && a_mag[15:8] == 8'd0;
 
     always @(posedge clk) begin
         if (rst || leave) begin
             state <= IDLE;
         end else if (start) begin
             state    <= BUSY;
-            count    <= 5'd0;
             dividing <= is_div;
+            short    <= !is_div && mul_short;
             hi       <= 32'd0;
-            lo       <= is_div ? a_mag : b_mag;
-            opb      <= is_div ? b_mag : a_mag;
+            if (is_div) begin
+                count <= div8 ? 5'd7 : div16 ? 5'd15 : 5'd31;
+                lo    <= div8 ? {a_mag[7:0], 24'd0} : div16 ? {a_mag[15:0], 16'd0} : a_mag;
+                opb   <= b_mag;
+            end else begin
+                count <= !mul4 ? 5'd31 : mul_short ? 5'd3 : 5'd7;
+                lo    <= mul_swap ? a_mag : b_mag;
+                opb   <= mul_swap ? b_mag : a_mag;
+            end
             neg_lo   <= (a_neg != b_neg) && b != 32'd0;
             neg_hi   <= a_neg;
             neg_prod <= a_neg != b_neg;
@@ -85,19 +117,24 @@ module rv32_muldiv #(
                     hi <= div_diff[31:0];
                     lo <= {lo[30:0], 1'b1};
                 end
+            end else if (mul4) begin
+                hi <= mul_sum4[35:4];
+                lo <= {mul_sum4[3:0], lo[31:4]};
             end else begin
                 hi <= mul_sum[32:1];
                 lo <= {mul_sum[0], lo[31:1]};
             end
-            count <= count + 5'd1;
-            if (count == 5'd31)
+            count <= count - 5'd1;
+            if (count == 5'd0)
                 state <= DONE;
         end
     end
 
     wire [31:0] quotient  = neg_lo ? -lo : lo;
     wire [31:0] remainder = neg_hi ? -hi : hi;
-    wire [63:0] product   = neg_prod ? -{hi, lo} : {hi, lo};
+    // After only 4 of 8 steps the product sits 16 bits further up.
+    wire [63:0] prod_mag  = short ? {16'd0, hi, lo[31:16]} : {hi, lo};
+    wire [63:0] product   = neg_prod ? -prod_mag : prod_mag;
     wire [31:0] slow_result = !is_div           ? (funct3[1:0] == 2'b00 ? product[31:0] : product[63:32]) :
                               funct3[1]         ? remainder : quotient;
 
