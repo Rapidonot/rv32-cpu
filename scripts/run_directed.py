@@ -26,7 +26,7 @@ OUT = isa.BUILD / "directed"
 
 def build(prefix, src):
     elf, binf, hexf = (OUT / (src.stem + ext) for ext in (".elf", ".bin", ".hex"))
-    r = subprocess.run([prefix + "gcc", "-march=rv32i_zicsr_zifencei", "-mabi=ilp32", "-static",
+    r = subprocess.run([prefix + "gcc", "-march=rv32im_zicsr_zifencei", "-mabi=ilp32", "-static",
                         "-nostdlib", "-nostartfiles", f"-I{SRC}", f"-T{isa.LINK}",
                         str(src), "-o", str(elf)], capture_output=True, text=True)
     if r.returncode != 0:

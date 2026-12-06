@@ -1,4 +1,4 @@
-// rv32_core.v - five-stage pipelined RV32I core.
+// rv32_core.v - five-stage pipelined RV32IM core.
 //
 //   IF   rv32_fetch issues the address on the instruction bus
 //   ID   the instruction arrives; decode, read registers
@@ -33,7 +33,10 @@ module rv32_core #(
     parameter [31:0] RESET_PC = 32'h8000_0000,
     // Number of PMP entries, 0 to 16. Each one costs comparators on the
     // fetch address and on the data address; 0 removes PMP and its CSRs.
-    parameter        PMP_ENTRIES = 4
+    parameter        PMP_ENTRIES = 4,
+    // 1: MUL* take one cycle in a 33 x 33 multiplier. 0: they take 33 cycles
+    // of shift-and-add in the divider's datapath (see rv32_muldiv.v).
+    parameter        MUL_FAST = 1
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -101,7 +104,7 @@ module rv32_core #(
     reg [4:0]  ex_rs1, ex_rs2, ex_rd;
     reg [2:0]  ex_funct3;
     reg        ex_rd_wen, ex_is_lui, ex_is_auipc, ex_is_jal, ex_is_jalr, ex_is_branch;
-    reg        ex_is_load, ex_is_store, ex_is_fencei, ex_alu_imm, ex_alu_alt;
+    reg        ex_is_load, ex_is_store, ex_is_fencei, ex_is_muldiv, ex_alu_imm, ex_alu_alt;
     reg        ex_is_csr, ex_csr_writes, ex_csr_imm, ex_is_mret;
     reg        ex_trap;             // already known to trap when it left ID
     reg [3:0]  ex_cause;
@@ -174,7 +177,8 @@ module rv32_core #(
     // ex_advance: the instruction itself leaves EX, which for a split access
     // is only after its second half.
     wire ex_first    = ex_access && ex_split && !ex_second;
-    wire ex_step     = mem_advance && !ex_wait;
+    wire md_wait;                   // a multiply or divide is still being computed
+    wire ex_step     = mem_advance && !ex_wait && !md_wait;
     wire ex_advance  = ex_step && !ex_first;
     wire ex_kill     = mem_flush;
 
@@ -218,7 +222,7 @@ module rv32_core #(
     wire [31:0] id_imm;
     wire [2:0]  id_funct3;
     wire        id_is_lui, id_is_auipc, id_is_jal, id_is_jalr, id_is_branch;
-    wire        id_is_load, id_is_store, id_is_fencei, id_alu_imm, id_alu_alt;
+    wire        id_is_load, id_is_store, id_is_fencei, id_is_muldiv, id_alu_imm, id_alu_alt;
     wire        id_is_csr, id_csr_writes, id_csr_imm, id_is_ecall, id_is_ebreak, id_is_mret;
     wire        id_csr_exists;
 
@@ -247,6 +251,7 @@ module rv32_core #(
         .is_load   (id_is_load),
         .is_store  (id_is_store),
         .is_fencei (id_is_fencei),
+        .is_muldiv (id_is_muldiv),
         .alu_imm   (id_alu_imm),
         .alu_alt   (id_alu_alt),
         .funct3    (id_funct3)
@@ -367,9 +372,30 @@ module rv32_core #(
                                ex_pmp_fault ? ex_fault_addr :
                                ex_target;
 
+    // Multiply and divide. The instruction waits in EX until the result is
+    // there. If it is interrupted or discarded meanwhile, the unit is told
+    // that it has left and starts afresh for the next one.
+    wire        md_valid = ex_valid && ex_is_muldiv && !ex_trap_now;
+    wire        md_done;
+    wire [31:0] md_result;
+    assign      md_wait  = md_valid && !md_done;
+
+    rv32_muldiv #(.MUL_FAST(MUL_FAST)) muldiv (
+        .clk    (clk),
+        .rst    (rst),
+        .valid  (md_valid),
+        .leave  (ex_advance || ex_kill),
+        .funct3 (ex_funct3),
+        .a      (ex_a),
+        .b      (ex_b),
+        .done   (md_done),
+        .result (md_result)
+    );
+
     // For a CSR instruction the "result" carried to MEM is its source
     // operand (rs1 or the 5-bit immediate); the CSR itself is read there.
     wire [31:0] ex_result = ex_is_lui                ? ex_imm    :
+                            ex_is_muldiv             ? md_result :
                             ex_is_auipc              ? ex_pc_imm :
                             (ex_is_jal | ex_is_jalr) ? ex_pc4    :
                             ex_is_csr                ? (ex_csr_imm ? {27'd0, ex_rs1} : ex_a) :
@@ -615,6 +641,7 @@ module rv32_core #(
                 ex_is_load   <= id_is_load;
                 ex_is_store  <= id_is_store;
                 ex_is_fencei <= id_is_fencei;
+                ex_is_muldiv <= id_is_muldiv;
                 ex_alu_imm   <= id_alu_imm;
                 ex_alu_alt   <= id_alu_alt;
                 ex_is_csr    <= id_is_csr;

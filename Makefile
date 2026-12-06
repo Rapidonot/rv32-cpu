@@ -10,6 +10,8 @@
 #   make random  random programs, RTL vs reference model, on both simulators
 #   make stall   the ISA, directed and random checks again with pseudo-random
 #                wait states on both buses, on both simulators
+#   make mulslow the ISA, directed and random checks on a core built with the
+#                multi-cycle multiplier (MUL_FAST=0), on Verilator
 #   make mutants prove the checks catch bugs: inject each RTL bug in
 #                tests/mutants.txt and require a failure (slow; not in check)
 #   make lint    Verilator lint, warnings are errors
@@ -24,11 +26,13 @@ SEEDS    ?= 0:200
 RTL      := $(wildcard $(RTL_DIR)/*.v)
 TB       := tb/tb_top.v
 NPROC    := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
-VFLAGS   := -Wall -Wno-fatal --top-module tb_top
+# VEXTRA: extra Verilator options, e.g. -GMUL_FAST=0 to set a testbench parameter.
+VEXTRA   ?=
+VFLAGS   := -Wall -Wno-fatal --top-module tb_top $(VEXTRA)
 
-.PHONY: check lint sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: check lint mulslow sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
-check: lint isa-ref isa isa-iverilog directed random stall
+check: lint isa-ref isa isa-iverilog directed random stall mulslow
 	@echo "CHECK PASSED"
 
 lint:
@@ -90,6 +94,11 @@ stall-iverilog: sim-iverilog ref
 	python3 scripts/run_isa_tests.py --sim iverilog --diff --stall 1
 	python3 scripts/run_directed.py --sim iverilog --stall 2
 	python3 scripts/run_random.py --sim iverilog --seeds $(SEEDS) --stall 1000
+
+# The core's other multiplier. A separate build directory keeps the two
+# simulators apart.
+mulslow:
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/mulslow VEXTRA=-GMUL_FAST=0 isa directed-verilator random-verilator
 
 mutants:
 	python3 scripts/run_mutants.py

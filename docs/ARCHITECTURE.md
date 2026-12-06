@@ -205,7 +205,7 @@ CSRs (`rtl/rv32_csr.v`; anything not listed is an illegal instruction):
 | `mstatus` | `MIE`, `MPIE` writable; `MPP` reads 3 (there is only machine mode); the rest 0 |
 | `mstatush` | reads 0, writes ignored |
 | `mip` | `MEIP`, `MTIP`, `MSIP` show the three interrupt inputs as they are in that cycle; writes ignored |
-| `misa` | reads `0x40000100` (RV32I), writes ignored |
+| `misa` | reads `0x40001100` (RV32IM), writes ignored |
 | `mie` | `MEIE`, `MTIE`, `MSIE` writable |
 | `mtvec` | base and mode bit 0 writable (direct and vectored); bit 1 reads 0 |
 | `mscratch`, `mtval` | 32 bits writable |

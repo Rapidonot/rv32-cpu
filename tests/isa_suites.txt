@@ -5,3 +5,4 @@
 # Add a suite here only once the core passes it. Never remove one.
 rv32ui p rv32i_zicsr_zifencei
 rv32mi p rv32i_zicsr_zifencei
+rv32um p rv32im_zicsr_zifencei

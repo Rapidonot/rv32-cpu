@@ -5,7 +5,7 @@
 // Instructions therefore see the CSRs strictly in program order.
 //
 // Implemented (machine mode only; there is no user mode yet):
-//   mstatus (MIE, MPIE; MPP reads 3), mstatush (0), misa (RV32I, read-only),
+//   mstatus (MIE, MPIE; MPP reads 3), mstatush (0), misa (RV32IM, read-only),
 //   mie, mip (MEIP/MTIP/MSIP follow the three interrupt inputs, read-only),
 //   mtvec (direct and vectored), mscratch,
 //   mepc, mcause, mtval, mcycle[h], minstret[h] and their read-only shadows
@@ -65,7 +65,7 @@ module rv32_csr #(
                       MVENDORID = 12'hf11, MARCHID   = 12'hf12, MIMPID    = 12'hf13,
                       MHARTID   = 12'hf14, MCONFIGPTR = 12'hf15;
 
-    localparam [31:0] MISA_VALUE = 32'h4000_0100;   // RV32I
+    localparam [31:0] MISA_VALUE = 32'h4000_1100;   // RV32IM
 
     reg        mstatus_mie, mstatus_mpie;
     reg        mie_meie, mie_mtie, mie_msie;

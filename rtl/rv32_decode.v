@@ -28,6 +28,7 @@ module rv32_decode (
     output wire        is_load,
     output wire        is_store,
     output wire        is_fencei,   // must refetch everything behind it
+    output wire        is_muldiv,   // M extension: funct3 selects the operation
     output wire        is_csr,      // CSRRW/S/C[I]
     output wire        csr_writes,  // ... and it writes the CSR
     output wire        csr_imm,     // ... with the 5-bit immediate, not rs1
@@ -91,7 +92,8 @@ module rv32_decode (
     wire shift_imm_ok = (funct3 == 3'b001) ? (funct7 == 7'b0000000) :
                         (funct3 == 3'b101) ? (funct7 == 7'b0000000 || funct7 == 7'b0100000) :
                         1'b1;
-    wire op_ok        = (funct7 == 7'b0000000) ||
+    assign is_muldiv  = is_op && funct7 == 7'b0000001;
+    wire op_ok        = (funct7 == 7'b0000000) || (funct7 == 7'b0000001) ||
                         (funct7 == 7'b0100000 && (funct3 == 3'b000 || funct3 == 3'b101));
     wire branch_ok    = funct3[2:1] != 2'b01;
     wire load_ok      = funct3 != 3'b011 && funct3 != 3'b110 && funct3 != 3'b111;

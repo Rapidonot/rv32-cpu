@@ -8,12 +8,12 @@ TEST_BEGIN
         la s0, data
         li s1, 0                        // number of traps taken
         li a0, 0x111
-f1:     .word 0x02a50533                // illegal (MUL): mtval = the instruction
+f1:     .word 0x04a50533                // illegal (OP, funct7 = 2): mtval = the instruction
         la t0, f1
         bne s3, t0, bad                 // mepc
         li t0, 2
         bne s2, t0, bad                 // mcause
-        li t0, 0x02a50533
+        li t0, 0x04a50533
         bne s4, t0, bad                 // mtval
         li t0, 0x111
         bne a0, t0, bad                 // rd untouched

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a random, legal, terminating RV32I program as assembly.
+"""Generate a random, legal, terminating RV32IM program as assembly.
 
 Usage: scripts/gen_random.py <seed> [--size N] > prog.S
 
@@ -8,6 +8,9 @@ The same seed always gives the same program. Programs are built from:
   * register-register and register-immediate arithmetic on random registers
     with immediates biased towards corner values
   * LUI / AUIPC
+  * multiply and divide (all eight M instructions), on random registers and
+    on operand pairs chosen to hit the special cases: division by zero,
+    -2^31 / -1, operands of either sign, small and large magnitudes
   * loads and stores of every size into a 4 KiB data region through a
     freshly computed base register; one in four is misaligned, and of those
     many cross a word boundary
@@ -73,7 +76,10 @@ PMP_ENTRIES = 4
 CSR_RO = ["mvendorid", "marchid", "mimpid", "mhartid", "instret", "instreth"]
 CSR_NEVER = {0x305, 0xb00, 0xb80, 0xc00, 0xc80}
 CSR_OPS = ["csrrw", "csrrs", "csrrc"]
-ILLEGAL_WORDS = [0x00000000, 0xffffffff, 0x02a50533, 0x40a54533, 0x02051513,
+M_OPS = ["mul", "mulh", "mulhsu", "mulhu", "div", "divu", "rem", "remu"]
+M_CORNERS = [0, 1, 2, 3, 7, 0xffffffff, 0xfffffffe, 0x80000000, 0x80000001, 0x7fffffff,
+             0x0000ffff, 0x00010000, 0xffff0000, 0x55555555, 0xaaaaaaaa]
+ILLEGAL_WORDS = [0x00000000, 0xffffffff, 0x04a50533, 0x40a54533, 0x02051513,
                  0x00053503, 0x00a53023, 0x00002463, 0x0000200f, 0x10200073,
                  0x34004073, 0x0000007f]
 STORES = [("sb", 1), ("sh", 2), ("sw", 4)]
@@ -141,6 +147,20 @@ class Gen:
             self.emit(f"auipc {self.dst()}, {self.r.getrandbits(20)}")
         else:
             self.emit(self.r.choice(["fence", "wfi"]))
+
+    def muldiv(self):
+        op = self.r.choice(M_OPS)
+        if self.r.random() < 0.4:
+            # Chosen operands: corner values, or a random value against a
+            # small one (short quotients, long quotients).
+            ra, rb = self.dst(allow_zero=False), self.dst(allow_zero=False)
+            va = self.r.choice(M_CORNERS) if self.r.random() < 0.6 else self.r.getrandbits(32)
+            vb = self.r.choice(M_CORNERS) if self.r.random() < 0.6 else self.r.getrandbits(self.r.choice([4, 16, 32]))
+            self.emit(f"li {ra}, {va:#010x}")
+            self.emit(f"li {rb}, {vb:#010x}")       # if ra == rb, both operands are vb
+            self.emit(f"{op} {self.dst()}, {ra}, {rb}")
+        else:
+            self.emit(f"{op} {self.dst()}, {self.src()}, {self.src()}")
 
     def mem(self):
         """A load or store through a base register set up just before it."""
@@ -339,7 +359,8 @@ class Gen:
         self.reserved.add(link)
         for _ in range(self.r.randint(1, 6)):
             k = self.r.random()
-            self.arith() if k < 0.65 else self.mem() if k < 0.9 else self.csr() if k < 0.95 else self.trap()
+            (self.arith() if k < 0.55 else self.muldiv() if k < 0.65 else self.mem() if k < 0.9
+             else self.csr() if k < 0.95 else self.trap())
         self.emit(f"jalr {self.dst()}, 0(x{link})")
         self.reserved.discard(link)
         self.subs.append((name, self.lines))
@@ -350,8 +371,10 @@ class Gen:
             if self.budget <= 0:
                 return
             k = self.r.random()
-            if k < 0.42:
+            if k < 0.36:
                 self.arith()
+            elif k < 0.42:
+                self.muldiv()
             elif k < 0.62:
                 self.mem()
             elif k < 0.68:

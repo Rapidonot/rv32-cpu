@@ -15,7 +15,7 @@
  * Deliberately written as a direct transcription of the ISA manual, sharing
  * no code or structure with the RTL. Extend it with every new core feature.
  *
- * Current scope: RV32I + Zicsr, machine mode only, exceptions, the three
+ * Current scope: RV32IM + Zicsr, machine mode only, exceptions, the three
  * machine interrupts and PMP (PMP_ENTRIES entries, 4-byte granularity). Misaligned loads and stores work. There is no way
  * for a program to stop the model except by writing tohost; a program that
  * traps for ever ends with RESULT TIMEOUT.
@@ -106,7 +106,7 @@ static int pmp_ok(uint32_t addr, int perm) {
     return 1;
 }
 
-#define MISA_VALUE 0x40000100u      /* RV32I */
+#define MISA_VALUE 0x40001100u      /* RV32IM */
 #define MIE_MASK   0x00000888u      /* MEIE, MTIE, MSIE */
 
 enum { CAUSE_FETCH_MISALIGNED = 0, CAUSE_FETCH_ACCESS = 1, CAUSE_ILLEGAL = 2,
@@ -451,6 +451,19 @@ int main(int argc, char **argv) {
                 case 5: rdv = a >> sh; break;
                 case 6: rdv = a | b; break;
                 case 7: rdv = a & b; break;
+                }
+            } else if (f7 == 0x01) {                                    /* M extension */
+                int32_t sa = (int32_t)a, sb = (int32_t)b;
+                int overflow = a == 0x80000000u && b == 0xffffffffu;   /* -2^31 / -1 */
+                switch (f3) {
+                case 0: rdv = a * b; break;                                                     /* MUL    */
+                case 1: rdv = (uint32_t)((uint64_t)((int64_t)sa * (int64_t)sb) >> 32); break;   /* MULH   */
+                case 2: rdv = (uint32_t)((uint64_t)((int64_t)sa * (int64_t)(uint64_t)b) >> 32); break; /* MULHSU */
+                case 3: rdv = (uint32_t)(((uint64_t)a * (uint64_t)b) >> 32); break;             /* MULHU  */
+                case 4: rdv = b == 0 ? 0xffffffffu : overflow ? a : (uint32_t)(sa / sb); break; /* DIV    */
+                case 5: rdv = b == 0 ? 0xffffffffu : a / b; break;                              /* DIVU   */
+                case 6: rdv = b == 0 ? a : overflow ? 0 : (uint32_t)(sa % sb); break;           /* REM    */
+                case 7: rdv = b == 0 ? a : a % b; break;                                        /* REMU   */
                 }
             } else if (f7 == 0x20 && f3 == 0) {
                 rdv = a - b;
