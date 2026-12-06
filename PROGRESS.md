@@ -3,10 +3,10 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
-## 2026-12-06 - second scheduled run: M3 finished (interrupts, PMP), M4 done (M extension)
+## 2026-12-06 - second scheduled run: M3 finished (interrupts, PMP), M4 done (M extension), M5 started
 
-**State:** M0 to M4 done. `make check` is green on `claude/dev`. Nothing is
-blocked. Next is M5 (SoC and C programs).
+**State:** M0 to M4 done; M5 step 1 of 3 done (Hello World in C on the SoC).
+`make check` is green on `claude/dev`. Nothing is blocked.
 
 **Read this first: a mistake in my own evidence, found and fixed.** Twice in
 this run I ran the whole mutant suite in a scratch clone and got "all
@@ -131,6 +131,43 @@ the core's size, doing the size work first is justified.
 - Whether the 33 x 33 multiply lands in the GW1NR-9's DSP blocks, and the
   LUT cost of either multiplier, is **not measured yet** (M9).
 
+### SoC and Hello World (M5 step 1)
+
+- `soc/`: `rv32_soc.v` (core, address decoding, GPIO), `soc_ram.v` (four
+  byte lanes, two ports, synchronous read, meant to infer block RAM),
+  `soc_uart.v` (transmitter only), `soc_timer.v` (CLINT layout). Memory map
+  and register descriptions in `docs/SOC.md`. The SoC builds the core in
+  its small configuration (`PMP_ENTRIES = 0`, `MUL_FAST = 0`) because of the
+  size figures above.
+- `sw/common/`: `crt0.S` with a trap entry that calls a C handler,
+  `link.ld`, `soc.h`, `libc.c` (`printf` with %d %u %x %c %s and widths,
+  `memcpy`, `memset`, `strlen`, `strcmp`, `exit`). gcc from apt has the
+  rv32im/ilp32 libgcc; no C library is needed beyond this.
+- `sw/hello/`: prints through the UART, multiplies and divides, drives the
+  LEDs and reads the buttons, takes a timer interrupt and a software
+  interrupt, and survives a load from and a jump to unmapped addresses.
+- `tb/tb_soc.v` receives the UART line as a terminal would (it knows only
+  the bit time) and prints the bytes; `scripts/run_soc.py` compares them
+  with `sw/hello/expected.txt` and checks the LEDs at exit. `make hello`
+  runs it on Verilator and Icarus and is part of `make check`:
+  412 bytes of output match, 27,769 cycles, 2,644 bytes of program.
+- The mutant runner now covers `soc/` too. 14 SoC bugs (UART framing and
+  bit time, busy flag, timer never firing, frozen `mtime`, `mtimecmp` high
+  word, sticky `msip`, GPIO in and out, missing bus errors on both buses,
+  register reads returning RAM, a RAM byte lane, swapped interrupt lines):
+  **14 of 14 caught** by `make hello` (`scripts/run_mutants.py --only
+  soc_`, which first passed its baseline on the unchanged design).
+- **Not done / not tested:** no UART receiver (so no input, no bootloader);
+  `irq_external` is tied low; the SoC has never been synthesized; the
+  testbench runs the UART at 4 clock cycles per bit, not the 234 the board
+  would use, so the default divider value is untested.
+- **Known wart:** `make lint` checks the SoC with the core in its default
+  configuration only. With `PMP_ENTRIES = 0` or `MUL_FAST = 0`, which is
+  what the SoC actually instantiates, Verilator reports unused signals
+  inside `rtl/` (inputs of the PMP modules, the fast multiplier's operands).
+  They are harmless but the lint is not clean in that configuration; fix
+  the modules, then lint the SoC as it is built.
+
 ### Evidence (commands anyone can rerun)
 
 - `make check`: lint clean. ISA: 67 passed, 0 failed, 0 skipped (rv32ui 43,
@@ -155,16 +192,17 @@ the core's size, doing the size work first is justified.
 
 ### Proving the new checks can fail
 
-62 mutants were added to `tests/mutants.txt` (149 in all): 21 interrupt
-bugs, 23 PMP bugs, 18 multiply/divide bugs. Three older mutants had to be
+76 mutants were added to `tests/mutants.txt` (163 in all): 21 interrupt
+bugs, 23 PMP bugs, 18 multiply/divide bugs, 14 SoC bugs (those are under
+"SoC and Hello World" above). Three older mutants had to be
 re-targeted because the lines they patch changed (`vectored_exception`,
 `fetch_error_ignored`, `irq_exception_first`); the bugs they inject are the
 same.
 
-All 62 new mutants were run in the repository, in groups
+All the new mutants were run in the repository, in groups
 (`scripts/run_mutants.py --only irq`, `--only mip`, `--only pmp`,
-`--only md_`), and all are caught. The full run of all 149 with the
-repaired runner: started at commit 0712dfd, not finished when this
+`--only md_`, `--only soc_`), and all are caught. The full run of the 149
+core mutants with the repaired runner: started at commit 0712dfd, not finished when this
 was written (see the end of this entry if it has been updated).
 
 Interrupt mutants and what caught them:
@@ -240,12 +278,16 @@ to be a bug; they are kept as comments in `tests/mutants.txt`:
   unit each passed the first time their tests ran. That is not evidence of
   much by itself, which is why the mutants matter.
 
-**Next:** M5. `soc/` with RAM, UART, timer and GPIO behind the core's two
-buses and a documented memory map; `sw/` with crt0, linker script and a
-small libc; Hello World, then `third_party/riscv-tests/benchmarks` and
-`make bench` printing Dhrystone DMIPS/MHz. Check first whether CoreMark's
-source is in `third_party/` or can be fetched. The testbench's CLINT-style
-timer (`tb/tb_top.v`) is the model for the SoC's timer.
+**Next:** M5 step 2 and 3 (see the step list under M5 in `ROADMAP.md`).
+For the benchmarks: `third_party/riscv-tests/benchmarks/dhrystone` is
+there; it needs `sw/common` to provide what its `util.h`/`syscalls.c`
+expect (or a small port), a cycle count from `mcycle` or `mtime`, and
+`make bench` computing DMIPS/MHz = (runs per second / 1757) / MHz from
+cycles per run. CoreMark's source is not in `third_party/`; try fetching it
+(github.com/eembc/coremark) and vendor it with its licence if the network
+allows, otherwise record that under Blocked. First, though, clean the lint
+in the small core configuration (see "Known wart" above). And keep running
+`make synth-stat`.
 
 ## 2026-12-06 - first scheduled run, part 4: M3 step 2 of 4 (run ends here)
 

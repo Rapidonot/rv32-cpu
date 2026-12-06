@@ -10,6 +10,8 @@
 #   make random  random programs, RTL vs reference model, on both simulators
 #   make stall   the ISA, directed and random checks again with pseudo-random
 #                wait states on both buses, on both simulators
+#   make hello   a C program (sw/hello) on the whole SoC (soc/), on both
+#                simulators; its UART output must equal sw/hello/expected.txt
 #   make mulslow the ISA, directed and random checks on a core built with the
 #                multi-cycle multiplier (MUL_FAST=0), on Verilator
 #   make mutants prove the checks catch bugs: inject each RTL bug in
@@ -21,26 +23,31 @@
 #   make lint    Verilator lint, warnings are errors
 #   make clean
 
-# BUILD and RTL_DIR can be overridden; scripts/run_mutants.py uses that to
+# BUILD, RTL_DIR and SOC_DIR can be overridden; scripts/run_mutants.py uses that to
 # test a deliberately broken copy of the RTL without touching rtl/.
 BUILD    ?= build
 RTL_DIR  ?= rtl
 export BUILD
 SEEDS    ?= 0:200
 RTL      := $(wildcard $(RTL_DIR)/*.v)
+SOC_DIR  ?= soc
+SOC      := $(wildcard $(SOC_DIR)/*.v)
 TB       := tb/tb_top.v
 NPROC    := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 # VEXTRA: extra Verilator options, e.g. -GMUL_FAST=0 to set a testbench parameter.
 VEXTRA   ?=
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top $(VEXTRA)
 
-.PHONY: check lint mulslow synth-stat sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: check lint mulslow synth-stat hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
-check: lint isa-ref isa isa-iverilog directed random stall mulslow
+check: lint isa-ref isa isa-iverilog directed random stall mulslow hello
 	@echo "CHECK PASSED"
 
 lint:
 	verilator --lint-only -Wall --top-module rv32_core $(RTL)
+	@# The SoC, with the core in its default configuration. (The core is
+	@# not lint-clean yet with PMP_ENTRIES=0 or MUL_FAST=0: unused signals.)
+	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module rv32_soc $(RTL) $(SOC)
 
 sim: $(BUILD)/sim/Vtb_top
 $(BUILD)/sim/Vtb_top: $(RTL) $(TB) tb/sim_main.cpp
@@ -55,6 +62,22 @@ sim-iverilog: $(BUILD)/sim_iverilog/tb.vvp
 $(BUILD)/sim_iverilog/tb.vvp: $(RTL) $(TB) tb/tb_iverilog.v
 	@mkdir -p $(BUILD)/sim_iverilog
 	iverilog -g2005 -Wall -s tb_iverilog -o $@ tb/tb_iverilog.v $(TB) $(RTL)
+
+sim-soc: $(BUILD)/sim_soc/Vtb_soc
+$(BUILD)/sim_soc/Vtb_soc: $(RTL) $(SOC) tb/tb_soc.v tb/sim_soc.cpp
+	@mkdir -p $(BUILD)/sim_soc
+	verilator --cc --exe -O2 -Wall -Wno-fatal --top-module tb_soc $(VEXTRA) -Mdir $(BUILD)/sim_soc -o Vtb_soc \
+		tb/tb_soc.v $(SOC) $(RTL) $(abspath tb/sim_soc.cpp) > $(BUILD)/sim_soc/verilate.log 2>&1 || (cat $(BUILD)/sim_soc/verilate.log; exit 1)
+	$(MAKE) -s -C $(BUILD)/sim_soc -f Vtb_soc.mk -j $(NPROC) > $(BUILD)/sim_soc/compile.log 2>&1 || (cat $(BUILD)/sim_soc/compile.log; exit 1)
+
+sim-soc-iverilog: $(BUILD)/sim_soc_iverilog/tb.vvp
+$(BUILD)/sim_soc_iverilog/tb.vvp: $(RTL) $(SOC) tb/tb_soc.v tb/tb_soc_iverilog.v
+	@mkdir -p $(BUILD)/sim_soc_iverilog
+	iverilog -g2005 -Wall -s tb_soc_iverilog -o $@ tb/tb_soc_iverilog.v tb/tb_soc.v $(SOC) $(RTL)
+
+hello: sim-soc sim-soc-iverilog
+	python3 scripts/run_soc.py hello --sim verilator
+	python3 scripts/run_soc.py hello --sim iverilog
 
 ref: $(BUILD)/ref/rv32_ref
 $(BUILD)/ref/rv32_ref: ref/rv32_ref.c

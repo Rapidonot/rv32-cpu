@@ -731,3 +731,79 @@
 @rtl/rv32_muldiv.v
 -lo       <= is_div ? a_mag : b_mag;
 +lo       <= a_mag;
+
+# --------------------------------------------------------------------- SoC
+# Bugs in soc/. Only `make hello` (a C program on the whole SoC, its UART
+# output compared with sw/hello/expected.txt) can see these.
+
+== soc_uart_no_stop_bit: the UART sends a low stop bit
+@soc/soc_uart.v
+-shift     <= {1'b1, wdata[7:0], 1'b0};
++shift     <= {1'b0, wdata[7:0], 1'b0};
+
+== soc_uart_bit_short: every UART bit is one clock cycle short
+@soc/soc_uart.v
+-if (baud_cnt == 16'd0) begin
++if (baud_cnt <= 16'd1) begin
+
+== soc_uart_never_busy: the UART never reports busy
+@soc/soc_uart.v
+-2'd0:    rdata = {busy, 31'd0};
++2'd0:    rdata = {1'b0, 31'd0};
+
+== soc_timer_no_irq: the timer never requests an interrupt
+@soc/soc_timer.v
+-assign irq_timer    = mtime >= mtimecmp;
++assign irq_timer    = 1'b0;
+
+== soc_timer_frozen: mtime does not count
+@soc/soc_timer.v
+-mtime <= mtime + 64'd1;
++mtime <= mtime;
+
+== soc_timer_cmp_hi: the high word of mtimecmp cannot be written
+@soc/soc_timer.v
+-if (wr && is_cmph)  mtimecmp[63:32] <= wnew;
++if (1'b0 && is_cmph)  mtimecmp[63:32] <= wnew;
+
+== soc_msip_sticky: msip cannot be cleared
+@soc/soc_timer.v
+-if (wr && is_msip)  msip            <= wnew[0];
++if (wr && is_msip)  msip            <= 1'b1;
+
+== soc_gpio_shifted: GPIO outputs are shifted by one bit
+@soc/rv32_soc.v
+-gpio_out_q <= dbus_req_wdata[5:0];
++gpio_out_q <= {dbus_req_wdata[4:0], 1'b0};
+
+== soc_gpio_in_swapped: the two GPIO inputs are swapped
+@soc/rv32_soc.v
+-gpio_in_s1 <= gpio_in;
++gpio_in_s1 <= {gpio_in[0], gpio_in[1]};
+
+== soc_no_bus_error: an unmapped data address answers without an error
+@soc/rv32_soc.v
+-d_err_q        <= !(d_in_ram || d_reg_ok);
++d_err_q        <= 1'b0;
+
+== soc_no_fetch_error: a fetch from outside RAM answers without an error
+@soc/rv32_soc.v
+-i_err_q        <= !i_in_ram;
++i_err_q        <= 1'b0;
+
+== soc_reads_ram_only: register reads return RAM data
+@soc/rv32_soc.v
+-wire [31:0] dbus_rsp_rdata = (d_sel_q == SEL_RAM) ? dbus_ram_rdata : d_reg_q;
++wire [31:0] dbus_rsp_rdata = dbus_ram_rdata;
+
+== soc_ram_lane1: RAM byte lane 1 stores lane 0's data
+@soc/soc_ram.v
+-if (b_wstrb[1]) lane1[b_addr] <= b_wdata[15:8];
++if (b_wstrb[1]) lane1[b_addr] <= b_wdata[7:0];
+
+== soc_irq_lines_swapped: the timer and software interrupt lines are swapped
+@soc/rv32_soc.v
+-.irq_software   (irq_software),
++.irq_software   (irq_timer),
+-.irq_timer      (irq_timer),
++.irq_timer      (irq_software),

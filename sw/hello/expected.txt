@@ -1,0 +1,11 @@
+Hello, world!
+misa = 40001100
+123456 * -789 = -97406784
+123456 / -789 = -156 remainder 372
+padding: [   42] [-0042] [beef] [0000beef] [str] [c] [4000000000]
+leds = 2a, buttons = 2
+timer interrupt: mcause = 80000007, taken 1 time(s)
+software interrupt: mcause = 80000003, taken 1 time(s)
+load from an unmapped address: mcause = 5, taken 1 time(s)
+jump to an unmapped address: mcause = 1, taken 2 time(s)
+[exit 0]

@@ -63,6 +63,14 @@ Targets marked "aim" are goals to measure against, not gates.
   memory map. `sw/`: crt0, linker script, small libc (printf, memcpy, ...).
   Run Hello World and the programs in `third_party/riscv-tests/benchmarks`,
   plus CoreMark if its source can be obtained.
+  Steps (added by the agent; the Done-when line is unchanged):
+  - [x] `soc/` with RAM, UART transmitter, CLINT-style timer and GPIO;
+    memory map in `docs/SOC.md`; `sw/common` (crt0, linker script, small
+    libc); Hello World in C on both simulators, in the gate (`make hello`).
+  - [ ] UART receiver (and its interrupt), with a test that sends bytes in.
+  - [ ] Benchmarks: Dhrystone from `third_party/riscv-tests/benchmarks` and
+    a cycle counter read from C; `make bench` printing DMIPS/MHz; CoreMark
+    if its source can be obtained; numbers into the README.
   *Done when:* `make bench` prints Dhrystone DMIPS/MHz (and CoreMark/MHz if
   available) from simulation, and the README shows those numbers.
 

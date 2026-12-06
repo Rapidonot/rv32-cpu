@@ -1,6 +1,7 @@
 # Architecture
 
-This describes the core as it is in `rtl/` now. It is updated with every
+This describes the core as it is in `rtl/` now. The system built around it
+(memory, UART, timer, GPIO) is described in `docs/SOC.md`. It is updated with every
 change to the design; `PROGRESS.md` has the history.
 
 Current state: RV32IM + Zicsr, five-stage pipeline, machine mode only,

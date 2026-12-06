@@ -4,12 +4,14 @@ require the test suites to catch it.
 
 Usage: scripts/run_mutants.py [--only SUBSTR] [--seeds A:B] [-j N]
 
-For every mutant: copy rtl/ to build/mutants/<name>/rtl, apply the change, build the Verilator simulator from the copy, and run the ISA suite
+For every mutant: copy rtl/ and soc/ to build/mutants/<name>/, apply the change, build the Verilator simulator from the copy, and run the ISA suite
 (with trace comparison), the directed tests, the random difftest, and all
 three again with random bus wait states. A mutant that survives all of
 those is also tried on the build with the multi-cycle multiplier (`make
 mulslow`), since a bug in that multiplier does not exist in the default
-build. Prints which caught it. Exits
+build, and then on the C program that runs on the whole SoC (`make hello`).
+A mutant of a file under soc/ is tried on `make hello` only: the other
+checks do not contain the SoC. Prints which caught it. Exits
 non-zero if a mutant survives them all,
 or if a mutant no longer applies (the RTL changed; update tests/mutants.txt).
 rtl/ itself is never modified.
@@ -30,6 +32,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = "baseline_unchanged"
+# Tried only on what the checks above let through (they cost a build each).
+EXTRA = [("mulslow", "mulslow"), ("soc", "hello")]
 CHECKS = [("isa", "isa"), ("directed", "directed-verilator"), ("random", "random-verilator"),
           ("stall", "stall-verilator")]
 
@@ -63,6 +67,7 @@ def main():
         work = base / m["name"]
         shutil.rmtree(work, ignore_errors=True)
         shutil.copytree(ROOT / "rtl", work / "rtl")
+        shutil.copytree(ROOT / "soc", work / "soc")
         target = work / m["file"]
         text = target.read_text()
         bad = [old for old, _ in m.get("edits", []) if text.count(old) != 1]
@@ -81,10 +86,14 @@ def main():
             shutil.rmtree(work / "build", ignore_errors=True)
 
     def run_checks(m, work, env, caught):
-        for label, goal in CHECKS + [("mulslow", "mulslow")]:
-            if label == "mulslow" and caught and m["name"] != BASELINE:
+        checks = CHECKS + EXTRA
+        if m["file"].startswith("soc/"):
+            checks = [("soc", "hello")]
+        for label, goal in checks:
+            if (label, goal) in EXTRA and caught and m["name"] != BASELINE:
                 break
             r = subprocess.run(["make", "-C", str(ROOT), goal, f"RTL_DIR={work / 'rtl'}",
+                                f"SOC_DIR={work / 'soc'}",
                                 f"BUILD={work / 'build'}", f"SEEDS={a.seeds}"],
                                env=env, capture_output=True, text=True)
             (work / f"{label}.log").write_text(r.stdout + r.stderr)
@@ -95,7 +104,7 @@ def main():
                     return "BROKEN", f"'{goal}' hit an infrastructure error: {sign} (see {work}/{label}.log)"
             if r.returncode != 0:
                 # A mutant that does not even build proves nothing.
-                if "passed" not in r.stdout and "seeds match" not in r.stdout:
+                if not any(sign in r.stdout for sign in ("passed", "seeds match", "SoC program")):
                     return "BROKEN", f"'{goal}' did not run (see {work}/{label}.log)"
                 caught.append(label)
         if caught:

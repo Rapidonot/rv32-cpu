@@ -11,12 +11,12 @@ the rules it follows and `ROADMAP.md` for the plan.
 | | |
 |---|---|
 | Last run | 2026-12-06 (second scheduled run) |
-| Current milestone | M5 - SoC and C programs: not started |
+| Current milestone | M5 - SoC and C programs: step 1 of 3 done (SoC with RAM, UART transmitter, timer, GPIO; Hello World in C runs in simulation); UART receiver and benchmarks remain |
 | Milestones done | 5 of 11 CPU (M0 to M4), 0 of 5 OS |
 | Core | five-stage pipeline, RV32IM + Zicsr, machine mode: exceptions, software/timer/external interrupts, vectored `mtvec`, PMP (4 entries), misaligned loads/stores; iterative divider, multiplier single-cycle or iterative by parameter |
 | Official ISA tests | 67 passed, 0 failed, 0 skipped: rv32ui (43), rv32mi (16), rv32um (8) in the official `p` environment (`make isa`) |
-| Other checks in `make check` | 62 directed tests; 200 random programs with randomly timed interrupts, PMP regions and M instructions (382,091 trace lines, 11,236 interrupts) compared with the C reference model; everything repeated with random bus wait states; all on both simulators; ISA, directed and random again on the build with the iterative multiplier |
-| Do the checks catch bugs? | 149 injected RTL bugs in `tests/mutants.txt` (`make mutants`); the result of the latest full run is in PROGRESS.md |
+| Other checks in `make check` | 62 directed tests; 200 random programs with randomly timed interrupts, PMP regions and M instructions (382,091 trace lines, 11,236 interrupts) compared with the C reference model; everything repeated with random bus wait states; all on both simulators; ISA, directed and random again on the build with the iterative multiplier; a C program on the whole SoC whose UART output is compared with the expected text |
+| Do the checks catch bugs? | 163 injected RTL bugs in `tests/mutants.txt` (`make mutants`); the result of the latest full run is in PROGRESS.md |
 | Cycles per instruction | no benchmark yet (M5) |
 | Simulators | Verilator, Icarus Verilog |
 | Benchmarks | not yet (M5) |
@@ -42,6 +42,7 @@ make check         # the gate: everything below except `make mutants`
 | `make directed` | hand-written tests of traps, interrupts, PMP, bus errors and pipeline hazards |
 | `make random` | 200 random programs with random interrupts, RTL against reference model |
 | `make stall` | all of the above again with random wait states on both buses |
+| `make hello` | a C program (`sw/hello`) on the whole SoC, both simulators; its UART output must match `sw/hello/expected.txt` |
 | `make mulslow` | ISA, directed and random checks on the core built with the iterative multiplier (`MUL_FAST=0`) |
 | `make synth-stat` | not a check: yosys `synth_gowin` cell counts for the core, to watch its size (needs yosys) |
 | `make mutants` | injects each bug in `tests/mutants.txt` into a copy of the RTL and requires the checks to catch it (slow, not part of `make check`) |
@@ -58,11 +59,13 @@ them.
 | Path | What |
 |---|---|
 | `rtl/` | the CPU ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)) |
+| `soc/` | system on chip around it: RAM, UART, timer, GPIO ([docs/SOC.md](docs/SOC.md)) |
+| `sw/` | C runtime (crt0, linker script, small libc) and programs for the SoC |
 | `ref/` | reference model in C: the golden model the RTL is compared with |
 | `tb/` | simulation testbench (Verilator and Icarus) |
 | `tests/` | ISA suite list, skip list (empty), directed tests, mutant list |
 | `scripts/` | setup, test runners, random program generator, trace comparison |
-| `docs/` | architecture description |
+| `docs/` | architecture of the core, memory map of the SoC |
 | `third_party/riscv-tests/` | official test sources, unmodified |
 
 ## Licence of third-party code
