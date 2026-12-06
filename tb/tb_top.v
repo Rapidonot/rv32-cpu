@@ -332,6 +332,7 @@ module tb_top (
     // on the bus that is one request, or two when the bytes span two words.
     reg [36:0] q [0:7];             // {write, wstrb, addr}
     reg [2:0]  q_wr, q_rd;
+    reg        last_refused;        // the newest request in the queue got a bus error
     wire [36:0] q_head  = q[q_rd];
     wire [36:0] q_next  = q[q_rd + 3'd1];
     wire [36:0] q_last  = q[q_wr - 3'd1];
@@ -354,14 +355,20 @@ module tb_top (
                             (ret_mem && ret_wr && ret_split && is_dev_word(ret_word + 32'd4) ? 3'd1 : 3'd0);
     // (q_wr is sampled before a request accepted in this very cycle is added.)
     // (One request, or two if the second half of a split access failed.)
-    wire        trap_q_ok = trap_acc ? ((q_count == 3'd1 || q_count == 3'd2) &&
-                                        q_last[31:0] == {rvfi_tval[31:2], 2'b00})
-                                     : q_empty;
+    // (Or the access was refused by PMP inside the core and never requested:
+    // then the queue holds nothing, or the first half of a split access
+    // whose second half was refused, and no request has been answered with
+    // an error.)
+    wire [31:0] tval_word = {rvfi_tval[31:2], 2'b00};
+    wire        trap_q_ok = !trap_acc    ? q_empty :
+                            last_refused ? ((q_count == 3'd1 || q_count == 3'd2) && q_last[31:0] == tval_word)
+                                         : (q_empty || (q_count == 3'd1 && q_last[31:0] + 32'd4 == tval_word));
 
     always @(posedge clk) begin
         if (rst) begin
             q_wr <= 3'd0;
             q_rd <= 3'd0;
+            last_refused <= 1'b0;
             dev_wr_out <= 3'd0;
         end else begin
             if (rvfi_valid && rvfi_trap && trap_acc)
@@ -371,6 +378,7 @@ module tb_top (
             if (d_fire) begin
                 q[q_wr] <= {dbus_req_wstrb != 4'd0, dbus_req_wstrb, dbus_req_addr};
                 q_wr    <= q_wr + 3'd1;
+                last_refused <= !d_ok;
             end
             // A retired access leaves the queue; so do the requests of an
             // access that ended in an access fault.

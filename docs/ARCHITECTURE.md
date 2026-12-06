@@ -4,8 +4,8 @@ This describes the core as it is in `rtl/` now. It is updated with every
 change to the design; `PROGRESS.md` has the history.
 
 Current state: RV32I + Zicsr, five-stage pipeline, machine mode only,
-synchronous exceptions and MRET, misaligned loads and stores. Not yet:
-interrupts and PMP (both part of M3), and the M/A/C extensions.
+exceptions, the three machine interrupts and MRET, misaligned loads and
+stores. Not yet: PMP (the last part of M3), and the M/A/C extensions.
 
 ## Files
 
@@ -15,7 +15,7 @@ interrupts and PMP (both part of M3), and the M/A/C extensions.
 | `rtl/rv32_fetch.v` | Instruction-bus master and the two-entry fetch buffer |
 | `rtl/rv32_decode.v` | Combinational decoder: instruction word to control signals and immediate |
 | `rtl/rv32_alu.v` | ALU selected by funct3 |
-| `rtl/rv32_csr.v` | Machine-mode CSRs; trap entry and MRET state changes |
+| `rtl/rv32_csr.v` | Machine-mode CSRs; trap entry and MRET state changes; which interrupt is due |
 | `ref/rv32_ref.c` | The golden model the RTL is compared against. Shares nothing with the RTL |
 
 ## Pipeline
@@ -200,9 +200,10 @@ CSRs (`rtl/rv32_csr.v`; anything not listed is an illegal instruction):
 | CSR | Behaviour |
 |---|---|
 | `mstatus` | `MIE`, `MPIE` writable; `MPP` reads 3 (there is only machine mode); the rest 0 |
-| `mstatush`, `mip` | read 0 (no interrupt sources yet), writes ignored |
+| `mstatush` | reads 0, writes ignored |
+| `mip` | `MEIP`, `MTIP`, `MSIP` show the three interrupt inputs as they are in that cycle; writes ignored |
 | `misa` | reads `0x40000100` (RV32I), writes ignored |
-| `mie` | `MEIE`, `MTIE`, `MSIE` writable (no effect until interrupts exist) |
+| `mie` | `MEIE`, `MTIE`, `MSIE` writable |
 | `mtvec` | base and mode bit 0 writable (direct and vectored); bit 1 reads 0 |
 | `mscratch`, `mtval` | 32 bits writable |
 | `mepc` | bits 1:0 read 0 |
@@ -212,10 +213,58 @@ CSRs (`rtl/rv32_csr.v`; anything not listed is an illegal instruction):
 | `mvendorid`, `marchid`, `mimpid`, `mhartid`, `mconfigptr` | read 0 |
 | `tselect`, `tdata1`, `tdata2` | read 0, writes ignored: there are no debug triggers |
 
-WFI is legal and completes at once (it will wait for an interrupt once
-interrupts exist). Whether a CSR exists and may be written is decided in ID
+WFI is legal and completes at once, as the privileged spec allows. It does
+not wait: `rv32mi/illegal` executes WFI on a machine-mode-only core with no
+machine interrupt pending and expects to get past it, so a WFI that stalled
+until an interrupt would hang an official test. Software that wants to idle
+loops around it. Whether a CSR exists and may be written is decided in ID
 from the instruction word alone; this will have to move once user mode makes
 it depend on the privilege level.
+
+## Interrupts
+
+Inputs `irq_software`, `irq_timer` and `irq_external` are levels, synchronous
+to `clk`, held by their source until the handler removes the cause. (A pin
+from outside the FPGA needs a synchroniser in the SoC, not in the core.) They
+show in `mip`; one is **due** when its `mie` bit and `mstatus.MIE` are set.
+
+An interrupt is taken as a trap on an instruction, through the same commit
+path as an exception:
+
+1. **Mark, in EX.** While an interrupt is due, the instruction in EX is
+   marked as trapping (`ex_irq`). Like any trapping instruction it then makes
+   no bus request, writes nothing and does not jump. Two instructions cannot
+   be marked, because they are already on the data bus: the second half of a
+   split access, and one whose request has been offered but not yet accepted
+   (rule 5 of the bus protocol forbids withdrawing it). Those complete, and
+   the next instruction is marked instead.
+2. **Take, at commit in MEM.** `mepc` = the instruction's pc, so it runs
+   again after the handler; `mcause` = interrupt bit plus the code of the
+   highest-priority interrupt due *at that moment* (external 11, then
+   software 3, then timer 7), `mtval` = 0, `MPIE` = `MIE`, `MIE` = 0. Fetch
+   restarts at the mtvec base, or at base + 4 x cause if mtvec is in vectored
+   mode. Should no interrupt be due any more at commit (a source that dropped
+   its request by itself), the cause seen in EX is used.
+
+The decision in step 1 always uses current CSR state: everything that
+changes `mstatus` or `mie` (a CSR write, a trap, MRET) flushes EX when it
+commits. An interrupt has priority over an exception of the same instruction;
+the exception is raised when the instruction runs again. An interrupted
+instruction does not count in `minstret`.
+
+Latency: an interrupt that becomes due is taken on the instruction in EX, or
+on the next one if that one is already on the bus; the at most two older
+instructions in MEM and WB finish first.
+
+The testbench has a CLINT-style block (`msip`, `mtimecmp`, `mtime`) and a
+one-bit external request register; addresses are at the top of
+`tb/tb_top.v`. With `+irq=<seed>` it also raises requests at random times.
+It logs when requests were raised and which trace line each interrupt was
+taken at; the reference model replays that log and refuses an interrupt that
+was not pending and enabled, was not the highest-priority one, or came more
+than a bounded number of instructions late (`ref/rv32_ref.c`, header
+comment). The testbench itself checks that the request line was high when an
+interrupt retires.
 
 ## Retire port
 
@@ -223,7 +272,8 @@ it depend on the privilege level.
 comes with M8): one cycle per retired or trapping instruction, with its pc,
 the next pc, the register written, the memory access (byte address and a mask
 of the bytes used, however many bus requests it took), whether it trapped
-(and then the cause and mtval), and any CSR write. The testbench writes these as a
+(and then the cause and mtval; an interrupt has bit 31 of the cause set and
+shows no instruction word in the trace), and any CSR write. The testbench writes these as a
 trace; `ref/rv32_ref.c` writes the same trace; `scripts/difftest.py` compares
 them. The testbench also checks that the data-bus requests correspond, in
 order, to the retired loads and stores (one request each, two for a split

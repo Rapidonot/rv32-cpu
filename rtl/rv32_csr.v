@@ -11,10 +11,13 @@
 //   mepc, mcause, mtval, mcycle[h], minstret[h] and their read-only shadows
 //   cycle[h], instret[h], mvendorid/marchid/mimpid/mhartid/mconfigptr (0),
 //   tselect/tdata1/tdata2 (read 0: no debug triggers).
+// The PMP CSRs are in rv32_pmp.v; this module only says that they exist.
 // Anything else does not exist and is an illegal instruction.
 `default_nettype none
 
-module rv32_csr (
+module rv32_csr #(
+    parameter HAS_PMP = 1       // pmpcfg0-3 and pmpaddr0-15 exist (they live in rv32_pmp.v)
+) (
     input  wire        clk,
     input  wire        rst,
 
@@ -95,6 +98,11 @@ module rv32_csr (
             TSELECT, TDATA1, TDATA2, MCYCLE, MINSTRET, MCYCLEH, MINSTRETH,
             CYCLE, INSTRET, CYCLEH, INSTRETH,
             MVENDORID, MARCHID, MIMPID, MHARTID, MCONFIGPTR: chk_exists = 1'b1;
+            // pmpcfg0-3 and pmpaddr0-15
+            12'h3a0, 12'h3a1, 12'h3a2, 12'h3a3,
+            12'h3b0, 12'h3b1, 12'h3b2, 12'h3b3, 12'h3b4, 12'h3b5, 12'h3b6, 12'h3b7,
+            12'h3b8, 12'h3b9, 12'h3ba, 12'h3bb, 12'h3bc, 12'h3bd, 12'h3be, 12'h3bf:
+                                                             chk_exists = HAS_PMP != 0;
             default:                                         chk_exists = 1'b0;
         endcase
     end

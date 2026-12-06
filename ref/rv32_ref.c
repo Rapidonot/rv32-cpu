@@ -15,8 +15,8 @@
  * Deliberately written as a direct transcription of the ISA manual, sharing
  * no code or structure with the RTL. Extend it with every new core feature.
  *
- * Current scope: RV32I + Zicsr, machine mode only, exceptions and the three
- * machine interrupts. Misaligned loads and stores work. There is no way
+ * Current scope: RV32I + Zicsr, machine mode only, exceptions, the three
+ * machine interrupts and PMP (PMP_ENTRIES entries, 4-byte granularity). Misaligned loads and stores work. There is no way
  * for a program to stop the model except by writing tohost; a program that
  * traps for ever ends with RESULT TIMEOUT.
  *
@@ -73,6 +73,39 @@ static uint32_t msip, extirq, mtimecmp[2] = { 0xffffffffu, 0xffffffffu }, mtime[
 static int timer_known_on(void)  { return mtimecmp[0] == 0 && mtimecmp[1] == 0; }
 static int timer_known_off(void) { return mtimecmp[0] == 0xffffffffu && mtimecmp[1] == 0xffffffffu; }
 
+/* ---- physical memory protection ---------------------------------------- */
+#define PMP_ENTRIES 4               /* implemented; the other 12 read as zero */
+enum { PMP_R = 1, PMP_W = 2, PMP_X = 4, PMP_L = 0x80 };
+static uint8_t  pmpcfg[16];
+static uint32_t pmpaddr[16];        /* address bits 33:2 */
+
+/* May machine mode access the byte at addr with permission perm? The
+ * lowest-numbered entry whose region contains the byte decides: a locked
+ * entry applies its R/W/X bits, an unlocked one (or none at all) allows. */
+static int pmp_ok(uint32_t addr, int perm) {
+    for (int i = 0; i < 16; i++) {
+        int      mode = (pmpcfg[i] >> 3) & 3;
+        uint64_t lo, hi, pa = pmpaddr[i];
+        if (mode == 0) continue;                                /* OFF */
+        if (mode == 1) {                                        /* TOR */
+            lo = i ? (uint64_t)pmpaddr[i - 1] << 2 : 0;
+            hi = pa << 2;
+        } else if (mode == 2) {                                 /* NA4 */
+            lo = pa << 2;
+            hi = lo + 4;
+        } else {                                                /* NAPOT */
+            int ones = 0;
+            while (ones < 32 && ((pa >> ones) & 1)) ones++;
+            /* 8 << ones bytes, at the address with those bits cleared */
+            lo = ((pa >> ones) << ones) << 2;
+            hi = lo + ((uint64_t)8 << ones);
+        }
+        if (addr >= lo && addr < hi)
+            return !(pmpcfg[i] & PMP_L) || (pmpcfg[i] & perm);
+    }
+    return 1;
+}
+
 #define MISA_VALUE 0x40000100u      /* RV32I */
 #define MIE_MASK   0x00000888u      /* MEIE, MTIE, MSIE */
 
@@ -94,12 +127,19 @@ static int csr_read(uint32_t addr, uint32_t *v) {
     case 0x343: *v = mtval; return 1;
     case 0x344: *v = ((extirq & 1) << 11) | ((uint32_t)timer_known_on() << 7) | ((msip & 1) << 3); return 1;
     case 0x7a0: case 0x7a1: case 0x7a2: *v = 0; return 1; /* tselect, tdata1/2: no triggers */
+    case 0x3a0: case 0x3a1: case 0x3a2: case 0x3a3: {      /* pmpcfg0-3, four entries each */
+        const uint8_t *c = &pmpcfg[4 * (addr - 0x3a0)];
+        *v = (uint32_t)c[0] | (uint32_t)c[1] << 8 | (uint32_t)c[2] << 16 | (uint32_t)c[3] << 24;
+        return 1;
+    }
     case 0xb00: case 0xc00: *v = (uint32_t)mcycle; return 1;
     case 0xb80: case 0xc80: *v = (uint32_t)(mcycle >> 32); return 1;
     case 0xb02: case 0xc02: *v = (uint32_t)minstret; return 1;
     case 0xb82: case 0xc82: *v = (uint32_t)(minstret >> 32); return 1;
     case 0xf11: case 0xf12: case 0xf13: case 0xf14: case 0xf15: *v = 0; return 1;
-    default: return 0;
+    default:
+        if (addr >= 0x3b0 && addr <= 0x3bf) { *v = pmpaddr[addr - 0x3b0]; return 1; }
+        return 0;
     }
 }
 
@@ -117,7 +157,23 @@ static void csr_write(uint32_t addr, uint32_t v) {
     case 0xb80: mcycle = (mcycle & 0xffffffffull) | ((uint64_t)v << 32); break;
     case 0xb02: minstret = (minstret & 0xffffffff00000000ull) | v; minstret_written = 1; break;
     case 0xb82: minstret = (minstret & 0xffffffffull) | ((uint64_t)v << 32); minstret_written = 1; break;
-    default: break;                                     /* misa, mstatush, mip, triggers: writes ignored */
+    case 0x3a0: case 0x3a1: case 0x3a2: case 0x3a3:
+        for (int j = 0; j < 4; j++) {
+            int     i = 4 * (int)(addr - 0x3a0) + j;
+            uint8_t c = (uint8_t)(v >> (8 * j)) & (PMP_L | 0x18 | PMP_X | PMP_W | PMP_R);
+            if (!(c & PMP_R)) c &= (uint8_t)~PMP_W;     /* W without R is reserved: W is dropped */
+            if (i < PMP_ENTRIES && !(pmpcfg[i] & PMP_L)) pmpcfg[i] = c;
+        }
+        break;
+    default:
+        if (addr >= 0x3b0 && addr <= 0x3bf) {
+            /* Locked entries cannot be written, nor can the address below
+             * a locked TOR entry (it is that entry's lower bound). */
+            int i = (int)(addr - 0x3b0);
+            int next_tor_locked = i < 15 && (pmpcfg[i + 1] & PMP_L) && ((pmpcfg[i + 1] >> 3) & 3) == 1;
+            if (i < PMP_ENTRIES && !(pmpcfg[i] & PMP_L) && !next_tor_locked) pmpaddr[i] = v;
+        }
+        break;                                          /* misa, mstatush, mip, triggers: writes ignored */
     }
 }
 
@@ -143,6 +199,9 @@ static uint32_t *dev_word(uint32_t addr) {
 
 /* Is there something at this byte address: RAM or a device register? */
 static int mapped(uint32_t addr) { return in_ram(addr) || dev_word(addr & ~3u) != NULL; }
+
+/* Can this byte be loaded (PMP_R) or stored to (PMP_W)? */
+static int can_access(uint32_t addr, int perm) { return mapped(addr) && pmp_ok(addr, perm); }
 
 static uint32_t read_byte(uint32_t addr) {          /* addr is mapped */
     if (in_ram(addr)) return ram[addr - RAM_BASE];
@@ -220,7 +279,7 @@ int main(int argc, char **argv) {
     uint64_t n = 0;                       /* trace lines so far (retired + trapped) */
     for (;; n++) {
         /* pc is always 4-byte aligned: misaligned targets trap at the jump. */
-        int      fetch_ok = in_ram(pc);
+        int      fetch_ok = in_ram(pc) && pmp_ok(pc, PMP_X);
         uint32_t insn = fetch_ok ? ram_word(pc) : 0;
         uint32_t opcode = insn & 0x7f, rd = (insn >> 7) & 31, f3 = (insn >> 12) & 7;
         uint32_t rs1 = (insn >> 15) & 31, rs2 = (insn >> 20) & 31, f7 = insn >> 25;
@@ -336,8 +395,8 @@ int main(int argc, char **argv) {
             else if (f3 == 1 || f3 == 5) size = 2;
             else if (f3 == 2) size = 4;
             else { ILLEGAL(); break; }
-            if (!mapped(addr)) { TRAP(CAUSE_LOAD_ACCESS, addr); break; }
-            if ((addr & 3) + size > 4 && !mapped(second)) { TRAP(CAUSE_LOAD_ACCESS, second); break; }
+            if (!can_access(addr, PMP_R)) { TRAP(CAUSE_LOAD_ACCESS, addr); break; }
+            if ((addr & 3) + size > 4 && !can_access(second, PMP_R)) { TRAP(CAUSE_LOAD_ACCESS, second); break; }
             for (uint32_t i = 0; i < size; i++)
                 v |= read_byte(addr + i) << (8 * i);
             maddr = addr; rmask = (1u << size) - 1; mrdata = v;
@@ -351,9 +410,9 @@ int main(int argc, char **argv) {
             uint32_t second = (addr & ~3u) + 4;
             if (f3 > 2) { ILLEGAL(); break; }
             size = 1u << f3;
-            if (!mapped(addr)) { TRAP(CAUSE_STORE_ACCESS, addr); break; }
+            if (!can_access(addr, PMP_W)) { TRAP(CAUSE_STORE_ACCESS, addr); break; }
             for (uint32_t i = 0; i < size; i++) {
-                if (addr + i == second && !mapped(second)) { TRAP(CAUSE_STORE_ACCESS, second); break; }
+                if (addr + i == second && !can_access(second, PMP_W)) { TRAP(CAUSE_STORE_ACCESS, second); break; }
                 write_byte(addr + i, b >> (8 * i));
             }
             if (trap >= 0) break;

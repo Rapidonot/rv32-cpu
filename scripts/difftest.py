@@ -18,6 +18,9 @@ A trace has one line per retired or trapping instruction, sixteen hex fields:
                    the memory fields and the csr fields are 0, next_pc is the
                    handler address, and cause/tval are what went into
                    mcause/mtval. insn is 0 if the fetch itself failed.
+                   An interrupt is such a line too: pc is the instruction it
+                   was taken on (it executes after the handler returns),
+                   cause has bit 31 set, insn and tval are 0.
     csr_wen        1: a CSR instruction wrote CSR csr_addr with csr_wdata
                    (the value before the CSR's own masking of unwritable bits)
 

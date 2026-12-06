@@ -30,7 +30,10 @@
 `default_nettype none
 
 module rv32_core #(
-    parameter [31:0] RESET_PC = 32'h8000_0000
+    parameter [31:0] RESET_PC = 32'h8000_0000,
+    // Number of PMP entries, 0 to 16. Each one costs comparators on the
+    // fetch address and on the data address; 0 removes PMP and its CSRs.
+    parameter        PMP_ENTRIES = 4
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -249,8 +252,13 @@ module rv32_core #(
         .funct3    (id_funct3)
     );
 
-    wire       id_trap  = id_fetch_err || id_illegal || id_is_ecall || id_is_ebreak;
-    wire [3:0] id_cause = id_fetch_err ? CAUSE_FETCH_ACCESS :
+    // PMP: may this instruction be executed from where it was fetched? The
+    // PMP registers are current for whatever is in ID or EX, because a CSR
+    // write flushes everything younger when it commits.
+    wire       pmp_f_deny, pmp_d_deny;
+    wire       id_no_exec = id_fetch_err || pmp_f_deny;
+    wire       id_trap  = id_no_exec || id_illegal || id_is_ecall || id_is_ebreak;
+    wire [3:0] id_cause = id_no_exec   ? CAUSE_FETCH_ACCESS :
                           id_illegal   ? CAUSE_ILLEGAL :
                           id_is_ecall  ? CAUSE_ECALL_M : CAUSE_BREAKPOINT;
 
@@ -339,16 +347,24 @@ module rv32_core #(
     wire [3:0]  irq_code;           // the one to take: 11, 3 or 7 (0 if none)
     wire        ex_irq = ex_valid && irq_pending && !ex_second && !ex_req_held;
 
+    // PMP denies this load or store (the word it is about to request): it
+    // becomes an access fault here, without ever reaching the bus.
+    wire        ex_pmp_fault = (ex_is_load || ex_is_store) && !ex_trap && pmp_d_deny;
+    wire [31:0] ex_fault_addr = ex_second ? {ex_word, 2'b00} : ex_rs1_imm;
+
     // An interrupt takes priority over any exception of the same instruction.
-    assign ex_trap_now = ex_valid && (ex_irq || ex_trap || ex_jump_misaligned);
-    wire [3:0]  ex_cause_now = ex_irq  ? irq_code :
-                               ex_trap ? ex_cause : CAUSE_FETCH_MISALIGNED;
+    assign ex_trap_now = ex_valid && (ex_irq || ex_trap || ex_jump_misaligned || ex_pmp_fault);
+    wire [3:0]  ex_cause_now = ex_irq       ? irq_code :
+                               ex_trap      ? ex_cause :
+                               ex_pmp_fault ? (ex_is_load ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS) :
+                                              CAUSE_FETCH_MISALIGNED;
     // mtval: the address that could not be fetched or accessed, the
     // instruction word for an illegal instruction, zero for ECALL/EBREAK and
     // for interrupts.
     wire [31:0] ex_tval_now  = ex_irq  ? 32'd0 :
                                ex_trap ? (ex_cause == CAUSE_FETCH_ACCESS ? ex_pc   :
                                           ex_cause == CAUSE_ILLEGAL      ? ex_insn : 32'd0) :
+                               ex_pmp_fault ? ex_fault_addr :
                                ex_target;
 
     // For a CSR instruction the "result" carried to MEM is its source
@@ -414,7 +430,9 @@ module rv32_core #(
     wire [31:0] mem_fault_addr = mem_second ? {mem_addr[31:2] + 30'd1, 2'b00} : mem_addr;
 
     // ----------------------------------------------------------- CSRs
-    wire [31:0] csr_rdata, trap_vector, mepc;
+    wire [31:0] csr_rdata_m, pmp_rdata, trap_vector, mepc;
+    wire        csr_is_pmp = mem_insn[31:22] == 10'b0011_1010_00 || mem_insn[31:24] == 8'h3b;
+    wire [31:0] csr_rdata  = csr_is_pmp ? pmp_rdata : csr_rdata_m;
     // CSRRW writes the operand, CSRRS sets its bits, CSRRC clears them.
     wire [31:0] csr_wdata = (mem_funct3[1:0] == 2'b01) ? mem_result :
                             (mem_funct3[1:0] == 2'b10) ? (csr_rdata |  mem_result) :
@@ -430,13 +448,27 @@ module rv32_core #(
                              mem_is_load ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS;
     wire [31:0] trap_tval  = mem_trap    ? mem_tval : mem_fault_addr;
 
-    rv32_csr csr (
+    rv32_pmp #(.ENTRIES(PMP_ENTRIES)) pmp (
+        .clk       (clk),
+        .rst       (rst),
+        .csr_addr  (mem_insn[31:20]),
+        .csr_rdata (pmp_rdata),
+        .csr_wen   (csr_wen),
+        .csr_wdata (csr_wdata),
+        .f_word    (id_pc[31:2]),
+        .f_deny    (pmp_f_deny),
+        .d_word    (ex_word),
+        .d_write   (ex_is_store),
+        .d_deny    (pmp_d_deny)
+    );
+
+    rv32_csr #(.HAS_PMP(PMP_ENTRIES != 0)) csr (
         .clk          (clk),
         .rst          (rst),
         .chk_addr     (id_insn[31:20]),
         .chk_exists   (id_csr_exists),
         .addr         (mem_insn[31:20]),
-        .rdata        (csr_rdata),
+        .rdata        (csr_rdata_m),
         .wen          (csr_wen),
         .wdata        (csr_wdata),
         .instr_commit (mem_commit && !mem_trap_any),
