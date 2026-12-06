@@ -1,4 +1,5 @@
 // EXPECT: PASS
+// REQUIRES: RVC=0
 // A taken branch to a misaligned address traps on the branch.
 #define EXPECT_CAUSE 0
 

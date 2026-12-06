@@ -1,4 +1,5 @@
 // EXPECT: PASS
+// REQUIRES: RVC=0
 // JALR to pc%4 == 2 traps on the JALR, without writing rd.
 #define EXPECT_CAUSE 0
 

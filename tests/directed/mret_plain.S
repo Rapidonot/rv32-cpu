@@ -1,4 +1,5 @@
 // EXPECT: PASS
+// REQUIRES: RVC=0
 // MRET outside a handler simply jumps to mepc (bits 1:0 ignored), and the
 // instructions behind it are not executed.
 #include "directed.h"

@@ -5,7 +5,7 @@
 // Instructions therefore see the CSRs strictly in program order.
 //
 // Implemented (machine mode only; there is no user mode yet):
-//   mstatus (MIE, MPIE; MPP reads 3), mstatush (0), misa (RV32IMA, read-only),
+//   mstatus (MIE, MPIE; MPP reads 3), mstatush (0), misa (RV32IMA[C], read-only),
 //   mie, mip (MEIP/MTIP/MSIP follow the three interrupt inputs, read-only),
 //   mtvec (direct and vectored), mscratch,
 //   mepc, mcause, mtval, mcycle[h], minstret[h] and their read-only shadows
@@ -16,7 +16,8 @@
 `default_nettype none
 
 module rv32_csr #(
-    parameter HAS_PMP = 1       // pmpcfg0-3 and pmpaddr0-15 exist (they live in rv32_pmp.v)
+    parameter HAS_PMP = 1,      // pmpcfg0-3 and pmpaddr0-15 exist (they live in rv32_pmp.v)
+    parameter RVC = 1           // the C extension: misa.C, and mepc may be 2 mod 4
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -65,7 +66,8 @@ module rv32_csr #(
                       MVENDORID = 12'hf11, MARCHID   = 12'hf12, MIMPID    = 12'hf13,
                       MHARTID   = 12'hf14, MCONFIGPTR = 12'hf15;
 
-    localparam [31:0] MISA_VALUE = 32'h4000_1101;   // RV32IMA
+    localparam [31:0] MISA_VALUE = (RVC != 0) ? 32'h4000_1105    // RV32IMAC
+                                              : 32'h4000_1101;   // RV32IMA
 
     reg        mstatus_mie, mstatus_mpie;
     reg        mie_meie, mie_mtie, mie_msie;
@@ -162,7 +164,8 @@ module rv32_csr #(
                     end
                     MTVEC:     mtvec    <= {wdata[31:2], 1'b0, wdata[0]};  // modes 0 and 1 only
                     MSCRATCH:  mscratch <= wdata;
-                    MEPC:      mepc     <= {wdata[31:2], 2'b00};           // IALIGN = 32
+                    // Bit 1 exists only when instructions can start there.
+                    MEPC:      mepc     <= {wdata[31:2], (RVC != 0) && wdata[1], 1'b0};
                     MCAUSE: begin
                         mcause_int  <= wdata[31];
                         mcause_code <= wdata[4:0];

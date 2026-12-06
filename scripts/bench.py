@@ -48,10 +48,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sim-dir", default=None, help="directory holding Vtb_soc (default: build/sim_soc)")
     ap.add_argument("--label", default="SoC as built by default")
+    ap.add_argument("--march", default="rv32im", help="rv32im (default) or rv32imac (compressed code)")
     a = ap.parse_args()
 
-    result, output, _, problems = run_soc.run_program(
-        "dhrystone", "verilator", sim_dir=Path(a.sim_dir) if a.sim_dir else None)
+    result, output, size, problems = run_soc.run_program(
+        "dhrystone", "verilator", sim_dir=Path(a.sim_dir) if a.sim_dir else None, march=a.march)
     m = re.search(r"^BENCH cycles=(\d+) instret=(\d+)$", output, re.M)
     if not m:
         problems.append("no BENCH line in the output")
@@ -67,12 +68,13 @@ def main():
     print(f"Dhrystone ({a.label}): {RUNS} runs, output verified; "
           f"{cycles / RUNS:.1f} cycles and {instret / RUNS:.1f} instructions per run "
           f"({cycles / instret:.2f} cycles per instruction); "
-          f"{per_mhz:.0f} Dhrystones/s per MHz = {per_mhz / 1757:.3f} DMIPS/MHz")
+          f"{per_mhz:.0f} Dhrystones/s per MHz = {per_mhz / 1757:.3f} DMIPS/MHz; "
+          f"program {size} bytes")
 
     failed = False
-    result, output, _, problems = run_soc.run_program(
+    result, output, size, problems = run_soc.run_program(
         "coremark", "verilator", max_cycles=100_000_000,
-        sim_dir=Path(a.sim_dir) if a.sim_dir else None)
+        sim_dir=Path(a.sim_dir) if a.sim_dir else None, march=a.march)
     ticks = re.search(r"^Total ticks      : (\d+)$", output, re.M)
     iters = re.search(r"^Iterations       : (\d+)$", output, re.M)
     if problems or not ticks or not iters:
@@ -82,13 +84,13 @@ def main():
         t, n = int(ticks.group(1)), int(iters.group(1))
         print(f"CoreMark ({a.label}): {n} iterations in simulation, output verified; "
               f"{t / n:.0f} cycles per iteration = {1e6 * n / t:.3f} iterations/s per MHz "
-              f"(not a reportable CoreMark score: the run is too short)")
+              f"(not a reportable CoreMark score: the run is too short); program {size} bytes")
 
     names = [l.split("#", 1)[0].strip() for l in (run_soc.SW / "rvbench/benchmarks.txt").read_text().splitlines()]
     for name in filter(None, names):
         result, output, _, problems = run_soc.run_program(
             f"rvbench:{name}", "verilator", max_cycles=50_000_000,
-            sim_dir=Path(a.sim_dir) if a.sim_dir else None)
+            sim_dir=Path(a.sim_dir) if a.sim_dir else None, march=a.march)
         m = re.search(r"^BENCH cycles=(\d+) instret=(\d+)$", output, re.M)
         if problems or not m:
             failed = True

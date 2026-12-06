@@ -35,6 +35,11 @@ ISA = ROOT / "third_party/riscv-tests/isa"
 ENV = {"p": ROOT / "third_party/riscv-tests/env/p"}
 LINK = ROOT / "third_party/riscv-tests/env/p/link.ld"
 BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
+# RVC=0 in the environment: the simulator in BUILD was built without the C
+# extension (make norvc). The reference model is told to behave the same,
+# and tests that need C are left out.
+RVC = int(os.environ.get("RVC", "1"))
+NEEDS_C = {"rv32uc"}
 PREFIXES = ["riscv64-unknown-elf-", "riscv64-elf-", "riscv32-unknown-elf-",
             "riscv32-elf-", "riscv-none-elf-", "riscv64-linux-gnu-"]
 
@@ -99,6 +104,8 @@ def run(sim, hexf, tohost, max_cycles, trace=None, stall=0, irq=0, irqlog=None):
         args.append(f"+irq={irq}")          # random interrupt requests, see tb/tb_top.v
     if stall and sim != "ref":
         args.append(f"+stall={stall}")      # random bus wait states, see tb/tb_top.v
+    if sim == "ref" and not RVC:
+        args.append("+rvc=0")
     if sim == "verilator":
         cmd = [str(BUILD / "sim/Vtb_top")] + args
     elif sim == "ref":
@@ -160,6 +167,9 @@ def main():
     if a.try_suite:
         suites = [(a.try_suite, "p", "rv32i_zicsr_zifencei")]
     for suite, env, march in suites:
+        if suite in NEEDS_C and not RVC:
+            print(f"  (suite {suite} needs the C extension: not run on this build)")
+            continue
         for src in sorted((ISA / suite).glob("*.S")):
             tid = f"{suite}/{src.stem}"
             if a.only in tid:
@@ -194,6 +204,7 @@ def main():
         {"sim": a.sim, "counts": counts, "results": results}, indent=1, sort_keys=True))
     label = a.sim + (" vs ref, traces compared" if a.diff and a.sim != "ref" else "")
     label += ", random bus stalls" if a.stall else ""
+    label += "" if RVC else ", core without C"
     print(f"ISA tests ({label}): {counts['PASS']} passed, {counts['FAIL']} failed, "
           f"{counts['SKIP']} skipped, {len(results)} total")
     if not results:

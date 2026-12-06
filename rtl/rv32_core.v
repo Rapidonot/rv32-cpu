@@ -1,7 +1,7 @@
-// rv32_core.v - five-stage pipelined RV32IM core.
+// rv32_core.v - five-stage pipelined RV32IMAC core.
 //
 //   IF   rv32_fetch issues the address on the instruction bus
-//   ID   the instruction arrives; decode, read registers
+//   ID   the instruction arrives; expand it if compressed, decode, read registers
 //   EX   forward operands, ALU, resolve branches, issue the data-bus request
 //   MEM  wait for the data-bus response, align load data
 //   WB   write the register file; the instruction retires (rvfi_*)
@@ -36,7 +36,12 @@ module rv32_core #(
     parameter        PMP_ENTRIES = 4,
     // 1: MUL* take one cycle in a 33 x 33 multiplier. 0: they take 33 cycles
     // of shift-and-add in the divider's datapath (see rv32_muldiv.v).
-    parameter        MUL_FAST = 1
+    parameter        MUL_FAST = 1,
+    // 1: the C extension. Instructions are 16 or 32 bits long and start at
+    // any even address. 0: 16-bit encodings are illegal instructions, and a
+    // jump to an address that is not a multiple of four traps (see
+    // docs/ARCHITECTURE.md for what else differs).
+    parameter        RVC = 1
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -111,6 +116,7 @@ module rv32_core #(
     reg        ex_is_lr, ex_is_sc, ex_is_amo;
     reg        ex_trap;             // already known to trap when it left ID
     reg [3:0]  ex_cause;
+    reg        ex_fetch_err2;       // the fetch failed in the instruction's second parcel
     reg        ex_second;           // doing the second half of a split access
     reg        ex_req_held;         // its bus request was offered and not yet accepted
 
@@ -209,11 +215,17 @@ module rv32_core #(
     // =================================================================
     wire        flush, ex_flush;
     wire [31:0] flush_pc, mem_flush_pc, ex_npc;
-    wire [31:0] id_pc, id_insn;
-    wire        id_fetch_err;
+    wire [31:0] id_pc, id_raw;
+    wire        id_fetch_err, id_fetch_err2;
     wire        if_valid;
+    wire [29:0] if_rsp_word;
+    wire        pmp_f_deny, pmp_d_deny;
 
-    rv32_fetch #(.RESET_PC(RESET_PC)) fetch (
+    // PMP is applied to every word as it arrives from the instruction bus:
+    // a word that may not be executed is treated like one that could not be
+    // fetched. The PMP registers cannot change between that moment and the
+    // word's use, because a CSR write flushes everything fetched.
+    rv32_fetch #(.RESET_PC(RESET_PC), .RVC(RVC)) fetch (
         .clk       (clk),
         .rst       (rst),
         .flush     (flush),
@@ -222,13 +234,15 @@ module rv32_core #(
         .req_ready (ibus_req_ready),
         .req_addr  (ibus_req_addr),
         .rsp_valid (ibus_rsp_valid),
-        .rsp_err   (ibus_rsp_err),
+        .rsp_err   (ibus_rsp_err || pmp_f_deny),
         .rsp_rdata (ibus_rsp_rdata),
+        .rsp_word  (if_rsp_word),
         .out_valid (if_valid),
         .out_ready (id_advance),
         .out_pc    (id_pc),
-        .out_insn  (id_insn),
-        .out_err   (id_fetch_err)
+        .out_insn  (id_raw),
+        .out_err   (id_fetch_err),
+        .out_err2  (id_fetch_err2)
     );
 
     // =================================================================
@@ -236,7 +250,23 @@ module rv32_core #(
     // =================================================================
     assign id_valid = if_valid;
 
-    wire        id_illegal, id_uses_rs1, id_uses_rs2, id_rd_wen;
+    // A compressed instruction is replaced by its 32-bit expansion for
+    // decoding. id_insn is the instruction as it was fetched, for the retire
+    // trace and for mtval: 16 bits, zero-extended, if it is compressed.
+    wire        id_is_c = (RVC != 0) && id_raw[1:0] != 2'b11;
+    wire [31:0] id_expanded;
+    wire        id_c_illegal;
+    rv32_cexpand cexpand (
+        .c       (id_raw[15:0]),
+        .insn    (id_expanded),
+        .illegal (id_c_illegal)
+    );
+    wire [31:0] id_insn = id_is_c ? {16'd0, id_raw[15:0]} : id_raw;
+    wire [31:0] id_dec  = id_is_c ? id_expanded : id_raw;
+    wire        id_dec_illegal;
+    wire        id_illegal = id_dec_illegal || (id_is_c && id_c_illegal);
+
+    wire        id_uses_rs1, id_uses_rs2, id_rd_wen;
     wire [4:0]  id_rs1, id_rs2, id_rd;
     wire [31:0] id_imm;
     wire [2:0]  id_funct3;
@@ -247,7 +277,7 @@ module rv32_core #(
     wire        id_is_lr, id_is_sc, id_is_amo;
 
     rv32_decode decode (
-        .insn      (id_insn),
+        .insn      (id_dec),
         .csr_exists(id_csr_exists),
         .is_csr    (id_is_csr),
         .csr_writes(id_csr_writes),
@@ -255,7 +285,7 @@ module rv32_core #(
         .is_ecall  (id_is_ecall),
         .is_ebreak (id_is_ebreak),
         .is_mret   (id_is_mret),
-        .illegal   (id_illegal),
+        .illegal   (id_dec_illegal),
         .rs1       (id_rs1),
         .rs2       (id_rs2),
         .rd        (id_rd),
@@ -280,11 +310,8 @@ module rv32_core #(
         .funct3    (id_funct3)
     );
 
-    // PMP: may this instruction be executed from where it was fetched? The
-    // PMP registers are current for whatever is in ID or EX, because a CSR
-    // write flushes everything younger when it commits.
-    wire       pmp_f_deny, pmp_d_deny;
-    wire       id_no_exec = id_fetch_err || pmp_f_deny;
+    // A fetch that failed: bus error, or PMP does not allow execution there.
+    wire       id_no_exec = id_fetch_err;
     wire       id_trap  = id_no_exec || id_illegal || id_is_ecall || id_is_ebreak;
     wire [3:0] id_cause = id_no_exec   ? CAUSE_FETCH_ACCESS :
                           id_illegal   ? CAUSE_ILLEGAL :
@@ -312,8 +339,10 @@ module rv32_core #(
     // wins, so MEM is checked before WB. MEM never holds a load here: the
     // load-use stall keeps a dependent instruction in ID until the load is
     // in WB.
+    // (Nor the write half of an AMO, for the same reason; its read half
+    // counts as a load here.)
     wire mem_fwd = mem_valid && !mem_trap && mem_rd_wen && !mem_is_load && !mem_is_csr &&
-                   !mem_is_amo && mem_rd != 5'd0;
+                   mem_rd != 5'd0;
 
     wire [31:0] ex_a = (mem_fwd && mem_rd == ex_rs1) ? mem_result :
                        (wb_wen  && wb_rd  == ex_rs1) ? wb_result  : ex_rs1v;
@@ -341,7 +370,8 @@ module rv32_core #(
         endcase
     end
 
-    wire [31:0] ex_pc4     = ex_pc + 32'd4;
+    wire        ex_is_c    = (RVC != 0) && ex_insn[1:0] != 2'b11;
+    wire [31:0] ex_pc4     = ex_pc + (ex_is_c ? 32'd2 : 32'd4);     // the next instruction
     wire [31:0] ex_pc_imm  = ex_pc + ex_imm;                 // JAL, branch, AUIPC
     wire [31:0] ex_rs1_imm = ex_a + ex_imm;                  // JALR target, data address
     wire        ex_jump    = ex_is_jal || ex_is_jalr || (ex_is_branch && ex_taken);
@@ -384,8 +414,9 @@ module rv32_core #(
     end
 
     // Without the C extension a jump to an address that is not a multiple of
-    // four traps, on the jump itself. Bit 0 of a target is always zero.
-    wire ex_jump_misaligned = ex_jump && ex_target[1];
+    // four traps, on the jump itself. With it every even address will do.
+    // Bit 0 of a target is always zero.
+    wire ex_jump_misaligned = (RVC == 0) && ex_jump && ex_target[1];
 
     // Interrupts. If an enabled interrupt is pending, whatever is in EX is
     // interrupted: it will commit as a trap and be executed after the
@@ -419,7 +450,7 @@ module rv32_core #(
     // instruction word for an illegal instruction, zero for ECALL/EBREAK and
     // for interrupts.
     wire [31:0] ex_tval_now  = ex_irq  ? 32'd0 :
-                               ex_trap ? (ex_cause == CAUSE_FETCH_ACCESS ? ex_pc   :
+                               ex_trap ? (ex_cause == CAUSE_FETCH_ACCESS ? ex_pc + {30'd0, ex_fetch_err2, 1'b0} :
                                           ex_cause == CAUSE_ILLEGAL      ? ex_insn : 32'd0) :
                                ex_a_misaligned ? ex_rs1_imm :
                                ex_pmp_fault ? ex_fault_addr :
@@ -538,17 +569,17 @@ module rv32_core #(
         .csr_rdata (pmp_rdata),
         .csr_wen   (csr_wen),
         .csr_wdata (csr_wdata),
-        .f_word    (id_pc[31:2]),
+        .f_word    (if_rsp_word),
         .f_deny    (pmp_f_deny),
         .d_word    (ex_word),
         .d_write   (ex_is_store || ex_is_amo),
         .d_deny    (pmp_d_deny)
     );
 
-    rv32_csr #(.HAS_PMP(PMP_ENTRIES != 0)) csr (
+    rv32_csr #(.HAS_PMP(PMP_ENTRIES != 0), .RVC(RVC)) csr (
         .clk          (clk),
         .rst          (rst),
-        .chk_addr     (id_insn[31:20]),
+        .chk_addr     (id_dec[31:20]),
         .chk_exists   (id_csr_exists),
         .addr         (mem_insn[31:20]),
         .rdata        (csr_rdata_m),
@@ -727,6 +758,7 @@ module rv32_core #(
                 ex_is_amo    <= id_is_amo;
                 ex_trap      <= id_trap;
                 ex_cause     <= id_cause;
+                ex_fetch_err2 <= id_fetch_err2;
             end else begin
                 // EX is held while MEM and WB may move on, taking the values
                 // being forwarded with them. Capture those values now.

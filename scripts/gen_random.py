@@ -43,10 +43,20 @@ The same seed always gives the same program. Programs are built from:
     never reach outside the data region, so code, `tohost` and the device
     registers stay usable.
 
+  * the C extension (unless --rvc 0): the program is assembled for RV32IMAC,
+    so the assembler compresses what it can and instructions start at any
+    even address; on top of that every RV32C instruction is emitted
+    explicitly (register-register and immediate forms, c.lw/c.sw, the
+    stack-pointer forms, c.j/c.jal/c.jr/c.jalr/c.beqz/c.bnez), plus the
+    HINT encodings and 16-bit words that are not instructions. With
+    --rvc 0 there is none of that, and a jump to an address that is 2 mod 4
+    is generated as the trap it then is.
+
 x31 belongs to the trap handler and is never written by the program itself.
-The handler borrows mscratch to save x30 while it rearms the timer, so the
-program's own value in mscratch does not survive a timer interrupt (the
-reference model sees the same).
+The handler borrows mscratch to save x30 while it rearms the timer (and,
+with C, while it works out how long the instruction that trapped is), so the
+program's own value in mscratch does not survive a trap (the reference model
+sees the same).
 Every other register is given a random value first, so the result does not
 depend on reset state. The program ends by storing 1 to `tohost` (RESULT
 PASS).
@@ -91,10 +101,19 @@ ILLEGAL_WORDS = [0x00000000, 0xffffffff, 0x04a50533, 0x40a54533, 0x02051513,
                  # lr.w with rs2 != 0, and two reserved funct5 values
                  0x00a5352f, 0x00a5052f, 0x1055252f, 0x28a5252f, 0x30a5252f]
 STORES = [("sb", 1), ("sh", 2), ("sw", 4)]
+# 16-bit words that are not RV32C instructions (see tests/directed/rvc_illegal.S)
+C_ILLEGAL = [0x0000, 0x0004, 0x2188, 0x6188, 0x8188, 0xa188, 0xe188, 0x6101, 0x6581,
+             0x9181, 0x9585, 0x9d8d, 0x9dad, 0x9dcd, 0x9ded, 0x1582, 0x4002, 0x8002,
+             0x2002, 0x6002, 0xa002, 0xe002]
+# ... and HINTs, which are instructions that do nothing: c.nop with an
+# immediate, c.li/c.lui/c.mv/c.add/c.slli with rd = x0, shifts by 0, c.addi 0
+C_HINTS = [0x0005, 0x4015, 0x6015, 0x802e, 0x902e, 0x0016, 0x0582, 0x8181, 0x8581, 0x0581,
+           0x007d, 0x407d, 0x8076, 0x9076, 0x0001]
 
 
 class Gen:
-    def __init__(self, seed, size):
+    def __init__(self, seed, size, rvc=1):
+        self.rvc = rvc              # the core has the C extension
         self.r = random.Random(seed)
         self.seed = seed
         self.budget = size          # static instructions left to emit
@@ -291,13 +310,109 @@ class Gen:
             # than that would be inside RAM, where a store could hit code.
             off = self.r.choice([0, 0, 0, 1, 2, 4, self.r.randrange(0, 0xf8)])
             self.emit(f"{op} {reg}, {off}({base})")
-        else:                                               # misaligned jump target
+        elif not self.rvc:                                  # misaligned jump target
             base = self.dst(allow_zero=False)
             here = self.label()
             self.emit(f"la {base}, {here} + 2")
             self.budget -= 1
             self.emit(f"jalr {self.dst()}, {self.r.choice([0, 1])}({base})")
             self.place(here)
+        elif self.r.random() < 0.5:
+            # With C the same jump is legal: no trap. The target is forced
+            # to an address that is 2 mod 4.
+            base = self.dst(allow_zero=False)
+            here = self.label()
+            self.emit(f"la {base}, {here}")
+            self.budget -= 1
+            self.emit(f"jalr {self.dst()}, {self.r.choice([0, 1])}({base})")
+            self.lines += ["        .balign 4", "        c.nop"]
+            self.place(here)
+        else:                                               # a 16-bit illegal instruction
+            self.emit(f".2byte {self.r.choice(C_ILLEGAL):#06x}")
+
+    def creg(self):
+        """One of x8..x15 that may be written, or None."""
+        free = [n for n in range(8, 16) if n not in self.reserved]
+        return f"x{self.r.choice(free)}" if free else None
+
+    def compressed(self):
+        """An explicitly compressed instruction (or a short sequence around
+        one). The assembler also compresses ordinary instructions where it
+        can, but with random registers that is rare; this makes sure every
+        RV32C instruction appears."""
+        cr = self.creg()
+        if not self.rvc or cr is None:
+            return self.arith()
+        any8 = lambda: f"x{self.r.randrange(8, 16)}"
+        full = lambda: self.dst(allow_zero=False)
+        nz = lambda: f"x{self.r.randrange(1, 32)}"
+        imm6 = lambda: self.r.choice([self.r.randint(-32, 31), -32, 31, 1, -1])
+        k = self.r.randrange(14)
+        if k == 0:
+            self.emit(f"c.li {full()}, {imm6()}")
+        elif k == 1:
+            self.emit(f"c.addi {full()}, {imm6() or 1}")
+        elif k == 2:
+            rd = full()
+            if rd == "x2":
+                return self.arith()
+            self.emit(f"c.lui {rd}, {self.r.choice([self.r.randint(1, 31), self.r.randint(0xfffe0, 0xfffff)]):#x}")
+        elif k == 3:
+            self.emit(f"c.slli {full()}, {self.r.randint(1, 31)}")
+        elif k == 4:
+            op = self.r.choice(["c.srli", "c.srai", "c.andi"])
+            self.emit(f"{op} {cr}, {imm6() if op == 'c.andi' else self.r.randint(1, 31)}")
+        elif k == 5:
+            self.emit(f"{self.r.choice(['c.sub', 'c.xor', 'c.or', 'c.and'])} {cr}, {any8()}")
+        elif k == 6:
+            self.emit(f"{self.r.choice(['c.mv', 'c.add'])} {full()}, {nz()}")
+        elif k in (7, 8):                       # c.lw, c.sw
+            off = self.r.randrange(0, 128, 4)
+            target = self.r.randrange(0, DATA_BYTES, 4)
+            if self.pmp_edges and self.r.random() < 0.3:
+                target = min(max((self.r.choice(self.pmp_edges) & ~3) + self.r.choice([-4, 0, 4]), 0),
+                             DATA_BYTES - 4)
+            self.emit(f"la {cr}, rnd_data + {target - off}")
+            self.budget -= 1
+            if k == 7:
+                self.emit(f"c.lw {self.creg()}, {off}({cr})")
+            else:
+                self.emit(f"c.sw {any8()}, {off}({cr})")
+        elif k in (9, 10):                      # the stack-pointer forms
+            if 2 in self.reserved:
+                return self.arith()
+            self.emit(f"la x2, rnd_data + {self.r.randrange(0, DATA_BYTES - 1024, 4)}")
+            self.budget -= 1
+            j = self.r.randrange(4)
+            if j == 0:
+                self.emit(f"c.lwsp {full()}, {self.r.randrange(0, 256, 4)}(sp)")
+            elif j == 1:
+                self.emit(f"c.swsp {self.src()}, {self.r.randrange(0, 256, 4)}(sp)")
+            elif j == 2:
+                self.emit(f"c.addi4spn {cr}, sp, {self.r.randrange(4, 1024, 4)}")
+            else:
+                self.emit(f"c.addi16sp sp, {self.r.choice([-512, 496, 16, -16, self.r.randrange(32, 496, 16)])}")
+        elif k in (11, 12):                     # control flow over a few instructions
+            over = self.label()
+            j = self.r.randrange(5)
+            if j == 0:
+                self.emit(f"c.j {over}")
+            elif j == 1:
+                self.emit(f"{self.r.choice(['c.beqz', 'c.bnez'])} {any8()}, {over}")
+            elif j == 2 and 1 not in self.reserved:
+                self.emit(f"c.jal {over}")
+            elif 1 not in self.reserved:
+                base = full()
+                self.emit(f"la {base}, {over}")
+                self.budget -= 1
+                self.emit(f"{self.r.choice(['c.jr', 'c.jalr'])} {base}")
+            else:
+                self.emit(f"c.j {over}")
+            for _ in range(self.r.randint(0, 3)):
+                self.arith()
+            self.place(over)
+        else:
+            self.emit(f".2byte {self.r.choice(C_HINTS):#06x}")
 
     def pmp_lock(self):
         """Lock one PMP entry over part of the data region. Only called at
@@ -425,6 +540,8 @@ class Gen:
                 self.arith()
             elif k < 0.42:
                 self.muldiv()
+            elif k < 0.49:
+                self.compressed()               # (plain arithmetic without C)
             elif k < 0.57:
                 self.mem()
             elif k < 0.62:
@@ -477,6 +594,7 @@ class Gen:
         out += ["        .word 0        # never reached",
                 "",
                 "        .balign 4",
+                "        .option norvc  # the vector's entries must be four bytes each",
                 "rnd_vector:            # vectored mtvec (odd seeds): every entry leads to the handler",
                 *["        j rnd_handler"] * 16,
                 "rnd_handler:",
@@ -486,10 +604,21 @@ class Gen:
                 f"        divu x{HANDLER_REG}, x{HANDLER_REG}, x{HANDLER_REG}",
                 f"        csrr x{HANDLER_REG}, mcause",
                 f"        bltz x{HANDLER_REG}, rnd_irq",
-                f"        csrr x{HANDLER_REG}, mepc       # exception: skip the instruction that trapped",
-                f"        addi x{HANDLER_REG}, x{HANDLER_REG}, 4",
-                f"        csrw mepc, x{HANDLER_REG}",
-                "        mret",
+                *([f"        csrr x{HANDLER_REG}, mepc       # exception: skip the instruction that trapped",
+                   f"        addi x{HANDLER_REG}, x{HANDLER_REG}, 4",
+                   f"        csrw mepc, x{HANDLER_REG}",
+                   "        mret"] if not self.rvc else
+                  ["        csrw mscratch, x30      # exception: skip the instruction that trapped,",
+                   "        csrr x30, mepc          # which is 2 bytes long unless its low bits are 11",
+                   f"        lhu x{HANDLER_REG}, 0(x30)",
+                   f"        andi x{HANDLER_REG}, x{HANDLER_REG}, 3",
+                   f"        addi x{HANDLER_REG}, x{HANDLER_REG}, -3",
+                   "        addi x30, x30, 2",
+                   f"        bnez x{HANDLER_REG}, 1f",
+                   "        addi x30, x30, 2",
+                   "1:      csrw mepc, x30",
+                   "        csrr x30, mscratch",
+                   "        mret"]),
                 "rnd_irq:               # interrupt: remove the request and resume",
                 f"        andi x{HANDLER_REG}, x{HANDLER_REG}, 15",
                 f"        addi x{HANDLER_REG}, x{HANDLER_REG}, -3",
@@ -526,8 +655,8 @@ class Gen:
         return "\n".join(out) + "\n"
 
 
-def generate(seed, size=400):
-    return Gen(seed, size).program()
+def generate(seed, size=400, rvc=1):
+    return Gen(seed, size, rvc).program()
 
 
 def main():
@@ -535,8 +664,10 @@ def main():
     ap.add_argument("seed", type=int)
     ap.add_argument("--size", type=int, default=400,
                     help="approximate number of static instructions (default 400)")
+    ap.add_argument("--rvc", type=int, default=1, choices=[0, 1],
+                    help="0: for a core without the C extension (default 1)")
     a = ap.parse_args()
-    print(generate(a.seed, a.size), end="")
+    print(generate(a.seed, a.size, a.rvc), end="")
 
 
 if __name__ == "__main__":

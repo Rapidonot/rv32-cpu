@@ -36,13 +36,13 @@ OUT = isa.BUILD / "random"
 def build(prefix, seed, size):
     src, elf = OUT / f"seed{seed}.S", OUT / f"seed{seed}.elf"
     binf, hexf = OUT / f"seed{seed}.bin", OUT / f"seed{seed}.hex"
-    src.write_text(gen_random.generate(seed, size))
-    cmd = [prefix + "gcc", "-march=rv32ima_zicsr", "-mabi=ilp32", "-static", "-nostdlib",
+    src.write_text(gen_random.generate(seed, size, rvc=isa.RVC))
+    cmd = [prefix + "gcc", "-march=rv32imac_zicsr" if isa.RVC else "-march=rv32ima_zicsr", "-mabi=ilp32", "-static", "-nostdlib",
            "-nostartfiles", f"-T{isa.LINK}", str(src), "-o", str(elf)]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         # Older toolchains do not know the Zicsr name; CSR instructions are in rv32i there.
-        cmd[1] = "-march=rv32ima"
+        cmd[1] = "-march=rv32imac" if isa.RVC else "-march=rv32ima"
         r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         return None, None, "BUILD_ERROR " + r.stderr.strip()[-300:]
@@ -108,6 +108,7 @@ def main():
     for s, r in bad:
         print(f"  FAIL seed {s}: {r}")
     stalls = ", random bus stalls" if a.stall else ""
+    stalls += "" if isa.RVC else ", core without C"
     print(f"Random difftest ({a.sim} vs ref{stalls}): {len(results) - len(bad)} of {len(results)} seeds "
           f"match, {total} instructions compared, {irqs} interrupts taken")
     if not results:

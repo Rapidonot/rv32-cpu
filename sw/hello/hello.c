@@ -24,7 +24,8 @@ uint32_t trap_handler(uint32_t mcause, uint32_t mepc, uint32_t mtval) {
     }
     if (mcause == 5) {                      /* load access fault: skip the load */
         fault_hits++;
-        return mepc + 4;
+        /* A compressed instruction is two bytes long: its low bits are not 11. */
+        return mepc + ((*(const volatile uint16_t *)mepc & 3) == 3 ? 4 : 2);
     }
     if (mcause == 1) {                      /* instruction access fault: back to jump_to's caller */
         fault_hits++;

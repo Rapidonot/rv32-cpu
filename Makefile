@@ -18,6 +18,8 @@
 #                benchmark's output (scripts/bench.py)
 #   make mulslow the ISA, directed and random checks on a core built with the
 #                multi-cycle multiplier (MUL_FAST=0), on Verilator
+#   make norvc   the ISA, directed and random checks on a core built without
+#                the C extension (RVC=0), on Verilator
 #   make mutants prove the checks catch bugs: inject each RTL bug in
 #                tests/mutants.txt and require a failure (slow; not in check)
 #   make synth-stat  early size check: yosys synth_gowin cell counts for the
@@ -40,15 +42,20 @@ TB       := tb/tb_top.v
 NPROC    := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 # VEXTRA: extra Verilator options, e.g. -GMUL_FAST=0 to set a testbench parameter.
 VEXTRA   ?=
-VFLAGS   := -Wall -Wno-fatal --top-module tb_top $(VEXTRA)
+# RVC=0 builds the core without the C extension (see 'make norvc'); the test
+# scripts read it from the environment.
+RVC      ?= 1
+export RVC
+VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: check lint mulslow synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: check lint mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
-check: lint isa-ref isa isa-iverilog directed random stall mulslow soc-test bench
+check: lint isa-ref isa isa-iverilog directed random stall mulslow norvc soc-test bench
 	@echo "CHECK PASSED"
 
 lint:
 	verilator --lint-only -Wall --top-module rv32_core $(RTL)
+	verilator --lint-only -Wall -GRVC=0 --top-module rv32_core $(RTL)
 	@# The SoC, with the core in its default configuration. (The core is
 	@# not lint-clean yet with PMP_ENTRIES=0 or MUL_FAST=0: unused signals.)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module rv32_soc $(RTL) $(SOC)
@@ -84,13 +91,20 @@ soc-test hello: sim-soc sim-soc-iverilog
 	python3 scripts/run_soc.py hello --sim iverilog
 	python3 scripts/run_soc.py echo --sim verilator
 	python3 scripts/run_soc.py echo --sim iverilog
+	@# The same programs compiled to compressed code.
+	python3 scripts/run_soc.py hello --march rv32imac --sim verilator
+	python3 scripts/run_soc.py hello --march rv32imac --sim iverilog
+	python3 scripts/run_soc.py echo --march rv32imac --sim verilator
+	python3 scripts/run_soc.py echo --march rv32imac --sim iverilog
 
 # The SoC as it is built by default (iterative multiplier, no PMP), and with
 # the single-cycle multiplier. Benchmark compiler flags: sw/dhrystone/build.txt.
 bench: sim-soc
 	python3 scripts/bench.py --label "iterative multiplier, MUL_FAST=0"
+	python3 scripts/bench.py --march rv32imac --label "iterative multiplier, compressed code (rv32imac)"
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/soc_mulfast VEXTRA=-GMUL_FAST=1 sim-soc
 	python3 scripts/bench.py --sim-dir $(BUILD)/soc_mulfast/sim_soc --label "single-cycle multiplier, MUL_FAST=1"
+	python3 scripts/bench.py --sim-dir $(BUILD)/soc_mulfast/sim_soc --march rv32imac --label "single-cycle multiplier, compressed code (rv32imac)"
 
 ref: $(BUILD)/ref/rv32_ref
 $(BUILD)/ref/rv32_ref: ref/rv32_ref.c
@@ -139,6 +153,12 @@ stall-iverilog: sim-iverilog ref
 # simulators apart.
 mulslow:
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/mulslow VEXTRA=-GMUL_FAST=0 isa directed-verilator random-verilator
+
+# The core without the C extension (RVC=0): 16-bit encodings are illegal and
+# jumps to addresses that are 2 mod 4 trap. The tests of that behaviour only
+# run here; rv32uc and the tests of compressed code only on the default build.
+norvc:
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/norvc RVC=0 isa directed-verilator random-verilator
 
 SYNTH_PMP      ?= 4
 SYNTH_MUL_FAST ?= 1

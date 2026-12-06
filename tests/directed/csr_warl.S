@@ -6,9 +6,13 @@
 TEST_BEGIN
         li a0, -1
         csrr s1, mtvec                  // keep the handler address
-        csrw mepc, a0                   // bits 1:0 are always zero
-        csrr a1, mepc
+        csrw mepc, a0                   // bit 0 is always zero; so is bit 1
+        csrr a1, mepc                   // unless the core has the C extension
+#if RVC
+        li a2, 0xfffffffe
+#else
         li a2, 0xfffffffc
+#endif
         bne a1, a2, bad
         csrw mtvec, a0                  // mode: bit 1 is always zero
         csrr a1, mtvec
@@ -30,7 +34,11 @@ TEST_BEGIN
         csrw misa, x0
         csrr a1, misa
         bne a1, a3, bad
+#if RVC
+        li a2, 0x40001105               // RV32IMAC
+#else
         li a2, 0x40001101               // RV32IMA
+#endif
         bne a1, a2, bad
         csrw mip, a0                    // no interrupt sources: stays 0
         csrr a1, mip

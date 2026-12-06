@@ -5,7 +5,12 @@ Usage: scripts/run_directed.py [--sim verilator|iverilog] [--stall SEED] [--only
 
 Each tests/directed/*.S starts with "// EXPECT: <KIND>" where KIND is the
 first word of the RESULT line the run must end with (PASS, FAIL, TRAP,
-BUSERR). A test passes when the RTL produces that kind AND its RESULT line
+BUSERR). A second line "// REQUIRES: RVC=0" or "// REQUIRES: RVC=1" marks a
+test of behaviour that only exists without, or only with, the C extension
+(for example: a jump to an address that is 2 mod 4 traps without C and is
+legal with it). Such a test runs only on the matching build: the default one
+has C, `make norvc` runs everything on a core built with RVC=0. Tests are
+assembled with -DRVC=<0|1> so that one test can state both expectations. A test passes when the RTL produces that kind AND its RESULT line
 and retire trace are identical to the reference model's. These tests cover
 what the ISA suite and the random programs cannot: how runs end when the
 core must refuse an instruction.
@@ -27,7 +32,7 @@ OUT = isa.BUILD / "directed"
 def build(prefix, src):
     elf, binf, hexf = (OUT / (src.stem + ext) for ext in (".elf", ".bin", ".hex"))
     r = subprocess.run([prefix + "gcc", "-march=rv32ima_zicsr_zifencei", "-mabi=ilp32", "-static",
-                        "-nostdlib", "-nostartfiles", f"-I{SRC}", f"-T{isa.LINK}",
+                        "-nostdlib", "-nostartfiles", f"-DRVC={isa.RVC}", f"-I{SRC}", f"-T{isa.LINK}",
                         str(src), "-o", str(elf)], capture_output=True, text=True)
     if r.returncode != 0:
         return None, None, "BUILD_ERROR " + r.stderr.strip()[-300:]
@@ -53,12 +58,17 @@ def main():
     prefix = isa.find_prefix()
     OUT.mkdir(parents=True, exist_ok=True)
 
-    npass, total = 0, 0
+    npass, total, other = 0, 0, 0
     for src in sorted(SRC.glob("*.S")):
         if a.only not in src.stem:
             continue
+        head = src.read_text().splitlines()[:2]
+        first = head[0]
+        if len(head) > 1 and head[1].startswith("// REQUIRES: RVC="):
+            if int(head[1].split("=")[1]) != isa.RVC:
+                other += 1
+                continue
         total += 1
-        first = src.read_text().splitlines()[0]
         if not first.startswith("// EXPECT: "):
             print(f"  FAIL {src.stem}: first line must be '// EXPECT: <KIND>'")
             continue
@@ -77,7 +87,9 @@ def main():
             if a.verbose:
                 print(f"  OK   {src.stem}: {res}")
     stalls = ", random bus stalls" if a.stall else ""
-    print(f"Directed tests ({a.sim} vs ref{stalls}): {npass} of {total} passed")
+    stalls += "" if isa.RVC else ", core without C"
+    skipped = f" ({other} more are for a core {'without' if isa.RVC else 'with'} C)" if other else ""
+    print(f"Directed tests ({a.sim} vs ref{stalls}): {npass} of {total} passed{skipped}")
     if total == 0:
         sys.exit("error: no tests selected")
     sys.exit(0 if npass == total else 1)

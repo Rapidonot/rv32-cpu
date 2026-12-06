@@ -892,9 +892,12 @@
 -wb_result   <= (mem_is_load || mem_is_amo) ? load_val :
 +wb_result   <= mem_is_amo ? mem_wdata : mem_is_load ? load_val :
 
-== a_amo_forwarded: the stage after an AMO forwards from it as if it were an ALU instruction
--!mem_is_amo && mem_rd != 5'd0;
-+mem_rd != 5'd0;
+# Not a bug, found by running it (it survived every check): "MEM forwards
+# from an AMO as if it were an ALU instruction", by dropping a `!mem_is_amo`
+# term from mem_fwd. The read half of an AMO is excluded as a load already,
+# and nothing that reads the AMO's rd can be in EX while its write half is
+# in MEM (the load-use stall holds it in ID). The term was redundant and has
+# been removed from the RTL.
 
 == a_amo_no_load_use: an instruction that needs an AMO's result does not wait for it
 -assign load_use = id_valid && !id_trap && ex_valid && (ex_is_load || ex_is_amo) && !ex_trap && ex_rd != 5'd0 &&

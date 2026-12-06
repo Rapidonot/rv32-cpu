@@ -1,4 +1,5 @@
 // EXPECT: PASS
+// REQUIRES: RVC=0
 // JAL to an address that is not a multiple of 4 traps on the JAL (cause 0).
 #define EXPECT_CAUSE 0
 

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Build a C program from sw/<name>/ and run it on the simulated SoC.
 
-Usage: scripts/run_soc.py <name> [--sim verilator|iverilog] [--max-cycles N] [-v]
+Usage: scripts/run_soc.py <name> [--sim verilator|iverilog] [--march M] [--max-cycles N] [-v]
+
+--march rv32imac compiles the program (and sw/common) to compressed code;
+the default is rv32im.
 
 The program is compiled with sw/common (crt0.S, libc.c, link.ld) for a RAM
 of the size the SoC testbench has, loaded into the simulated SoC
@@ -39,10 +42,10 @@ OUT = isa.BUILD / "sw"
 RAM_BYTES = 16384 * 4       # RAM_WORDS in tb/tb_soc.v
 
 
-def build(prefix, name):
+def build(prefix, name, march="rv32im"):
     name, _, variant = name.partition(":")
     tag = f"{name}-{variant}" if variant else name
-    out = OUT / tag
+    out = OUT / (tag if march == "rv32im" else f"{tag}.{march}")
     out.mkdir(parents=True, exist_ok=True)
     elf, binf, hexf = out / f"{tag}.elf", out / f"{tag}.bin", out / f"{tag}.hex"
     srcs = ([SW / "common/crt0.S", SW / "common/libc.c"] + sorted((SW / name).glob("*.c")) +
@@ -64,7 +67,7 @@ def build(prefix, name):
                 includes.append(f"-I{isa.ROOT / val.strip()}")
             elif key == "cflags":
                 cflags = val.split()
-    cmd = [prefix + "gcc", "-march=rv32im_zicsr", "-mabi=ilp32", *cflags,
+    cmd = [prefix + "gcc", f"-march={march}_zicsr", "-mabi=ilp32", *cflags,
            "-ffreestanding", "-fno-builtin", "-nostdlib", "-static", "-ffunction-sections",
            *includes, f"-I{SW / 'common'}", f"-T{SW / 'common/link.ld'}",
            f"-Wl,--defsym=__ram_size={RAM_BYTES}", "-Wl,--gc-sections",
@@ -91,9 +94,9 @@ def line_matches(got, want):
     return re.fullmatch(pattern, got) is not None
 
 
-def run_program(name, sim="verilator", max_cycles=5_000_000, sim_dir=None):
+def run_program(name, sim="verilator", max_cycles=5_000_000, sim_dir=None, march="rv32im"):
     """Build and run; return (result line, program output, program size, problems)."""
-    hexf, size = build(isa.find_prefix(), name)
+    hexf, size = build(isa.find_prefix(), name, march)
     args = [f"+hex={hexf}", f"+max_cycles={max_cycles}"]
     typed = SW / name.partition(":")[0] / "uart_in.txt"
     if typed.exists():
@@ -135,15 +138,16 @@ def main():
     ap.add_argument("name")
     ap.add_argument("--sim", default="verilator", choices=["verilator", "iverilog"])
     ap.add_argument("--max-cycles", type=int, default=5_000_000)
+    ap.add_argument("--march", default="rv32im", help="rv32im (default) or rv32imac")
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
 
-    result, output, size, problems = run_program(a.name, a.sim, a.max_cycles)
+    result, output, size, problems = run_program(a.name, a.sim, a.max_cycles, march=a.march)
     if a.verbose:
         sys.stdout.write(output)
     expected = (SW / a.name.partition(":")[0] / "expected.txt").read_text()
 
-    label = f"SoC program {a.name} ({a.sim})"
+    label = f"SoC program {a.name} ({a.sim}{'' if a.march == 'rv32im' else ', ' + a.march})"
     if problems:
         print(f"{label}: FAILED")
         for p in problems:

@@ -11,11 +11,13 @@
  *   +max_cycles=<n>    instruction limit (default 2,000,000)
  *   +trace=<file>      retire trace, one line per retired instruction
  *   +irqlog=<file>     interrupt log written by the testbench (see below)
+ *   +rvc=<0|1>         model a core without (0) or with (1, the default) the
+ *                      C extension, like the core's RVC parameter
  *
  * Deliberately written as a direct transcription of the ISA manual, sharing
  * no code or structure with the RTL. Extend it with every new core feature.
  *
- * Current scope: RV32IMA + Zicsr, machine mode only, exceptions, the three
+ * Current scope: RV32IMAC + Zicsr, machine mode only, exceptions, the three
  * machine interrupts and PMP (PMP_ENTRIES entries, 4-byte granularity). Misaligned loads and stores work. There is no way
  * for a program to stop the model except by writing tohost; a program that
  * traps for ever ends with RESULT TIMEOUT.
@@ -51,6 +53,7 @@
 #define RAM_WORDS (1u << 18)
 #define RAM_BYTES (RAM_WORDS * 4u)
 
+static int      rvc = 1;            /* the C extension is there (+rvc=) */
 static uint8_t  ram[RAM_BYTES];
 static uint32_t x[32];
 static uint32_t pc = RAM_BASE;
@@ -106,7 +109,7 @@ static int pmp_ok(uint32_t addr, int perm) {
     return 1;
 }
 
-#define MISA_VALUE 0x40001101u      /* RV32IMA */
+#define MISA_VALUE (rvc ? 0x40001105u : 0x40001101u)   /* RV32IMAC or RV32IMA */
 #define MIE_MASK   0x00000888u      /* MEIE, MTIE, MSIE */
 
 enum { CAUSE_FETCH_MISALIGNED = 0, CAUSE_FETCH_ACCESS = 1, CAUSE_ILLEGAL = 2,
@@ -157,7 +160,7 @@ static void csr_write(uint32_t addr, uint32_t v) {
     case 0x304: mie = v & MIE_MASK; break;
     case 0x305: mtvec = v & ~2u; break;                 /* modes 0 (direct) and 1 (vectored) */
     case 0x340: mscratch = v; break;
-    case 0x341: mepc = v & ~3u; break;                  /* IALIGN = 32 */
+    case 0x341: mepc = v & (rvc ? ~1u : ~3u); break;    /* IALIGN = 16 with C, else 32 */
     case 0x342: mcause = v & 0x8000001fu; break;
     case 0x343: mtval = v; break;
     case 0xb00: mcycle = (mcycle & 0xffffffff00000000ull) | v; break;
@@ -185,11 +188,6 @@ static void csr_write(uint32_t addr, uint32_t v) {
 }
 
 static int in_ram(uint32_t addr) { return (uint32_t)(addr - RAM_BASE) < RAM_BYTES; }
-
-static uint32_t ram_word(uint32_t addr) {          /* addr word-aligned, in RAM */
-    const uint8_t *p = &ram[addr - RAM_BASE];
-    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-}
 
 /* The word of a device register, or NULL. addr is word-aligned. */
 static uint32_t *dev_word(uint32_t addr) {
@@ -228,6 +226,102 @@ static uint32_t sext(uint32_t v, int bits) {
     return (v ^ m) - m;
 }
 
+/* ---- C extension -------------------------------------------------------- */
+/* The 32-bit instruction a 16-bit one stands for, or 0 if it is not an
+ * instruction (0 is itself illegal as a 32-bit word). RV32C without F and D.
+ * Written from the instruction listings of the manual's "C" chapter. */
+#define BIT(v, n)       (((v) >> (n)) & 1u)
+#define BITS(v, hi, lo) (((v) >> (lo)) & ((1u << ((hi) - (lo) + 1)) - 1))
+static uint32_t enc_i(uint32_t imm, uint32_t rs1, uint32_t f3, uint32_t rd, uint32_t op) {
+    return (imm & 0xfff) << 20 | rs1 << 15 | f3 << 12 | rd << 7 | op;
+}
+static uint32_t enc_s(uint32_t imm, uint32_t rs2, uint32_t rs1, uint32_t f3) {
+    return BITS(imm, 11, 5) << 25 | rs2 << 20 | rs1 << 15 | f3 << 12 | BITS(imm, 4, 0) << 7 | 0x23;
+}
+static uint32_t enc_r(uint32_t f7, uint32_t rs2, uint32_t rs1, uint32_t f3, uint32_t rd) {
+    return f7 << 25 | rs2 << 20 | rs1 << 15 | f3 << 12 | rd << 7 | 0x33;
+}
+static uint32_t enc_j(uint32_t imm, uint32_t rd) {
+    return BIT(imm, 20) << 31 | BITS(imm, 10, 1) << 21 | BIT(imm, 11) << 20 | BITS(imm, 19, 12) << 12 | rd << 7 | 0x6f;
+}
+static uint32_t enc_b(uint32_t imm, uint32_t rs1, uint32_t f3) {
+    return BIT(imm, 12) << 31 | BITS(imm, 10, 5) << 25 | rs1 << 15 | f3 << 12 | BITS(imm, 4, 1) << 8 | BIT(imm, 11) << 7 | 0x63;
+}
+static uint32_t sext(uint32_t v, int bits);
+
+static uint32_t expand_c(uint32_t c) {
+    uint32_t quadrant = c & 3, f3 = BITS(c, 15, 13);
+    uint32_t r = BITS(c, 11, 7), r2 = BITS(c, 6, 2);            /* full register fields */
+    uint32_t ra = 8 + BITS(c, 9, 7), rb = 8 + BITS(c, 4, 2);    /* the three-bit ones: x8-x15 */
+    uint32_t imm6 = sext(BIT(c, 12) << 5 | BITS(c, 6, 2), 6);
+    uint32_t off_j = sext(BIT(c, 12) << 11 | BIT(c, 11) << 4 | BITS(c, 10, 9) << 8 | BIT(c, 8) << 10 |
+                          BIT(c, 7) << 6 | BIT(c, 6) << 7 | BITS(c, 5, 3) << 1 | BIT(c, 2) << 5, 12);
+    uint32_t off_b = sext(BIT(c, 12) << 8 | BITS(c, 11, 10) << 3 | BITS(c, 6, 5) << 6 |
+                          BITS(c, 4, 3) << 1 | BIT(c, 2) << 5, 9);
+    uint32_t uimm;
+
+    if (quadrant == 0) {
+        uint32_t off_w = BITS(c, 12, 10) << 3 | BIT(c, 6) << 2 | BIT(c, 5) << 6;
+        switch (f3) {
+        case 0:                                                 /* C.ADDI4SPN */
+            uimm = BITS(c, 12, 11) << 4 | BITS(c, 10, 7) << 6 | BIT(c, 6) << 2 | BIT(c, 5) << 3;
+            return uimm ? enc_i(uimm, 2, 0, rb, 0x13) : 0;
+        case 2: return enc_i(off_w, ra, 2, rb, 0x03);           /* C.LW */
+        case 6: return enc_s(off_w, rb, ra, 2);                 /* C.SW */
+        default: return 0;                                      /* reserved, C.FLD, C.FLW, C.FSD, C.FSW */
+        }
+    }
+    if (quadrant == 1) {
+        switch (f3) {
+        case 0: return enc_i(imm6, r, 0, r, 0x13);              /* C.NOP, C.ADDI */
+        case 1: return enc_j(off_j, 1);                         /* C.JAL (RV32 only) */
+        case 2: return enc_i(imm6, 0, 0, r, 0x13);              /* C.LI */
+        case 3:
+            if (r == 2) {                                       /* C.ADDI16SP */
+                uint32_t v = sext(BIT(c, 12) << 9 | BIT(c, 6) << 4 | BIT(c, 5) << 6 |
+                                  BITS(c, 4, 3) << 7 | BIT(c, 2) << 5, 10);
+                return v ? enc_i(v, 2, 0, 2, 0x13) : 0;
+            }
+            return imm6 ? ((imm6 & 0xfffff) << 12 | r << 7 | 0x37) : 0;    /* C.LUI */
+        case 4:
+            switch (BITS(c, 11, 10)) {
+            case 0: return BIT(c, 12) ? 0 : enc_i(r2, ra, 5, ra, 0x13);             /* C.SRLI */
+            case 1: return BIT(c, 12) ? 0 : enc_i(0x400 | r2, ra, 5, ra, 0x13);     /* C.SRAI */
+            case 2: return enc_i(imm6, ra, 7, ra, 0x13);                            /* C.ANDI */
+            default:
+                if (BIT(c, 12)) return 0;                       /* C.SUBW, C.ADDW: RV64; rest reserved */
+                switch (BITS(c, 6, 5)) {
+                case 0: return enc_r(0x20, rb, ra, 0, ra);      /* C.SUB */
+                case 1: return enc_r(0x00, rb, ra, 4, ra);      /* C.XOR */
+                case 2: return enc_r(0x00, rb, ra, 6, ra);      /* C.OR  */
+                default: return enc_r(0x00, rb, ra, 7, ra);     /* C.AND */
+                }
+            }
+        case 5: return enc_j(off_j, 0);                         /* C.J */
+        case 6: return enc_b(off_b, ra, 0);                     /* C.BEQZ */
+        default: return enc_b(off_b, ra, 1);                    /* C.BNEZ */
+        }
+    }
+    switch (f3) {                                               /* quadrant 2 */
+    case 0: return BIT(c, 12) ? 0 : enc_i(r2, r, 1, r, 0x13);   /* C.SLLI */
+    case 2:                                                     /* C.LWSP */
+        uimm = BIT(c, 12) << 5 | BITS(c, 6, 4) << 2 | BITS(c, 3, 2) << 6;
+        return r ? enc_i(uimm, 2, 2, r, 0x03) : 0;
+    case 4:
+        if (!BIT(c, 12)) {
+            if (r2 == 0) return r ? enc_i(0, r, 0, 0, 0x67) : 0;    /* C.JR */
+            return enc_r(0, r2, 0, 0, r);                       /* C.MV */
+        }
+        if (r2 == 0) return r ? enc_i(0, r, 0, 1, 0x67)         /* C.JALR */
+                              : 0x00100073;                     /* C.EBREAK */
+        return enc_r(0, r2, r, 0, r);                           /* C.ADD */
+    case 6:                                                     /* C.SWSP */
+        uimm = BITS(c, 12, 9) << 2 | BITS(c, 8, 7) << 6;
+        return enc_s(uimm, r2, 2, 2);
+    default: return 0;                                          /* C.FLDSP, C.FLWSP, C.FSDSP, C.FSWSP */
+    }
+}
+
 static const char *arg_val(int argc, char **argv, const char *key) {
     size_t n = strlen(key);
     for (int i = 1; i < argc; i++)
@@ -241,6 +335,8 @@ int main(int argc, char **argv) {
     const char *mc     = arg_val(argc, argv, "+max_cycles=");
     const char *trname = arg_val(argc, argv, "+trace=");
     const char *irqname = arg_val(argc, argv, "+irqlog=");
+    const char *rvcarg  = arg_val(argc, argv, "+rvc=");
+    if (rvcarg) rvc = atoi(rvcarg) != 0;
     uint32_t tohost = th ? (uint32_t)strtoul(th, NULL, 16) : 0xffffffffu;
     uint64_t max_insns = mc ? strtoull(mc, NULL, 10) : 2000000ull;
     FILE *tr = NULL;
@@ -285,9 +381,29 @@ int main(int argc, char **argv) {
 
     uint64_t n = 0;                       /* trace lines so far (retired + trapped) */
     for (;; n++) {
-        /* pc is always 4-byte aligned: misaligned targets trap at the jump. */
+        /* Fetch. pc is even; without C it is a multiple of four (misaligned
+         * targets trap at the jump). The instruction is one 16-bit parcel,
+         * or two if the low bits of the first are 11; the second may lie in
+         * the next word, and fetching it can fail separately. `raw` is the
+         * instruction as fetched, `insn` what is executed (the expansion of
+         * a compressed instruction). */
         int      fetch_ok = in_ram(pc) && pmp_ok(pc, PMP_X);
-        uint32_t insn = fetch_ok ? ram_word(pc) : 0;
+        uint32_t fetch_bad = pc;        /* the address that could not be fetched */
+        uint32_t raw = 0, insn = 0, len = 4;
+        int      c_illegal = 0;
+        if (fetch_ok) {
+            raw = read_byte(pc) | read_byte(pc + 1) << 8;
+            if (rvc && (raw & 3) != 3) {
+                len = 2;
+                insn = expand_c(raw);
+                c_illegal = insn == 0;
+            } else if (in_ram(pc + 2) && pmp_ok(pc + 2, PMP_X)) {
+                raw |= read_byte(pc + 2) << 16 | read_byte(pc + 3) << 24;
+                insn = raw;
+            } else {
+                fetch_ok = 0; fetch_bad = pc + 2; raw = 0;
+            }
+        }
         uint32_t opcode = insn & 0x7f, rd = (insn >> 7) & 31, f3 = (insn >> 12) & 7;
         uint32_t rs1 = (insn >> 15) & 31, rs2 = (insn >> 20) & 31, f7 = insn >> 25;
         uint32_t a = x[rs1], b = x[rs2];
@@ -302,7 +418,7 @@ int main(int argc, char **argv) {
         /* trap: -1 = none, otherwise the exception cause; tval goes to mtval */
         int      trap = -1, wr_rd = 0;
         uint32_t tval = 0;
-        uint32_t rdv = 0, npc = pc + 4;
+        uint32_t rdv = 0, npc = pc + len;
         uint32_t maddr = 0, rmask = 0, wmask = 0, mrdata = 0, mwdata = 0;
         int      csr_wen = 0;
         uint32_t csr_addr = 0, csr_wdata = 0;
@@ -364,17 +480,18 @@ int main(int argc, char **argv) {
         }
 
 #define TRAP(c, v) do { trap = (c); tval = (v); } while (0)
-#define ILLEGAL()  TRAP(CAUSE_ILLEGAL, insn)
+#define ILLEGAL()  TRAP(CAUSE_ILLEGAL, raw)
 
-        if (!fetch_ok) { TRAP(CAUSE_FETCH_ACCESS, pc); goto done; }
+        if (!fetch_ok) { TRAP(CAUSE_FETCH_ACCESS, fetch_bad); goto done; }
+        if (c_illegal) { ILLEGAL(); goto done; }
 
         switch (opcode) {
         case 0x37: rdv = imm_u; wr_rd = 1; break;                       /* LUI   */
         case 0x17: rdv = pc + imm_u; wr_rd = 1; break;                  /* AUIPC */
-        case 0x6f: rdv = pc + 4; wr_rd = 1; npc = pc + imm_j; break;    /* JAL   */
+        case 0x6f: rdv = pc + len; wr_rd = 1; npc = pc + imm_j; break;  /* JAL   */
         case 0x67:                                                      /* JALR  */
             if (f3 != 0) { ILLEGAL(); break; }
-            rdv = pc + 4; wr_rd = 1; npc = (a + imm_i) & ~1u;
+            rdv = pc + len; wr_rd = 1; npc = (a + imm_i) & ~1u;
             break;
         case 0x63: {                                                    /* BRANCH */
             int t;
@@ -570,7 +687,7 @@ int main(int argc, char **argv) {
         /* Without the C extension a jump to an address that is not a multiple
          * of four is an instruction-address-misaligned exception, raised on
          * the jump itself. (MRET cannot do this: mepc[1:0] is always zero.) */
-        if (trap < 0 && (npc & 3)) TRAP(CAUSE_FETCH_MISALIGNED, npc);
+        if (!rvc && trap < 0 && (npc & 3)) TRAP(CAUSE_FETCH_MISALIGNED, npc);
 
     done:
         if (trap >= 0) {
@@ -580,7 +697,7 @@ int main(int argc, char **argv) {
             npc = mtvec & ~3u;          /* exceptions always go to BASE */
             if (tr)
                 fprintf(tr, "%08x %08x 00 00000000 00000000 0 0 00000000 00000000 %08x 1 %08x %08x 0 000 00000000\n",
-                        pc, insn, npc, (uint32_t)trap, tval);
+                        pc, raw, npc, (uint32_t)trap, tval);
             if (n >= max_insns) { printf("RESULT TIMEOUT cycles=%llu\n", (unsigned long long)n); break; }
             pc = npc;
             continue;
@@ -590,7 +707,7 @@ int main(int argc, char **argv) {
         if (wr_rd && rd != 0) x[rd] = rdv; else { rd = 0; rdv = 0; }
         if (tr)
             fprintf(tr, "%08x %08x %02x %08x %08x %x %x %08x %08x %08x 0 00000000 00000000 %x %03x %08x\n",
-                    pc, insn, rd, rdv, maddr, rmask, wmask, mrdata, mwdata, npc,
+                    pc, raw, rd, rdv, maddr, rmask, wmask, mrdata, mwdata, npc,
                     csr_wen, csr_addr, csr_wdata);
 
         if (wmask && maddr == tohost && mwdata != 0) {
