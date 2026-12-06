@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """Build and run the official riscv-tests ISA suites against the core.
 
-Usage: scripts/run_isa_tests.py [--sim verilator|iverilog] [--only SUBSTR] [-v]
+Usage: scripts/run_isa_tests.py [--sim verilator|iverilog|ref] [--diff]
+                                [--only SUBSTR] [-v]
 
 Reads tests/isa_suites.txt and tests/isa_skip.txt. Exits non-zero if any
-selected test does not PASS. Writes build/isa_results.json.
+selected test does not PASS. Writes build/isa_results_<sim>.json.
+
+  --sim ref   run the tests on the reference model (ref/rv32_ref.c) instead
+              of the RTL
+  --diff      also run every test on the reference model and require the
+              RTL's retire trace and RESULT line to match it exactly
 """
 import argparse
 import concurrent.futures as cf
@@ -16,11 +22,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import difftest  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 ISA = ROOT / "third_party/riscv-tests/isa"
 ENV = {"bare": ROOT / "tests/env/bare", "p": ROOT / "third_party/riscv-tests/env/p"}
 LINK = ROOT / "third_party/riscv-tests/env/p/link.ld"
-BUILD = ROOT / "build"
+BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
 PREFIXES = ["riscv64-unknown-elf-", "riscv64-elf-", "riscv32-unknown-elf-",
             "riscv32-elf-", "riscv-none-elf-", "riscv64-linux-gnu-"]
 
@@ -73,10 +82,14 @@ def build(prefix, suite, env, march, src):
     return hexf, tohost[-8:], None
 
 
-def run(sim, hexf, tohost, max_cycles):
+def run(sim, hexf, tohost, max_cycles, trace=None):
     args = [f"+hex={hexf}", f"+tohost={tohost}", f"+max_cycles={max_cycles}"]
+    if trace:
+        args.append(f"+trace={trace}")
     if sim == "verilator":
         cmd = [str(BUILD / "sim/Vtb_top")] + args
+    elif sim == "ref":
+        cmd = [str(BUILD / "ref/rv32_ref")] + args
     else:
         cmd = ["vvp", "-n", str(BUILD / "sim_iverilog/tb.vvp")] + args
     try:
@@ -89,9 +102,24 @@ def run(sim, hexf, tohost, max_cycles):
     return "NO_RESULT " + (r.stdout + r.stderr).strip()[-200:]
 
 
+def run_diff(sim, hexf, tohost, max_cycles):
+    """Run on the RTL and on the reference model; return (result, diff) where
+    diff is None when RESULT line and retire trace both match."""
+    base = str(hexf)[:-len(".hex")]
+    dut_tr, ref_tr = f"{base}.{sim}.trace", f"{base}.{sim}-ref.trace"
+    res = run(sim, hexf, tohost, max_cycles, dut_tr)
+    ref = run("ref", hexf, tohost, max_cycles, ref_tr)
+    if difftest.result_key(res) != difftest.result_key(ref):
+        return res, f"RESULT differs: {sim}='{res}' ref='{ref}'"
+    if not (os.path.exists(dut_tr) and os.path.exists(ref_tr)):
+        return res, "trace file missing"
+    return res, difftest.compare(dut_tr, ref_tr)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--sim", default="verilator", choices=["verilator", "iverilog"])
+    ap.add_argument("--sim", default="verilator", choices=["verilator", "iverilog", "ref"])
+    ap.add_argument("--diff", action="store_true")
     ap.add_argument("--only", default="")
     ap.add_argument("--max-cycles", type=int, default=2_000_000)
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -113,6 +141,11 @@ def main():
         hexf, tohost, err = build(prefix, suite, env, march, src)
         if err:
             return tid, err
+        if a.diff and a.sim != "ref":
+            res, diff = run_diff(a.sim, hexf, tohost, a.max_cycles)
+            if diff:
+                return tid, "TRACE_MISMATCH " + diff
+            return tid, res
         return tid, run(a.sim, hexf, tohost, a.max_cycles)
 
     with cf.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as ex:
@@ -126,9 +159,10 @@ def main():
         if a.verbose or kind != "PASS":
             print(f"  {kind:4} {tid:28} {res[5:] if kind == 'SKIP' else res}")
     BUILD.mkdir(exist_ok=True)
-    (BUILD / "isa_results.json").write_text(json.dumps(
+    (BUILD / f"isa_results_{a.sim}.json").write_text(json.dumps(
         {"sim": a.sim, "counts": counts, "results": results}, indent=1, sort_keys=True))
-    print(f"ISA tests ({a.sim}): {counts['PASS']} passed, {counts['FAIL']} failed, "
+    label = a.sim + (" vs ref, traces compared" if a.diff and a.sim != "ref" else "")
+    print(f"ISA tests ({label}): {counts['PASS']} passed, {counts['FAIL']} failed, "
           f"{counts['SKIP']} skipped, {len(results)} total")
     if not results:
         sys.exit("error: no tests selected")

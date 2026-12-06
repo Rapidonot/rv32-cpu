@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Compare two retire traces and report the first mismatch.
+
+Usage: scripts/difftest.py <dut.trace> <ref.trace> [--elf prog.elf]
+
+A trace has one line per retired instruction, ten hex fields:
+
+    pc insn rd rd_wdata mem_addr rmask wmask mem_rdata mem_wdata next_pc
+
+    rd, rd_wdata   register written (both 0 when none, or when rd is x0)
+    mem_addr       word-aligned address of the load/store (0 when none)
+    rmask, wmask   byte lanes read / written within that word
+    mem_rdata      the word read, with lanes outside rmask zeroed
+    mem_wdata      the word written, with lanes outside wmask zeroed
+
+Both tb/tb_top.v (+trace=) and ref/rv32_ref.c (+trace=) write this format.
+Exit status 0 when the traces are identical, 1 otherwise.
+"""
+import itertools
+import sys
+
+FIELDS = ["pc", "insn", "rd", "rd_wdata", "mem_addr", "rmask", "wmask",
+          "mem_rdata", "mem_wdata", "next_pc"]
+
+
+def result_key(line):
+    """A RESULT line with the cycle count removed, for comparing outcomes."""
+    return " ".join(t for t in line.split() if not t.startswith("cycles="))
+
+
+def compare(dut_path, ref_path, context=4):
+    """Return None if identical, else a multi-line description of the first
+    difference."""
+    recent = []
+    with open(dut_path) as fd, open(ref_path) as fr:
+        for n, (d, r) in enumerate(itertools.zip_longest(fd, fr), 1):
+            if d == r:
+                recent = (recent + [d.rstrip()])[-context:]
+                continue
+            out = [f"first mismatch at retired instruction {n}:"]
+            out += [f"      ok   {l}" for l in recent]
+            out.append(f"      dut  {d.rstrip() if d else '<trace ended>'}")
+            out.append(f"      ref  {r.rstrip() if r else '<trace ended>'}")
+            if d and r:
+                df, rf = d.split(), r.split()
+                bad = [f"{name} dut={a} ref={b}"
+                       for name, a, b in zip(FIELDS, df, rf) if a != b]
+                out.append("      differs: " + ", ".join(bad))
+            return "\n".join(out)
+    return None
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    diff = compare(sys.argv[1], sys.argv[2])
+    if diff:
+        print(diff)
+        sys.exit(1)
+    print("traces identical")
+
+
+if __name__ == "__main__":
+    main()
