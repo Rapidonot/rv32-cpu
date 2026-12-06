@@ -6,7 +6,8 @@
 //
 // Implemented (machine mode only; there is no user mode yet):
 //   mstatus (MIE, MPIE; MPP reads 3), mstatush (0), misa (RV32I, read-only),
-//   mie, mip (no sources yet: reads 0), mtvec (direct and vectored), mscratch,
+//   mie, mip (MEIP/MTIP/MSIP follow the three interrupt inputs, read-only),
+//   mtvec (direct and vectored), mscratch,
 //   mepc, mcause, mtval, mcycle[h], minstret[h] and their read-only shadows
 //   cycle[h], instret[h], mvendorid/marchid/mimpid/mhartid/mconfigptr (0),
 //   tselect/tdata1/tdata2 (read 0: no debug triggers).
@@ -40,7 +41,15 @@ module rv32_csr (
     // MRET commits.
     input  wire        mret_take,
 
-    output wire [31:0] trap_vector,     // where a trap taken now must go
+    // Interrupt requests (levels) and what the core should do about them.
+    input  wire        irq_software,
+    input  wire        irq_timer,
+    input  wire        irq_external,
+    output wire        irq_pending,     // an interrupt is pending and enabled, and mstatus.MIE is set
+    output wire        irq_any,         // an interrupt is pending and enabled in mie
+    output wire [3:0]  irq_code,        // its mcause code; 0 when irq_any is 0
+
+    output wire [31:0] trap_vector,     // where the trap described by trap_* must go
     output wire [31:0] mepc_out
 );
     localparam [11:0] MSTATUS   = 12'h300, MISA      = 12'h301, MIE       = 12'h304,
@@ -62,8 +71,22 @@ module rv32_csr (
     reg [4:0]  mcause_code;
     reg [63:0] mcycle, minstret;
 
-    // Exceptions always enter at the mtvec base, whatever its mode.
-    assign trap_vector = {mtvec[31:2], 2'b00};
+    // Pending and enabled, in the order the privileged spec ranks them:
+    // external, then software, then timer.
+    wire take_ext  = irq_external && mie_meie;
+    wire take_soft = irq_software && mie_msie;
+    wire take_tmr  = irq_timer    && mie_mtie;
+    assign irq_any     = take_ext || take_soft || take_tmr;
+    assign irq_pending = mstatus_mie && irq_any;
+    assign irq_code    = take_ext  ? 4'd11 :
+                         take_soft ? 4'd3  :
+                         take_tmr  ? 4'd7  : 4'd0;
+
+    // Exceptions always enter at the mtvec base, whatever its mode. In
+    // vectored mode (mtvec[0]) an interrupt enters at base + 4 * cause.
+    wire [31:0] mtvec_base = {mtvec[31:2], 2'b00};
+    assign trap_vector = (trap_interrupt && mtvec[0]) ? mtvec_base + {25'd0, trap_code, 2'b00}
+                                                      : mtvec_base;
     assign mepc_out  = mepc;
 
     always @* begin
@@ -86,11 +109,12 @@ module rv32_csr (
             MEPC:              rdata = mepc;
             MCAUSE:            rdata = {mcause_int, 26'd0, mcause_code};
             MTVAL:             rdata = mtval;
+            MIP:               rdata = {20'd0, irq_external, 3'd0, irq_timer, 3'd0, irq_software, 3'd0};
             MCYCLE, CYCLE:     rdata = mcycle[31:0];
             MCYCLEH, CYCLEH:   rdata = mcycle[63:32];
             MINSTRET, INSTRET: rdata = minstret[31:0];
             MINSTRETH, INSTRETH: rdata = minstret[63:32];
-            default:           rdata = 32'd0;   // mstatush, mip, ids, triggers
+            default:           rdata = 32'd0;   // mstatush, ids, triggers
         endcase
     end
 

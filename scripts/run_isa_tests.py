@@ -87,10 +87,16 @@ def build(prefix, suite, env, march, src):
     return hexf, tohost[-8:], None
 
 
-def run(sim, hexf, tohost, max_cycles, trace=None, stall=0):
+def run(sim, hexf, tohost, max_cycles, trace=None, stall=0, irq=0, irqlog=None):
     args = [f"+hex={hexf}", f"+tohost={tohost}", f"+max_cycles={max_cycles}"]
     if trace:
         args.append(f"+trace={trace}")
+    if irqlog:
+        # Written by the testbench, read by the reference model: when
+        # interrupts were raised and taken (see ref/rv32_ref.c).
+        args.append(f"+irqlog={irqlog}")
+    if irq and sim != "ref":
+        args.append(f"+irq={irq}")          # random interrupt requests, see tb/tb_top.v
     if stall and sim != "ref":
         args.append(f"+stall={stall}")      # random bus wait states, see tb/tb_top.v
     if sim == "verilator":
@@ -109,14 +115,22 @@ def run(sim, hexf, tohost, max_cycles, trace=None, stall=0):
     return "NO_RESULT " + (r.stdout + r.stderr).strip()[-200:]
 
 
-def run_diff(sim, hexf, tohost, max_cycles, stall=0):
+def run_diff(sim, hexf, tohost, max_cycles, stall=0, irq=0):
     """Run on the RTL and on the reference model; return (result, diff) where
-    diff is None when RESULT line and retire trace both match."""
+    diff is None when RESULT line and retire trace both match. The reference
+    model takes interrupts where the RTL run's interrupt log says the RTL
+    did, and checks that each was legal."""
     base = str(hexf)[:-len(".hex")]
     tag = f"{sim}-stall" if stall else sim
     dut_tr, ref_tr = f"{base}.{tag}.trace", f"{base}.{tag}-ref.trace"
-    res = run(sim, hexf, tohost, max_cycles, dut_tr, stall)
-    ref = run("ref", hexf, tohost, max_cycles, ref_tr)
+    irqlog = f"{base}.{tag}.irqlog"
+    for stale in (dut_tr, ref_tr, irqlog):
+        if os.path.exists(stale):
+            os.remove(stale)
+    res = run(sim, hexf, tohost, max_cycles, dut_tr, stall, irq, irqlog)
+    if not os.path.exists(irqlog):
+        return res, "interrupt log missing"
+    ref = run("ref", hexf, tohost, max_cycles, ref_tr, irqlog=irqlog)
     if difftest.result_key(res) != difftest.result_key(ref):
         return res, f"RESULT differs: {sim}='{res}' ref='{ref}'"
     if not (os.path.exists(dut_tr) and os.path.exists(ref_tr)):

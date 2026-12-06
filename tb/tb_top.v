@@ -13,6 +13,22 @@
 //                      buses (requests not accepted at once, responses
 //                      delayed by up to three extra cycles). The retire
 //                      trace must not depend on this.
+//   +irq=<seed>       non-zero: the interrupt generator raises the software,
+//                      timer and external interrupt requests at
+//                      pseudo-random times (see "Interrupt sources" below)
+//   +irqlog=<file>     log of when interrupt requests were raised by the
+//                      generator and when interrupts were taken, counted in
+//                      trace lines. The reference model reads it
+//                      (+irqlog=) to take the same interrupts at the same
+//                      instructions and to check that each one was allowed.
+//
+// Besides RAM there are a few device registers (word access, any strobes):
+//   0x0200_0000  msip      bit 0 = software interrupt request    (CLINT layout)
+//   0x0200_4000  mtimecmp  64 bits, low word first; resets to all ones
+//   0x0200_bff8  mtime     64 bits, counts clock cycles, writable
+//   0x0300_0000  extirq    bit 0 = external interrupt request (test device)
+// The timer interrupt request is mtime >= mtimecmp. Every other address
+// outside RAM answers with a bus error.
 //
 // Exactly one line starting with "RESULT " is printed before $finish. The
 // result is decided when the store to tohost retires, so everything older
@@ -42,6 +58,10 @@ module tb_top (
     wire [4:0]  rvfi_rd_addr;
     wire [3:0]  rvfi_mem_rmask, rvfi_mem_wmask;
 
+    reg         msip, extirq;
+    reg [63:0]  mtimecmp, mtime;
+    wire        mtip = mtime >= mtimecmp;
+
     rv32_core #(.RESET_PC(RAM_BASE)) dut (
         .clk            (clk),
         .rst            (rst),
@@ -59,6 +79,9 @@ module tb_top (
         .dbus_rsp_valid (dbus_rsp_valid),
         .dbus_rsp_err   (dbus_rsp_err),
         .dbus_rsp_rdata (dbus_rsp_rdata),
+        .irq_software   (msip),
+        .irq_timer      (mtip),
+        .irq_external   (extirq),
         .rvfi_valid     (rvfi_valid),
         .rvfi_trap      (rvfi_trap),
         .rvfi_cause     (rvfi_cause),
@@ -84,6 +107,11 @@ module tb_top (
     reg [63:0]   max_cycles;
     reg [63:0]   cycles;
     reg [63:0]   insns;
+    reg [63:0]   lines;         // trace lines so far: retired + trapped
+    reg [31:0]   irq_seed;
+    reg [31:0]   irq_lfsr;
+    reg [1023:0] irqlog_file;
+    integer      irqlog_fd;
     reg          done;
     reg [1023:0] trace_file;
     integer      trace_fd;
@@ -99,6 +127,7 @@ module tb_top (
         if (!$value$plusargs("tohost=%h", tohost_addr)) tohost_addr = 32'hffff_ffff;
         if (!$value$plusargs("max_cycles=%d", max_cycles)) max_cycles = 64'd2000000;
         if (!$value$plusargs("stall=%d", stall_seed)) stall_seed = 32'd0;
+        if (!$value$plusargs("irq=%d", irq_seed)) irq_seed = 32'd0;
         // RAM beyond the image is zero, as in the reference model (Icarus
         // would leave it X, Verilator would zero it anyway).
         for (i = 0; i < RAM_WORDS; i = i + 1)
@@ -106,7 +135,16 @@ module tb_top (
         $readmemh(hex_file, mem);
         cycles = 0;
         insns  = 0;
+        lines  = 0;
         done   = 0;
+        irqlog_fd = 0;
+        if ($value$plusargs("irqlog=%s", irqlog_file)) begin
+            irqlog_fd = $fopen(irqlog_file, "w");
+            if (irqlog_fd == 0) begin
+                $display("RESULT ERROR cannot open interrupt log");
+                $finish;
+            end
+        end
         trace_fd = 0;
         if ($value$plusargs("trace=%s", trace_file)) begin
             trace_fd = $fopen(trace_file, "w");
@@ -140,7 +178,25 @@ module tb_top (
     wire [31:0] i_off = ibus_req_addr - RAM_BASE;
     wire [31:0] d_off = dbus_req_addr - RAM_BASE;
     wire        i_ok  = i_off < (RAM_WORDS * 4);
-    wire        d_ok  = d_off < (RAM_WORDS * 4);
+    wire        d_ram = d_off < (RAM_WORDS * 4);
+
+    localparam [31:0] MSIP_ADDR = 32'h0200_0000, MTIMECMP_ADDR = 32'h0200_4000,
+                      MTIME_ADDR = 32'h0200_bff8, EXTIRQ_ADDR  = 32'h0300_0000;
+    wire        d_dev = dbus_req_addr == MSIP_ADDR     || dbus_req_addr == EXTIRQ_ADDR ||
+                        dbus_req_addr == MTIMECMP_ADDR || dbus_req_addr == MTIMECMP_ADDR + 32'd4 ||
+                        dbus_req_addr == MTIME_ADDR    || dbus_req_addr == MTIME_ADDR + 32'd4;
+    wire        d_ok  = d_ram || d_dev;
+    reg  [31:0] dev_rdata;
+    always @* begin
+        case (dbus_req_addr)
+            MSIP_ADDR:             dev_rdata = {31'd0, msip};
+            EXTIRQ_ADDR:           dev_rdata = {31'd0, extirq};
+            MTIMECMP_ADDR:         dev_rdata = mtimecmp[31:0];
+            MTIMECMP_ADDR + 32'd4: dev_rdata = mtimecmp[63:32];
+            MTIME_ADDR:            dev_rdata = mtime[31:0];
+            default:               dev_rdata = mtime[63:32];
+        endcase
+    end
 
     reg        i_busy, d_busy;
     reg [1:0]  i_cnt,  d_cnt;
@@ -187,8 +243,8 @@ module tb_top (
                 d_busy <= 1'b1;
                 d_cnt  <= d_extra;
                 d_err  <= !d_ok;
-                d_data <= d_ok ? mem[d_off[19:2]] : 32'hdead_beef;
-                if (d_ok && dbus_req_wstrb != 4'd0)
+                d_data <= d_ram ? mem[d_off[19:2]] : d_dev ? dev_rdata : 32'hdead_beef;
+                if (d_ram && dbus_req_wstrb != 4'd0)
                     mem[d_off[19:2]] <= (mem[d_off[19:2]] & ~d_wmask) | (dbus_req_wdata & d_wmask);
             end else if (dbus_rsp_valid) begin
                 d_busy <= 1'b0;
@@ -197,6 +253,76 @@ module tb_top (
             end
         end
     end
+
+    // --------------------------------------------------- interrupt sources
+    // The device registers change when the store is accepted on the bus, as
+    // in real hardware. With +irq=<seed> a generator also raises requests at
+    // pseudo-random times, the way another hart or a device would: it sets
+    // msip, sets extirq, or sets mtimecmp to 0 (timer expired), sometimes
+    // all three at once. A request stays until the program removes it.
+    //
+    // The reference model has to know about each such event. It is logged
+    // ("R <n> <line>": raised before trace line n) one cycle after it
+    // happened, counting the line being written in that cycle: an interrupt
+    // retiring just then was decided before the request was visible. The
+    // generator pauses while a store to a device register is on its way to
+    // retirement, so that "raised" and "cleared by the program" can never
+    // reach the reference model in the wrong order.
+    wire [31:0] dev_wnew = (dev_rdata & ~d_wmask) | (dbus_req_wdata & d_wmask);
+    wire        dev_wr   = d_fire && d_dev && dbus_req_wstrb != 4'd0;
+    reg  [2:0]  dev_wr_out;         // device stores accepted but not yet retired
+    reg  [2:0]  raised;             // requests raised by the generator last cycle
+    wire        irq_on   = irq_seed != 32'd0;
+    wire        gen_fire = irq_on && irq_lfsr[5:0] == 6'd0 && dev_wr_out == 3'd0 && !dev_wr;
+    wire [2:0]  gen_mask = (irq_lfsr[9:8] == 2'd0) ? 3'b001 :      // software
+                           (irq_lfsr[9:8] == 2'd1) ? 3'b010 :      // timer
+                           (irq_lfsr[9:8] == 2'd2) ? 3'b100 : 3'b111;
+
+    function is_dev_word;
+        input [31:0] a;
+        is_dev_word = a == MSIP_ADDR     || a == EXTIRQ_ADDR ||
+                      a == MTIMECMP_ADDR || a == MTIMECMP_ADDR + 32'd4 ||
+                      a == MTIME_ADDR    || a == MTIME_ADDR + 32'd4;
+    endfunction
+
+    always @(posedge clk) begin
+        if (rst) begin
+            msip       <= 1'b0;
+            extirq     <= 1'b0;
+            mtimecmp   <= 64'hffff_ffff_ffff_ffff;
+            mtime      <= 64'd0;
+            irq_lfsr   <= irq_seed ^ 32'h0bad_cafe;
+            raised     <= 3'd0;
+        end else begin
+            irq_lfsr <= {irq_lfsr[30:0], irq_lfsr[31] ^ irq_lfsr[21] ^ irq_lfsr[1] ^ irq_lfsr[0]} ^
+                        {31'd0, irq_lfsr == 32'd0};
+            mtime    <= mtime + 64'd1;
+            if (dev_wr) begin
+                case (dbus_req_addr)
+                    MSIP_ADDR:             msip            <= dev_wnew[0];
+                    EXTIRQ_ADDR:           extirq          <= dev_wnew[0];
+                    MTIMECMP_ADDR:         mtimecmp[31:0]  <= dev_wnew;
+                    MTIMECMP_ADDR + 32'd4: mtimecmp[63:32] <= dev_wnew;
+                    MTIME_ADDR:            mtime[31:0]     <= dev_wnew;
+                    default:               mtime[63:32]    <= dev_wnew;
+                endcase
+            end
+            raised <= gen_fire ? gen_mask : 3'd0;
+            if (gen_fire) begin
+                if (gen_mask[0]) msip     <= 1'b1;
+                if (gen_mask[1]) mtimecmp <= 64'd0;
+                if (gen_mask[2]) extirq   <= 1'b1;
+            end
+        end
+    end
+
+    // An interrupt may only be taken while its request is there. The request
+    // cannot have gone away between the decision and retirement: only a
+    // store can remove it, and no store gets past an instruction that traps.
+    wire irq_retire  = rvfi_valid && rvfi_trap && rvfi_cause[31];
+    wire irq_line_ok = (rvfi_cause[30:0] == 31'd3  && msip) ||
+                       (rvfi_cause[30:0] == 31'd7  && mtip) ||
+                       (rvfi_cause[30:0] == 31'd11 && extirq);
 
     // --------------------------------------- accesses must match retirement
     // Every data-bus request the core makes is remembered here and checked
@@ -224,6 +350,8 @@ module tb_top (
     // When a trap retires nothing may be left in the queue, except that an
     // access fault has exactly its own (refused) request there.
     wire        trap_acc  = rvfi_cause == 32'd5 || rvfi_cause == 32'd7;
+    wire [2:0]  ret_dev   = (ret_mem && ret_wr && is_dev_word(ret_word) ? 3'd1 : 3'd0) +
+                            (ret_mem && ret_wr && ret_split && is_dev_word(ret_word + 32'd4) ? 3'd1 : 3'd0);
     // (q_wr is sampled before a request accepted in this very cycle is added.)
     // (One request, or two if the second half of a split access failed.)
     wire        trap_q_ok = trap_acc ? ((q_count == 3'd1 || q_count == 3'd2) &&
@@ -234,7 +362,12 @@ module tb_top (
         if (rst) begin
             q_wr <= 3'd0;
             q_rd <= 3'd0;
+            dev_wr_out <= 3'd0;
         end else begin
+            if (rvfi_valid && rvfi_trap && trap_acc)
+                dev_wr_out <= 3'd0;
+            else
+                dev_wr_out <= dev_wr_out + {2'd0, dev_wr} - ret_dev;
             if (d_fire) begin
                 q[q_wr] <= {dbus_req_wstrb != 4'd0, dbus_req_wstrb, dbus_req_addr};
                 q_wr    <= q_wr + 3'd1;
@@ -267,8 +400,9 @@ module tb_top (
         d_held_req <= {dbus_req_wstrb, dbus_req_wdata, dbus_req_addr};
     end
 
-    // An instruction that could not be fetched has no instruction word.
-    wire [31:0] trace_insn = (rvfi_trap && rvfi_cause == 32'd1) ? 32'd0 : rvfi_insn;
+    // An instruction that could not be fetched has no instruction word, and
+    // an interrupted one has not executed: neither shows one in the trace.
+    wire [31:0] trace_insn = (rvfi_trap && (rvfi_cause == 32'd1 || rvfi_cause[31])) ? 32'd0 : rvfi_insn;
 
     // ------------------------------------------------------------- results
     wire tohost_w = rvfi_valid && !rvfi_trap && rvfi_mem_wmask != 4'd0 &&
@@ -277,7 +411,15 @@ module tb_top (
     always @(posedge clk) begin
         if (!rst && !done) begin
             cycles <= cycles + 1;
+            if (irqlog_fd != 0) begin
+                if (irq_retire)
+                    $fwrite(irqlog_fd, "T %0d\n", lines);
+                if (raised[0]) $fwrite(irqlog_fd, "R %0d 0\n", lines + {63'd0, rvfi_valid});
+                if (raised[1]) $fwrite(irqlog_fd, "R %0d 1\n", lines + {63'd0, rvfi_valid});
+                if (raised[2]) $fwrite(irqlog_fd, "R %0d 2\n", lines + {63'd0, rvfi_valid});
+            end
             if (rvfi_valid) begin
+                lines <= lines + 1;
                 if (!rvfi_trap)
                     insns <= insns + 1;
                 if (trace_fd != 0)
@@ -302,6 +444,11 @@ module tb_top (
                 done <= 1;
                 $display("RESULT ERROR retired memory access does not match the bus request pc=%08x cycles=%0d",
                          rvfi_pc_rdata, cycles);
+                $finish;
+            end else if (irq_retire && !irq_line_ok) begin
+                done <= 1;
+                $display("RESULT ERROR interrupt %0d taken while its request is not asserted pc=%08x cycles=%0d",
+                         rvfi_cause[30:0], rvfi_pc_rdata, cycles);
                 $finish;
             end else if (rvfi_valid && rvfi_trap && !trap_q_ok) begin
                 done <= 1;

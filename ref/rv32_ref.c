@@ -10,14 +10,37 @@
  *                      v means FAIL at test (v >> 1)
  *   +max_cycles=<n>    instruction limit (default 2,000,000)
  *   +trace=<file>      retire trace, one line per retired instruction
+ *   +irqlog=<file>     interrupt log written by the testbench (see below)
  *
  * Deliberately written as a direct transcription of the ISA manual, sharing
  * no code or structure with the RTL. Extend it with every new core feature.
  *
- * Current scope: RV32I + Zicsr, machine mode only, synchronous exceptions
- * (no interrupts yet). Misaligned loads and stores work. There is no way
+ * Current scope: RV32I + Zicsr, machine mode only, exceptions and the three
+ * machine interrupts. Misaligned loads and stores work. There is no way
  * for a program to stop the model except by writing tohost; a program that
  * traps for ever ends with RESULT TIMEOUT.
+ *
+ * Interrupts. The model has the testbench's device registers (msip,
+ * mtimecmp, mtime, extirq; addresses in tb/tb_top.v) but no notion of time,
+ * so it cannot decide by itself when an interrupt arrives. The testbench
+ * logs that, counted in trace lines:
+ *     R <n> <line>   the interrupt generator raised a request before trace
+ *                    line n: 0 sets msip, 1 sets mtimecmp to 0, 2 sets extirq
+ *     T <n>          the core took an interrupt as trace line n
+ * The model takes an interrupt exactly where the log says, and judges it:
+ *   - mstatus.MIE must be set and the interrupt taken must be pending and
+ *     enabled in mie. Which one is taken (mcause) is the model's own choice
+ *     by the spec's priority (external, software, timer), so a core that
+ *     picks another shows up as a trace mismatch.
+ *   - an interrupt that is pending and enabled must be taken within
+ *     IRQ_MAX_LATENCY trace lines (the core may finish what is already past
+ *     its execute stage, no more).
+ * The timer request is mtime >= mtimecmp and mtime is not comparable (it
+ * counts clock cycles in the testbench). The model knows the request is on
+ * when mtimecmp is 0 and off when mtimecmp is all ones; in between it accepts
+ * a timer interrupt whenever MTIE allows it and reports MTIP as 0, so tests
+ * must not read mip or mtime while the timer is armed that way.
+ * A violation ends the run with RESULT ERROR.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -38,6 +61,18 @@ static uint32_t mie, mtvec, mscratch, mepc, mcause, mtval;
 static uint64_t mcycle, minstret;
 static int      minstret_written;   /* a write suppresses that instruction's increment */
 
+/* ---- device registers (same addresses as tb/tb_top.v) ------------------ */
+#define MSIP_ADDR     0x02000000u
+#define MTIMECMP_ADDR 0x02004000u
+#define MTIME_ADDR    0x0200bff8u
+#define EXTIRQ_ADDR   0x03000000u
+static uint32_t msip, extirq, mtimecmp[2] = { 0xffffffffu, 0xffffffffu }, mtime[2];
+
+#define IRQ_MAX_LATENCY 3           /* see the header comment */
+
+static int timer_known_on(void)  { return mtimecmp[0] == 0 && mtimecmp[1] == 0; }
+static int timer_known_off(void) { return mtimecmp[0] == 0xffffffffu && mtimecmp[1] == 0xffffffffu; }
+
 #define MISA_VALUE 0x40000100u      /* RV32I */
 #define MIE_MASK   0x00000888u      /* MEIE, MTIE, MSIE */
 
@@ -57,7 +92,7 @@ static int csr_read(uint32_t addr, uint32_t *v) {
     case 0x341: *v = mepc; return 1;
     case 0x342: *v = mcause; return 1;
     case 0x343: *v = mtval; return 1;
-    case 0x344: *v = 0; return 1;                       /* mip: no interrupt sources yet */
+    case 0x344: *v = ((extirq & 1) << 11) | ((uint32_t)timer_known_on() << 7) | ((msip & 1) << 3); return 1;
     case 0x7a0: case 0x7a1: case 0x7a2: *v = 0; return 1; /* tselect, tdata1/2: no triggers */
     case 0xb00: case 0xc00: *v = (uint32_t)mcycle; return 1;
     case 0xb80: case 0xc80: *v = (uint32_t)(mcycle >> 32); return 1;
@@ -93,6 +128,35 @@ static uint32_t ram_word(uint32_t addr) {          /* addr word-aligned, in RAM 
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+/* The word of a device register, or NULL. addr is word-aligned. */
+static uint32_t *dev_word(uint32_t addr) {
+    switch (addr) {
+    case MSIP_ADDR:         return &msip;
+    case EXTIRQ_ADDR:       return &extirq;
+    case MTIMECMP_ADDR:     return &mtimecmp[0];
+    case MTIMECMP_ADDR + 4: return &mtimecmp[1];
+    case MTIME_ADDR:        return &mtime[0];
+    case MTIME_ADDR + 4:    return &mtime[1];
+    default:                return NULL;
+    }
+}
+
+/* Is there something at this byte address: RAM or a device register? */
+static int mapped(uint32_t addr) { return in_ram(addr) || dev_word(addr & ~3u) != NULL; }
+
+static uint32_t read_byte(uint32_t addr) {          /* addr is mapped */
+    if (in_ram(addr)) return ram[addr - RAM_BASE];
+    return (*dev_word(addr & ~3u) >> (8 * (addr & 3))) & 0xff;
+}
+
+static void write_byte(uint32_t addr, uint32_t v) { /* addr is mapped */
+    if (in_ram(addr)) { ram[addr - RAM_BASE] = (uint8_t)v; return; }
+    uint32_t *w = dev_word(addr & ~3u);
+    int sh = 8 * (addr & 3);
+    *w = (*w & ~(0xffu << sh)) | ((v & 0xff) << sh);
+    msip &= 1; extirq &= 1;                         /* one-bit registers */
+}
+
 static uint32_t sext(uint32_t v, int bits) {
     uint32_t m = 1u << (bits - 1);
     return (v ^ m) - m;
@@ -110,6 +174,7 @@ int main(int argc, char **argv) {
     const char *th     = arg_val(argc, argv, "+tohost=");
     const char *mc     = arg_val(argc, argv, "+max_cycles=");
     const char *trname = arg_val(argc, argv, "+trace=");
+    const char *irqname = arg_val(argc, argv, "+irqlog=");
     uint32_t tohost = th ? (uint32_t)strtoul(th, NULL, 16) : 0xffffffffu;
     uint64_t max_insns = mc ? strtoull(mc, NULL, 10) : 2000000ull;
     FILE *tr = NULL;
@@ -130,7 +195,29 @@ int main(int argc, char **argv) {
         printf("RESULT ERROR cannot open trace %s\n", trname); return 0;
     }
 
-    uint64_t n = 0;                       /* instructions retired so far */
+    /* The interrupt log, in file order (which is time order). */
+    struct irq_event { char kind; uint64_t n; int line; } *ev = NULL;
+    size_t ev_n = 0, ev_i = 0;
+    if (irqname) {
+        FILE *lf = fopen(irqname, "r");
+        char kind; unsigned long long cnt; size_t cap = 0;
+        if (!lf) { printf("RESULT ERROR cannot open interrupt log %s\n", irqname); return 0; }
+        while (fscanf(lf, " %c %llu", &kind, &cnt) == 2) {
+            int line = 0;
+            if (kind == 'R' && fscanf(lf, "%d", &line) != 1) break;
+            if (ev_n == cap) {
+                cap = cap ? 2 * cap : 256;
+                ev = realloc(ev, cap * sizeof *ev);
+                if (!ev) { printf("RESULT ERROR out of memory\n"); return 0; }
+            }
+            ev[ev_n].kind = kind; ev[ev_n].n = cnt; ev[ev_n].line = line; ev_n++;
+        }
+        fclose(lf);
+    }
+    int irq_missed = 0;                   /* lines on which a due interrupt was not taken */
+    const char *irq_error = NULL;
+
+    uint64_t n = 0;                       /* trace lines so far (retired + trapped) */
     for (;; n++) {
         /* pc is always 4-byte aligned: misaligned targets trap at the jump. */
         int      fetch_ok = in_ram(pc);
@@ -155,7 +242,60 @@ int main(int argc, char **argv) {
         uint32_t csr_addr = 0, csr_wdata = 0;
 
         mcycle++;                       /* not comparable with the RTL: it counts instructions here */
+        if (++mtime[0] == 0) mtime[1]++;  /* nor is this */
         minstret_written = 0;
+
+        /* ---- interrupts: apply the log up to this trace line ---- */
+        {
+            int take = 0;
+            while (ev_i < ev_n && ev[ev_i].n <= n) {
+                if (ev[ev_i].kind == 'R') {
+                    if (ev[ev_i].line == 0) msip = 1;
+                    else if (ev[ev_i].line == 1) mtimecmp[0] = mtimecmp[1] = 0;
+                    else extirq = 1;
+                    ev_i++;
+                } else if (ev[ev_i].n < n || take) {
+                    irq_error = "interrupt log does not follow the trace";
+                    break;
+                } else {
+                    take = 1;
+                    ev_i++;
+                }
+            }
+            int ext_due  = (extirq & 1) && (mie & 0x800);
+            int soft_due = (msip & 1)   && (mie & 0x008);
+            int tmr_due  = timer_known_on() && (mie & 0x080);
+            if (!irq_error && take) {
+                uint32_t cause = 0;
+                if (!mstatus_mie) irq_error = "interrupt taken with mstatus.MIE clear";
+                else if (ext_due)  cause = 11;
+                else if (soft_due) cause = 3;
+                else if ((mie & 0x080) && !timer_known_off()) cause = 7;
+                else irq_error = "interrupt taken but none is pending and enabled";
+                if (!irq_error) {
+                    mepc = pc; mcause = 0x80000000u | cause; mtval = 0;
+                    mstatus_mpie = mstatus_mie; mstatus_mie = 0;
+                    npc = (mtvec & ~3u) + ((mtvec & 1) ? 4 * cause : 0);   /* vectored mode */
+                    if (tr)
+                        fprintf(tr, "%08x 00000000 00 00000000 00000000 0 0 00000000 00000000 %08x 1 %08x 00000000 0 000 00000000\n",
+                                pc, npc, mcause);
+                    if (n >= max_insns) { printf("RESULT TIMEOUT cycles=%llu\n", (unsigned long long)n); break; }
+                    pc = npc;
+                    irq_missed = 0;
+                    continue;
+                }
+            } else if (!irq_error && mstatus_mie && (ext_due || soft_due || tmr_due)) {
+                if (++irq_missed >= IRQ_MAX_LATENCY)
+                    irq_error = "an interrupt that is pending and enabled was not taken";
+            } else {
+                irq_missed = 0;
+            }
+            if (irq_error) {
+                printf("RESULT ERROR %s, at trace line %llu pc=%08x\n", irq_error,
+                       (unsigned long long)n + 1, pc);
+                break;
+            }
+        }
 
 #define TRAP(c, v) do { trap = (c); tval = (v); } while (0)
 #define ILLEGAL()  TRAP(CAUSE_ILLEGAL, insn)
@@ -196,10 +336,10 @@ int main(int argc, char **argv) {
             else if (f3 == 1 || f3 == 5) size = 2;
             else if (f3 == 2) size = 4;
             else { ILLEGAL(); break; }
-            if (!in_ram(addr)) { TRAP(CAUSE_LOAD_ACCESS, addr); break; }
-            if ((addr & 3) + size > 4 && !in_ram(second)) { TRAP(CAUSE_LOAD_ACCESS, second); break; }
+            if (!mapped(addr)) { TRAP(CAUSE_LOAD_ACCESS, addr); break; }
+            if ((addr & 3) + size > 4 && !mapped(second)) { TRAP(CAUSE_LOAD_ACCESS, second); break; }
             for (uint32_t i = 0; i < size; i++)
-                v |= (uint32_t)ram[addr - RAM_BASE + i] << (8 * i);
+                v |= read_byte(addr + i) << (8 * i);
             maddr = addr; rmask = (1u << size) - 1; mrdata = v;
             if (size == 1 && f3 == 0) v = sext(v, 8);
             if (size == 2 && f3 == 1) v = sext(v, 16);
@@ -211,10 +351,10 @@ int main(int argc, char **argv) {
             uint32_t second = (addr & ~3u) + 4;
             if (f3 > 2) { ILLEGAL(); break; }
             size = 1u << f3;
-            if (!in_ram(addr)) { TRAP(CAUSE_STORE_ACCESS, addr); break; }
+            if (!mapped(addr)) { TRAP(CAUSE_STORE_ACCESS, addr); break; }
             for (uint32_t i = 0; i < size; i++) {
-                if (addr + i == second && !in_ram(second)) { TRAP(CAUSE_STORE_ACCESS, second); break; }
-                ram[addr - RAM_BASE + i] = (uint8_t)(b >> (8 * i));
+                if (addr + i == second && !mapped(second)) { TRAP(CAUSE_STORE_ACCESS, second); break; }
+                write_byte(addr + i, b >> (8 * i));
             }
             if (trap >= 0) break;
             maddr = addr; wmask = (1u << size) - 1;
@@ -337,5 +477,6 @@ int main(int argc, char **argv) {
         pc = npc;
     }
     if (tr) fclose(tr);
+    free(ev);
     return 0;
 }

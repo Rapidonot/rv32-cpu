@@ -21,6 +21,12 @@
 // instead of taking effect; CSR instructions read and write the CSRs there,
 // and MRET returns to mepc. All three discard every younger instruction, so
 // nothing is ever executed under CSR state older than its own.
+//
+// Interrupts are taken like exceptions. While an enabled interrupt is pending
+// the instruction in EX is marked as trapping before it can reach the data
+// bus, and commits as a trap with mepc = its own pc. Which interrupt it is
+// (mcause) is chosen when it commits. The three inputs are levels and must
+// be synchronous to clk.
 `default_nettype none
 
 module rv32_core #(
@@ -49,10 +55,16 @@ module rv32_core #(
     input  wire        dbus_rsp_err,
     input  wire [31:0] dbus_rsp_rdata,
 
+    // Interrupt requests: levels, synchronous to clk, held until the handler
+    // removes the cause. They appear in mip as MSIP, MTIP and MEIP.
+    input  wire        irq_software,
+    input  wire        irq_timer,
+    input  wire        irq_external,
+
     // Retire trace, valid for one cycle per instruction leaving WB.
     output wire        rvfi_valid,
     output wire        rvfi_trap,       // this instruction trapped: no effects
-    output wire [31:0] rvfi_cause,      // value written to mcause when rvfi_trap
+    output wire [31:0] rvfi_cause,      // value written to mcause when rvfi_trap (bit 31: interrupt)
     output wire [31:0] rvfi_tval,       // value written to mtval when rvfi_trap
     output wire        rvfi_csr_wen,    // a CSR instruction wrote ...
     output wire [11:0] rvfi_csr_addr,   // ... this CSR ...
@@ -91,6 +103,7 @@ module rv32_core #(
     reg        ex_trap;             // already known to trap when it left ID
     reg [3:0]  ex_cause;
     reg        ex_second;           // doing the second half of a split access
+    reg        ex_req_held;         // its bus request was offered and not yet accepted
 
     // EX/MEM
     reg        mem_valid;
@@ -100,6 +113,7 @@ module rv32_core #(
     reg        mem_rd_wen, mem_is_load, mem_is_store;
     reg        mem_is_csr, mem_csr_writes, mem_is_mret;
     reg        mem_trap;
+    reg        mem_irq;             // ... because it was interrupted
     reg [3:0]  mem_cause;
     reg [31:0] mem_tval;
     reg        mem_first;           // first half of a split access: not the whole instruction
@@ -112,7 +126,7 @@ module rv32_core #(
     reg [4:0]  wb_rd;
     reg [3:0]  wb_mask;
     reg        wb_rd_wen, wb_is_load, wb_is_store;
-    reg        wb_trap;
+    reg        wb_trap, wb_irq;
     reg [3:0]  wb_cause;
     reg [31:0] wb_tval;
     reg        wb_csr_wen;
@@ -312,11 +326,28 @@ module rv32_core #(
     // four traps, on the jump itself. Bit 0 of a target is always zero.
     wire ex_jump_misaligned = ex_jump && ex_target[1];
 
-    assign ex_trap_now = ex_valid && (ex_trap || ex_jump_misaligned);
-    wire [3:0]  ex_cause_now = ex_trap ? ex_cause : CAUSE_FETCH_MISALIGNED;
+    // Interrupts. If an enabled interrupt is pending, whatever is in EX is
+    // interrupted: it will commit as a trap and be executed after the
+    // handler returns. The exceptions are an instruction that has already
+    // put a request on the data bus (the second half of a split access, or a
+    // request still waiting to be accepted, which may not be withdrawn):
+    // that one completes and the next instruction is interrupted instead.
+    // irq_pending depends on mstatus and mie; it is always current for the
+    // instruction in EX because whatever changes those CSRs flushes EX.
+    wire        irq_pending;        // mstatus.MIE and some bit of mip & mie
+    wire        irq_any;            // some bit of mip & mie
+    wire [3:0]  irq_code;           // the one to take: 11, 3 or 7 (0 if none)
+    wire        ex_irq = ex_valid && irq_pending && !ex_second && !ex_req_held;
+
+    // An interrupt takes priority over any exception of the same instruction.
+    assign ex_trap_now = ex_valid && (ex_irq || ex_trap || ex_jump_misaligned);
+    wire [3:0]  ex_cause_now = ex_irq  ? irq_code :
+                               ex_trap ? ex_cause : CAUSE_FETCH_MISALIGNED;
     // mtval: the address that could not be fetched or accessed, the
-    // instruction word for an illegal instruction, zero for ECALL/EBREAK.
-    wire [31:0] ex_tval_now  = ex_trap ? (ex_cause == CAUSE_FETCH_ACCESS ? ex_pc   :
+    // instruction word for an illegal instruction, zero for ECALL/EBREAK and
+    // for interrupts.
+    wire [31:0] ex_tval_now  = ex_irq  ? 32'd0 :
+                               ex_trap ? (ex_cause == CAUSE_FETCH_ACCESS ? ex_pc   :
                                           ex_cause == CAUSE_ILLEGAL      ? ex_insn : 32'd0) :
                                ex_target;
 
@@ -390,7 +421,12 @@ module rv32_core #(
                                                          (csr_rdata & ~mem_result);
     wire        csr_wen   = do_csr && mem_csr_writes;
 
-    wire [3:0]  trap_cause = mem_trap    ? mem_cause :
+    // The cause of an interrupt is the highest-priority one pending now, at
+    // commit, which may be a different one from when the instruction was
+    // marked a cycle or more ago. Should the request have gone away since
+    // (a source that does not hold its level), the cause seen in EX is used.
+    wire [3:0]  trap_cause = (mem_irq && irq_any) ? irq_code  :
+                             mem_trap             ? mem_cause :
                              mem_is_load ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS;
     wire [31:0] trap_tval  = mem_trap    ? mem_tval : mem_fault_addr;
 
@@ -406,10 +442,16 @@ module rv32_core #(
         .instr_commit (mem_commit && !mem_trap_any),
         .trap_take    (take_trap),
         .trap_epc     (mem_pc),
-        .trap_interrupt (1'b0),
+        .trap_interrupt (mem_irq),
         .trap_code    ({1'b0, trap_cause}),
         .trap_tval    (trap_tval),
         .mret_take    (do_mret),
+        .irq_software (irq_software),
+        .irq_timer    (irq_timer),
+        .irq_external (irq_external),
+        .irq_pending  (irq_pending),
+        .irq_any      (irq_any),
+        .irq_code     (irq_code),
         .trap_vector  (trap_vector),
         .mepc_out     (mepc)
     );
@@ -422,7 +464,7 @@ module rv32_core #(
     // =================================================================
     assign rvfi_valid     = wb_valid;
     assign rvfi_trap      = wb_trap;
-    assign rvfi_cause     = wb_trap ? {28'd0, wb_cause} : 32'd0;
+    assign rvfi_cause     = wb_trap ? {wb_irq, 27'd0, wb_cause} : 32'd0;
     assign rvfi_csr_wen   = wb_csr_wen;
     assign rvfi_csr_addr  = wb_csr_wen ? wb_insn[31:20] : 12'd0;
     assign rvfi_csr_wdata = wb_csr_wen ? wb_csr_wdata : 32'd0;
@@ -454,7 +496,10 @@ module rv32_core #(
             mem_valid <= 1'b0;
             wb_valid  <= 1'b0;
             ex_second <= 1'b0;
+            ex_req_held <= 1'b0;
         end else begin
+            ex_req_held <= ex_wait;
+
             // ---------------- MEM -> WB
             wb_valid <= mem_commit;
             if (mem_valid && mem_advance && mem_first)
@@ -476,6 +521,7 @@ module rv32_core #(
                 wb_wdata    <= mem_wdata & byte_mask;
                 wb_rdata    <= load_raw & byte_mask;
                 wb_trap     <= mem_trap_any;
+                wb_irq      <= mem_irq;
                 wb_cause    <= trap_cause;
                 wb_tval     <= trap_tval;
             end
@@ -498,6 +544,7 @@ module rv32_core #(
                     mem_first    <= ex_first;
                     mem_second   <= ex_second;
                     mem_trap     <= ex_trap_now;
+                    mem_irq      <= ex_irq;
                     mem_cause    <= ex_cause_now;
                     mem_tval     <= ex_tval_now;
                     mem_is_csr     <= ex_is_csr;
