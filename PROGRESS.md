@@ -3,6 +3,114 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-06 - first scheduled run, part 2: M2 done
+
+**M2 (five-stage pipeline) is done.** The single-cycle core is gone.
+
+- `rtl/rv32_core.v` (pipeline), `rv32_fetch.v`, `rv32_decode.v`,
+  `rv32_alu.v`. IF/ID/EX/MEM/WB, forwarding from MEM and WB, one-cycle
+  load-use stall, branches resolved in EX (two-cycle penalty), FENCE.I
+  flushes. Described in `docs/ARCHITECTURE.md`, with the diagram.
+- Both buses use a request/response protocol for synchronous-read memory
+  (rules in the architecture doc). The testbench RAM answers one cycle after
+  the request, and with `+stall=<seed>` inserts pseudo-random wait states
+  (request refused one cycle in four, responses up to three cycles late; same
+  sequence on both simulators).
+- `make check` now also runs `make stall`: ISA, directed and random suites
+  again with wait states, on both simulators. All pass:
+  ISA 42 passed / 0 failed / 1 skipped; directed 40 of 40; random 200 of 200
+  seeds, 176,419 instructions, in each of the four simulator/stall
+  combinations. Traces are identical to the reference model in all of them.
+- Measured cycles per instruction on the 200 random programs without wait
+  states: 202,895 cycles / 176,419 instructions = 1.15. (Random code, not a
+  benchmark.)
+- The testbench got stricter, because the pipeline can go wrong in ways a
+  single-cycle core cannot: every data-bus request must match, in order, a
+  retired load/store; a trap must leave no stray request behind; an
+  unaccepted data request must stay unchanged; no request may be offered
+  while a response is outstanding; read data outside the response cycle is
+  rubbish; a failed fetch returns a NOP, not zero.
+- 8 more directed tests (40 total): hand-written forwarding/load-use cases,
+  stores behind trapping or faulting instructions, traps on the wrong path of
+  a branch, and FENCE.I patching the instruction directly behind it.
+
+**Proof that the checks can fail.** `tests/mutants.txt` was rewritten for the
+pipeline: 47 injected bugs, of which 24 are pipeline or bus-handshake bugs.
+Final full run of `make mutants` on commit 5055ce6: **47 of 47 caught**
+("stall" = caught by a run with wait states):
+
+| Injected bug | Caught by |
+|---|---|
+| SUB computes ADD | isa, directed, random, stall |
+| arithmetic right shifts do not sign-extend | isa, directed, random, stall |
+| unsigned less-than is less-or-equal | isa, directed, random, stall |
+| ADDI with immediate bit 10 set subtracts | isa, directed, random, stall |
+| BLT compares unsigned | isa, directed, random, stall |
+| JALR does not clear bit 0 of the target | isa, directed, random, stall |
+| JAL/JALR link the address of the jump, not the next one | isa, directed, random, stall |
+| AUIPC uses pc+4 as its base | isa, directed, random, stall |
+| LB zero-extends like LBU | isa, directed, random, stall |
+| LH always reads the low half of the word | isa, directed, random, stall |
+| SH writes only its low byte | isa, directed, random, stall |
+| stores use the I-type immediate for the address | isa, directed, random, stall |
+| branch offset bit 11 taken from the wrong place | isa, directed, random, stall |
+| JAL offset bit 19 taken from the wrong place | isa, directed, random, stall |
+| JAL offset bit 11 taken from the wrong place | isa, directed, random, stall |
+| x0 can be written and read back | isa, directed, random, stall |
+| a result destined for x0 is forwarded from MEM | isa, directed, random, stall |
+| misaligned jump targets do not trap | isa, directed, random, stall |
+| misaligned word accesses do not trap | isa, directed, random, stall |
+| any funct7 is accepted for OP (MUL runs as ADD) | isa, directed, random, stall |
+| a trapping load or store still goes to the bus | isa, directed, random, stall |
+| the instruction behind a trap in EX executes | isa, directed, random, stall |
+| a store behind a faulting access reaches the bus | isa, directed, random, stall |
+| an instruction-bus error is executed as an instruction | isa, directed, random, stall |
+| no forwarding from MEM to operand a | isa, directed, random, stall |
+| no forwarding from MEM to operand b | isa, directed, random, stall |
+| no forwarding from WB to operand a | isa, directed, random, stall |
+| no forwarding from WB to operand b | isa, directed, random, stall |
+| WB is preferred over MEM when both write the register | isa, directed, random, stall |
+| register read in ID misses the value WB is writing | isa, directed, random, stall |
+| register read in ID misses the value WB is writing | isa, directed, random, stall |
+| no stall behind a load whose result is needed | isa, directed, random, stall |
+| load-use stall only looks at rs1 | isa, directed, random, stall |
+| a load's address is forwarded as if it were its data | isa, directed, random, stall |
+| stores write the stale register value | isa, directed, random, stall |
+| the instruction behind a taken branch is not discarded | isa, directed, random, stall |
+| FENCE.I does not refetch | isa, directed, random, stall |
+| a jump redirects the fetch before it leaves EX | isa, directed, random, stall |
+| MEM does not wait for the data-bus response | isa, directed, random, stall |
+| EX does not wait for the data-bus request to be accepted | isa, directed, random, stall |
+| EX issues its request while MEM is still waiting | isa, directed, random, stall |
+| operands forwarded to a stalled EX are lost | isa, directed, random, stall |
+| a response fetched before a jump is used after it | isa, directed, random, stall |
+| fetch issues a request with no room for the response | isa, directed, random, stall |
+| fetch issues a request while one is outstanding | isa, directed, random, stall |
+| a jump taken while the bus is busy restarts at the old pc | isa, directed, random, stall |
+| a buffered instruction is overtaken by a newer one | isa, directed, random, stall |
+
+  How it got there, honestly: the pipeline itself passed every existing test
+  on the first build, which made the mutants the only real evidence. The
+  first full mutant run found six survivors, all holes in the tests, none in
+  the RTL:
+  - "instruction-bus error ignored": the RAM model returned zero on a failed
+    fetch, which is an illegal instruction anyway. Now it returns a NOP.
+  - "MEM does not wait for its response": the RAM model showed the read data
+    early. Now data is rubbish until `rsp_valid`.
+  - "request while MEM waits" and "two fetches outstanding": the RAM model
+    just kept `req_ready` low. Now offering a request while a response is
+    outstanding is a testbench error.
+  - "FENCE.I does not flush": the official fence_i test does not notice in a
+    pipeline this short. New directed test `fencei_next_insn`.
+  - "branch does not flush": my mutant removed a redundant term. The RTL term
+    was removed and the mutant moved to the place that matters.
+  That first run also filled the disk (about 150 MB per mutant); the runner
+  now deletes each mutant's build directory.
+
+Decisions recorded in `docs/ARCHITECTURE.md` under "Decisions to revisit":
+register file as flip-flops with combinational read (measure in M9), and the
+branch-target path going straight to the instruction-bus address.
+
 ## 2026-12-06 - first scheduled run: gate fixed, M1 done
 
 **Gate was red on arrival** in the cloud environment (Ubuntu 24.04: Verilator

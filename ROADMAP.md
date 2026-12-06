@@ -25,7 +25,7 @@ Targets marked "aim" are goals to measure against, not gates.
   a fixed set of at least 200 random seeds with zero trace mismatches, and
   five different injected RTL bugs were each caught (listed in PROGRESS.md).
 
-- [ ] **M2 - Five-stage pipeline.** IF/ID/EX/MEM/WB with forwarding, load-use
+- [x] **M2 - Five-stage pipeline.** IF/ID/EX/MEM/WB with forwarding, load-use
   stall and branch flush. Memories become synchronous-read (block-RAM
   friendly) behind a valid/ready interface, and the testbench can insert
   random wait states. Write `docs/ARCHITECTURE.md` with a pipeline diagram.
