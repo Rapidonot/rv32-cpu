@@ -336,14 +336,51 @@ cells for the SoC's configuration, 4,150 with `BPRED=0`.)
 
 ### Proving the new checks can fail
 
-`tests/mutants.txt` has 250 mutants now (227 in the core, 23 in the SoC):
+`tests/mutants.txt` has 258 mutants now (235 in the core, 23 in the SoC):
 22 for A (`a_`), 54 for C (`c_`: 18 in the fetch unit, the core and the
 CSRs; `cx_`: 36 in the expander, at least one for every instruction), 3
-that only exist on the `RVC = 0` build (`norvc_`), the rest from earlier
-runs. The runner tries survivors on `make norvc` as well, and takes
-`--match REGEX`.
+that only exist on the `RVC = 0` build (`norvc_`), 8 for the branch
+predictor (`bp_`), the rest from earlier runs. The runner tries survivors
+on `make norvc` and on `make bench` as well, and takes `--match REGEX` and
+`--first` (stop at the first check that catches).
 
-- **The 82 A and C mutants of this run: 82 of 82 caught**
+**Result for the RTL as it is now (commit `8ac7805` and later, which only
+changed the testbench and scripts): 258 of 258 caught**, in two runs, each
+of which first passed its baseline on the unchanged RTL:
+
+- 37 mutants that touch what this run changed last (the 23 older ones
+  whose lines I had to port, the fetch unit's, the 8 `bp_`), with every
+  check run on each: 37 of 37 caught. Three of the `bp_` mutants (no
+  prediction at all; refetching after a right prediction; predicting
+  forward branches taken too) change no result and were caught by
+  `make bench`'s cycle budgets and by nothing else, which is what the
+  budgets are for. `fetch_two_outstanding`, `fetch_flush_pc_lost`,
+  `ex_wait_ignored`, `request_while_mem_waits`, `bp_stale_response` and
+  `fetch_kill_ignored` are caught only with bus wait states;
+  `fencei_no_flush` only by its directed test.
+- The other 221 with `--first`: 221 of 221 caught, by the first check that
+  noticed (ISA suite 106, directed 77, random 5, wait states 3, the
+  iterative-multiplier build 3, the build without C 4, the SoC programs
+  23). This says each is caught; it does not say by how many checks.
+
+Commands: `scripts/run_mutants.py --match "$P" -j 3` and
+`scripts/run_mutants.py --first --match "^(?!...)" -j 3`, with `$P` the
+list of names above as a regular expression; `make mutants` runs all 258
+with every check and takes about three hours here.
+
+- **Two attempts before that died with "No space left on device"**, after
+  3 and after 13 mutants. A check leaves several hundred MB of traces per
+  mutant, three mutants ran in parallel, and my own profile of CoreMark
+  (300 MB) was lying about. The runner now deletes traces after each check
+  and treats "No space left" in a check's output as BROKEN, never as
+  CAUGHT. I looked at whether the earlier run of 82 (next paragraph) could
+  have been affected the same way and counted as catches what were really
+  write errors: its mutants were caught by different sets of checks, many
+  only by the last ones, which cannot happen when every check fails for
+  lack of space; and all 82 are caught again in the two runs above, made
+  after the fix.
+
+- **Earlier in the run, before the branch predictor: the 82 A and C mutants, 82 of 82 caught**
   (`scripts/run_mutants.py --match '^(a|c|cx|norvc)_|md_misa' -j 4`; the
   unchanged RTL passed the baseline first; the 82 are the 79 above plus
   `md_misa_no_m`, whose line had changed, and two that I then merged into
@@ -363,8 +400,9 @@ runs. The runner tries survivors on `make norvc` as well, and takes
   everything, and rightly: the read half of an AMO is excluded as a load,
   and nothing that reads the AMO's result can be in EX while its write
   half is in MEM. The term was redundant and I removed it from the RTL.
-- **The 168 older mutants** (18 of them ported, see the top of this entry)
-  were rerun against the new RTL: see "Full mutant run" just below.
+- **The older mutants**: 18 needed porting after the A and C work and 5
+  more after the branch predictor (see the top of this entry); all are in
+  the 258 above.
 
 ### Not done, known gaps
 

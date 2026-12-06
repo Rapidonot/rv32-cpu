@@ -2,7 +2,8 @@
 """Prove the checks can fail: inject each bug in tests/mutants.txt and
 require the test suites to catch it.
 
-Usage: scripts/run_mutants.py [--check] [--only SUBSTR] [--match REGEX] [--seeds A:B] [-j N]
+Usage: scripts/run_mutants.py [--check] [--first] [--only SUBSTR] [--match REGEX]
+                              [--seeds A:B] [-j N]
 
 For every mutant: copy rtl/ and soc/ to build/mutants/<name>/, apply the change, build the Verilator simulator from the copy, and run the ISA suite
 (with trace comparison), the directed tests, the random difftest, and all
@@ -63,6 +64,9 @@ def main():
     ap.add_argument("--only", default="", help="only mutants whose name contains this")
     ap.add_argument("--match", default="", metavar="REGEX",
                     help="only mutants whose name matches this, e.g. '^(a|c|cx|norvc)_'")
+    ap.add_argument("--first", action="store_true",
+                    help="stop testing a mutant at the first check that catches it (several "
+                         "times faster; the report then names only that check)")
     ap.add_argument("--check", action="store_true",
                     help="only check that every mutant still applies to the RTL; run nothing")
     ap.add_argument("--seeds", default="0:200")
@@ -118,6 +122,11 @@ def main():
                                 f"SOC_DIR={work / 'soc'}",
                                 f"BUILD={work / 'build'}", f"SEEDS={a.seeds}"],
                                env=env, capture_output=True, text=True)
+            # Traces are most of what a check leaves behind (hundreds of MB
+            # per mutant) and nobody reads them once it has been judged.
+            for pattern in ("*.trace", "*.irqlog"):
+                for f in (work / "build").rglob(pattern):
+                    f.unlink(missing_ok=True)
             (work / f"{label}.log").write_text(r.stdout + r.stderr)
             # Failures of the machinery are not catches.
             for sign in ("cannot open", "BUILD_ERROR", "NO_RESULT", "HOST_TIMEOUT", "missing +hex",
@@ -129,6 +138,8 @@ def main():
                 if not any(sign in r.stdout for sign in ("passed", "seeds match", "SoC program", "Dhrystone")):
                     return "BROKEN", f"'{goal}' did not run (see {work}/{label}.log)"
                 caught.append(label)
+                if a.first:
+                    break
         if caught:
             return "CAUGHT", f"by {', '.join(caught):30} ({m['desc']})"
         return "SURVIVED", f"({m['desc']})"
