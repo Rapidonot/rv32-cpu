@@ -17,6 +17,9 @@ next. Blockers go under **Blocked** at the bottom.
 - Not yet checked: that `scripts/setup.sh` works in the cloud environment.
   The first scheduled run should confirm it and fix the script if needed.
 
+- Owner confirmed the board: Sipeed Tang Nano 9K. M9, M10 and S0 in the
+  roadmap and a "Target board" section in CLAUDE.md now reflect that.
+
 **Next:** M1, the reference model and differential testing.
 
 ## Blocked

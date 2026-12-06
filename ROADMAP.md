@@ -69,23 +69,39 @@ Targets marked "aim" are goals to measure against, not gates.
   *Done when:* the riscv-formal instruction and consistency checks pass, with
   a `make formal` target, or the blocker is documented and the fallback is in.
 
-- [ ] **M9 - FPGA readiness.** Synthesize with yosys for iCE40 and ECP5; run
-  nextpnr for fmax if available. `fpga/top.v` with clock, reset, UART and
-  LEDs, a UART bootloader, and `docs/FPGA.md` explaining how to bring it up on
-  a board. The owner's board is not known yet: keep it board-agnostic and add
-  the question to `Needs owner`.
-  *Done when:* `make synth` reports LUTs, flip-flops, block RAMs and fmax,
-  and the README shows them.
+- [ ] **M9 - Tang Nano 9K.** The owner's board is a Sipeed Tang Nano 9K
+  (see "Target board" in CLAUDE.md). Synthesize with the open-source Gowin
+  flow (yosys `synth_gowin`, nextpnr for Gowin, apicula `gowin_pack`).
+  `fpga/tangnano9k/`: top level with the 27 MHz clock, reset button, UART over
+  the on-board USB bridge and the 6 LEDs; a constraints file; a UART
+  bootloader in block RAM so programs load without re-flashing; and
+  `docs/FPGA.md` with exact step-by-step commands for the owner to build,
+  flash with openFPGALoader and see Hello World on the serial port. The agent
+  cannot touch the hardware, so everything up to the bitstream must be proven
+  in simulation, including a gate-level or post-synthesis simulation of the
+  top level booting over UART.
+  *Done when:* `make synth` produces a bitstream and reports LUTs, flip-flops,
+  block RAMs and fmax for the GW1NR-9, the design fits with at least 15% of
+  LUTs spare, timing is met at the chosen clock, and the README shows the
+  numbers.
 
-- [ ] **M10 - Showpiece demo.** A framebuffer peripheral in the simulated SoC
-  (the testbench dumps frames as images) and an original graphical demo
-  program written for this project (for example a Mandelbrot zoom and a
-  spinning 3D object). Put an animated capture in `docs/` and the README.
-  *Done when:* `make demo` regenerates the frames from simulation.
+- [ ] **M10 - Showpiece demo.** A framebuffer peripheral and an original
+  graphical demo program written for this project (for example a Mandelbrot
+  zoom and a spinning 3D object). In simulation the testbench dumps frames as
+  images; put an animated capture in `docs/` and the README. Then make the
+  same demo drive the Tang Nano 9K's HDMI connector (DVI/TMDS output generated
+  in the FPGA), sized to fit the board's block RAM, with flashing steps added
+  to `docs/FPGA.md`.
+  *Done when:* `make demo` regenerates the frames from simulation, and the
+  HDMI build passes synthesis, place-and-route and timing. If the HDMI build
+  cannot be made to fit or meet timing, document why and keep the simulated
+  demo.
 
 ## Stretch: a small operating system (only after M0-M10)
 
-- [ ] **S0 - Core support.** User mode and PMP in the core, with tests.
+- [ ] **S0 - Core support.** User mode and PMP in the core, with tests. The OS
+  must also run on the Tang Nano 9K, so either keep it within block RAM or
+  add a controller for the board's in-package PSRAM first.
 - [ ] **S1 - Kernel boots.** Machine-mode kernel in C and assembly on the SoC:
   UART console, trap handling, timer tick, page allocator, kernel printf.
 - [ ] **S2 - Processes.** User-mode processes isolated with PMP, system calls

@@ -17,7 +17,7 @@ the rules it follows and `ROADMAP.md` for the plan.
 | Official ISA tests | rv32ui: 42 passed, 0 failed, 1 skipped |
 | Simulators | Verilator, Icarus Verilog |
 | Benchmarks | not yet (M5) |
-| FPGA size / speed | not yet (M9) |
+| FPGA target | Sipeed Tang Nano 9K; size and speed not yet (M9) |
 
 **Needs owner:** nothing yet.
 <!-- STATUS:END -->

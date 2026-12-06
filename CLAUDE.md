@@ -68,12 +68,27 @@ A run that is cut off loses whatever was not pushed, so push often.
 - Prefer clear structure over cleverness. Comment the why, not the what.
 - Keep `docs/ARCHITECTURE.md` in step with the design once M2 creates it.
 
+## Target board
+
+The owner has a **Sipeed Tang Nano 9K**: Gowin GW1NR-9 (GW1NR-LV9QN88PC6/I5),
+about 8.6k LUT4, about 468 kbit of block RAM, 27 MHz oscillator, USB bridge
+providing JTAG and a UART, 6 LEDs, 2 buttons, HDMI connector, in-package
+PSRAM, SPI flash. Treat these figures and all pin numbers as things to
+confirm against Sipeed's published documentation and constraint files before
+relying on them; do not write pin numbers from memory.
+
+Design with this board in mind from M2 on: memories must infer Gowin block
+RAM (synchronous read), the core plus SoC has to fit comfortably in the LUT
+budget, and features that cost a lot of LUTs need to justify themselves or be
+switchable by parameter. The simulation build may use larger memories than the
+board has; the FPGA build must be honest about what fits.
+
 ## When blocked
 
 Do not stop and do not ask. Write the blocker under `## Blocked` in
 `PROGRESS.md` (what, what you tried, what the owner would need to do), then
 move to the next thing that is not blocked. Things that genuinely need the
-owner, such as which FPGA board they have, go in the `Needs owner` list in
+owner, such as a result only the physical board can show, go in the `Needs owner` list in
 `README.md`.
 
 ## Tooling fallbacks
