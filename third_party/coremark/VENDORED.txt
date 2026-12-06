@@ -1,0 +1,8 @@
+Vendored from https://github.com/eembc/coremark
+commit: 1f483d5b8316753a742cbf5590caf5bd0a4e4777
+Copied: core_list_join.c, core_main.c, core_matrix.c, core_state.c,
+core_util.c, coremark.h, coremark.md5, README.md, LICENSE.md.
+Do not edit these files. The port for this SoC (core_portme.c/h, which
+CoreMark expects every platform to supply) is in sw/coremark/.
+Licence: Apache 2.0 together with EEMBC's CoreMark Acceptable Use
+Agreement, both in LICENSE.md. README.md has the run and reporting rules.

@@ -105,7 +105,9 @@ scripts/run_soc.py hello -v             # one of them on Verilator, showing the 
 `make bench` runs Dhrystone (`sw/dhrystone/`: the unmodified source from
 `third_party/riscv-tests/benchmarks/dhrystone` plus a small `port.c` and
 stand-in headers) and prints its score; `scripts/bench.py` explains how the
-score is computed. It then runs the small benchmarks listed in
+score is computed. It then runs CoreMark (`sw/coremark/`: the port, with
+the unmodified benchmark in `third_party/coremark`) and the small
+benchmarks listed in
 `sw/rvbench/benchmarks.txt`, which share one build recipe
 (`scripts/run_soc.py rvbench:qsort -v` runs one of them).
 

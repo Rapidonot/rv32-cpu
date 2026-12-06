@@ -3,13 +3,16 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
-## 2026-12-06 - second scheduled run: M3 finished (interrupts, PMP), M4 done (M extension), M5 nearly done
+## 2026-12-06 - second scheduled run: M3 finished (interrupts, PMP), M4 done (M extension), M5 done (SoC, C programs, benchmarks)
 
-**State:** M0 to M4 done. M5: the SoC (RAM, UART both ways, timer, GPIO),
-Hello World in C, UART input, Dhrystone and seven more riscv-tests
-benchmarks work in simulation and are in the gate; only CoreMark remains,
-so M5 is not ticked. `make check` is green on `claude/dev`. Nothing is
-blocked. Three things come first in this entry because the next reader
+**State:** M0 to M5 done. Next is M6 (A and C extensions). `make check` is
+green on `claude/dev` (about five minutes now). Nothing is blocked. The
+run took about 2 hours 20 minutes.
+
+Headline numbers, all from `make check` / `make bench`: 67 official ISA
+tests pass (rv32ui, rv32mi, rv32um); Dhrystone 0.772 DMIPS/MHz with the
+iterative multiplier and 0.808 with the single-cycle one; CoreMark's
+program 1.465 and 2.683 iterations/s per MHz (not a reportable score). Three things come first in this entry because the next reader
 should know them before the details.
 
 **Read this first: a mistake in my own evidence, found and fixed.** Twice in
@@ -238,7 +241,36 @@ the core's size, doing the size work first is justified.
 - These are simulation figures in cycles. Nothing here says what clock the
   FPGA will reach.
 
-### The other riscv-tests benchmarks (M5 step 3, second part)
+### CoreMark (M5 step 3, second part)
+
+- The source could be obtained after all: an archive download from GitHub
+  is refused here, but `git clone https://github.com/eembc/coremark` works
+  (read-only). Vendored unmodified at commit 1f483d5 into
+  `third_party/coremark` with `LICENSE.md` (Apache 2.0 plus EEMBC's
+  Acceptable Use Agreement) and a `VENDORED.txt`. The clone itself is
+  outside this repository and nothing was pushed anywhere else.
+- `sw/coremark/core_portme.c/.h` is the port (CoreMark expects each
+  platform to write these): static memory, volatile seeds, time from
+  `mcycle`, where one of the program's "seconds" is a million cycles.
+  Built `-O2`, `PERFORMANCE_RUN`, 40 iterations.
+- `make bench` requires the output to match `sw/coremark/expected.txt`:
+  the four CRCs (`seedcrc 0xe9f5`, `crclist 0xe714`, `crcmatrix 0x1fd7`,
+  `crcstate 0x8e3a`) and the program's own "Correct operation validated".
+
+| Core configuration | Cycles per iteration | Iterations/s per MHz |
+|---|---|---|
+| iterative multiplier (`MUL_FAST = 0`, what the SoC builds) | 682,789 | **1.465** |
+| single-cycle multiplier (`MUL_FAST = 1`) | 372,721 | **2.683** |
+
+- **This is not a CoreMark score that may be reported as one.** EEMBC's run
+  rules ask for at least ten seconds on the real system; this is 15 to 27
+  million simulated cycles. A proper run belongs to M9, on the board.
+- CoreMark multiplies a lot, which is why the multiplier matters so much
+  more here than in Dhrystone, and why the size problem at the top of this
+  entry is also a speed problem: the configuration that fits the board
+  best is the slow one.
+
+### The other riscv-tests benchmarks (M5 step 3, third part)
 
 `sw/rvbench/` is one build recipe for the small benchmarks in
 `third_party/riscv-tests/benchmarks`, again unmodified, using the suite's
@@ -255,16 +287,19 @@ region only, SoC as built by default:
 | towers | 3,988 | 3,750 | 1.06 |
 | vvadd | 2,721 | 2,416 | 1.13 |
 | memcpy (this repo's byte-at-a-time `memcpy`) | 96,035 | 80,028 | 1.20 |
+| spmv (doubles, computed in software by libgcc) | 2,122,635 | 802,409 | 2.65 |
 
-Left out, with reasons in `sw/rvbench/benchmarks.txt`: mm and spmv
-(floating point), mt-* (several harts), vec-* (vector), pmp (user mode).
+(spmv with the single-cycle multiplier: 858,603 cycles, 1.07 per
+instruction; the others are the same on both.) Left out, with reasons in
+`sw/rvbench/benchmarks.txt`: mm (needs `math.h` and more C library than
+`sw/common` has), mt-* (several harts), vec-* (vector), pmp (user mode).
 
 **How much these runs prove about correctness: little.** I ran `make bench`
 against three deliberately broken copies of the RTL. "BLT compares
 unsigned" was caught at once (garbled UART output: the busy-wait in
 `putchar` is a signed comparison). "SLTU is less-or-equal" and "SRA does
-not sign-extend" went through all eight programs with every result
-verified and identical cycle counts. Benchmarks measure; the ISA, directed
+not sign-extend" went through Dhrystone and the seven riscv-tests programs I had then, with
+every result verified and identical cycle counts. Benchmarks measure; the ISA, directed
 and random checks are what test.
 
 ### Evidence (commands anyone can rerun)
@@ -402,12 +437,15 @@ to be a bug; they are kept as comments in `tests/mutants.txt`:
   unit each passed the first time their tests ran. That is not evidence of
   much by itself, which is why the mutants matter.
 
-**Next**, in this order: (1) the last step of M5, CoreMark (`git clone
-https://github.com/eembc/coremark.git` looked possible from here; vendor it
-with its licence, do not edit it, port via `core_portme`), then tick M5;
-(2) clean the lint in the small core configuration (see "Known wart"
-above); (3) one full `make mutants` with the default 200 seeds, left to
-run to the end, to have a clean statement for all 171; (4) M6. And run
+**Next**, in this order: (1) clean the lint in the small core configuration (see "Known wart"
+above); (2) one full `make mutants` with the default 200 seeds, left to
+run to the end, to have a clean statement for all 171; (3) M6: the A
+extension first (`rv32ua`; LR/SC need a reservation, AMOs a read-modify-
+write on the data bus, both in the reference model first), then C
+(`rv32uc`; the fetch unit has to deliver 16-bit instructions and
+instructions that straddle two words, and every "pc + 4" in the core and
+the reference model becomes "pc + length"; the random generator and the
+misaligned-jump tests change with it). And run
 `make synth-stat` after every RTL change; if the size work cannot wait for
 M9, say so in this log and do it.
 

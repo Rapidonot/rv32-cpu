@@ -59,7 +59,7 @@ Targets marked "aim" are goals to measure against, not gates.
   multiplier selectable between single-cycle and multi-cycle).
   *Done when:* `rv32um` passes and the random generator covers M.
 
-- [ ] **M5 - SoC and C programs.** `soc/`: RAM, UART, timer, GPIO, documented
+- [x] **M5 - SoC and C programs.** `soc/`: RAM, UART, timer, GPIO, documented
   memory map. `sw/`: crt0, linker script, small libc (printf, memcpy, ...).
   Run Hello World and the programs in `third_party/riscv-tests/benchmarks`,
   plus CoreMark if its source can be obtained.
@@ -74,14 +74,14 @@ Targets marked "aim" are goals to measure against, not gates.
     numbers in the README.
   - [x] The other programs in `third_party/riscv-tests/benchmarks` that
     this core can run: median, multiply, qsort, rsort, towers, vvadd,
-    memcpy, each verifying its own result, in `make bench`. Left out, with
-    reasons in `sw/rvbench/benchmarks.txt`: mm and spmv (floating point),
-    mt-* (several harts), vec-* (vector extension), pmp (user mode).
-  - [ ] CoreMark, if its source can be obtained: `git ls-remote
-    https://github.com/eembc/coremark.git` answered from the cloud
-    environment on 2026-12-06 (an archive download did not), so vendor it
-    with its licence into `third_party/`, port it (`core_portme`), and add
-    CoreMark/MHz to `make bench`.
+    memcpy and spmv (with software floating point), each verifying its own
+    result, in `make bench`. Left out, with reasons in
+    `sw/rvbench/benchmarks.txt`: mm (needs a fuller C library), mt-*
+    (several harts), vec-* (vector extension), pmp (user mode).
+  - [x] CoreMark: vendored unmodified into `third_party/coremark` with its
+    licence, port in `sw/coremark`, in `make bench`. The figure is from a
+    short simulation and is not a reportable CoreMark score; a real one
+    needs a ten-second run on the board (M9).
   *Done when:* `make bench` prints Dhrystone DMIPS/MHz (and CoreMark/MHz if
   available) from simulation, and the README shows those numbers.
 

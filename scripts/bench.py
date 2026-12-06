@@ -15,7 +15,17 @@ timed region (mcycle, read just inside it):
     DMIPS/MHz                     = that / 1757
 
 (1757 Dhrystones per second is the VAX 11/780, the 1 MIPS reference.)
-After Dhrystone come the small benchmarks listed in sw/rvbench/
+CoreMark (third_party/coremark, unmodified, with the port in sw/coremark)
+runs 40 iterations; its output must match sw/coremark/expected.txt, which
+includes the benchmark's own "Correct operation validated" and its CRCs.
+Printed: iterations per second per MHz = 1,000,000 * iterations / cycles,
+from the "Total ticks" the program reports (ticks are clock cycles). That
+is the quantity usually quoted as CoreMark/MHz, but it is NOT a reportable
+CoreMark score: EEMBC's run rules (third_party/coremark/README.md) require
+a run of at least ten seconds on the real system, and this is a few million
+cycles of simulation.
+
+After that come the small benchmarks listed in sw/rvbench/
 benchmarks.txt (also vendored and unmodified). Each verifies its own result
 and must exit with 0; for those only cycle and instruction counts of the
 measured region are printed, since they have no score of their own.
@@ -60,6 +70,20 @@ def main():
           f"{per_mhz:.0f} Dhrystones/s per MHz = {per_mhz / 1757:.3f} DMIPS/MHz")
 
     failed = False
+    result, output, _, problems = run_soc.run_program(
+        "coremark", "verilator", max_cycles=100_000_000,
+        sim_dir=Path(a.sim_dir) if a.sim_dir else None)
+    ticks = re.search(r"^Total ticks      : (\d+)$", output, re.M)
+    iters = re.search(r"^Iterations       : (\d+)$", output, re.M)
+    if problems or not ticks or not iters:
+        failed = True
+        print(f"CoreMark ({a.label}): FAILED: " + "; ".join(problems or ["no tick count"]).replace("\n", " "))
+    else:
+        t, n = int(ticks.group(1)), int(iters.group(1))
+        print(f"CoreMark ({a.label}): {n} iterations in simulation, output verified; "
+              f"{t / n:.0f} cycles per iteration = {1e6 * n / t:.3f} iterations/s per MHz "
+              f"(not a reportable CoreMark score: the run is too short)")
+
     names = [l.split("#", 1)[0].strip() for l in (run_soc.SW / "rvbench/benchmarks.txt").read_text().splitlines()]
     for name in filter(None, names):
         result, output, _, problems = run_soc.run_program(

@@ -3,7 +3,8 @@
 #
 # Not here, and why:
 #   dhrystone                      has its own port (sw/dhrystone)
-#   mm, spmv                       floating point (the core has no F/D)
+#   mm                             needs math.h, printf of floating point
+#                                  and more of a C library than sw/common has
 #   mt-matmul, mt-memcpy, mt-vvadd need several harts
 #   vec-*                          need the vector extension
 #   pmp                            needs user mode
@@ -14,3 +15,6 @@ rsort
 towers
 vvadd
 memcpy
+# Double-precision arithmetic, done in software by libgcc (the core has no
+# F or D extension), so it is a long run of integer code:
+spmv
