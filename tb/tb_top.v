@@ -165,7 +165,10 @@ module tb_top (
                 i_busy <= 1'b1;
                 i_cnt  <= i_extra;
                 i_err  <= !i_ok;
-                i_data <= i_ok ? mem[i_off[19:2]] : 32'd0;
+                // A failed fetch returns a NOP rather than zero (which would
+                // be an illegal instruction anyway): a core that ignored
+                // rsp_err must not get away with it.
+                i_data <= i_ok ? mem[i_off[19:2]] : 32'h0000_0013;
             end else if (ibus_rsp_valid) begin
                 i_busy <= 1'b0;
             end else if (i_busy) begin
@@ -176,7 +179,7 @@ module tb_top (
                 d_busy <= 1'b1;
                 d_cnt  <= d_extra;
                 d_err  <= !d_ok;
-                d_data <= d_ok ? mem[d_off[19:2]] : 32'd0;
+                d_data <= d_ok ? mem[d_off[19:2]] : 32'hdead_beef;
                 if (d_ok && dbus_req_wstrb != 4'd0)
                     mem[d_off[19:2]] <= (mem[d_off[19:2]] & ~d_wmask) | (dbus_req_wdata & d_wmask);
             end else if (dbus_rsp_valid) begin
@@ -220,6 +223,18 @@ module tb_top (
         end
     end
 
+    // ------------------------------------------------ protocol: stability
+    // A data-bus request that was offered but not accepted must be offered
+    // again, unchanged, in the next cycle (docs/ARCHITECTURE.md, rule 5).
+    reg        d_held;
+    reg [67:0] d_held_req;
+    wire       d_changed = d_held && (!dbus_req_valid ||
+                           d_held_req != {dbus_req_wstrb, dbus_req_wdata, dbus_req_addr});
+    always @(posedge clk) begin
+        d_held     <= !rst && dbus_req_valid && !dbus_req_ready;
+        d_held_req <= {dbus_req_wstrb, dbus_req_wdata, dbus_req_addr};
+    end
+
     // ------------------------------------------------------------- results
     wire tohost_w = rvfi_valid && !rvfi_trap && rvfi_mem_wmask != 4'd0 &&
                     rvfi_mem_addr == tohost_addr && rvfi_mem_wdata != 32'd0;
@@ -236,7 +251,11 @@ module tb_top (
                             rvfi_mem_rdata, rvfi_mem_wdata, rvfi_pc_wdata);
             end
 
-            if (ret_mem && !ret_ok) begin
+            if (d_changed) begin
+                done <= 1;
+                $display("RESULT ERROR data bus request changed before it was accepted cycles=%0d", cycles);
+                $finish;
+            end else if (ret_mem && !ret_ok) begin
                 done <= 1;
                 $display("RESULT ERROR retired memory access does not match the bus request pc=%08x cycles=%0d",
                          rvfi_pc_rdata, cycles);

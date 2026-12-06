@@ -63,6 +63,14 @@ def main():
         target.write_text(text)
         env = dict(os.environ, BUILD=str(work / "build"))
         caught = []
+        try:
+            return run_checks(m, work, env, caught)
+        finally:
+            # Simulator builds and traces are big (about 150 MB per mutant);
+            # keep only the logs.
+            shutil.rmtree(work / "build", ignore_errors=True)
+
+    def run_checks(m, work, env, caught):
         for label, goal in CHECKS:
             r = subprocess.run(["make", "-C", str(ROOT), goal, f"RTL_DIR={work / 'rtl'}",
                                 f"BUILD={work / 'build'}", f"SEEDS={a.seeds}"],

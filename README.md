@@ -28,8 +28,22 @@ Details of every run are in [PROGRESS.md](PROGRESS.md).
 
 ```
 scripts/setup.sh   # installs verilator, iverilog and a RISC-V gcc
-make check         # lint + all test suites on both simulators
+make check         # the gate: everything below except `make mutants`
 ```
+
+| Command | What it checks |
+|---|---|
+| `make lint` | Verilator `-Wall` on the RTL, no warnings allowed |
+| `make isa-ref` | official riscv-tests on the C reference model |
+| `make isa`, `make isa-iverilog` | official riscv-tests on the RTL; every retired instruction compared with the reference model |
+| `make directed` | hand-written tests of traps, bus errors and pipeline hazards |
+| `make random` | 200 random programs, RTL against reference model |
+| `make stall` | all of the above again with random wait states on both buses |
+| `make mutants` | injects each bug in `tests/mutants.txt` into a copy of the RTL and requires the checks to catch it (slow, not part of `make check`) |
+
+To look at one failure: `scripts/run_random.py --seeds 17:18 -v` leaves the
+program, both traces and the ELF in `build/random/`, and prints the first
+instruction where the RTL and the reference model disagree.
 
 On macOS, clone into a path without spaces; Verilator's build cannot handle
 them.
@@ -38,10 +52,12 @@ them.
 
 | Path | What |
 |---|---|
-| `rtl/` | the CPU |
+| `rtl/` | the CPU ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)) |
+| `ref/` | reference model in C: the golden model the RTL is compared with |
 | `tb/` | simulation testbench (Verilator and Icarus) |
-| `tests/` | test environment, suite list, skip list |
-| `scripts/` | setup and test runners |
+| `tests/` | test environment, suite list, skip list, directed tests, mutant list |
+| `scripts/` | setup, test runners, random program generator, trace comparison |
+| `docs/` | architecture description |
 | `third_party/riscv-tests/` | official test sources, unmodified |
 
 ## Licence of third-party code
