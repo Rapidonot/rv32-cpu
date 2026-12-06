@@ -38,7 +38,8 @@ module rv32_core #(
     input  wire [31:0] ibus_rsp_rdata,
 
     // Data bus. Addresses are word-aligned; wstrb selects byte lanes and is
-    // zero for a read.
+    // zero for a read. A load or store that crosses a word boundary is made
+    // as two requests, lower word first.
     output wire        dbus_req_valid,
     input  wire        dbus_req_ready,
     output wire [31:0] dbus_req_addr,
@@ -72,9 +73,7 @@ module rv32_core #(
                      CAUSE_FETCH_ACCESS     = 4'd1,
                      CAUSE_ILLEGAL          = 4'd2,
                      CAUSE_BREAKPOINT       = 4'd3,
-                     CAUSE_LOAD_MISALIGNED  = 4'd4,
                      CAUSE_LOAD_ACCESS      = 4'd5,
-                     CAUSE_STORE_MISALIGNED = 4'd6,
                      CAUSE_STORE_ACCESS     = 4'd7,
                      CAUSE_ECALL_M          = 4'd11;
 
@@ -91,24 +90,27 @@ module rv32_core #(
     reg        ex_is_csr, ex_csr_writes, ex_csr_imm, ex_is_mret;
     reg        ex_trap;             // already known to trap when it left ID
     reg [3:0]  ex_cause;
+    reg        ex_second;           // doing the second half of a split access
 
     // EX/MEM
     reg        mem_valid;
     reg [31:0] mem_pc, mem_insn, mem_npc, mem_result, mem_addr, mem_wdata;
     reg [4:0]  mem_rd;
     reg [2:0]  mem_funct3;
-    reg [3:0]  mem_lanes;
     reg        mem_rd_wen, mem_is_load, mem_is_store;
     reg        mem_is_csr, mem_csr_writes, mem_is_mret;
     reg        mem_trap;
     reg [3:0]  mem_cause;
     reg [31:0] mem_tval;
+    reg        mem_first;           // first half of a split access: not the whole instruction
+    reg        mem_second;          // second half: combine with first_rdata
+    reg [31:0] first_rdata;         // what the first half of a split load read
 
     // MEM/WB
     reg        wb_valid;
     reg [31:0] wb_pc, wb_insn, wb_npc, wb_result, wb_addr, wb_wdata, wb_rdata;
     reg [4:0]  wb_rd;
-    reg [3:0]  wb_lanes;
+    reg [3:0]  wb_mask;
     reg        wb_rd_wen, wb_is_load, wb_is_store;
     reg        wb_trap;
     reg [3:0]  wb_cause;
@@ -128,9 +130,11 @@ module rv32_core #(
     // A bus error makes the instruction in MEM trap.
     wire mem_bus_err = mem_access && dbus_rsp_valid && dbus_rsp_err;
 
-    // Commit: the instruction in MEM leaves it in this cycle.
-    wire mem_commit   = mem_valid && mem_advance;
+    // Commit: the instruction in MEM leaves it in this cycle. The first
+    // half of a split access is not a whole instruction and only commits if
+    // it fails, as that instruction's access fault.
     wire mem_trap_any = mem_trap || mem_bus_err;
+    wire mem_commit   = mem_valid && mem_advance && !(mem_first && !mem_bus_err);
     wire take_trap    = mem_commit && mem_trap_any;
     wire do_mret      = mem_commit && !mem_trap_any && mem_is_mret;
     wire do_csr       = mem_commit && !mem_trap_any && mem_is_csr;
@@ -142,13 +146,19 @@ module rv32_core #(
     wire mem_kills_ex = (mem_valid && (mem_trap || mem_is_mret || mem_is_csr)) || mem_bus_err;
 
     wire ex_trap_now;               // the instruction in EX traps
+    wire ex_split;                  // its data access crosses a word boundary
     wire ex_access   = ex_valid && !ex_trap_now && (ex_is_load || ex_is_store);
     // The request goes out only in a cycle where MEM can take the
     // instruction, so that it is issued exactly once and at most one
     // response is ever outstanding.
     wire ex_req      = ex_access && mem_advance && !mem_kills_ex;
     wire ex_wait     = ex_req && !dbus_req_ready;
-    wire ex_advance  = mem_advance && !ex_wait;
+    // ex_step: whatever EX is doing moves on to MEM in this cycle.
+    // ex_advance: the instruction itself leaves EX, which for a split access
+    // is only after its second half.
+    wire ex_first    = ex_access && ex_split && !ex_second;
+    wire ex_step     = mem_advance && !ex_wait;
+    wire ex_advance  = ex_step && !ex_first;
     wire ex_kill     = mem_flush;
 
     wire id_valid, load_use;
@@ -287,32 +297,28 @@ module rv32_core #(
     wire [31:0] ex_target  = ex_is_jalr ? {ex_rs1_imm[31:1], 1'b0} : ex_pc_imm;
     assign      ex_npc     = ex_jump ? ex_target : ex_pc4;
 
-    // Byte lanes of the data access, and its alignment.
-    reg [3:0] ex_lanes;
-    always @* begin
-        case (ex_funct3[1:0])
-            2'b00:   ex_lanes = 4'b0001 << ex_rs1_imm[1:0];
-            2'b01:   ex_lanes = 4'b0011 << ex_rs1_imm[1:0];
-            default: ex_lanes = 4'b1111;
-        endcase
-    end
-    wire ex_data_misaligned = (ex_is_load || ex_is_store) &&
-                              ((ex_funct3[1:0] == 2'b01 && ex_rs1_imm[0]) ||
-                               (ex_funct3[1:0] == 2'b10 && ex_rs1_imm[1:0] != 2'b00));
+    // Byte lanes of the data access. A byte, half or word starting at byte
+    // offset 0..3 of a word covers up to eight lanes; lanes 4..7 lie in the
+    // next word and are accessed by a second request.
+    wire [1:0] ex_off  = ex_rs1_imm[1:0];
+    wire [3:0] ex_mask = (ex_funct3[1:0] == 2'b00) ? 4'b0001 :
+                         (ex_funct3[1:0] == 2'b01) ? 4'b0011 : 4'b1111;
+    wire [7:0] ex_lanes8  = {4'b0000, ex_mask} << ex_off;
+    wire [63:0] ex_wdata8 = {32'd0, ex_b} << {ex_off, 3'b000};
+    assign ex_split = (ex_is_load || ex_is_store) && ex_lanes8[7:4] != 4'b0000;
+    wire [29:0] ex_word = ex_rs1_imm[31:2] + {29'd0, ex_second};
+
     // Without the C extension a jump to an address that is not a multiple of
     // four traps, on the jump itself. Bit 0 of a target is always zero.
     wire ex_jump_misaligned = ex_jump && ex_target[1];
 
-    assign ex_trap_now = ex_valid && (ex_trap || ex_data_misaligned || ex_jump_misaligned);
-    wire [3:0]  ex_cause_now = ex_trap            ? ex_cause :
-                               ex_jump_misaligned ? CAUSE_FETCH_MISALIGNED :
-                               ex_is_load         ? CAUSE_LOAD_MISALIGNED :
-                                                    CAUSE_STORE_MISALIGNED;
+    assign ex_trap_now = ex_valid && (ex_trap || ex_jump_misaligned);
+    wire [3:0]  ex_cause_now = ex_trap ? ex_cause : CAUSE_FETCH_MISALIGNED;
     // mtval: the address that could not be fetched or accessed, the
     // instruction word for an illegal instruction, zero for ECALL/EBREAK.
     wire [31:0] ex_tval_now  = ex_trap ? (ex_cause == CAUSE_FETCH_ACCESS ? ex_pc   :
                                           ex_cause == CAUSE_ILLEGAL      ? ex_insn : 32'd0) :
-                               ex_jump_misaligned ? ex_target : ex_rs1_imm;
+                               ex_target;
 
     // For a CSR instruction the "result" carried to MEM is its source
     // operand (rs1 or the 5-bit immediate); the CSR itself is read there.
@@ -323,12 +329,15 @@ module rv32_core #(
                                                        alu_y;
 
     assign dbus_req_valid = ex_req;
-    assign dbus_req_addr  = {ex_rs1_imm[31:2], 2'b00};
-    assign dbus_req_wdata = ex_b << {ex_rs1_imm[1:0], 3'b000};
-    assign dbus_req_wstrb = ex_is_store ? ex_lanes : 4'b0000;
+    assign dbus_req_addr  = {ex_word, 2'b00};
+    assign dbus_req_wdata = ex_second ? ex_wdata8[63:32] : ex_wdata8[31:0];
+    assign dbus_req_wstrb = !ex_is_store ? 4'b0000 :
+                            ex_second    ? ex_lanes8[7:4] : ex_lanes8[3:0];
 
-    // The instruction in EX leaves it this cycle and is not being killed.
-    wire ex_go = ex_valid && ex_advance && !ex_kill;
+    // What EX holds moves to MEM this cycle / the instruction leaves EX this
+    // cycle; neither if it is being killed.
+    wire ex_go_step = ex_valid && ex_step    && !ex_kill;
+    wire ex_go      = ex_valid && ex_advance && !ex_kill;
 
     // Redirect the fetch when a jump leaves EX. FENCE.I refetches the
     // instructions behind it, which may have been fetched before an older
@@ -342,19 +351,36 @@ module rv32_core #(
     // =================================================================
     // MEM
     // =================================================================
-    wire [31:0] lane_mask  = {{8{mem_lanes[3]}}, {8{mem_lanes[2]}}, {8{mem_lanes[1]}}, {8{mem_lanes[0]}}};
-    wire [15:0] load_h     = mem_addr[1] ? dbus_rsp_rdata[31:16] : dbus_rsp_rdata[15:0];
-    wire [7:0]  load_b     = mem_addr[0] ? load_h[15:8] : load_h[7:0];
+    // Load data: the word just read, or for a split load both words, moved
+    // down so that the addressed byte is byte 0.
+    wire [31:0] load_lo = mem_second ? first_rdata : dbus_rsp_rdata;
+    wire [23:0] load_hi = mem_second ? dbus_rsp_rdata[23:0] : 24'd0;
+    reg  [31:0] load_raw;
+    always @* begin
+        case (mem_addr[1:0])
+            2'd0:    load_raw = load_lo;
+            2'd1:    load_raw = {load_hi[7:0],  load_lo[31:8]};
+            2'd2:    load_raw = {load_hi[15:0], load_lo[31:16]};
+            default: load_raw = {load_hi[23:0], load_lo[31:24]};
+        endcase
+    end
     reg  [31:0] load_val;
     always @* begin
         case (mem_funct3)
-            3'b000:  load_val = {{24{load_b[7]}},  load_b};
-            3'b001:  load_val = {{16{load_h[15]}}, load_h};
-            3'b100:  load_val = {24'd0, load_b};
-            3'b101:  load_val = {16'd0, load_h};
-            default: load_val = dbus_rsp_rdata;
+            3'b000:  load_val = {{24{load_raw[7]}},  load_raw[7:0]};
+            3'b001:  load_val = {{16{load_raw[15]}}, load_raw[15:0]};
+            3'b100:  load_val = {24'd0, load_raw[7:0]};
+            3'b101:  load_val = {16'd0, load_raw[15:0]};
+            default: load_val = load_raw;
         endcase
     end
+    // For the retire trace: the bytes accessed, zero-extended.
+    wire [3:0]  mem_mask  = (mem_funct3[1:0] == 2'b00) ? 4'b0001 :
+                            (mem_funct3[1:0] == 2'b01) ? 4'b0011 : 4'b1111;
+    wire [31:0] byte_mask = {{8{mem_mask[3]}}, {8{mem_mask[2]}}, {8{mem_mask[1]}}, {8{mem_mask[0]}}};
+    // The address of the word the failing request was for: the access
+    // address itself, or the start of the next word for a second half.
+    wire [31:0] mem_fault_addr = mem_second ? {mem_addr[31:2] + 30'd1, 2'b00} : mem_addr;
 
     // ----------------------------------------------------------- CSRs
     wire [31:0] csr_rdata, trap_vector, mepc;
@@ -366,7 +392,7 @@ module rv32_core #(
 
     wire [3:0]  trap_cause = mem_trap    ? mem_cause :
                              mem_is_load ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS;
-    wire [31:0] trap_tval  = mem_trap    ? mem_tval : mem_addr;
+    wire [31:0] trap_tval  = mem_trap    ? mem_tval : mem_fault_addr;
 
     rv32_csr csr (
         .clk          (clk),
@@ -409,8 +435,8 @@ module rv32_core #(
     wire   wb_ld          = !wb_trap && wb_is_load;
     wire   wb_st          = !wb_trap && wb_is_store;
     assign rvfi_mem_addr  = (wb_ld || wb_st) ? wb_addr : 32'd0;
-    assign rvfi_mem_rmask = wb_ld ? wb_lanes : 4'd0;
-    assign rvfi_mem_wmask = wb_st ? wb_lanes : 4'd0;
+    assign rvfi_mem_rmask = wb_ld ? wb_mask : 4'd0;
+    assign rvfi_mem_wmask = wb_st ? wb_mask : 4'd0;
     assign rvfi_mem_rdata = wb_ld ? wb_rdata : 32'd0;
     assign rvfi_mem_wdata = wb_st ? wb_wdata : 32'd0;
 
@@ -427,10 +453,13 @@ module rv32_core #(
             ex_valid  <= 1'b0;
             mem_valid <= 1'b0;
             wb_valid  <= 1'b0;
+            ex_second <= 1'b0;
         end else begin
             // ---------------- MEM -> WB
-            wb_valid <= mem_valid && mem_advance;
-            if (mem_valid && mem_advance) begin
+            wb_valid <= mem_commit;
+            if (mem_valid && mem_advance && mem_first)
+                first_rdata <= dbus_rsp_rdata;
+            if (mem_commit) begin
                 wb_pc       <= mem_pc;
                 wb_insn     <= mem_insn;
                 wb_npc      <= mem_flush ? mem_flush_pc : mem_npc;
@@ -442,10 +471,10 @@ module rv32_core #(
                 wb_csr_wdata <= csr_wdata;
                 wb_is_load  <= mem_is_load;
                 wb_is_store <= mem_is_store;
-                wb_addr     <= {mem_addr[31:2], 2'b00};
-                wb_lanes    <= mem_lanes;
-                wb_wdata    <= mem_wdata & lane_mask;
-                wb_rdata    <= dbus_rsp_rdata & lane_mask;
+                wb_addr     <= mem_addr;
+                wb_mask     <= mem_mask;
+                wb_wdata    <= mem_wdata & byte_mask;
+                wb_rdata    <= load_raw & byte_mask;
                 wb_trap     <= mem_trap_any;
                 wb_cause    <= trap_cause;
                 wb_tval     <= trap_tval;
@@ -453,8 +482,8 @@ module rv32_core #(
 
             // ---------------- EX -> MEM
             if (mem_advance) begin
-                mem_valid <= ex_go;
-                if (ex_go) begin
+                mem_valid <= ex_go_step;
+                if (ex_go_step) begin
                     mem_pc       <= ex_pc;
                     mem_insn     <= ex_insn;
                     mem_npc      <= ex_npc;
@@ -465,8 +494,9 @@ module rv32_core #(
                     mem_is_load  <= ex_is_load;
                     mem_is_store <= ex_is_store;
                     mem_addr     <= ex_rs1_imm;
-                    mem_lanes    <= ex_lanes;
-                    mem_wdata    <= dbus_req_wdata;
+                    mem_wdata    <= ex_b;
+                    mem_first    <= ex_first;
+                    mem_second   <= ex_second;
                     mem_trap     <= ex_trap_now;
                     mem_cause    <= ex_cause_now;
                     mem_tval     <= ex_tval_now;
@@ -475,6 +505,12 @@ module rv32_core #(
                     mem_is_mret    <= ex_is_mret;
                 end
             end
+
+            // ---------------- split accesses
+            if (ex_advance || ex_kill)
+                ex_second <= 1'b0;
+            else if (ex_go_step && ex_first)
+                ex_second <= 1'b1;
 
             // ---------------- ID -> EX
             if (ex_advance || ex_kill) begin

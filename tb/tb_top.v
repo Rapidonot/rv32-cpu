@@ -87,6 +87,7 @@ module tb_top (
     reg          done;
     reg [1023:0] trace_file;
     integer      trace_fd;
+    integer      i;
     reg [31:0]   stall_seed;
     reg [31:0]   lfsr;
 
@@ -98,6 +99,10 @@ module tb_top (
         if (!$value$plusargs("tohost=%h", tohost_addr)) tohost_addr = 32'hffff_ffff;
         if (!$value$plusargs("max_cycles=%d", max_cycles)) max_cycles = 64'd2000000;
         if (!$value$plusargs("stall=%d", stall_seed)) stall_seed = 32'd0;
+        // RAM beyond the image is zero, as in the reference model (Icarus
+        // would leave it X, Verilator would zero it anyway).
+        for (i = 0; i < RAM_WORDS; i = i + 1)
+            mem[i] = 32'd0;
         $readmemh(hex_file, mem);
         cycles = 0;
         insns  = 0;
@@ -197,20 +202,32 @@ module tb_top (
     // Every data-bus request the core makes is remembered here and checked
     // off when its instruction retires. This catches side effects from
     // instructions that never retire (wrong path, or trapping).
+    // The retire port gives the byte address and a mask of the bytes used;
+    // on the bus that is one request, or two when the bytes span two words.
     reg [36:0] q [0:7];             // {write, wstrb, addr}
     reg [2:0]  q_wr, q_rd;
-    wire [36:0] q_head = q[q_rd];
+    wire [36:0] q_head  = q[q_rd];
+    wire [36:0] q_next  = q[q_rd + 3'd1];
+    wire [36:0] q_last  = q[q_wr - 3'd1];
+    wire [2:0]  q_count = q_wr - q_rd;
     wire        q_empty = q_wr == q_rd;
-    wire        ret_mem = rvfi_valid && !rvfi_trap && (rvfi_mem_rmask != 4'd0 || rvfi_mem_wmask != 4'd0);
-    wire        ret_ok  = !q_empty && q_head[31:0] == rvfi_mem_addr &&
-                          q_head[35:32] == rvfi_mem_wmask &&
-                          q_head[36] == (rvfi_mem_wmask != 4'd0);
+    wire        ret_wr  = rvfi_mem_wmask != 4'd0;
+    wire        ret_mem = rvfi_valid && !rvfi_trap && (rvfi_mem_rmask != 4'd0 || ret_wr);
+    wire [7:0]  ret_lanes = {4'd0, rvfi_mem_rmask | rvfi_mem_wmask} << rvfi_mem_addr[1:0];
+    wire        ret_split = ret_lanes[7:4] != 4'd0;
+    wire [31:0] ret_word  = {rvfi_mem_addr[31:2], 2'b00};
+    wire        ret_ok  = q_count >= (ret_split ? 3'd2 : 3'd1) &&
+                          q_head == {ret_wr, ret_wr ? ret_lanes[3:0] : 4'd0, ret_word} &&
+                          (!ret_split ||
+                           q_next == {ret_wr, ret_wr ? ret_lanes[7:4] : 4'd0, ret_word + 32'd4});
 
     // When a trap retires nothing may be left in the queue, except that an
     // access fault has exactly its own (refused) request there.
     wire        trap_acc  = rvfi_cause == 32'd5 || rvfi_cause == 32'd7;
     // (q_wr is sampled before a request accepted in this very cycle is added.)
-    wire        trap_q_ok = trap_acc ? (q_wr == q_rd + 3'd1 && q_head[31:0] == {rvfi_tval[31:2], 2'b00})
+    // (One request, or two if the second half of a split access failed.)
+    wire        trap_q_ok = trap_acc ? ((q_count == 3'd1 || q_count == 3'd2) &&
+                                        q_last[31:0] == {rvfi_tval[31:2], 2'b00})
                                      : q_empty;
 
     always @(posedge clk) begin
@@ -222,10 +239,12 @@ module tb_top (
                 q[q_wr] <= {dbus_req_wstrb != 4'd0, dbus_req_wstrb, dbus_req_addr};
                 q_wr    <= q_wr + 3'd1;
             end
-            // A retired access leaves the queue; so does the refused request
-            // of an access fault.
-            if (ret_mem || (rvfi_valid && rvfi_trap && trap_acc))
-                q_rd <= q_rd + 3'd1;
+            // A retired access leaves the queue; so do the requests of an
+            // access that ended in an access fault.
+            if (ret_mem)
+                q_rd <= q_rd + (ret_split ? 3'd2 : 3'd1);
+            else if (rvfi_valid && rvfi_trap && trap_acc)
+                q_rd <= q_wr;
         end
     end
 

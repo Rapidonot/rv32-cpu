@@ -15,7 +15,7 @@
  * no code or structure with the RTL. Extend it with every new core feature.
  *
  * Current scope: RV32I + Zicsr, machine mode only, synchronous exceptions
- * (no interrupts yet). Misaligned loads and stores trap. There is no way
+ * (no interrupts yet). Misaligned loads and stores work. There is no way
  * for a program to stop the model except by writing tohost; a program that
  * traps for ever ends with RESULT TIMEOUT.
  */
@@ -42,8 +42,8 @@ static int      minstret_written;   /* a write suppresses that instruction's inc
 #define MIE_MASK   0x00000888u      /* MEIE, MTIE, MSIE */
 
 enum { CAUSE_FETCH_MISALIGNED = 0, CAUSE_FETCH_ACCESS = 1, CAUSE_ILLEGAL = 2,
-       CAUSE_BREAKPOINT = 3, CAUSE_LOAD_MISALIGNED = 4, CAUSE_LOAD_ACCESS = 5,
-       CAUSE_STORE_MISALIGNED = 6, CAUSE_STORE_ACCESS = 7, CAUSE_ECALL_M = 11 };
+       CAUSE_BREAKPOINT = 3, CAUSE_LOAD_ACCESS = 5, CAUSE_STORE_ACCESS = 7,
+       CAUSE_ECALL_M = 11 };
 
 /* Read a CSR. Returns 0 if it does not exist. */
 static int csr_read(uint32_t addr, uint32_t *v) {
@@ -184,35 +184,41 @@ int main(int argc, char **argv) {
             if (t) npc = pc + imm_b;
             break;
         }
+        /* Loads and stores may be misaligned. An access that crosses a
+         * word boundary is two bus accesses, low word first; each can fail
+         * on its own (mtval = first failing byte address, which is the
+         * access address or the start of the second word). A store whose
+         * second half fails has already written its first half. */
         case 0x03: {                                                    /* LOAD */
-            uint32_t addr = a + imm_i, size;
+            uint32_t addr = a + imm_i, size, v = 0;
+            uint32_t second = (addr & ~3u) + 4;
             if (f3 == 0 || f3 == 4) size = 1;
             else if (f3 == 1 || f3 == 5) size = 2;
             else if (f3 == 2) size = 4;
             else { ILLEGAL(); break; }
-            if (addr & (size - 1)) { TRAP(CAUSE_LOAD_MISALIGNED, addr); break; }
             if (!in_ram(addr)) { TRAP(CAUSE_LOAD_ACCESS, addr); break; }
-            uint32_t sh = (addr & 3) * 8, v;
-            maddr = addr & ~3u;
-            rmask = ((1u << size) - 1) << (addr & 3);
-            v = ram_word(maddr) >> sh;
-            if (size == 1) v = (f3 == 0) ? sext(v & 0xff, 8) : (v & 0xff);
-            if (size == 2) v = (f3 == 1) ? sext(v & 0xffff, 16) : (v & 0xffff);
+            if ((addr & 3) + size > 4 && !in_ram(second)) { TRAP(CAUSE_LOAD_ACCESS, second); break; }
+            for (uint32_t i = 0; i < size; i++)
+                v |= (uint32_t)ram[addr - RAM_BASE + i] << (8 * i);
+            maddr = addr; rmask = (1u << size) - 1; mrdata = v;
+            if (size == 1 && f3 == 0) v = sext(v, 8);
+            if (size == 2 && f3 == 1) v = sext(v, 16);
             rdv = v; wr_rd = 1;
             break;
         }
         case 0x23: {                                                    /* STORE */
             uint32_t addr = a + imm_s, size;
+            uint32_t second = (addr & ~3u) + 4;
             if (f3 > 2) { ILLEGAL(); break; }
             size = 1u << f3;
-            if (addr & (size - 1)) { TRAP(CAUSE_STORE_MISALIGNED, addr); break; }
             if (!in_ram(addr)) { TRAP(CAUSE_STORE_ACCESS, addr); break; }
-            maddr = addr & ~3u;
-            wmask = ((1u << size) - 1) << (addr & 3);
             for (uint32_t i = 0; i < size; i++) {
+                if (addr + i == second && !in_ram(second)) { TRAP(CAUSE_STORE_ACCESS, second); break; }
                 ram[addr - RAM_BASE + i] = (uint8_t)(b >> (8 * i));
-                mwdata |= ((b >> (8 * i)) & 0xff) << (8 * ((addr & 3) + i));
             }
+            if (trap >= 0) break;
+            maddr = addr; wmask = (1u << size) - 1;
+            mwdata = (size == 4) ? b : (b & ((1u << (8 * size)) - 1));
             break;
         }
         case 0x13: {                                                    /* OP-IMM */
@@ -313,8 +319,6 @@ int main(int argc, char **argv) {
         }
         if (!minstret_written) minstret++;
 
-        if (rmask) mrdata = ram_word(maddr) & ((rmask & 1 ? 0xffu : 0) | (rmask & 2 ? 0xff00u : 0) |
-                                               (rmask & 4 ? 0xff0000u : 0) | (rmask & 8 ? 0xff000000u : 0));
         if (wr_rd && rd != 0) x[rd] = rdv; else { rd = 0; rdv = 0; }
         if (tr)
             fprintf(tr, "%08x %08x %02x %08x %08x %x %x %08x %08x %08x 0 00000000 00000000 %x %03x %08x\n",

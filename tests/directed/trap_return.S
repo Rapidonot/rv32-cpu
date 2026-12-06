@@ -17,10 +17,11 @@ f1:     .word 0x02a50533                // illegal (MUL): mtval = the instructio
         bne s4, t0, bad                 // mtval
         li t0, 0x111
         bne a0, t0, bad                 // rd untouched
-f2:     lw a0, 1(s0)                    // misaligned load: mtval = address
-        li t0, 4
+        li t1, 0x40000000
+f2:     lw a0, 5(t1)                    // load access fault: mtval = address
+        li t0, 5
         bne s2, t0, bad
-        addi t0, s0, 1
+        addi t0, t1, 5
         bne s4, t0, bad
         li t0, 0x111
         bne a0, t0, bad

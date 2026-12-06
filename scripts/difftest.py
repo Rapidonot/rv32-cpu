@@ -9,10 +9,11 @@ A trace has one line per retired or trapping instruction, sixteen hex fields:
     trap cause tval csr_wen csr_addr csr_wdata
 
     rd, rd_wdata   register written (both 0 when none, or when rd is x0)
-    mem_addr       word-aligned address of the load/store (0 when none)
-    rmask, wmask   byte lanes read / written within that word
-    mem_rdata      the word read, with lanes outside rmask zeroed
-    mem_wdata      the word written, with lanes outside wmask zeroed
+    mem_addr       byte address of the load/store, aligned or not (0 when none)
+    rmask, wmask   bytes read / written: bit i stands for the byte at
+                   mem_addr + i, so 1, 3 or f for a byte, half or word
+    mem_rdata      the bytes read, little-endian, zero-extended
+    mem_wdata      the bytes written, little-endian, zero-extended
     trap           1: the instruction trapped instead of executing. Then rd,
                    the memory fields and the csr fields are 0, next_pc is the
                    handler address, and cause/tval are what went into

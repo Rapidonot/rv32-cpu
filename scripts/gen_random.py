@@ -8,8 +8,9 @@ The same seed always gives the same program. Programs are built from:
   * register-register and register-immediate arithmetic on random registers
     with immediates biased towards corner values
   * LUI / AUIPC
-  * loads and stores of every size into a 4 KiB data region, always
-    naturally aligned, through a freshly computed base register
+  * loads and stores of every size into a 4 KiB data region through a
+    freshly computed base register; one in four is misaligned, and of those
+    many cross a word boundary
   * forward conditional branches over a nested block
   * counted loops (backward branches) with a reserved counter register
   * forward JAL, JALR through a computed address (including an odd target
@@ -18,8 +19,9 @@ The same seed always gives the same program. Programs are built from:
   * CSR instructions (all six forms) on the machine-mode CSRs whose values
     are the same in the RTL and the reference model, including writes to
     read-only CSRs and accesses to CSRs that do not exist (both trap)
-  * instructions that trap: ECALL, EBREAK, illegal encodings, misaligned and
-    out-of-range loads and stores, jumps to misaligned addresses. A handler
+  * instructions that trap: ECALL, EBREAK, illegal encodings, loads and
+    stores outside RAM (also straddling its ends), jumps to misaligned
+    addresses. A handler
     installed at the start returns to the instruction after the trap.
 
 x31 belongs to the trap handler and is never written by the program itself.
@@ -125,6 +127,8 @@ class Gen:
         store = self.r.random() < 0.5
         op, size = self.r.choice(STORES if store else LOADS)
         target = self.r.randrange(0, DATA_BYTES, size)       # naturally aligned
+        if self.r.random() < 0.25:
+            target = self.r.randrange(0, DATA_BYTES - 4)     # any byte offset
         off = self.imm12()
         self.emit(f"la {base}, rnd_data + {target - off}")   # auipc + addi
         self.budget -= 1
@@ -152,30 +156,25 @@ class Gen:
 
     def trap(self):
         """An instruction that raises an exception. The handler skips it."""
-        k = self.r.randrange(8)
+        k = self.r.randrange(6)
         if k == 0:
             self.emit("ecall")
         elif k == 1:
             self.emit("ebreak")
         elif k == 2:
             self.emit(f".word {self.r.choice(ILLEGAL_WORDS):#010x}")
-        elif k in (3, 4):                                   # misaligned access
-            base = self.dst(allow_zero=False)
-            op, size = self.r.choice([("lh", 2), ("lhu", 2), ("lw", 4), ("sh", 2), ("sw", 4)])
-            target = self.r.randrange(0, DATA_BYTES - 4, size) + self.r.randrange(1, size)
-            off = self.imm12()
-            self.emit(f"la {base}, rnd_data + {target - off}")
-            self.budget -= 1
-            reg = self.src() if op[0] == "s" else self.dst()
-            self.emit(f"{op} {reg}, {off}({base})")
-        elif k in (5, 6):                                   # access fault
+        elif k in (3, 4):                                   # access fault
             base = self.dst(allow_zero=False)
             op, _ = self.r.choice(LOADS + STORES)
-            addr = self.r.choice([0x00000000, 0x40000000, 0x7ffffffc, 0x80100000, 0xfffff000])
+            # Addresses outside RAM, and (the last four) ones where an access
+            # may straddle the first or last byte of RAM.
+            addr = self.r.choice([0x00000000, 0x40000000, 0x7fffff00, 0x80100000, 0xfffff000,
+                                  0x7ffffffd, 0x7fffffff, 0x800ffffd, 0x800fffff])
             self.emit(f"li {base}, {addr:#x}")
             self.budget -= 1
             reg = self.src() if op[0] == "s" else self.dst()
-            self.emit(f"{op} {reg}, {self.r.randrange(0, 2044, 4)}({base})")
+            off = self.r.choice([0, 0, 0, 1, 2, 4, self.r.randrange(0, 2044)])
+            self.emit(f"{op} {reg}, {off}({base})")
         else:                                               # misaligned jump target
             base = self.dst(allow_zero=False)
             here = self.label()
