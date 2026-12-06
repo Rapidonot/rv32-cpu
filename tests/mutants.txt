@@ -51,16 +51,16 @@
 +ex_is_auipc              ? ex_pc4 + ex_imm :
 
 == lb_zero_extends: LB zero-extends like LBU
--3'b000:  load_val = {{24{load_b[7]}},  load_b};
-+3'b000:  load_val = {24'd0, load_b};
+-3'b000:  load_val = {{24{load_raw[7]}},  load_raw[7:0]};
++3'b000:  load_val = {24'd0, load_raw[7:0]};
 
-== lh_wrong_half: LH always reads the low half of the word
--wire [15:0] load_h     = mem_addr[1] ? dbus_rsp_rdata[31:16] : dbus_rsp_rdata[15:0];
-+wire [15:0] load_h     = dbus_rsp_rdata[15:0];
+== lh_wrong_half: loads at byte offset 2 read from offset 0
+-2'd2:    load_raw = {load_hi[15:0], load_lo[31:16]};
++2'd2:    load_raw = load_lo;
 
 == sh_one_byte: SH writes only its low byte
--2'b01:   ex_lanes = 4'b0011 << ex_rs1_imm[1:0];
-+2'b01:   ex_lanes = 4'b0001 << ex_rs1_imm[1:0];
+-(ex_funct3[1:0] == 2'b01) ? 4'b0011 : 4'b1111;
++(ex_funct3[1:0] == 2'b01) ? 4'b0001 : 4'b1111;
 
 == store_imm_i: stores use the I-type immediate for the address
 @rtl/rv32_decode.v
@@ -96,9 +96,9 @@
 -wire ex_jump_misaligned = ex_jump && ex_target[1];
 +wire ex_jump_misaligned = 1'b0 && ex_jump && ex_target[1];
 
-== no_load_align_trap: misaligned word accesses do not trap
--(ex_funct3[1:0] == 2'b10 && ex_rs1_imm[1:0] != 2'b00));
-+(1'b0 && ex_funct3[1:0] == 2'b10 && ex_rs1_imm[1:0] != 2'b00));
+# (M3: "misaligned word accesses do not trap" used to be a mutant here. It is
+# now the required behaviour; the mutants for it are under "misaligned
+# accesses" below.)
 
 == mul_decodes_as_add: any funct7 is accepted for OP (MUL runs as ADD)
 @rtl/rv32_decode.v
@@ -152,8 +152,8 @@
 +ex_cause == CAUSE_ILLEGAL      ? ex_pc : 32'd0) :
 
 == mtval_fault_aligned: mtval of an access fault loses its low bits
--wire [31:0] trap_tval  = mem_trap    ? mem_tval : mem_addr;
-+wire [31:0] trap_tval  = mem_trap    ? mem_tval : {mem_addr[31:2], 2'b00};
+-wire [31:0] trap_tval  = mem_trap    ? mem_tval : mem_fault_addr;
++wire [31:0] trap_tval  = mem_trap    ? mem_tval : {mem_fault_addr[31:2], 2'b00};
 
 == store_fault_as_load: a store access fault reports the load cause
 -mem_is_load ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS;
@@ -309,8 +309,8 @@
 +assign load_use = 1'b0 && id_valid &&
 
 == store_data_not_forwarded: stores write the stale register value
--assign dbus_req_wdata = ex_b << {ex_rs1_imm[1:0], 3'b000};
-+assign dbus_req_wdata = ex_rs2v << {ex_rs1_imm[1:0], 3'b000};
+-wire [63:0] ex_wdata8 = {32'd0, ex_b} << {ex_off, 3'b000};
++wire [63:0] ex_wdata8 = {32'd0, ex_rs2v} << {ex_off, 3'b000};
 
 == branch_no_flush: the instruction behind a taken branch is not discarded
 @rtl/rv32_fetch.v
@@ -322,8 +322,50 @@
 +assign ex_flush = ex_go && !ex_trap_now && ex_jump;
 
 == flush_while_stalled: a jump redirects the fetch before it leaves EX
--wire ex_go = ex_valid && ex_advance && !ex_kill;
-+wire ex_go = ex_valid && !ex_kill;
+-wire ex_go      = ex_valid && ex_advance && !ex_kill;
++wire ex_go      = ex_valid && !ex_kill;
+
+# ------------------------------------------------- misaligned accesses
+
+== split_never: an access crossing a word boundary only touches the first word
+-assign ex_split = (ex_is_load || ex_is_store) && ex_lanes8[7:4] != 4'b0000;
++assign ex_split = 1'b0 && (ex_is_load || ex_is_store) && ex_lanes8[7:4] != 4'b0000;
+
+== split_same_word: the second half of a split access goes to the first word again
+-wire [29:0] ex_word = ex_rs1_imm[31:2] + {29'd0, ex_second};
++wire [29:0] ex_word = ex_rs1_imm[31:2];
+
+== split_store_strobes: the second half of a split store uses the first half's lanes
+-ex_second    ? ex_lanes8[7:4] : ex_lanes8[3:0];
++ex_lanes8[3:0];
+
+== split_store_data: the second half of a split store writes the first half's data
+-assign dbus_req_wdata = ex_second ? ex_wdata8[63:32] : ex_wdata8[31:0];
++assign dbus_req_wdata = ex_wdata8[31:0];
+
+== split_load_low: a split load takes its low bytes from the second word
+-wire [31:0] load_lo = mem_second ? first_rdata : dbus_rsp_rdata;
++wire [31:0] load_lo = dbus_rsp_rdata;
+
+== split_load_high: a split load reads zeros for the bytes in the second word
+-wire [23:0] load_hi = mem_second ? dbus_rsp_rdata[23:0] : 24'd0;
++wire [23:0] load_hi = 24'd0;
+
+== split_first_retires: the first half of a split access retires as an instruction
+-wire mem_commit   = mem_valid && mem_advance && !(mem_first && !mem_bus_err);
++wire mem_commit   = mem_valid && mem_advance;
+
+== split_fault_tval: a fault in the second half reports the access address
+-wire [31:0] mem_fault_addr = mem_second ? {mem_addr[31:2] + 30'd1, 2'b00} : mem_addr;
++wire [31:0] mem_fault_addr = mem_addr;
+
+== split_overtaken: the next instruction enters EX during the first half
+-wire ex_advance  = ex_step && !ex_first;
++wire ex_advance  = ex_step;
+
+== split_first_data_late: the first half's read data is captured one word late
+-            if (mem_valid && mem_advance && mem_first)
++            if (mem_valid && mem_advance && mem_second)
 
 # ----------------------------------------- wait states (bus handshakes)
 
@@ -332,8 +374,8 @@
 +wire mem_wait    = 1'b0 && mem_access && !dbus_rsp_valid;
 
 == ex_wait_ignored: EX does not wait for the data-bus request to be accepted
--wire ex_advance  = mem_advance && !ex_wait;
-+wire ex_advance  = mem_advance;
+-wire ex_step     = mem_advance && !ex_wait;
++wire ex_step     = mem_advance;
 
 == request_while_mem_waits: EX issues its request while MEM is still waiting
 -wire ex_req      = ex_access && mem_advance && !mem_kills_ex;
