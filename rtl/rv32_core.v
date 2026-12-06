@@ -92,7 +92,7 @@ module rv32_core #(
     output wire [31:0] rvfi_pc_rdata,   // pc of this instruction
     output wire [31:0] rvfi_pc_wdata,   // pc of the next one
     output wire [4:0]  rvfi_rs1_addr,   // source registers the instruction reads; 0 if it
-    output wire [4:0]  rvfi_rs2_addr,   // does not read one (or reads x0)
+    output wire [4:0]  rvfi_rs2_addr,   // does not read one (or reads x0), or traps
     output wire [31:0] rvfi_rs1_rdata,  // the values it used for them (after
     output wire [31:0] rvfi_rs2_rdata,  // forwarding); 0 when the address is 0
     output wire [4:0]  rvfi_rd_addr,    // 0 when no register is written
@@ -657,10 +657,13 @@ module rv32_core #(
     assign rvfi_insn      = wb_insn;
     assign rvfi_pc_rdata  = wb_pc;
     assign rvfi_pc_wdata  = wb_npc;
-    assign rvfi_rs1_addr  = wb_rs1;
-    assign rvfi_rs2_addr  = wb_rs2;
-    assign rvfi_rs1_rdata = wb_rs1v;
-    assign rvfi_rs2_rdata = wb_rs2v;
+    // An instruction that traps has read nothing as far as anyone can tell
+    // (and what EX held for it may be stale: there is no load-use stall for
+    // an instruction already known to trap).
+    assign rvfi_rs1_addr  = wb_trap ? 5'd0  : wb_rs1;
+    assign rvfi_rs2_addr  = wb_trap ? 5'd0  : wb_rs2;
+    assign rvfi_rs1_rdata = wb_trap ? 32'd0 : wb_rs1v;
+    assign rvfi_rs2_rdata = wb_trap ? 32'd0 : wb_rs2v;
     assign rvfi_rd_addr   = wb_wen ? wb_rd : 5'd0;
     assign rvfi_rd_wdata  = wb_wen ? wb_result : 32'd0;
     wire   wb_ld          = !wb_trap && (wb_is_load || wb_is_amo);

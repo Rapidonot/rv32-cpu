@@ -13,6 +13,12 @@
 #                consumer, distance) and every pair of instruction classes
 #                must occur in their traces (scripts/coverage.py; exceptions,
 #                with reasons, in tests/coverage_waive.txt)
+#   make formal  YosysHQ riscv-formal on the core: 62 instruction checks
+#                (RV32IC) and the register, pc, uniqueness and causality
+#                checks, by bounded model checking in ABC, and for every
+#                instruction a proof that its check is not empty
+#                (scripts/formal.py, formal/, docs/FORMAL.md). Skipped when
+#                nothing it depends on has changed since it last passed
 #   make random-long  not in check: LONG_SEEDS (default 1000:6000) more random
 #                programs, plain and with bus wait states, on Verilator
 #   make stall   the ISA, directed and random checks again with pseudo-random
@@ -63,9 +69,9 @@ RVC      ?= 1
 export RVC
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
-check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc soc-test bench
+check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc soc-test bench formal
 	@echo "CHECK PASSED"
 
 lint:
@@ -168,6 +174,9 @@ random-iverilog: sim-iverilog ref
 # the program.
 coverage: random-verilator
 	python3 scripts/coverage.py --report $(BUILD)/coverage.txt $(BUILD)/random/seed*.verilator.trace
+
+formal:
+	python3 scripts/formal.py
 
 # More of the same, for an occasional long run (its own build directory, so
 # that the traces of the gate's seeds stay as they are).
