@@ -12,6 +12,9 @@
 #                wait states on both buses, on both simulators
 #   make hello   a C program (sw/hello) on the whole SoC (soc/), on both
 #                simulators; its UART output must equal sw/hello/expected.txt
+#   make bench   Dhrystone on the simulated SoC, in two core configurations;
+#                prints cycles per run and DMIPS/MHz, after checking the
+#                benchmark's output (scripts/bench.py)
 #   make mulslow the ISA, directed and random checks on a core built with the
 #                multi-cycle multiplier (MUL_FAST=0), on Verilator
 #   make mutants prove the checks catch bugs: inject each RTL bug in
@@ -38,9 +41,9 @@ NPROC    := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4
 VEXTRA   ?=
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top $(VEXTRA)
 
-.PHONY: check lint mulslow synth-stat hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: check lint mulslow synth-stat bench hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
-check: lint isa-ref isa isa-iverilog directed random stall mulslow hello
+check: lint isa-ref isa isa-iverilog directed random stall mulslow hello bench
 	@echo "CHECK PASSED"
 
 lint:
@@ -78,6 +81,13 @@ $(BUILD)/sim_soc_iverilog/tb.vvp: $(RTL) $(SOC) tb/tb_soc.v tb/tb_soc_iverilog.v
 hello: sim-soc sim-soc-iverilog
 	python3 scripts/run_soc.py hello --sim verilator
 	python3 scripts/run_soc.py hello --sim iverilog
+
+# The SoC as it is built by default (iterative multiplier, no PMP), and with
+# the single-cycle multiplier. Benchmark compiler flags: sw/dhrystone/build.txt.
+bench: sim-soc
+	python3 scripts/bench.py --label "iterative multiplier, MUL_FAST=0"
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/soc_mulfast VEXTRA=-GMUL_FAST=1 sim-soc
+	python3 scripts/bench.py --sim-dir $(BUILD)/soc_mulfast/sim_soc --label "single-cycle multiplier, MUL_FAST=1"
 
 ref: $(BUILD)/ref/rv32_ref
 $(BUILD)/ref/rv32_ref: ref/rv32_ref.c

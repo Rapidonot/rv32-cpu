@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Run the benchmarks on the simulated SoC and print the scores.
+
+Usage: scripts/bench.py [--sim-dir DIR] [--label TEXT]
+
+Dhrystone (the vendored, unmodified source in third_party/riscv-tests/
+benchmarks/dhrystone, built by scripts/run_soc.py with the flags in
+sw/dhrystone/build.txt) runs on the Verilator model of the SoC. The run only
+counts if the program's output matches sw/dhrystone/expected.txt, which
+includes the benchmark's own list of final values against what they "should
+be". The score comes from the exact cycle count the program reports for its
+timed region (mcycle, read just inside it):
+
+    Dhrystones per second per MHz = 1,000,000 * runs / cycles
+    DMIPS/MHz                     = that / 1757
+
+(1757 Dhrystones per second is the VAX 11/780, the 1 MIPS reference.)
+These are simulation figures: cycles, not seconds. They say nothing about
+the clock frequency the design reaches on the FPGA.
+"""
+import argparse
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import run_soc  # noqa: E402
+
+RUNS = 500      # NUMBER_OF_RUNS in the vendored dhrystone.h
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--sim-dir", default=None, help="directory holding Vtb_soc (default: build/sim_soc)")
+    ap.add_argument("--label", default="SoC as built by default")
+    a = ap.parse_args()
+
+    result, output, _, problems = run_soc.run_program(
+        "dhrystone", "verilator", sim_dir=Path(a.sim_dir) if a.sim_dir else None)
+    m = re.search(r"^BENCH cycles=(\d+) instret=(\d+)$", output, re.M)
+    if not m:
+        problems.append("no BENCH line in the output")
+    if f"Trying {RUNS} runs" not in output:
+        problems.append(f"the benchmark did not make {RUNS} runs")
+    if problems:
+        print(f"Dhrystone ({a.label}): FAILED")
+        for p in problems:
+            print("  " + p)
+        sys.exit(1)
+    cycles, instret = int(m.group(1)), int(m.group(2))
+    per_mhz = 1e6 * RUNS / cycles
+    print(f"Dhrystone ({a.label}): {RUNS} runs, output verified; "
+          f"{cycles / RUNS:.1f} cycles and {instret / RUNS:.1f} instructions per run "
+          f"({cycles / instret:.2f} cycles per instruction); "
+          f"{per_mhz:.0f} Dhrystones/s per MHz = {per_mhz / 1757:.3f} DMIPS/MHz")
+
+
+if __name__ == "__main__":
+    main()

@@ -97,6 +97,13 @@ make hello                              # build sw/hello, run it on both simulat
 scripts/run_soc.py hello -v             # the same on Verilator, showing the output
 ```
 
+`make bench` runs Dhrystone (`sw/dhrystone/`: the unmodified source from
+`third_party/riscv-tests/benchmarks/dhrystone` plus a small `port.c` and
+stand-in headers) and prints its score; `scripts/bench.py` explains how the
+score is computed.
+
 A program lives in `sw/<name>/` (`*.c`, `*.S`) with the UART output it must
 produce in `expected.txt` and, optionally, the final LED value in
-`expected_leds.txt`.
+`expected_leds.txt`. In `expected.txt`, `<n>` stands for any decimal number
+and `<x>` for any hex number. `build.txt` can add sources, include
+directories and compiler flags (`scripts/run_soc.py` describes it).

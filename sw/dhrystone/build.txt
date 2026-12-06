@@ -1,0 +1,10 @@
+# Extra sources and compiler flags for this program (scripts/run_soc.py).
+# The benchmark itself is the vendored, unmodified source.
+src third_party/riscv-tests/benchmarks/dhrystone/dhrystone.c
+src third_party/riscv-tests/benchmarks/dhrystone/dhrystone_main.c
+include sw/dhrystone/include
+include third_party/riscv-tests/benchmarks/dhrystone
+# Pre-ANSI C, so warnings are off (-w). Optimisation is -O2; the source itself
+# forbids inlining (#pragma GCC optimize "no-inline").
+# --wrap: see port.c.
+cflags -O2 -w -Wl,--wrap=debug_printf

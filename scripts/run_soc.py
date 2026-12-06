@@ -10,8 +10,17 @@ byte, with sw/<name>/expected.txt, and the run must end with "RESULT EXIT"
 (the program reached exit()). If sw/<name>/expected_leds.txt exists, the
 LED outputs at the end must equal the hex value in it. Exits non-zero
 otherwise.
+
+In expected.txt, "<n>" stands for any decimal number and "<x>" for any hex
+number: for output that depends on timing or on where the linker put
+something.
+
+sw/<name>/build.txt, if present, adds to the build: lines "src <file>",
+"include <dir>" (both relative to the repository) and "cflags <flags>"
+(replacing the default "-O2 -Wall -Wextra -Werror").
 """
 import argparse
+import re
 import struct
 import subprocess
 import sys
@@ -31,9 +40,20 @@ def build(prefix, name):
     elf, binf, hexf = out / f"{name}.elf", out / f"{name}.bin", out / f"{name}.hex"
     srcs = ([SW / "common/crt0.S", SW / "common/libc.c"] + sorted((SW / name).glob("*.c")) +
             sorted((SW / name).glob("*.S")))
-    cmd = [prefix + "gcc", "-march=rv32im_zicsr", "-mabi=ilp32", "-O2", "-Wall", "-Wextra", "-Werror",
+    cflags, includes = ["-O2", "-Wall", "-Wextra", "-Werror"], []
+    extra = SW / name / "build.txt"
+    if extra.exists():
+        for line in extra.read_text().splitlines():
+            key, _, val = line.split("#", 1)[0].strip().partition(" ")
+            if key == "src":
+                srcs.append(isa.ROOT / val.strip())
+            elif key == "include":
+                includes.append(f"-I{isa.ROOT / val.strip()}")
+            elif key == "cflags":
+                cflags = val.split()
+    cmd = [prefix + "gcc", "-march=rv32im_zicsr", "-mabi=ilp32", *cflags,
            "-ffreestanding", "-fno-builtin", "-nostdlib", "-static", "-ffunction-sections",
-           f"-I{SW / 'common'}", f"-T{SW / 'common/link.ld'}",
+           *includes, f"-I{SW / 'common'}", f"-T{SW / 'common/link.ld'}",
            f"-Wl,--defsym=__ram_size={RAM_BYTES}", "-Wl,--gc-sections",
            *map(str, srcs), "-lgcc", "-o", str(elf)]
     r = subprocess.run(cmd, capture_output=True, text=True)
@@ -51,6 +71,47 @@ def build(prefix, name):
     return hexf, size
 
 
+def line_matches(got, want):
+    """Compare one output line with one expected line, where <n> in the
+    expected line stands for a decimal number and <x> for a hex number."""
+    pattern = re.escape(want).replace(re.escape("<n>"), r"-?\d+").replace(re.escape("<x>"), r"[0-9a-f]+")
+    return re.fullmatch(pattern, got) is not None
+
+
+def run_program(name, sim="verilator", max_cycles=5_000_000, sim_dir=None):
+    """Build and run; return (result line, program output, program size, problems)."""
+    hexf, size = build(isa.find_prefix(), name)
+    args = [f"+hex={hexf}", f"+max_cycles={max_cycles}"]
+    if sim == "verilator":
+        cmd = [str((sim_dir or isa.BUILD / "sim_soc") / "Vtb_soc")] + args
+    else:
+        cmd = ["vvp", "-n", str(isa.BUILD / "sim_soc_iverilog/tb.vvp")] + args
+    r = subprocess.run(cmd, capture_output=True, timeout=900)
+    lines = r.stdout.decode("latin-1").splitlines(keepends=True)
+    result = next((l.strip() for l in lines if l.startswith("RESULT ")), "RESULT NONE")
+    # The program's output is everything before the RESULT line (simulators
+    # print their own notices after $finish).
+    cut = next((i for i, l in enumerate(lines) if l.startswith("RESULT ")), len(lines))
+    output = "".join(lines[:cut])
+
+    expected = (SW / name / "expected.txt").read_text()
+    problems = []
+    if not result.startswith("RESULT EXIT"):
+        problems.append(f"did not reach exit(): {result}")
+    got, want = output.splitlines(), expected.splitlines()
+    n = next((i for i, (g, w) in enumerate(zip(got, want)) if not line_matches(g, w)),
+             None if len(got) == len(want) else min(len(got), len(want)))
+    if n is not None or output.endswith("\n") != expected.endswith("\n"):
+        n = n if n is not None else len(want) - 1
+        problems.append(f"UART output differs from expected.txt at line {n + 1}:\n"
+                        f"      got      {got[n] if n < len(got) else '<nothing>'!r}\n"
+                        f"      expected {want[n] if n < len(want) else '<nothing>'!r}")
+    leds_file = SW / name / "expected_leds.txt"
+    if leds_file.exists() and f"leds={leds_file.read_text().strip()} " not in result + " ":
+        problems.append(f"LEDs at exit: expected {leds_file.read_text().strip()}, got '{result}'")
+    return result, output, size, problems
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("name")
@@ -59,36 +120,10 @@ def main():
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
 
-    hexf, size = build(isa.find_prefix(), a.name)
-    args = [f"+hex={hexf}", f"+max_cycles={a.max_cycles}"]
-    if a.sim == "verilator":
-        cmd = [str(isa.BUILD / "sim_soc/Vtb_soc")] + args
-    else:
-        cmd = ["vvp", "-n", str(isa.BUILD / "sim_soc_iverilog/tb.vvp")] + args
-    r = subprocess.run(cmd, capture_output=True, timeout=600)
-    text = r.stdout.decode("latin-1")
-    lines = text.splitlines(keepends=True)
-    result = next((l.strip() for l in lines if l.startswith("RESULT ")), "RESULT NONE")
-    # The program's output is everything before the RESULT line (simulators
-    # print their own notices after $finish).
-    cut = next((i for i, l in enumerate(lines) if l.startswith("RESULT ")), len(lines))
-    output = "".join(lines[:cut])
+    result, output, size, problems = run_program(a.name, a.sim, a.max_cycles)
     if a.verbose:
         sys.stdout.write(output)
-
     expected = (SW / a.name / "expected.txt").read_text()
-    problems = []
-    if not result.startswith("RESULT EXIT"):
-        problems.append(f"did not reach exit(): {result}")
-    if output != expected:
-        got, want = output.splitlines(), expected.splitlines()
-        n = next((i for i, (g, w) in enumerate(zip(got, want)) if g != w), min(len(got), len(want)))
-        problems.append(f"UART output differs from expected.txt at line {n + 1}:\n"
-                        f"      got      {got[n] if n < len(got) else '<nothing>'!r}\n"
-                        f"      expected {want[n] if n < len(want) else '<nothing>'!r}")
-    leds_file = SW / a.name / "expected_leds.txt"
-    if leds_file.exists() and f"leds={leds_file.read_text().strip()} " not in result + " ":
-        problems.append(f"LEDs at exit: expected {leds_file.read_text().strip()}, got '{result}'")
 
     label = f"SoC program {a.name} ({a.sim})"
     if problems:

@@ -3,10 +3,12 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
-## 2026-12-06 - second scheduled run: M3 finished (interrupts, PMP), M4 done (M extension), M5 started
+## 2026-12-06 - second scheduled run: M3 finished (interrupts, PMP), M4 done (M extension), M5 half done
 
-**State:** M0 to M4 done; M5 step 1 of 3 done (Hello World in C on the SoC).
-`make check` is green on `claude/dev`. Nothing is blocked.
+**State:** M0 to M4 done. M5: the SoC, Hello World in C and Dhrystone work
+in simulation and are in the gate; the UART receiver, the other riscv-tests
+benchmarks and CoreMark remain. `make check` is green on `claude/dev`.
+Nothing is blocked.
 
 **Read this first: a mistake in my own evidence, found and fixed.** Twice in
 this run I ran the whole mutant suite in a scratch clone and got "all
@@ -168,6 +170,34 @@ the core's size, doing the size work first is justified.
   They are harmless but the lint is not clean in that configuration; fix
   the modules, then lint the SoC as it is built.
 
+### Dhrystone (M5 step 3, first part)
+
+- `sw/dhrystone/` builds the vendored Dhrystone 2.2 without touching it:
+  `port.c` supplies `setStats` (which records `mcycle` and `minstret` just
+  inside the timed region) and stand-in `stdio.h`, `string.h`, `alloca.h`
+  and `util.h` map onto `sw/common`. The vendored `dhrystone.c` defines
+  `debug_printf` as an empty function, which hides the benchmark's list of
+  final values; the program is linked with `--wrap=debug_printf` so that
+  the list is printed, and `sw/dhrystone/expected.txt` requires every value
+  to be what the benchmark says it "should be".
+- `make bench` (in `make check`), 500 runs, gcc 13.2.0 `-O2`, inlining off
+  as the source demands, this repo's libc:
+
+| Core configuration | Cycles per run | Instructions per run | Cycles per instruction | DMIPS/MHz |
+|---|---|---|---|---|
+| iterative multiplier (`MUL_FAST = 0`, what the SoC builds) | 737.1 | 554.1 | 1.33 | **0.772** |
+| single-cycle multiplier (`MUL_FAST = 1`) | 704.1 | 554.1 | 1.27 | **0.808** |
+
+- These are honest but low; the roadmap's aim for M7 is 1.5. Where the time
+  goes, as far as I can tell without having profiled it: 554 instructions
+  per run is a lot, because `strcpy` and `strcmp` in `sw/common/libc.c` work
+  a byte at a time and Dhrystone copies and compares 30-character strings
+  every run (word-at-a-time versions are a legitimate library improvement);
+  each run has one divide at 34 cycles; taken branches cost two cycles
+  until there is a predictor (M7). Profile before optimising.
+- These are simulation figures in cycles. Nothing here says what clock the
+  FPGA will reach.
+
 ### Evidence (commands anyone can rerun)
 
 - `make check`: lint clean. ISA: 67 passed, 0 failed, 0 skipped (rv32ui 43,
@@ -278,16 +308,14 @@ to be a bug; they are kept as comments in `tests/mutants.txt`:
   unit each passed the first time their tests ran. That is not evidence of
   much by itself, which is why the mutants matter.
 
-**Next:** M5 step 2 and 3 (see the step list under M5 in `ROADMAP.md`).
-For the benchmarks: `third_party/riscv-tests/benchmarks/dhrystone` is
-there; it needs `sw/common` to provide what its `util.h`/`syscalls.c`
-expect (or a small port), a cycle count from `mcycle` or `mtime`, and
-`make bench` computing DMIPS/MHz = (runs per second / 1757) / MHz from
-cycles per run. CoreMark's source is not in `third_party/`; try fetching it
-(github.com/eembc/coremark) and vendor it with its licence if the network
-allows, otherwise record that under Blocked. First, though, clean the lint
-in the small core configuration (see "Known wart" above). And keep running
-`make synth-stat`.
+**Next:** the unticked steps under M5 in `ROADMAP.md`: UART receiver with
+a test that sends bytes in; the other riscv-tests benchmarks (they use
+`setStats` and `verify` from that suite's `util.h`; `sw/dhrystone` shows
+how to stand in for it); CoreMark (`git clone
+https://github.com/eembc/coremark.git` looked possible from here; vendor it
+with its licence, do not edit it, port via `core_portme`). First, though,
+clean the lint in the small core configuration (see "Known wart" above).
+And keep running `make synth-stat`.
 
 ## 2026-12-06 - first scheduled run, part 4: M3 step 2 of 4 (run ends here)
 

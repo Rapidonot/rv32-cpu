@@ -68,9 +68,18 @@ Targets marked "aim" are goals to measure against, not gates.
     memory map in `docs/SOC.md`; `sw/common` (crt0, linker script, small
     libc); Hello World in C on both simulators, in the gate (`make hello`).
   - [ ] UART receiver (and its interrupt), with a test that sends bytes in.
-  - [ ] Benchmarks: Dhrystone from `third_party/riscv-tests/benchmarks` and
-    a cycle counter read from C; `make bench` printing DMIPS/MHz; CoreMark
-    if its source can be obtained; numbers into the README.
+  - [x] Dhrystone (the vendored source, unmodified) on the simulated SoC;
+    `make bench` prints DMIPS/MHz after verifying the program's output;
+    numbers in the README.
+  - [ ] The other programs in `third_party/riscv-tests/benchmarks` that
+    make sense without floating point or multiple harts (median, qsort,
+    rsort, towers, multiply, vvadd, memcpy, mm?), with their own result
+    checks.
+  - [ ] CoreMark, if its source can be obtained: `git ls-remote
+    https://github.com/eembc/coremark.git` answered from the cloud
+    environment on 2026-12-06 (an archive download did not), so vendor it
+    with its licence into `third_party/`, port it (`core_portme`), and add
+    CoreMark/MHz to `make bench`.
   *Done when:* `make bench` prints Dhrystone DMIPS/MHz (and CoreMark/MHz if
   available) from simulation, and the README shows those numbers.
 

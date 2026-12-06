@@ -30,11 +30,9 @@ static int print_num(uint32_t v, unsigned base, int width, char pad, int negativ
 }
 
 /* Supports %d %u %x %c %s %%, with an optional width and zero padding
- * (%5d, %08x). Nothing else. */
-int printf(const char *fmt, ...) {
-    va_list ap;
+ * (%5d, %08x) and an optional l (long is 32 bits here). Nothing else. */
+int vprintf(const char *fmt, va_list ap) {
     int count = 0;
-    va_start(ap, fmt);
     for (; *fmt; fmt++) {
         if (*fmt != '%') { putchar(*fmt); count++; continue; }
         char pad = ' ';
@@ -42,6 +40,7 @@ int printf(const char *fmt, ...) {
         fmt++;
         if (*fmt == '0') { pad = '0'; fmt++; }
         while (*fmt >= '0' && *fmt <= '9') width = width * 10 + (*fmt++ - '0');
+        if (*fmt == 'l') fmt++;
         switch (*fmt) {
         case 'd': {
             int32_t v = va_arg(ap, int32_t);
@@ -63,6 +62,13 @@ int printf(const char *fmt, ...) {
         default:  putchar('%'); putchar(*fmt); count += 2; break;
         }
     }
+    return count;
+}
+
+int printf(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int count = vprintf(fmt, ap);
     va_end(ap);
     return count;
 }
@@ -84,6 +90,13 @@ size_t strlen(const char *s) {
     size_t n = 0;
     while (s[n]) n++;
     return n;
+}
+
+char *strcpy(char *dst, const char *src) {
+    char *d = dst;
+    while ((*d++ = *src++))
+        ;
+    return dst;
 }
 
 int strcmp(const char *a, const char *b) {

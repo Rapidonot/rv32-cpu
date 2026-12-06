@@ -32,10 +32,12 @@
 int   putchar(int c);
 int   puts(const char *s);
 int   printf(const char *fmt, ...);
+int   vprintf(const char *fmt, va_list ap);
 void *memcpy(void *dst, const void *src, size_t n);
 void *memset(void *dst, int c, size_t n);
 size_t strlen(const char *s);
 int   strcmp(const char *a, const char *b);
+char *strcpy(char *dst, const char *src);
 void  exit(int code) __attribute__((noreturn));
 
 /* Called by crt0 for every trap; returns the pc to resume at. */
