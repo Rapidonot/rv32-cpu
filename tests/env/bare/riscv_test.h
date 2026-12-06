@@ -29,6 +29,8 @@ _start:                                                                 \
         li x31, 0;                                                      \
         init;
 
+// PASS and FAIL must not define numeric local labels: fence_i.S refers to
+// `2f` across TEST_PASSFAIL and would bind to a label here instead of its own.
 #define RVTEST_CODE_END                                                 \
         unimp
 
@@ -37,16 +39,16 @@ _start:                                                                 \
         li TESTNUM, 1;                                                  \
         la t5, tohost;                                                  \
         sw TESTNUM, 0(t5);                                              \
-1:      j 1b;
+        j .;
 
 #define RVTEST_FAIL                                                     \
         fence;                                                          \
-1:      beqz TESTNUM, 1b;                                               \
+        beqz TESTNUM, .;                                                \
         sll TESTNUM, TESTNUM, 1;                                        \
         or TESTNUM, TESTNUM, 1;                                         \
         la t5, tohost;                                                  \
         sw TESTNUM, 0(t5);                                              \
-2:      j 2b;
+        j .;
 
 #define EXTRA_DATA
 

@@ -23,7 +23,7 @@ sim: build/sim/Vtb_top
 build/sim/Vtb_top: $(RTL) $(TB) tb/sim_main.cpp
 	@mkdir -p build/sim
 	verilator --cc --exe --build -j $(NPROC) -O2 $(VFLAGS) -Mdir build/sim -o Vtb_top \
-		$(TB) $(RTL) tb/sim_main.cpp > build_sim.log 2>&1 || (cat build_sim.log; rm -f build_sim.log; exit 1)
+		$(TB) $(RTL) $(abspath tb/sim_main.cpp) > build_sim.log 2>&1 || (cat build_sim.log; rm -f build_sim.log; exit 1)
 	@rm -f build_sim.log
 
 sim-iverilog: build/sim_iverilog/tb.vvp
