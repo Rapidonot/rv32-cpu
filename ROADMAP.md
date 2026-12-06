@@ -85,8 +85,19 @@ Targets marked "aim" are goals to measure against, not gates.
   *Done when:* `make bench` prints Dhrystone DMIPS/MHz (and CoreMark/MHz if
   available) from simulation, and the README shows those numbers.
 
-- [ ] **M6 - A and C extensions.** Atomics and compressed instructions, giving
+- [x] **M6 - A and C extensions.** Atomics and compressed instructions, giving
   RV32IMAC_Zicsr_Zifencei.
+  Steps (added by the agent; the Done-when line is unchanged):
+  - [x] A: LR.W, SC.W and the nine AMOs in the core and the reference
+    model; `rv32ua` in `tests/isa_suites.txt`; directed tests; the random
+    generator emits all of them.
+  - [x] C: a fetch unit that works in 16-bit parcels, an expander in front
+    of the decoder, core parameter `RVC` (default 1); `rv32uc` in
+    `tests/isa_suites.txt`; directed tests; random programs are assembled
+    as RV32IMAC and emit every RV32C instruction explicitly; the SoC
+    programs and benchmarks also run compiled to compressed code.
+  - [x] `make norvc` (in `make check`): the core built with `RVC = 0`,
+    where the tests of misaligned-jump traps still apply.
   *Done when:* `rv32ua` and `rv32uc` pass and the random generator covers both.
 
 - [ ] **M7 - Performance.** Branch prediction (BTB, direction predictor,

@@ -2,7 +2,7 @@
 """Prove the checks can fail: inject each bug in tests/mutants.txt and
 require the test suites to catch it.
 
-Usage: scripts/run_mutants.py [--only SUBSTR] [--match REGEX] [--seeds A:B] [-j N]
+Usage: scripts/run_mutants.py [--check] [--only SUBSTR] [--match REGEX] [--seeds A:B] [-j N]
 
 For every mutant: copy rtl/ and soc/ to build/mutants/<name>/, apply the change, build the Verilator simulator from the copy, and run the ISA suite
 (with trace comparison), the directed tests, the random difftest, and all
@@ -61,11 +61,26 @@ def main():
     ap.add_argument("--only", default="", help="only mutants whose name contains this")
     ap.add_argument("--match", default="", metavar="REGEX",
                     help="only mutants whose name matches this, e.g. '^(a|c|cx|norvc)_'")
+    ap.add_argument("--check", action="store_true",
+                    help="only check that every mutant still applies to the RTL; run nothing")
     ap.add_argument("--seeds", default="0:200")
     ap.add_argument("-j", "--jobs", type=int, default=2, help="mutants tested in parallel")
     a = ap.parse_args()
     mutants = [m for m in parse(ROOT / "tests/mutants.txt")
                if a.only in m["name"] and re.search(a.match, m["name"])]
+    # Every mutant must still apply: each of its fragments exactly once in
+    # its file. RTL changes break that silently otherwise (it has happened:
+    # PROGRESS.md, 2026-12-06, third run). --check does only this; it is
+    # quick and part of `make check`.
+    stale = [(m["name"], m["file"], old) for m in mutants for old, _ in m.get("edits", [])
+             if (ROOT / m["file"]).read_text().count(old) != 1]
+    for name, file, old in stale:
+        print(f"  BROKEN   {name}: not exactly one match in {file} for: {old}")
+    if a.check:
+        print(f"Mutants: {len(mutants) - len({n for n, _, _ in stale})} of {len(mutants)} apply to the RTL as it is")
+        sys.exit(1 if stale or not mutants else 0)
+    if stale:
+        sys.exit("error: update tests/mutants.txt first (the meaning of each mutant must stay the same)")
     base = ROOT / "build/mutants"
     def one(m):
         """Returns (status, message) with status CAUGHT, SURVIVED or BROKEN."""

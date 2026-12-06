@@ -3,6 +3,214 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-06 - third scheduled run: M6 done (A and C extensions)
+
+**State:** M0 to M6 done. Next is M7 (performance). `make check` is green on
+`claude/dev`. Nothing is blocked.
+
+Headline: the core is RV32IMAC. 78 official ISA tests pass (rv32ui 43,
+rv32mi 16, rv32um 8, rv32ua 10, rv32uc 1). Two things the next reader should
+know before the details:
+
+**Read this first: C is correct but not free.** Compiled to compressed code
+the benchmarks are 18 to 26% smaller and a few percent *slower* (Dhrystone
+803 cycles per run instead of 737), and by one of two yosys mappings the
+extension costs about 2,000 LUT cells, by the other about 130. Both are
+explained below. `RVC` is a core parameter so that the FPGA build can decide
+once place and route gives real numbers (M9).
+
+**Read this second: 18 older mutants had silently stopped applying.** The
+mutant runner reports a mutant whose text no longer matches the RTL as
+BROKEN, and a full run would have shown it, but this run changed many lines
+(a new fetch unit, new terms in several conditions) and I only noticed
+because a partial run stumbled over one. All 18 are ported to the new code
+with their meaning unchanged. So that it cannot go unnoticed again,
+`make mutants-apply` (`scripts/run_mutants.py --check`, a fraction of a
+second) checks that every mutant still matches the RTL, and it is now part
+of `make check`.
+
+### A extension (M6 step 1)
+
+- **Core.** LR.W, SC.W, AMOSWAP/ADD/XOR/AND/OR/MIN/MAX/MINU/MAXU.W. LR and
+  SC travel as a load and a store of a word at rs1. An AMO reuses the path
+  that makes a misaligned access as two bus requests: a read, then a write
+  of the same word. SC, and the write half of an AMO, wait one cycle in EX
+  until MEM is empty, so that the reservation and the read data they use
+  come from registers. Described in `docs/ARCHITECTURE.md`, "Atomic
+  instructions".
+- **Choices the manual leaves open**, the same in the reference model: the
+  reservation is set by LR, cleared by every SC and by nothing else (not a
+  trap, not a store to the word); a failing SC accesses nothing and cannot
+  fault; a misaligned address traps (cause 4 for LR, 6 for SC and AMOs)
+  before anything else is looked at; an AMO needs PMP write permission and
+  always faults as a store.
+- **`rv32ua` passes, 10 of 10, and is in the gate.** `misa` reads RV32IMA(C).
+- Three directed tests: `amo_pipeline` (forwarding in and out, rd equal to
+  a source, several in a row, the reservation rules, an AMO on a device
+  register), `amo_traps` (20 traps: misaligned, bus errors, PMP, encodings
+  that are not instructions), `amo_irq` (interrupts on an AMO, an LR, an
+  SC; an AMO that raises the interrupt itself).
+- Random programs: `atomic()` in `scripts/gen_random.py`.
+- The testbench's bus checker knows that an instruction which both reads
+  and writes makes a read request and then a write request for one word.
+
+### C extension (M6 step 2)
+
+- **Fetch.** `rtl/rv32_fetch.v` is new: it keeps fetched words as 16-bit
+  parcels (up to four, plus the two arriving) and hands decode one
+  instruction at a time, 16 or 32 bits, wherever the word boundaries fall.
+  Aligned 32-bit code flows exactly as before: every cycle count of the
+  uncompressed benchmarks is unchanged from the last run.
+- **Expansion.** `rtl/rv32_cexpand.v` turns a compressed instruction into
+  the 32-bit one it stands for, in ID. RV32C without F and D. The pipeline
+  carries the instruction as fetched for the trace and `mtval`.
+- **PMP on fetches moved.** It used to check the pc of the instruction in
+  ID; an instruction can now lie in two words, so each word is checked as
+  it arrives from the bus and treated like a bus error if execution is not
+  allowed. A fault in the second half reports `mtval` = pc + 2.
+- **`RVC` parameter** (default 1). With 0 the core behaves as before this
+  step: 16-bit encodings are illegal, misaligned jump targets trap, `mepc`
+  bit 1 reads 0, `misa` shows no C.
+- **`rv32uc` passes and is in the gate.** So does all of rv32mi with C on
+  (`ma_fetch` is written for both cases).
+- **Tests that changed, and why.** With C a jump to an address that is 2
+  mod 4 is legal, so four directed tests of the old behaviour
+  (`trap_jal_misaligned`, `trap_jalr_misaligned`, `trap_branch_misaligned`,
+  `mret_plain`) cannot pass on the default core. They are unchanged and
+  marked `// REQUIRES: RVC=0`; `make norvc`, part of `make check`, builds
+  the core without C and runs the ISA suites (77: all but rv32uc), 66
+  directed tests and 200 random programs on it. `csr_warl` states both
+  expectations for `misa` and `mepc` with `#if RVC`. Nothing was deleted.
+- New directed tests: `rvc_basic` (every RV32C instruction with its result
+  checked, link values, jumps and MRET to 2 mod 4, 32-bit instructions
+  across word boundaries, a trap and an interrupt on a compressed
+  instruction, ten HINT encodings), `rvc_illegal` (22 16-bit words that are
+  not instructions, `mtval` = the 16 bits), `rvc_fetch_fault` (an
+  instruction whose second half lies beyond the end of RAM or behind a PMP
+  wall; a compressed instruction in the last two bytes in front of either),
+  and for the other build `norvc_compressed`.
+- Random programs are assembled as RV32IMAC and emit every RV32C
+  instruction explicitly, the HINTs and the illegal 16-bit words; their
+  trap handler finds the length of the instruction it skips.
+- **C programs.** `make soc-test` runs `hello` and `echo` compiled both as
+  rv32im and as rv32imac; `make bench` runs every benchmark both ways, in
+  both multiplier configurations, with results verified. This is the check
+  I trust most for the expander, because the compiler chose the
+  instructions, not I.
+- **A bug in `sw/hello`, not in the core:** its trap handler skipped a
+  faulting load by adding 4 to `mepc`. Compiled to compressed code the load
+  is two bytes long, and the program lost its way. Fixed in the program
+  (it now looks at the instruction's low bits).
+
+### What compressed code costs and saves (all from `make bench`)
+
+| Program, iterative multiplier | rv32im | rv32imac |
+|---|---|---|
+| Dhrystone, bytes of program | 5,857 | 4,821 (-18%) |
+| Dhrystone, cycles per run | 737.1 | 803.1 (+9%) |
+| Dhrystone, DMIPS/MHz | 0.772 | 0.709 |
+| CoreMark, bytes of program | 11,084 | 8,200 (-26%) |
+| CoreMark, cycles per iteration | 682,789 | 690,336 (+1.1%) |
+| CoreMark, iterations/s per MHz | 1.465 | 1.449 |
+
+With the single-cycle multiplier: Dhrystone 0.808 and 0.739 DMIPS/MHz,
+CoreMark 2.683 and 2.630. The instruction counts are identical; the extra
+cycles come from jumps: a jump to a 32-bit instruction that starts at 2 mod
+4 needs two fetches before the instruction is complete, three cycles
+instead of two. qsort (+6.5%) and memcpy (+17%: its inner loop happens to
+start that way) show it most. Something for M7: a predictor hides it, and
+`-falign-functions`/`-falign-loops` or keeping branch targets aligned would
+avoid it. Not measured yet, so not claimed.
+
+### Size (`make synth-stat`, Yosys 0.33, core alone, no place and route)
+
+| `SYNTH_PMP` `SYNTH_MUL_FAST` `SYNTH_RVC` | LUT cells | of which LUT1 | wide-mux cells | flip-flops |
+|---|---|---|---|---|
+| 4 1 1 (the core's defaults) | 20,143 | 5,517 | 13,925 | 1,511 |
+| 0 0 1 (what the SoC builds) | 7,971 | 3,283 | 4,214 | 1,330 |
+| 0 0 0 | 5,925 | 2,096 | 2,402 | 1,299 |
+| 0 0, before this run (no A, no C, old fetch) | 5,369 | 1,877 | 2,183 | 1,325 |
+
+By this mapping A and the new fetch unit cost about 560 LUT cells and C
+about 2,050 more, and the SoC's configuration is at 92% of the GW1NR-9's
+8,640 LUT4 before any peripheral. But a third of those cells are LUT1
+feeding wide muxes, which is this yosys version's doing. Run by hand with
+`synth_gowin -nowidelut` the same two configurations are **4,122** (RVC=1)
+and **3,992** (RVC=0) LUT cells, and the pre-run figure was 3,498: there C
+costs about 130. I do not know which is closer; nextpnr will say (M9). What
+is certain: the default configuration (four PMP entries, single-cycle
+multiplier) does not fit by either measure, the size work listed in the
+last entry is still to do, and it has become more urgent. If M9 finds C too
+expensive, `RVC = 0` is a tested configuration.
+
+### Evidence (commands anyone can rerun)
+
+- `make check`: lint clean (also with `RVC=0`). ISA: 78 passed, 0 failed, 0
+  skipped on the reference model, Verilator and Icarus, with and without
+  bus wait states. Directed: 64 of 64 the same four ways (5 more are for
+  the core without C).
+- `make random`, seeds 0-199, both simulators: 451,914 trace lines, 12,697
+  interrupts. With wait states: 564,913 lines, 20,790 interrupts.
+  `scripts/trace_stats.py build/random/seed*.verilator.trace` (new) says
+  what is in them: 27,870 compressed instructions, every RV32C instruction
+  at least 43 times (c.beqz the rarest); 83,213 instructions at an address
+  that is 2 mod 4; 69,239 32-bit instructions lying across a word boundary;
+  1,433 LR, 808 SC that stored and 1,208 that failed, each AMO at least 88
+  times; 372 illegal 16-bit words; 122 and 402 misaligned-address traps
+  (causes 4 and 6).
+- `make mulslow`: ISA 78 of 78, directed 64 of 64, random 200 of 200
+  (482,010 lines).
+- `make norvc`: ISA 77 of 77, directed 66 of 66 (3 more are for a core with
+  C), random 200 of 200 (372,056 lines, 11,147 interrupts, no compressed
+  instruction).
+- `make soc-test`: hello and echo, rv32im and rv32imac, both simulators.
+- `make bench`: figures above; every result verified.
+
+### Proving the new checks can fail
+
+`tests/mutants.txt` has 250 mutants now (227 in the core, 23 in the SoC):
+22 for A (`a_`), 54 for C (`c_`: 18 in the fetch unit, the core and the
+CSRs; `cx_`: 36 in the expander, at least one for every instruction), 3
+that only exist on the `RVC = 0` build (`norvc_`), the rest from earlier
+runs. The runner tries survivors on `make norvc` as well, and takes
+`--match REGEX`.
+
+- **The 82 A and C mutants of this run: 82 of 82 caught**
+  (`scripts/run_mutants.py --match '^(a|c|cx|norvc)_|md_misa' -j 4`; the
+  unchanged RTL passed the baseline first; the 82 are the 79 above plus
+  `md_misa_no_m`, whose line had changed, and two that I then merged into
+  older mutants saying the same thing, `no_jump_align_trap` and
+  `pmp_fetch_not_checked`). Worth knowing: the fetch-fault
+  mutants are caught only by `rvc_fetch_fault` (random programs never
+  fetch from a bad address); `c_fetch_skip_late` only with wait states;
+  `cx_lwsp_offset` only by random programs; `cx_j_offset` by rv32uc and
+  the wait-state run but not by the plain directed and random runs (a
+  `c.j` there seldom jumps 64 bytes or more).
+- An earlier, partial run of the A mutants is **not** evidence and I do not
+  count it: I was editing `rtl/` while it ran, and the runner copies `rtl/`
+  for each mutant as it gets to it. The figure above is from a run made
+  with the tree untouched.
+- **One candidate was not a bug** and is a comment in `tests/mutants.txt`:
+  dropping `!mem_is_amo` from the MEM forwarding condition. It survived
+  everything, and rightly: the read half of an AMO is excluded as a load,
+  and nothing that reads the AMO's result can be in EX while its write
+  half is in MEM. The term was redundant and I removed it from the RTL.
+- **The 168 older mutants** (18 of them ported, see the top of this entry)
+  were rerun against the new RTL: see "Full mutant run" just below.
+
+### Not done, known gaps
+
+- No independent check of the expander against another decoder beyond
+  rv32uc, the compiler's output in the benchmarks, and the reference model
+  (written separately, but by the same author from the same manual). A
+  cross-check of all 65,536 16-bit words against the assembler's
+  disassembly would close that; riscv-formal (M8) checks it properly.
+- The random generator's `c.j`/`c.beqz` jumps are short. Long ones are in
+  rv32uc and in compiled code only.
+- `make lint` still checks the SoC only with the core's default
+  parameters (the wart noted in the last entry is unchanged).
+- Icarus runs neither `mulslow` nor `norvc`; both are Verilator only.
+
 ## 2026-12-06 - second scheduled run: M3 finished (interrupts, PMP), M4 done (M extension), M5 done (SoC, C programs, benchmarks)
 
 **State:** M0 to M5 done. Next is M6 (A and C extensions). `make check` is

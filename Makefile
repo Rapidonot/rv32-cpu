@@ -22,6 +22,7 @@
 #                the C extension (RVC=0), on Verilator
 #   make mutants prove the checks catch bugs: inject each RTL bug in
 #                tests/mutants.txt and require a failure (slow; not in check)
+#   make mutants-apply  quick: every mutant still matches the RTL (in check)
 #   make synth-stat  early size check: yosys synth_gowin cell counts for the
 #                core alone, before any place and route (needs yosys; not in
 #                check). SYNTH_PMP=<n>, SYNTH_MUL_FAST=<0|1> and
@@ -48,9 +49,9 @@ RVC      ?= 1
 export RVC
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: check lint mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: check lint mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
-check: lint isa-ref isa isa-iverilog directed random stall mulslow norvc soc-test bench
+check: lint mutants-apply isa-ref isa isa-iverilog directed random stall mulslow norvc soc-test bench
 	@echo "CHECK PASSED"
 
 lint:
@@ -171,6 +172,11 @@ synth-stat:
 
 mutants:
 	python3 scripts/run_mutants.py
+
+# Quick: does every mutant in tests/mutants.txt still match the RTL? (A
+# mutant that no longer applies tests nothing.)
+mutants-apply:
+	python3 scripts/run_mutants.py --check
 
 clean:
 	rm -rf $(BUILD)
