@@ -100,7 +100,7 @@ Targets marked "aim" are goals to measure against, not gates.
     where the tests of misaligned-jump traps still apply.
   *Done when:* `rv32ua` and `rv32uc` pass and the random generator covers both.
 
-- [ ] **M7 - Performance.** Branch prediction (BTB, direction predictor,
+- [x] **M7 - Performance.** Branch prediction (BTB, direction predictor,
   return stack) and any pipeline changes that pay for themselves. Keep a
   change only if the benchmarks improve and every check still passes; record
   before/after in PROGRESS.md.
@@ -117,18 +117,44 @@ Targets marked "aim" are goals to measure against, not gates.
     and a short cut when an operand is below 2^16; the divider skips the
     leading zeros of dividends below 2^16 and 2^8. CoreMark 1.523 to 2.541
     iterations/s per MHz, Dhrystone 1.062 to 1.176 DMIPS/MHz.
-  - [ ] Jumps to 32-bit instructions at 2 mod 4 (compressed code): the extra
-    lost cycle.
-  - [ ] Dynamic prediction (counters, return stack): only if place and
-    route (M9) leaves LUTs for it; the possible gain is measured in
-    `docs/ARCHITECTURE.md`, "Branch prediction".
-  - [ ] Load-use: 6% of Dhrystone's cycles; look for a cheap way.
-  *Aim:* at least 2.5 CoreMark/MHz or 1.5 DMIPS/MHz.
+  - [x] Jumps to 32-bit instructions at 2 mod 4 (compressed code): the extra
+    lost cycle cannot be removed in the fetch unit; compressed programs are
+    compiled with their jump targets on word boundaries instead. Compressed
+    CoreMark 2.467 to 2.503 iterations/s per MHz, Dhrystone 1.125 to 1.161
+    DMIPS/MHz, for 2% more code.
+  - Moved to M9, because both are decisions about LUTs and timing that only
+    place and route can inform (they are listed there): dynamic prediction
+    (counters, return stack; the possible gain is measured in
+    `docs/ARCHITECTURE.md`, "Branch prediction"), and the load-use cycle
+    (6% of Dhrystone's cycles; removing it needs a path from the data bus
+    through the ALU).
+  *Aim:* at least 2.5 CoreMark/MHz or 1.5 DMIPS/MHz. Reached on the first
+  count, in the configuration that fits the board: 2.541 CoreMark
+  iterations/s per MHz (2.503 with compressed code; simulation, not a
+  reportable score). Dhrystone is at 1.176 DMIPS/MHz, short of the second.
 
-- [ ] **M8 - Formal verification.** Add a full RVFI port and run
+- [x] **M8 - Formal verification.** Add a full RVFI port and run
   YosysHQ riscv-formal (yosys + SymbiYosys + a solver). If the tools cannot
   be installed, record that under Blocked and instead widen the differential
   testing (longer runs, coverage report of instruction and hazard pairs).
+  Steps (added by the agent; the Done-when line is unchanged):
+  - [x] Retire port completed to what RVFI needs (source registers and
+    their values); `formal/wrapper.sv` for riscv-formal.
+  - [x] `make formal`, in `make check`: riscv-formal's 62 instruction checks
+    for RV32IC and its `reg`, `pc_fwd`, `pc_bwd`, `unique` and `causal`
+    checks, bounded to 20 cycles (details and limits in `docs/FORMAL.md`).
+    SymbiYosys could not be used on the build machines (the blocker is in
+    `docs/FORMAL.md` and under Blocked in PROGRESS.md); the same jobs run
+    through yosys and ABC directly.
+  - [x] The fallback as well, since the bounded proof leaves out M, A, CSRs
+    and long runs: `make coverage` in the gate (every instruction, 645
+    forwarding situations, 288 instruction pairs in the random programs'
+    traces), and `make random-long` (5,000 more programs), which found a
+    bus-protocol bug.
+  - [ ] Not done, for a later run if there is time: the M instructions with
+    a solver that can handle them, riscv-formal's CSR checks, a liveness
+    check, and one model per instruction shared between the check and its
+    reach job (a full run is 25 minutes now).
   *Done when:* the riscv-formal instruction and consistency checks pass, with
   a `make formal` target, or the blocker is documented and the fallback is in.
 
@@ -143,6 +169,9 @@ Targets marked "aim" are goals to measure against, not gates.
   cannot touch the hardware, so everything up to the bitstream must be proven
   in simulation, including a gate-level or post-synthesis simulation of the
   top level booting over UART.
+  Carried over from M7, to decide once there are real LUT and timing
+  figures: dynamic branch prediction (counters, return stack), and removing
+  the load-use cycle.
   *Done when:* `make synth` produces a bitstream and reports LUTs, flip-flops,
   block RAMs and fmax for the GW1NR-9, the design fits with at least 15% of
   LUTs spare, timing is met at the chosen clock, and the README shows the

@@ -8,8 +8,8 @@
 #     No fallback from CLAUDE.md was needed.
 #   macOS with Homebrew (the owner's machine): Verilator 5.054, Icarus 13.0.
 #
-# Also installs yosys if it can ('make synth-stat' needs it; the gate does
-# not, so a failure there is only reported). Ubuntu 24.04 apt: Yosys 0.33.
+# Also installs yosys if it can ('make synth-stat' needs it, and 'make
+# formal' its yosys-abc). Ubuntu 24.04 apt: Yosys 0.33.
 set -u
 
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -38,11 +38,39 @@ optional() {
     elif have brew; then
         brew install yosys >/dev/null 2>&1
     fi
-    have yosys || echo "setup: note: yosys could not be installed; 'make synth-stat' will not work"
+    have yosys || echo "setup: note: yosys could not be installed; 'make synth-stat' and 'make formal' will not work"
+}
+
+# For 'make formal' (scripts/formal.py), which is part of the gate: yosys and
+# its yosys-abc (above), and a checkout of YosysHQ/riscv-formal at the commit
+# scripts/formal.py names, in build/formal/riscv-formal (nothing in it is
+# changed). No SymbiYosys and no SMT solver are needed.
+# What was tried on the scheduled cloud machines (2026-12-06) and why it is
+# not used: the oss-cad-suite tarball (downloads from GitHub releases are
+# refused there, 403); sby and Yices built from source (not permitted
+# there); conda-forge (no Yices or Boolector for linux-64); z3 from apt
+# with sby from PyPI's yowasp-yosys (works, but one instruction check did
+# not finish in ten minutes); the same sby with ABC (fails in sby itself).
+# docs/FORMAL.md has more.
+formal_tools() {
+    local root commit dir
+    root="$(cd "$(dirname "$0")/.." && pwd)"
+    commit="$(sed -n 's/^COMMIT = "\([0-9a-f]*\)".*/\1/p' "$root/scripts/formal.py")"
+    dir="$root/build/formal/riscv-formal"
+    if [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null)" != "$commit" ]; then
+        mkdir -p "$root/build/formal"
+        [ -d "$dir/.git" ] || git clone -q https://github.com/YosysHQ/riscv-formal "$dir"
+        git -C "$dir" fetch -q origin 2>/dev/null
+        git -C "$dir" checkout -q "$commit"
+    fi
+    have yosys-abc    || echo "setup: STILL MISSING: yosys-abc (part of yosys); 'make formal' will fail"
+    [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null)" = "$commit" ] ||
+        echo "setup: STILL MISSING: riscv-formal at $commit in $dir; 'make formal' will fail"
 }
 
 if [ -z "$(missing)" ]; then
     optional
+    formal_tools
     echo "setup: all tools present"
     exit 0
 fi
@@ -65,4 +93,5 @@ if [ -n "$(missing)" ]; then
     exit 1
 fi
 optional
+formal_tools
 echo "setup: all tools present"

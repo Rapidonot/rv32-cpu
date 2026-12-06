@@ -121,8 +121,13 @@ the oldest two otherwise, wherever the word boundary falls. So:
   and the fetch unit simply requests less often;
 - after a jump to an address that is 2 mod 4 the lower half of the first
   word is thrown away. If the instruction there is 32 bits long it needs a
-  second word, so such a jump loses one cycle more. (This shows in the
-  benchmarks; see `PROGRESS.md`, 2026-12-06, third run.)
+  second word, so such a jump loses one cycle more. Nothing in the fetch
+  unit can avoid that while the bus delivers one word per cycle, so the
+  remedy is in the software: `scripts/run_soc.py` compiles compressed
+  programs with `-falign-functions=4 -falign-loops=4 -falign-jumps=4`,
+  which puts the places that are jumped to on word boundaries for about
+  2% more code. The return addresses of calls cannot be aligned that way
+  and still pay. (Figures: `PROGRESS.md`, 2026-12-06, fourth run.)
 
 A request is issued only if both its parcels will have room even if decode
 takes nothing in the meantime (at most two parcels left in the buffer).
@@ -321,6 +326,10 @@ Rules:
 4. A slave may hold `req_ready` low for any number of cycles. `req_ready` and
    `rsp_valid` must not depend combinationally on `req_valid`.
 5. On the data bus a request, once offered, stays unchanged until accepted.
+   That includes `req_wdata` of a read, which nothing uses: the core
+   drives zero there. (Until 2026-12-06 it drove whatever its write-data
+   path held, which could change from one cycle to the next; found by
+   `make random-long`, tested by `tests/directed/bus_request_stable.S`.)
    On the instruction bus the address may change while `req_ready` is low (a
    jump was resolved in the meantime); only the accepted address counts.
 6. Writes carry no data in the response; `rsp_err` on a write means the write
@@ -512,9 +521,11 @@ interrupt retires.
 
 ## Retire port
 
-`rvfi_*` follows the RISC-V Formal Interface in spirit (the full RVFI port
-comes with M8): one cycle per retired or trapping instruction, with its pc,
-the next pc, the register written, the memory access (byte address and a mask
+`rvfi_*` follows the RISC-V Formal Interface closely enough that
+`formal/wrapper.sv` turns it into a full RVFI port with a counter and two
+flags (`docs/FORMAL.md`): one cycle per retired or trapping instruction, with its pc,
+the next pc, the source registers it read and the values it used for them
+(none for an instruction that trapped), the register written, the memory access (byte address and a mask
 of the bytes used, however many bus requests it took), whether it trapped
 (and then the cause and mtval; an interrupt has bit 31 of the cause set and
 shows no instruction word in the trace), and any CSR write. The testbench writes these as a
@@ -522,8 +533,9 @@ trace; `ref/rv32_ref.c` writes the same trace; `scripts/difftest.py` compares
 them. The testbench also checks that the data-bus requests correspond, in
 order, to the retired loads and stores (one request each, two for a split
 access, a read and then a write for an AMO), so an instruction that does not
-retire cannot touch memory unnoticed. A compressed instruction appears as
-its 16 bits, zero-extended.
+retire cannot touch memory unnoticed. It checks as well that every source
+value reported is the value last retired into that register. A compressed
+instruction appears as its 16 bits, zero-extended.
 
 ## Decisions to revisit
 
@@ -568,10 +580,17 @@ second run. Several items below are about that.
   through expander, decoder and an adder, in one cycle. First candidate if
   M9's timing report complains.
 - **Jumps to 32-bit instructions at 2 mod 4** lose an extra cycle (see
-  "Compressed instructions"). Compiled compressed code is 18 to 26% smaller
-  but, because of this, a few percent slower on this core. Remedies to weigh
-  in M7: a predictor that starts the second fetch early, or telling the
-  compiler to align branch targets.
+  "Compressed instructions"). The compiler is now told to align jump
+  targets, which leaves compressed code 17 to 24% smaller and 1 to 2%
+  slower than uncompressed code on Dhrystone and CoreMark. What remains is
+  mostly returns to a 32-bit instruction behind a call.
+- **Load-use.** One lost cycle when an instruction needs the result of the
+  load in front of it: 6% of Dhrystone's cycles when it was measured
+  (`PROGRESS.md`, 2026-12-06, third run). Removing it means forwarding
+  data-bus read data into EX in the cycle it arrives, a path from the block
+  RAM's output through the ALU to the next address. Whether the board's 27
+  MHz clock leaves room for that is a question for the timing report (M9);
+  it is not built before there is one.
 - **Cost of C.** The two yosys mappings tried so far disagree about how
   many LUTs the C extension costs (about 130 or about 2,000; `PROGRESS.md`,
   2026-12-06, third run). Place and route (M9) decides whether the FPGA
