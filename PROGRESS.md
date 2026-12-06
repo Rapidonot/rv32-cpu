@@ -3,6 +3,235 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-06 - fourth scheduled run: M7 closed, M8 done (riscv-formal through yosys and ABC; coverage of the random programs; a bus-protocol bug found and fixed)
+
+**State:** M0 to M8 done. `make check` is green on `claude/dev` and now
+includes `make coverage` and `make formal`. Next is M9 (Tang Nano 9K).
+One thing is recorded under Blocked (SymbiYosys could not be installed;
+worked around, nothing for the owner to do unless they want the standard
+flow).
+
+Three things to read first:
+
+**Read this first: a real bug, found by running more random programs.**
+`make random-long` (new: 5,000 further seeds, not in the gate) passed
+without bus wait states and failed on 6 seeds with them: "data bus request
+changed before it was accepted". A load whose request the bus refused for
+a cycle changed its `dbus_req_wdata` in the next. A load has no rs2, but
+the bits of its immediate where rs2 would be name a register all the
+same; if the instruction in front was a load into that register, the
+forwarded value arrives a cycle later and went straight to the write-data
+lines. No RAM cares what the write data of a read is, and no result was
+ever wrong, but the core broke rule 5 of its own bus protocol, and a slave
+that latches a request when it is first offered would have seen two
+different ones. Fixed in `rtl/rv32_core.v`: a read carries zero.
+`tests/directed/bus_request_stable.S` fails without the fix (with wait
+states: `ERROR data bus request changed ... cycles=146`) and passes with
+it; mutant `read_wdata_not_zero` is caught by it. The 5,000 seeds pass
+with wait states after the fix. Why the gate's 200 seeds never showed it:
+it needs a load directly behind a load, with a particular offset, and the
+old generator put an address calculation in front of every load. The new
+sequences below produce it.
+
+**Read this second: the formal proof is bounded, and not run by
+SymbiYosys.** `make formal` runs riscv-formal's checks, unmodified, but
+through yosys and ABC directly, for 20 clock cycles from reset. That is a
+proof about every possible run of that length, not about all time, and it
+covers RV32I and RV32C instructions, not M, A, CSRs or traps.
+`docs/FORMAL.md` says exactly what is and is not covered and why
+SymbiYosys is not used. A full run takes about eight minutes; `make check`
+skips it when neither the RTL nor `formal/` has changed since it last
+passed.
+
+**Read this third: the random programs covered a third of the forwarding
+situations.** Measured for the first time by `scripts/coverage.py`: of 648
+combinations (twelve kinds of instruction that write a register, eighteen
+ways of reading it, distance 1, 2 or 3), the 200 programs of the gate
+contained 210. A load whose address comes from the load in front, a
+multiply fed by a multiply, a JALR through a register loaded just before:
+never. The generator now builds all of them by a counter, the gate
+requires every one, and no bug was found in the forwarding itself; the
+bug above came out of the same sequences once they met wait states.
+
+### M7, last step: compressed code and jump targets
+
+The extra lost cycle of a jump to a 32-bit instruction at an address that
+is 2 mod 4 cannot be removed in the fetch unit: the instruction lies in two
+words and the bus delivers one per cycle. So the remedy is the compiler's:
+`scripts/run_soc.py` builds rv32imac programs with `-falign-functions=4
+-falign-loops=4 -falign-jumps=4`. Measured alternatives (`make bench`,
+iterative multiplier, rv32imac; `SW_CFLAGS` in the environment adds flags
+for such experiments):
+
+| Flags | Dhrystone cycles | CoreMark cycles | Dhrystone bytes | CoreMark bytes |
+|---|---|---|---|---|
+| none (before) | 253,039 | 16,213,950 | 5,069 | 8,284 |
+| `-falign-functions=4` | 250,539 | 16,054,480 | 5,129 | 8,392 |
+| + `-falign-loops=4` | 248,038 | 16,043,483 | 5,149 | 8,452 |
+| + `-falign-jumps=4` (kept) | 245,040 | 15,982,953 | 5,161 | 8,504 |
+| `-falign-functions=4 -falign-labels=4` | 245,538 | 16,424,105 | 5,205 | 8,664 |
+| for comparison: rv32im | 242,037 | 15,743,346 | 6,201 | 11,216 |
+
+Compressed code is now 17% (Dhrystone) and 24% (CoreMark) smaller than
+uncompressed and 1.2% and 1.5% slower, instead of 4.5% and 3.0%: 1.161
+DMIPS/MHz and 2.503 CoreMark iterations/s per MHz with the iterative
+multiplier. memcpy went from 24,053 to 20,052 cycles, qsort from 154,904
+to 143,638. towers got 1.7% slower (3,905 to 3,971: padding in a loop);
+its budget is unchanged and still holds. The other budgets for compressed
+code in `tests/perf_budget.txt` are lowered to the new counts plus 2%.
+This is a change to how the programs are compiled, not to the core, and
+the README says so.
+
+M7 is ticked. Its aim was "2.5 CoreMark/MHz or 1.5 DMIPS/MHz": the first is
+met in the configuration that fits the board (2.541), the second is not
+(1.176). The two steps left, dynamic branch prediction and the load-use
+cycle, both cost LUTs or a longer path and are moved to M9, where there
+will be numbers to decide with; `docs/ARCHITECTURE.md`, "Decisions to
+revisit", has both.
+
+### M8, part 1: what the random programs cover (`make coverage`)
+
+- `scripts/coverage.py` reads the retire traces of `make random` (the run
+  without wait states, where distances in the program are distances in the
+  pipeline) and counts four groups of bins: every instruction of
+  RV32IMAC_Zicsr and every RV32C encoding (94); forwarding situations
+  (648); ordered pairs of instruction classes retiring one after the other
+  (288); trap causes (12). It fails if a bin is empty, unless
+  `tests/coverage_waive.txt` lists it with a reason; it also fails if a
+  waived bin is hit or a waiver matches nothing. Five bins are waived: SC's
+  result as a jump target (0 or 1: nothing there to jump to), and two
+  causes the random programs cannot produce (both have directed tests).
+- Its decoder is checked against the traces: the destination register it
+  derives from each instruction word must be the one the trace says was
+  written, on every line.
+- Before: 93 of 94 instructions (no FENCE.I), 210 of 648 forwarding bins,
+  220 of 324 pairs. After: all bins that are not waived, the rarest
+  forwarding bin 10 times.
+- `scripts/gen_random.py`: `hazard()` builds one forwarding situation per
+  call, chosen by a counter that starts at a different place in each
+  program; `pair()` does the same for pairs of classes. Both are placed
+  between the top-level blocks, where they are certain to execute. Where a
+  register is used as an address, the producer is made to deliver a usable
+  one (a multiply by one, a pointer stored and loaded back, `mscratch`
+  written just before with interrupts off, ...). The random programs grew
+  from about 450,000 to 588,000 instructions over the 200 seeds; they are
+  assembled with Zifencei now.
+- **Proving it can fail.** The checker itself: it failed on the programs as
+  they were (438 forwarding bins missing), and at every step while the
+  generator was being extended. The sequences: mutant
+  `load_use_not_for_jalr` (a JALR does not wait for the load of its target
+  register) is caught by `make random`; with the generator as it was
+  before, the same mutant passes ISA, directed, random, wait states, the
+  slow-multiplier build and the build without C, and is only caught by the
+  C programs on the SoC.
+
+### M8, part 2: the retire port and the testbench
+
+- The retire port has `rvfi_rs1_addr`, `rvfi_rs2_addr`, `rvfi_rs1_rdata`,
+  `rvfi_rs2_rdata`: the source registers an instruction read and the values
+  it used after forwarding (none if it reads none, or traps). The registers
+  that carry them are read by nothing else and disappear in synthesis when
+  the port is unconnected, as in the SoC.
+- `tb/tb_top.v` checks on every retirement, in every test, that these
+  values are the ones last retired into those registers. Mutants
+  `rvfi_rs1_stale` and `rvfi_rs2_unused_reported` are caught by it (ISA,
+  directed, random and wait-state runs all fail).
+
+### M8, part 3: riscv-formal (`make formal`)
+
+- `formal/wrapper.sv` (the core with both buses and the interrupts driven
+  by the solver), `formal/checks.cfg`, `formal/reach_check.sv`,
+  `scripts/formal.py`; riscv-formal is fetched by `scripts/setup.sh` at
+  commit c992aa61 into `build/formal/riscv-formal` and not modified.
+- Result: 67 of 67 checks pass (62 instruction checks at 20 cycles; `reg`,
+  `pc_bwd`, `unique`, `causal` at 22; `pc_fwd` at 14), and all 62
+  instructions are shown to be reachable in the check cycle. 129 jobs,
+  499 seconds on four cores.
+- The one failure on the way was `reg`, in cycle 22: a trapping instruction
+  reported operands that were not the register values (it is not held by
+  the load-use stall, having nothing to do). Nothing in the core depends on
+  it; the retire port now reports no operands for a trapped instruction.
+- **Proving it can fail** (`scripts/formal_mutants.py`, not in the gate,
+  about ten minutes): twelve
+  injected bugs, each caught: SUB as ADD (`insn_sub`, `insn_c_sub`); SRA
+  as SRL (`insn_sra`, `insn_srai`, `insn_c_srai`); BLT unsigned
+  (`insn_blt`); JALR keeping bit 0 (`insn_jalr`); LB zero-extending
+  (`insn_lb`); a branch offset bit misplaced (`insn_beq`, `insn_bne`); x0
+  writable (`insn_addi`, `reg`); no WB forwarding, wrong forwarding
+  priority, no load-use stall, no load-use stall for JALR (all `reg`); no
+  flush behind a taken branch (`pc_fwd`). And three that pass, which is
+  where the proof ends: ECALL/EBREAK causes swapped (no CSR checks), all
+  branches predicted taken (changes no result), and a split load reading
+  zeros from its second word. I had expected `insn_lw` to catch the last
+  one. It cannot: the instruction checks take the read data from the
+  retire port, and the mutant corrupts it before it gets there, so port
+  and result agree. riscv-formal's bus checks would see it; they are not
+  set up. In simulation the reference model catches it.
+- Depths, and why `pc_fwd` is at 14 cycles and not 22: `docs/FORMAL.md`.
+
+### Evidence (commands anyone can rerun)
+
+- `make check`: lint clean in six configurations. ISA: 78 passed, 0 failed, 0
+  skipped on the reference model, Verilator and Icarus, with and without
+  wait states. Directed: 66 of 66 the same four ways (5 more are for the
+  core without C; 68 of 68 there). Random, seeds 0-199, both simulators:
+  588,334 instructions and 15,776 interrupts compared; with wait states
+  738,640 and 26,667. Coverage: every bin that is not waived. The builds
+  with the other multipliers, without prediction and without C: all pass.
+  SoC programs and benchmarks with budgets: pass. Formal: 67 of 67, 62 of
+  62 reachable. About 6.5 minutes without the formal run, 15 with it.
+- `make random-long`: 5,000 seeds (1000 to 5999), 14,890,591 instructions
+  and 420,260 interrupts without wait states, all matching; with wait
+  states 4,994 of 5,000 before the fix and 5,000 of 5,000 after it
+  (18,787,996 instructions, 701,243 interrupts). About three and a half
+  minutes on four cores; it needs 7 GB of disk for the traces.
+- Mutants: 277 in `tests/mutants.txt` (254 in the core, 23 in the SoC), all
+  of which apply (`make mutants-apply`). The four added in this run are
+  each caught (`scripts/run_mutants.py --match
+  '^(load_use_not_for_jalr|read_wdata_not_zero|rvfi_rs1_stale|rvfi_rs2_unused_reported)$'`).
+  **The other 273 were not rerun in this run.** The RTL changes since their
+  last runs are small (zero write data on reads; the new retire-port
+  registers) but they are changes; a full `make mutants` is due.
+
+### Honest notes
+
+- The first attempt at formal used z3 through sby (from PyPI). One
+  instruction check ran for ten minutes without finishing; a second attempt
+  to get a counterexample for `reg` out of z3 ran another ten. ABC does the
+  same instruction check in under three seconds.
+- Not using SymbiYosys means the orchestration is this project's own
+  script. What it runs is copied from the scripts sby writes, and
+  `scripts/formal_mutants.py` shows that it fails when it should, but it is
+  one more piece of home-made infrastructure where a standard tool was
+  asked for.
+- The full formal run takes eight minutes, most of it yosys preparing the
+  same core 129 times. Sharing one model between an instruction check and its
+  reach job would halve that; preparing the core once would do better. Not
+  done.
+- `make synth-stat` was not rerun; the new retire-port registers should not
+  appear in the SoC's configuration, but that is an expectation, not a
+  measurement.
+- Clock time: by the machine's clock this run took about 1 hour 50
+  minutes, but that clock only seems to advance while commands run, so the
+  real duration was longer and I do not know it.
+
+- The branch `claude/wip-formal` holds a snapshot of the formal work from
+  the middle of this run, pushed so that it could not be lost. Everything
+  on it is on `claude/dev`; a merge commit records that. Nothing is left
+  on it.
+
+### Next
+
+1. M9: `scripts/setup.sh` can install `nextpnr-gowin` and `python3-apycula`
+   from apt (both have candidates on Ubuntu 24.04; not yet tried). Start
+   with `make synth` for the core alone to get real LUT and fmax figures,
+   which several postponed decisions wait for (C or not, PMP entries,
+   dynamic prediction, load-use, register file as RAM). Pin numbers and
+   board facts from Sipeed's published files, not from memory.
+2. A full `make mutants` run (hours; run it in the background of M9 work).
+3. Formal: one model per instruction; then M with a solver that can do it,
+   CSR checks.
+
 ## 2026-12-06 - third scheduled run: M6 done (A and C extensions), M7 started (profile, library, static branch prediction, faster multiplier and divider)
 
 **State:** M0 to M6 done. M7 (performance) is under way: four of its steps
@@ -1255,4 +1484,21 @@ comparison, directed tests on both, 200 random seeds on both. About 10 s.
 
 ## Blocked
 
-Nothing yet.
+- **SymbiYosys with an SMT solver (the standard riscv-formal flow) cannot be
+  installed on the scheduled cloud machines.** Worked around: `make formal`
+  runs the same riscv-formal jobs through yosys and ABC, so M8 is not
+  waiting for this. What was tried, 2026-12-06: the oss-cad-suite tarball
+  (`curl` of `https://github.com/YosysHQ/oss-cad-suite-build/releases/latest`:
+  "HTTP/1.1 403 Forbidden" from the proxy; any other GitHub release or
+  archive download the same); cloning YosysHQ/sby and SRI-CSL/yices2 works,
+  but building or installing them was refused three times by the session's
+  permission system ("Permission for this action was denied by the Claude
+  Code auto mode classifier. Reason: [Undermining Oversight]"), and I did
+  not look for a way round that; conda-forge has no Yices 2 or Boolector
+  for linux-64; apt's Boolector is from 2012; z3 with sby from PyPI works
+  and is hopelessly slow. What the owner could do, if the standard flow is
+  wanted: allow downloads from GitHub releases in the environment's network
+  settings, or install oss-cad-suite in the environment's setup script;
+  then the four commands in `docs/FORMAL.md` ("Why not SymbiYosys") run it.
+  With Boolector or Yices the M instructions and deeper bounds may also
+  come within reach.

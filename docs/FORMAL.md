@@ -48,6 +48,15 @@ to set up. In particular:
   instruction models cover the unprivileged instructions. That an illegal
   instruction traps to `mtvec` with the right `mcause` is tested in
   simulation.
+- **Not the path between the data bus and the retire port.** The
+  instruction checks compare a load's result with the read data *as the
+  retire port reports it*, and a store with the write data reported
+  there. That the port reports what was on the bus is not proved
+  (riscv-formal has bus checks for that; they need the bus described to
+  it, which is not set up). In simulation the testbench compares every
+  retired access with the bus requests, and the reference model has its
+  own memory. An injected bug of this kind (`split_load_high`) passes
+  `insn_lw`.
 - **No bus errors, no PMP.** The wrapper answers every request without
   error and the core is built with `PMP_ENTRIES = 0`: the models know
   nothing of access faults. Both are tested in simulation.
@@ -92,7 +101,7 @@ the script and the riscv-formal commit after a run in which everything
 passed. With the same inputs the next `make formal` only says so; `make
 formal` after `rm -rf build/formal/passed.stamp`, or `scripts/formal.py
 --force`, runs everything again. A full run is 129 jobs and takes about
-25 minutes on four cores, most of it in yosys.
+eight minutes on four cores, most of it in yosys.
 
 ### Why not SymbiYosys
 
@@ -145,6 +154,28 @@ the core's retire port to RVFI:
 
 ## Can it fail?
 
-Bugs injected into a copy of the RTL (`scripts/formal.py --rtl <dir>`), each
-of which must make at least one check fail: see PROGRESS.md, 2026-12-06,
-fourth run, for the list and which check caught which.
+`scripts/formal_mutants.py` (about five minutes, not in the gate) injects
+bugs from `tests/mutants.txt` into a copy of the RTL and runs the checks
+that ought to notice each. On 2026-12-06:
+
+| Injected bug | Caught by |
+|---|---|
+| SUB computes ADD | `insn_sub`, `insn_c_sub` |
+| arithmetic right shifts do not sign-extend | `insn_sra`, `insn_srai`, `insn_c_srai` |
+| BLT compares unsigned | `insn_blt` |
+| JALR does not clear bit 0 of the target | `insn_jalr` |
+| LB zero-extends | `insn_lb` |
+| branch offset bit 11 from the wrong place | `insn_beq`, `insn_bne` |
+| x0 can be written | `insn_addi`, `reg` |
+| no forwarding from WB | `reg` |
+| WB preferred over MEM when both write the register | `reg` |
+| no load-use stall | `reg` |
+| a JALR does not wait for the load of its target register | `reg` |
+| the instruction behind a taken branch is not discarded | `pc_fwd` |
+
+And three that are expected to pass, each for a reason given under "What is
+proved": ECALL and EBREAK reporting each other's cause (no CSR checks);
+forward branches predicted taken (costs cycles, changes no result: the
+cycle budgets of `make bench` catch it); a split load reading zeros from
+its second word (the bus side of the retire port). The script fails if
+any of the fifteen comes out the other way.

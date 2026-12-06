@@ -154,7 +154,7 @@ Targets marked "aim" are goals to measure against, not gates.
   - [ ] Not done, for a later run if there is time: the M instructions with
     a solver that can handle them, riscv-formal's CSR checks, a liveness
     check, and one model per instruction shared between the check and its
-    reach job (a full run is 25 minutes now).
+    reach job (a full run is eight minutes now).
   *Done when:* the riscv-formal instruction and consistency checks pass, with
   a `make formal` target, or the blocker is documented and the fallback is in.
 

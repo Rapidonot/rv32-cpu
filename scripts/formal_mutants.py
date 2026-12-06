@@ -5,7 +5,7 @@ a copy of the RTL and run riscv-formal checks on it.
 Usage: scripts/formal_mutants.py [<mutant>=<regex of jobs> ...]
 
 Without arguments the list below is used: for each mutant the checks that
-ought to notice it. A full formal run per mutant would take 25 minutes, so
+ought to notice it. A full formal run per mutant would take eight minutes, so
 each one is tried on the checks named (scripts/formal.py --only). Prints,
 per mutant, which of those jobs gave the wrong verdict for a correct core,
 which is what catching means here. Exits non-zero if a mutant marked as
@@ -15,7 +15,7 @@ The last entries are bugs that these checks cannot see, to show where the
 proof ends: they are expected to pass, and it is an error if they do not
 (the list would then be out of date).
 
-Not part of 'make check' (about ten minutes). rtl/ is never modified.
+Not part of 'make check' (about five minutes). rtl/ is never modified.
 """
 import re
 import shutil
@@ -41,8 +41,11 @@ DEFAULT = [
     ("no_load_use_stall", r"^(reg|insn_add)$", True),
     ("load_use_not_for_jalr", r"^(reg|insn_jalr)$", True),
     ("branch_no_flush", r"^(pc_fwd|insn_beq)$", True),
-    ("split_load_high", r"^insn_lw$", True),
     # Outside what these checks look at:
+    # The instruction checks take the read data from the retire port; how it
+    # got there from the bus is not checked (riscv-formal's bus checks are
+    # not set up). Simulation compares it with the reference model.
+    ("split_load_high", r"^insn_lw$", False),
     ("ecall_ebreak_swapped", r"^(insn_add|reg|pc_fwd)$", False),   # mcause: no CSR checks
     ("bp_all_branches", r"^(insn_beq|pc_fwd)$", False),            # costs cycles, changes no result
 ]
