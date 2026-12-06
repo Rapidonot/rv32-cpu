@@ -719,8 +719,8 @@
 
 == md_misa_no_m: misa does not show the M extension
 @rtl/rv32_csr.v
--localparam [31:0] MISA_VALUE = 32'h4000_1100;   // RV32IM
-+localparam [31:0] MISA_VALUE = 32'h4000_0100;   // RV32IM
+-localparam [31:0] MISA_VALUE = (RVC != 0) ? 32'h4000_1105    // RV32IMAC
++localparam [31:0] MISA_VALUE = (RVC != 0) ? 32'h4000_0105    // RV32IMAC
 
 == md_slow_no_negate: (multi-cycle multiplier) the product's sign is not restored
 @rtl/rv32_muldiv.v
@@ -952,3 +952,298 @@
 == a_amo_irq_second: an AMO can be interrupted after its read
 -wire        ex_irq = ex_valid && irq_pending && !ex_second && !ex_req_held;
 +wire        ex_irq = ex_valid && irq_pending && !(ex_second && !ex_is_amo) && !ex_req_held;
+
+# ------------------------------------------------------------ C extension
+# (c_: fetch and core; cx_: the expander rv32_cexpand.v; norvc_: bugs that
+# only show on a core built with RVC=0, which 'make norvc' tests)
+
+== c_fetch_no_skip: after a jump to 2 mod 4 the lower half of the word is not thrown away
+@rtl/rv32_fetch.v
+-wire flush_odd = (RVC != 0) && flush_pc[1];
++wire flush_odd = 1'b0;
+
+== c_fetch_always_two: every instruction takes two parcels
+@rtl/rv32_fetch.v
+-wire [2:0]  need  = (is_c || q0[16]) ? 3'd1 : 3'd2;
++wire [2:0]  need  = q0[16] ? 3'd1 : 3'd2;
+
+== c_fetch_room: a request is issued with room for one parcel only
+@rtl/rv32_fetch.v
+-wire room = flush || (count_next <= 3'd2);
++wire room = flush || (count_next <= 3'd3);
+
+== c_fetch_err_first: a fetch error in the second parcel of an instruction is ignored
+@rtl/rv32_fetch.v
+-assign out_err   = q0[16] || (!is_c && q1[16]);
++assign out_err   = q0[16];
+
+== c_fetch_err_next: a compressed instruction fails when the parcel behind it could not be fetched
+@rtl/rv32_fetch.v
+-assign out_err   = q0[16] || (!is_c && q1[16]);
++assign out_err   = q0[16] || (total > 3'd1 && q1[16]);
+
+== c_fetch_err2: a fetch error in the second parcel reports the address of the first
+@rtl/rv32_fetch.v
+-assign out_err2  = !q0[16];
++assign out_err2  = 1'b0;
+
+== c_fetch_pc_plus4: the fetch unit's pc advances by four after a compressed instruction
+@rtl/rv32_fetch.v
+-head_pc <= head_pc + {28'd0, used};
++head_pc <= head_pc + (consume ? 31'd2 : 31'd0);
+
+== c_fetch_q1: with one parcel buffered the second half of an instruction comes from the wrong place
+@rtl/rv32_fetch.v
+-wire [16:0] q1 = (count == 3'd0) ? in_hi : (count == 3'd1) ? in_0 : parcel[1];
++wire [16:0] q1 = (count == 3'd0) ? in_hi : (count == 3'd1) ? in_hi : parcel[1];
+
+== c_fetch_shift: a parcel is duplicated when one of four is consumed
+@rtl/rv32_fetch.v
+-parcel[0] <= q1; parcel[1] <= q2; parcel[2] <= q3; parcel[3] <= q4;
++parcel[0] <= q1; parcel[1] <= q2; parcel[2] <= q2; parcel[3] <= q4;
+
+== c_fetch_skip_late: a jump to 2 mod 4 whose request is not accepted at once forgets to skip the lower half
+@rtl/rv32_fetch.v
+-fetch_skip <= flush_odd;
++fetch_skip <= 1'b0;
+
+== c_link_pc4: the next pc and the link value of a compressed instruction are pc + 4
+-wire [31:0] ex_pc4     = ex_pc + (ex_is_c ? 32'd2 : 32'd4);
++wire [31:0] ex_pc4     = ex_pc + 32'd4;
+
+== c_insn_32: a compressed instruction is reported (trace, mtval) with the 16 bits behind it
+-wire [31:0] id_insn = id_is_c ? {16'd0, id_raw[15:0]} : id_raw;
++wire [31:0] id_insn = id_raw;
+
+== c_illegal_ignored: the expander's verdict that a 16-bit word is illegal is ignored
+-wire        id_illegal = id_dec_illegal || (id_is_c && id_c_illegal);
++wire        id_illegal = id_dec_illegal;
+
+== c_jump_still_traps: a jump to an address that is 2 mod 4 traps although the core has C
+-wire ex_jump_misaligned = (RVC == 0) && ex_jump && ex_target[1];
++wire ex_jump_misaligned = ex_jump && ex_target[1];
+
+== c_fetch_tval: a fetch fault in the second half of an instruction reports the instruction's own address
+-ex_pc + {30'd0, ex_fetch_err2, 1'b0} :
++ex_pc :
+
+== c_pmp_fetch_off: PMP is not applied to fetches
+-.rsp_err   (ibus_rsp_err || pmp_f_deny),
++.rsp_err   (ibus_rsp_err),
+
+== c_pmp_fetch_pc: PMP checks the word the instruction in ID starts in, not the word arriving
+-.f_word    (if_rsp_word),
++.f_word    (id_pc[31:2]),
+
+== c_mepc_bit1: mepc bit 1 cannot be written although the core has C
+@rtl/rv32_csr.v
+-MEPC:      mepc     <= {wdata[31:2], (RVC != 0) && wdata[1], 1'b0};
++MEPC:      mepc     <= {wdata[31:2], 2'b00};
+
+== c_misa_no_c: misa does not show the C extension
+@rtl/rv32_csr.v
+-localparam [31:0] MISA_VALUE = (RVC != 0) ? 32'h4000_1105    // RV32IMAC
++localparam [31:0] MISA_VALUE = (RVC != 0) ? 32'h4000_1101    // RV32IMAC
+
+== a_misa_no_a: misa does not show the A extension
+@rtl/rv32_csr.v
+-localparam [31:0] MISA_VALUE = (RVC != 0) ? 32'h4000_1105    // RV32IMAC
++localparam [31:0] MISA_VALUE = (RVC != 0) ? 32'h4000_1104    // RV32IMAC
+
+== norvc_expands: (core without C) 16-bit encodings are executed all the same
+-wire        id_is_c = (RVC != 0) && id_raw[1:0] != 2'b11;
++wire        id_is_c = id_raw[1:0] != 2'b11;
+
+== norvc_mepc_bit1: (core without C) mepc bit 1 can be written
+@rtl/rv32_csr.v
+-MEPC:      mepc     <= {wdata[31:2], (RVC != 0) && wdata[1], 1'b0};
++MEPC:      mepc     <= {wdata[31:2], wdata[1], 1'b0};
+
+== norvc_jump_ok: (core without C) a jump to an address that is 2 mod 4 does not trap
+-wire ex_jump_misaligned = (RVC == 0) && ex_jump && ex_target[1];
++wire ex_jump_misaligned = 1'b0;
+
+== norvc_misa_c: (core without C) misa shows C
+@rtl/rv32_csr.v
+-: 32'h4000_1101;   // RV32IMA
++: 32'h4000_1105;   // RV32IMA
+
+== cx_imm6_unsigned: the 6-bit immediate of c.addi, c.li, c.andi, c.lui is not sign-extended
+@rtl/rv32_cexpand.v
+-wire [11:0] imm6   = {{7{c[12]}}, c[6:2]};
++wire [11:0] imm6   = {6'd0, c[12], c[6:2]};
+
+== cx_lw_offset: c.lw/c.sw: offset bits 2 and 6 are swapped
+@rtl/rv32_cexpand.v
+-wire [11:0] imm_lw = {5'd0, c[5], c[12:10], c[6], 2'b00};
++wire [11:0] imm_lw = {5'd0, c[6], c[12:10], c[5], 2'b00};
+
+== cx_addi4spn_imm: c.addi4spn: immediate bits 2 and 3 are swapped
+@rtl/rv32_cexpand.v
+-wire [11:0] imm_4spn = {2'd0, c[10:7], c[12:11], c[5], c[6], 2'b00};
++wire [11:0] imm_4spn = {2'd0, c[10:7], c[12:11], c[6], c[5], 2'b00};
+
+== cx_addi16sp_imm: c.addi16sp: immediate bits 5 and 6 are swapped
+@rtl/rv32_cexpand.v
+-wire [11:0] imm_16sp = {{3{c[12]}}, c[4:3], c[5], c[2], c[6], 4'd0};
++wire [11:0] imm_16sp = {{3{c[12]}}, c[4:3], c[2], c[5], c[6], 4'd0};
+
+== cx_lwsp_offset: c.lwsp: offset bit 5 is put above bits 7:6
+@rtl/rv32_cexpand.v
+-wire [11:0] imm_lwsp = {4'd0, c[3:2], c[12], c[6:4], 2'b00};
++wire [11:0] imm_lwsp = {4'd0, c[12], c[3:2], c[6:4], 2'b00};
+
+== cx_swsp_offset: c.swsp: the two offset fields are swapped
+@rtl/rv32_cexpand.v
+-wire [11:0] imm_swsp = {4'd0, c[8:7], c[12:9], 2'b00};
++wire [11:0] imm_swsp = {4'd0, c[12:9], c[8:7], 2'b00};
+
+== cx_j_offset: c.j/c.jal: offset bits 6 and 7 are swapped
+@rtl/rv32_cexpand.v
+-c[8], c[10:9], c[6], c[7], c[2], c[11], c[5:3]};
++c[8], c[10:9], c[7], c[6], c[2], c[11], c[5:3]};
+
+== cx_b_offset: c.beqz/c.bnez: offset bits 4:3 and 2:1 are swapped
+@rtl/rv32_cexpand.v
+-wire [12:1] imm_b  = {{5{c[12]}}, c[6:5], c[2], c[11:10], c[4:3]};
++wire [12:1] imm_b  = {{5{c[12]}}, c[6:5], c[2], c[4:3], c[11:10]};
+
+== cx_addi4spn_zero: c.addi4spn with a zero immediate (and the all-zero word) is accepted
+@rtl/rv32_cexpand.v
+-illegal = imm_4spn == 12'd0;    // includes the all-zero word
++illegal = 1'b0;    // includes the all-zero word
+
+== cx_lw_as_lb: c.lw loads a byte
+@rtl/rv32_cexpand.v
+-insn = {imm_lw, rs1p, 3'b010, rdp, OP_LOAD};
++insn = {imm_lw, rs1p, 3'b000, rdp, OP_LOAD};
+
+== cx_sw_source: c.sw stores its address register
+@rtl/rv32_cexpand.v
+-insn = {imm_lw[11:5], rdp, rs1p, 3'b010, imm_lw[4:0], OP_STORE};
++insn = {imm_lw[11:5], rs1p, rs1p, 3'b010, imm_lw[4:0], OP_STORE};
+
+== cx_jal_no_link: c.jal does not write ra
+@rtl/rv32_cexpand.v
+-imm_j[19:12], 5'd1, OP_JAL};
++imm_j[19:12], 5'd0, OP_JAL};
+
+== cx_li_adds: c.li adds to rd instead of loading it
+@rtl/rv32_cexpand.v
+-insn = {imm6, 5'd0, 3'b000, rd, OP_OPIMM};
++insn = {imm6, rd, 3'b000, rd, OP_OPIMM};
+
+== cx_addi16sp_zero: c.addi16sp with a zero immediate is accepted
+@rtl/rv32_cexpand.v
+-illegal = imm_16sp == 12'd0;
++illegal = 1'b0;
+
+== cx_lui_zero: c.lui with a zero immediate is accepted
+@rtl/rv32_cexpand.v
+-illegal = imm6 == 12'd0;
++illegal = 1'b0;
+
+== cx_lui_short: c.lui does not sign-extend its immediate to 20 bits
+@rtl/rv32_cexpand.v
+-insn    = {{8{imm6[11]}}, imm6, rd, OP_LUI};
++insn    = {8'd0, imm6, rd, OP_LUI};
+
+== cx_srai_as_srli: c.srai shifts logically
+@rtl/rv32_cexpand.v
+-insn    = {1'b0, c[10], 5'd0, rs2, rs1p, 3'b101, rs1p, OP_OPIMM};
++insn    = {1'b0, 1'b0, 5'd0, rs2, rs1p, 3'b101, rs1p, OP_OPIMM};
+
+== cx_shamt5_ok: c.srli/c.srai with shamt[5] set are accepted
+@rtl/rv32_cexpand.v
+-illegal = c[12];        // shamt[5]: not on RV32
++illegal = 1'b0;        // shamt[5]: not on RV32
+
+== cx_andi_as_ori: c.andi computes OR
+@rtl/rv32_cexpand.v
+-insn = {imm6, rs1p, 3'b111, rs1p, OP_OPIMM};
++insn = {imm6, rs1p, 3'b110, rs1p, OP_OPIMM};
+
+== cx_sub_as_add: c.sub adds
+@rtl/rv32_cexpand.v
+-2'b00:   insn = {7'b0100000, rdp, rs1p, 3'b000, rs1p, OP_OP};
++2'b00:   insn = {7'b0000000, rdp, rs1p, 3'b000, rs1p, OP_OP};
+
+== cx_xor_as_or: c.xor computes OR
+@rtl/rv32_cexpand.v
+-2'b01:   insn = {7'b0000000, rdp, rs1p, 3'b100, rs1p, OP_OP};
++2'b01:   insn = {7'b0000000, rdp, rs1p, 3'b110, rs1p, OP_OP};
+
+== cx_or_as_and: c.or computes AND
+@rtl/rv32_cexpand.v
+-2'b10:   insn = {7'b0000000, rdp, rs1p, 3'b110, rs1p, OP_OP};
++2'b10:   insn = {7'b0000000, rdp, rs1p, 3'b111, rs1p, OP_OP};
+
+== cx_and_as_xor: c.and computes XOR
+@rtl/rv32_cexpand.v
+-default: insn = {7'b0000000, rdp, rs1p, 3'b111, rs1p, OP_OP};
++default: insn = {7'b0000000, rdp, rs1p, 3'b100, rs1p, OP_OP};
+
+== cx_subw_ok: c.subw, c.addw and the reserved encodings beside them are accepted
+@rtl/rv32_cexpand.v
+-illegal = c[12];        // c.subw, c.addw (RV64) and reserved
++illegal = 1'b0;        // c.subw, c.addw (RV64) and reserved
+
+== cx_j_links: c.j writes a link to x1
+@rtl/rv32_cexpand.v
+-imm_j[19:12], 5'd0, OP_JAL};
++imm_j[19:12], 5'd1, OP_JAL};
+
+== cx_bnez_as_beqz: c.bnez branches on zero
+@rtl/rv32_cexpand.v
+-rs1p, 2'b00, c[13], imm_b[4:1]
++rs1p, 2'b00, 1'b0, imm_b[4:1]
+
+== cx_slli_shamt5_ok: c.slli with shamt[5] set is accepted
+@rtl/rv32_cexpand.v
+-illegal = c[12];            // shamt[5] again
++illegal = 1'b0;            // shamt[5] again
+
+== cx_lwsp_x0_ok: c.lwsp with rd = x0 is accepted
+@rtl/rv32_cexpand.v
+-illegal = rd == 5'd0;       // reserved
++illegal = 1'b0;       // reserved
+
+== cx_jr_x0_ok: c.jr x0 is accepted
+@rtl/rv32_cexpand.v
+-illegal = rd == 5'd0;   // c.jr x0: reserved
++illegal = 1'b0;   // c.jr x0: reserved
+
+== cx_jr_links: c.jr writes a link to x1
+@rtl/rv32_cexpand.v
+-insn    = {12'd0, rd, 3'b000, 5'd0, OP_JALR};
++insn    = {12'd0, rd, 3'b000, 5'd1, OP_JALR};
+
+== cx_mv_adds: c.mv adds to rd
+@rtl/rv32_cexpand.v
+-insn = {7'b0000000, rs2, 5'd0, 3'b000, rd, OP_OP};
++insn = {7'b0000000, rs2, rd, 3'b000, rd, OP_OP};
+
+== cx_ebreak_nop: c.ebreak does nothing
+@rtl/rv32_cexpand.v
+-insn = 32'h0010_0073;
++insn = 32'h0000_0013;
+
+== cx_jalr_no_link: c.jalr does not write ra
+@rtl/rv32_cexpand.v
+-insn = {12'd0, rd, 3'b000, 5'd1, OP_JALR};
++insn = {12'd0, rd, 3'b000, 5'd0, OP_JALR};
+
+== cx_add_as_mv: c.add copies rs2
+@rtl/rv32_cexpand.v
+-insn = {7'b0000000, rs2, rd, 3'b000, rd, OP_OP};
++insn = {7'b0000000, rs2, 5'd0, 3'b000, rd, OP_OP};
+
+== cx_swsp_base: c.swsp uses x1 as its base
+@rtl/rv32_cexpand.v
+-insn = {imm_swsp[11:5], rs2, 5'd2, 3'b010, imm_swsp[4:0], OP_STORE};
++insn = {imm_swsp[11:5], rs2, 5'd1, 3'b010, imm_swsp[4:0], OP_STORE};
+
+== cx_lwsp_base: c.lwsp uses x1 as its base
+@rtl/rv32_cexpand.v
+-insn    = {imm_lwsp, 5'd2, 3'b010, rd, OP_LOAD};
++insn    = {imm_lwsp, 5'd1, 3'b010, rd, OP_LOAD};

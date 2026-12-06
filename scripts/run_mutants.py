@@ -2,14 +2,15 @@
 """Prove the checks can fail: inject each bug in tests/mutants.txt and
 require the test suites to catch it.
 
-Usage: scripts/run_mutants.py [--only SUBSTR] [--seeds A:B] [-j N]
+Usage: scripts/run_mutants.py [--only SUBSTR] [--match REGEX] [--seeds A:B] [-j N]
 
 For every mutant: copy rtl/ and soc/ to build/mutants/<name>/, apply the change, build the Verilator simulator from the copy, and run the ISA suite
 (with trace comparison), the directed tests, the random difftest, and all
 three again with random bus wait states. A mutant that survives all of
 those is also tried on the build with the multi-cycle multiplier (`make
 mulslow`), since a bug in that multiplier does not exist in the default
-build, and then on the C programs that run on the whole SoC (`make
+build, on the build without the C extension (`make norvc`) for the same
+reason, and then on the C programs that run on the whole SoC (`make
 soc-test`). A mutant of a file under soc/ is tried on `make soc-test` only: the other
 checks do not contain the SoC. Prints which caught it. Exits
 non-zero if a mutant survives them all,
@@ -25,6 +26,7 @@ run fail and every mutant look caught. That has happened: see PROGRESS.md,
 import argparse
 import concurrent.futures as cf
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -33,7 +35,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = "baseline_unchanged"
 # Tried only on what the checks above let through (they cost a build each).
-EXTRA = [("mulslow", "mulslow"), ("soc", "soc-test")]
+EXTRA = [("mulslow", "mulslow"), ("norvc", "norvc"), ("soc", "soc-test")]
 CHECKS = [("isa", "isa"), ("directed", "directed-verilator"), ("random", "random-verilator"),
           ("stall", "stall-verilator")]
 
@@ -56,11 +58,14 @@ def parse(path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--only", default="")
+    ap.add_argument("--only", default="", help="only mutants whose name contains this")
+    ap.add_argument("--match", default="", metavar="REGEX",
+                    help="only mutants whose name matches this, e.g. '^(a|c|cx|norvc)_'")
     ap.add_argument("--seeds", default="0:200")
     ap.add_argument("-j", "--jobs", type=int, default=2, help="mutants tested in parallel")
     a = ap.parse_args()
-    mutants = [m for m in parse(ROOT / "tests/mutants.txt") if a.only in m["name"]]
+    mutants = [m for m in parse(ROOT / "tests/mutants.txt")
+               if a.only in m["name"] and re.search(a.match, m["name"])]
     base = ROOT / "build/mutants"
     def one(m):
         """Returns (status, message) with status CAUGHT, SURVIVED or BROKEN."""

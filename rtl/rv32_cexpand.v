@@ -91,17 +91,17 @@ module rv32_cexpand (
             // ------------------------------------------------ quadrant 2
             5'b10_000: begin                    // c.slli: slli rd, rd, shamt
                 insn    = {7'b0000000, rs2, rd, 3'b001, rd, OP_OPIMM};
-                illegal = c[12];
+                illegal = c[12];            // shamt[5] again
             end
             5'b10_010: begin                    // c.lwsp: lw rd, imm(x2)
                 insn    = {imm_lwsp, 5'd2, 3'b010, rd, OP_LOAD};
-                illegal = rd == 5'd0;
+                illegal = rd == 5'd0;       // reserved
             end
             5'b10_100: begin
                 if (!c[12]) begin
                     if (rs2 == 5'd0) begin      // c.jr: jalr x0, 0(rs1)
                         insn    = {12'd0, rd, 3'b000, 5'd0, OP_JALR};
-                        illegal = rd == 5'd0;
+                        illegal = rd == 5'd0;   // c.jr x0: reserved
                     end else                    // c.mv: add rd, x0, rs2
                         insn = {7'b0000000, rs2, 5'd0, 3'b000, rd, OP_OP};
                 end else begin
