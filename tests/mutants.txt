@@ -1338,3 +1338,23 @@
 @rtl/rv32_muldiv.v
 -lo    <= div8 ? {a_mag[7:0], 24'd0} : div16 ? {a_mag[15:0], 16'd0} : a_mag;
 +lo    <= div8 ? {a_mag[7:0], 24'd0} : div16 ? {8'd0, a_mag[15:0], 8'd0} : a_mag;
+
+# ------------------------------------------- forwarding, by kind of consumer
+# (added with scripts/coverage.py: situations the random programs did not
+# contain before gen_random.py's hazard())
+
+== load_use_not_for_jalr: a JALR whose target register is being loaded does not wait for the load
+-((id_uses_rs1 && id_rs1 == ex_rd) || (id_uses_rs2 && id_rs2 == ex_rd));
++((id_uses_rs1 && !id_is_jalr && id_rs1 == ex_rd) || (id_uses_rs2 && id_rs2 == ex_rd));
+
+== read_wdata_not_zero: a read request carries whatever the write-data path holds
+-assign dbus_req_wdata = (dbus_req_wstrb == 4'b0000) ? 32'd0 :
++assign dbus_req_wdata =
+
+== rvfi_rs1_stale: the retire port reports rs1 as read in ID, without what was forwarded in EX
+-mem_rs1v     <= (ex_uses_rs1 && ex_rs1 != 5'd0) ? ex_a : 32'd0;
++mem_rs1v     <= (ex_uses_rs1 && ex_rs1 != 5'd0) ? ex_rs1v : 32'd0;
+
+== rvfi_rs2_unused_reported: the retire port names rs2 for instructions that do not read it
+-mem_rs2      <= ex_uses_rs2 ? ex_rs2 : 5'd0;
++mem_rs2      <= ex_rs2;

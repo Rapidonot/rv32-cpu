@@ -84,7 +84,8 @@ module rv32_soc #(
         .rvfi_csr_wen   (), .rvfi_csr_addr  (), .rvfi_csr_wdata (), .rvfi_insn      (),
         .rvfi_pc_rdata  (), .rvfi_pc_wdata  (), .rvfi_rd_addr   (), .rvfi_rd_wdata  (),
         .rvfi_mem_addr  (), .rvfi_mem_rmask (), .rvfi_mem_wmask (), .rvfi_mem_rdata (),
-        .rvfi_mem_wdata ()
+        .rvfi_mem_wdata (), .rvfi_rs1_addr  (), .rvfi_rs2_addr  (), .rvfi_rs1_rdata (),
+        .rvfi_rs2_rdata ()
         /* verilator lint_on PINCONNECTEMPTY */
     );
 

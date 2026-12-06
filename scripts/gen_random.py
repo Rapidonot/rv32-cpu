@@ -17,11 +17,17 @@ The same seed always gives the same program. Programs are built from:
   * loads and stores of every size into a 4 KiB data region through a
     freshly computed base register; one in four is misaligned, and of those
     many cross a word boundary
+  * forwarding situations, systematically: each of twelve kinds of
+    instruction that write a register, followed at a distance of one, two
+    or three instructions by each of eighteen ways of reading it (see
+    hazard(); scripts/coverage.py counts them in the traces)
   * forward conditional branches over a nested block
   * counted loops (backward branches) with a reserved counter register
   * forward JAL, JALR through a computed address (including an odd target
     address, whose bit 0 the core must clear), and calls to leaf subroutines
-  * FENCE and WFI as no-ops
+  * every ordered pair of sixteen classes of instruction, one straight
+    behind the other (pair())
+  * FENCE, FENCE.I and WFI
   * CSR instructions (all six forms) on the machine-mode CSRs whose values
     are the same in the RTL and the reference model, including writes to
     read-only CSRs and accesses to CSRs that do not exist (both trap)
@@ -101,6 +107,13 @@ ILLEGAL_WORDS = [0x00000000, 0xffffffff, 0x04a50533, 0x40a54533, 0x02051513,
                  # lr.w with rs2 != 0, and two reserved funct5 values
                  0x00a5352f, 0x00a5052f, 0x1055252f, 0x28a5252f, 0x30a5252f]
 STORES = [("sb", 1), ("sh", 2), ("sw", 4)]
+# Producers and consumer roles of hazard(); the same lists as in scripts/coverage.py.
+HZ_PRODUCERS = ["alu", "lui", "auipc", "load", "mul", "div", "jal", "jalr", "csr", "lr", "sc", "amo"]
+PAIR_CLASSES = ["alu", "lui", "auipc", "load", "store", "branch:taken", "branch:not", "jal", "jalr",
+                "mul", "div", "csr", "lr", "sc", "amo", "system"]
+HZ_ROLES = ["alu.rs1", "alu.rs2", "load.addr", "store.addr", "store.data", "branch.rs1", "branch.rs2",
+            "jalr.target", "mul.rs1", "mul.rs2", "div.rs1", "div.rs2", "csr.rs1",
+            "lr.addr", "sc.addr", "sc.data", "amo.addr", "amo.data"]
 # 16-bit words that are not RV32C instructions (see tests/directed/rvc_illegal.S)
 C_ILLEGAL = [0x0000, 0x0004, 0x2188, 0x6188, 0x8188, 0xa188, 0xe188, 0x6101, 0x6581,
              0x9181, 0x9585, 0x9d8d, 0x9dad, 0x9dcd, 0x9ded, 0x1582, 0x4002, 0x8002,
@@ -123,6 +136,10 @@ class Gen:
         self.subs = []              # (label, link register, body lines)
         self.pmp_locked = {}        # entry -> mode it was locked with
         self.pmp_edges = []         # data offsets where a locked region starts or ends
+        # Which forwarding situation hazard() builds next: every program
+        # starts somewhere else in the list of 648.
+        self.hz = seed * 37
+        self.pq = seed * 7          # the same for pair(), of 256
 
     # ---- helpers
     def emit(self, text):
@@ -173,7 +190,7 @@ class Gen:
         elif k < 0.985:
             self.emit(f"auipc {self.dst()}, {self.r.getrandbits(20)}")
         else:
-            self.emit(self.r.choice(["fence", "wfi"]))
+            self.emit(self.r.choice(["fence", "wfi", "fence.i"]))
 
     def muldiv(self):
         op = self.r.choice(M_OPS)
@@ -470,6 +487,277 @@ class Gen:
         self.emit(f"csrs pmpcfg0, {reg}")
         self.pmp_locked[i] = mode
 
+    def hazard(self):
+        """One forwarding situation, chosen by a counter rather than by
+        chance so that the programs between them reach every combination
+        scripts/coverage.py asks for: a producer of one of twelve classes
+        writes a register, and the instruction 1, 2 or 3 places behind it
+        reads that register in one of eighteen roles, with nothing but
+        plain arithmetic on other registers in between.
+
+        Where the register is used as an address, the producer is made to
+        deliver a usable one (through a multiply by one, a load of a stored
+        pointer, a CSR written just before, ...), so that the access really
+        happens. SC writes 0 or 1 and cannot do that: its addresses fault
+        (mtval shows the forwarded value), and a jump there is not
+        generated at all. JAL, JALR and AUIPC deliver code addresses: those
+        are loaded from, stored to at an offset that lands in a pad word,
+        or jumped to."""
+        n = self.hz
+        self.hz += 1
+        prod = HZ_PRODUCERS[n % 12]
+        role = HZ_ROLES[(n // 12) % 18]
+        d = 1 + (n // 216) % 3
+        free = [x for x in range(1, 31) if x not in self.reserved]
+        if len(free) < 5 or (prod == "sc" and role == "jalr.target"):
+            self.arith()
+            return
+        regs = self.r.sample(free, 5)
+        t, u, a, b, s = (f"x{x}" for x in regs)
+        self.reserved.update(regs)
+        end = self.label()
+        slot = lambda: f"rnd_scratch + {4 * self.r.randrange(16)}"
+        addr_role = role in ("load.addr", "store.addr", "jalr.target", "lr.addr", "sc.addr", "amo.addr")
+        code_prod = prod in ("jal", "jalr", "auipc")
+        fixed = addr_role and code_prod     # offsets are counted in instructions
+        post = []
+        off = "0"
+        aop = self.r.choice(A_OPS)
+
+        if fixed:
+            self.lines += ["        .option push", "        .option norvc", "        .balign 4"]
+        if addr_role:
+            # ---- what the address should be, and the instructions before
+            # the producer
+            if role == "jalr.target":
+                sym = end
+            elif prod == "lui" and role in ("lr.addr", "sc.addr", "amo.addr"):
+                sym = "rnd_data"            # 4 KiB aligned: LUI alone reaches it
+            elif self.r.random() < 0.5:
+                sym = slot()
+            else:
+                sym = f"rnd_data + {self.r.randrange(0, DATA_BYTES, 4)}"
+            if code_prod and role == "sc.addr":
+                # A store into the code must not happen: use up whatever
+                # reservation there is, so that the SC under test fails.
+                self.emit(f"la {u}, {slot()}")
+                self.emit(f"sc.w {a}, x0, ({u})")
+            if code_prod and role == "amo.addr":
+                aop = self.r.choice(["amoor.w", "amoadd.w", "amoxor.w", "amomaxu.w"])   # with x0: writes back what it read
+            if prod in ("mul", "div"):
+                self.emit(f"la {a}, {sym}")
+                self.emit(f"li {b}, 1")
+            elif prod in ("load", "lr", "amo"):
+                self.emit(f"la {u}, {slot()}")
+                self.emit(f"la {a}, {sym}")
+                self.emit(f"sw {a}, 0({u})")
+            elif prod == "sc":
+                self.emit(f"la {u}, {slot()}")
+            elif prod == "csr":
+                # mscratch carries the address. An interrupt or an exception
+                # between writing and reading it would change it (the
+                # handler uses mscratch), so interrupts are off for the
+                # moment and nothing in between can trap.
+                self.emit(f"la {a}, {sym}")
+                self.emit(f"csrrci {s}, mstatus, 8")
+                self.emit(f"csrw mscratch, {a}")
+                post = [f"andi {s}, {s}, 8", f"csrs mstatus, {s}"]
+            elif prod == "jalr":
+                self.emit(f"la {a}, 1f")
+            # ---- the producer
+            if prod == "alu":
+                self.emit(f"la {t}, {sym}")
+            elif prod == "lui":
+                self.emit(f"lui {t}, %hi({sym})")
+                off = f"%lo({sym})"
+            elif prod == "auipc":
+                self.emit(f"auipc {t}, 0")
+            elif prod == "load":
+                self.emit(f"lw {t}, 0({u})")
+            elif prod == "mul":
+                self.emit(f"mul {t}, {a}, {b}" if self.r.random() < 0.5 else f"mul {t}, {b}, {a}")
+            elif prod == "div":
+                self.emit(f"{self.r.choice(['div', 'divu'])} {t}, {a}, {b}")
+            elif prod == "jal":
+                self.emit(f"jal {t}, 1f")
+                self.lines.append("1:")
+            elif prod == "jalr":
+                self.emit(f"jalr {t}, 0({a})")
+                self.lines.append("1:")
+            elif prod == "csr":
+                self.emit(f"csrr {t}, mscratch")
+            elif prod == "lr":
+                self.emit(f"lr.w {t}, ({u})")
+            elif prod == "sc":
+                self.emit(f"sc.w {t}, {self.src()}, ({u})")
+                off = str(self.r.randrange(-2048, 2048, 4))
+            elif prod == "amo":
+                self.emit(f"amoor.w {t}, x0, ({u})")
+            for _ in range(d - 1):
+                self.arith()
+            # ---- the consumer. With a code address in t (fixed): the
+            # consumer is 4 * d bytes behind the producer, and t is the
+            # producer's own address (AUIPC) or four more (the link value).
+            back = 4 * d - (0 if prod == "auipc" else 4)
+            if role == "load.addr":
+                if fixed:
+                    off = str(self.r.choice([-4, 0, 4, 8]))
+                self.emit(f"{self.r.choice(LOADS)[0]} {self.dst()}, {off}({t})")
+            elif role == "store.addr":
+                if fixed:       # into the pad word behind the jump that follows
+                    self.emit(f"{self.r.choice(STORES)[0]} {self.src()}, {back + 8}({t})")
+                    self.emit(f"j {end}")
+                    self.emit(".word 0")
+                else:
+                    self.emit(f"{self.r.choice(STORES)[0]} {self.src()}, {off}({t})")
+            elif role == "jalr.target":
+                self.emit(f"jalr {self.dst()}, {back + 4 if fixed else off}({t})")
+            elif role == "lr.addr":
+                self.emit(f"lr.w {self.dst()}, ({t})")
+            elif role == "sc.addr":
+                self.emit(f"sc.w {self.dst()}, {self.src()}, ({t})")
+            else:
+                self.emit(f"{aop} {self.dst()}, {'x0' if fixed else self.src()}, ({t})")
+        else:
+            # ---- a value: any producer will do
+            if role in ("store.data", "sc.data", "amo.data") or prod in ("load", "lr", "sc", "amo"):
+                self.emit(f"la {u}, {slot()}")
+            if role == "sc.data" or (prod == "sc" and self.r.random() < 0.5):
+                self.emit(f"lr.w {a}, ({u})")       # so that the SC stores
+            if prod == "jalr":
+                self.emit(f"la {a}, 1f")
+            if prod == "alu":
+                k = self.r.random()
+                if k < 0.5:
+                    self.emit(f"{self.r.choice(R_OPS)} {t}, {self.src()}, {self.src()}")
+                elif k < 0.8:
+                    self.emit(f"{self.r.choice(I_OPS)} {t}, {self.src()}, {self.imm12()}")
+                else:
+                    self.emit(f"{self.r.choice(SH_OPS)} {t}, {self.src()}, {self.r.randrange(32)}")
+            elif prod in ("lui", "auipc"):
+                self.emit(f"{prod} {t}, {self.r.getrandbits(20)}")
+            elif prod == "load":
+                op, size = self.r.choice(LOADS)
+                self.emit(f"{op} {t}, {self.r.randrange(0, 4, size)}({u})")
+            elif prod == "mul":
+                self.emit(f"{self.r.choice(M_OPS[:4])} {t}, {self.src()}, {self.src()}")
+            elif prod == "div":
+                self.emit(f"{self.r.choice(M_OPS[4:])} {t}, {self.src()}, {self.src()}")
+            elif prod == "jal":
+                self.emit(f"jal {t}, 1f")
+                self.lines.append("1:")
+            elif prod == "jalr":
+                self.emit(f"jalr {t}, 0({a})")
+                self.lines.append("1:")
+            elif prod == "csr":
+                self.emit(f"csrr {t}, {self.r.choice(['mscratch', 'mepc', 'mcause', 'mtval', 'misa', 'mstatus', 'mie'])}")
+            elif prod == "lr":
+                self.emit(f"lr.w {t}, ({u})")
+            elif prod == "sc":
+                self.emit(f"sc.w {t}, {self.src()}, ({u})")
+            else:
+                self.emit(f"{aop} {t}, {self.src()}, ({u})")
+            for _ in range(d - 1):
+                self.arith()
+            first = role.endswith("rs1")
+            x, y = (t, self.src()) if first else (self.src(), t)
+            if role.startswith("alu"):
+                k = self.r.random()
+                if not first or k < 0.5:
+                    self.emit(f"{self.r.choice(R_OPS)} {self.dst()}, {x}, {y}")
+                elif k < 0.8:
+                    self.emit(f"{self.r.choice(I_OPS)} {self.dst()}, {t}, {self.imm12()}")
+                else:
+                    self.emit(f"{self.r.choice(SH_OPS)} {self.dst()}, {t}, {self.r.randrange(32)}")
+            elif role == "store.data":
+                op, size = self.r.choice(STORES)
+                self.emit(f"{op} {t}, {self.r.randrange(0, 4, size)}({u})")
+            elif role.startswith("branch"):
+                self.emit(f"{self.r.choice(BR_OPS)} {x}, {y}, {end}")
+                self.arith()
+            elif role.startswith("mul"):
+                self.emit(f"{self.r.choice(M_OPS[:4])} {self.dst()}, {x}, {y}")
+            elif role.startswith("div"):
+                self.emit(f"{self.r.choice(M_OPS[4:])} {self.dst()}, {x}, {y}")
+            elif role == "csr.rs1":
+                self.emit(f"{self.r.choice(CSR_OPS)} {self.dst()}, mscratch, {t}")
+            elif role == "sc.data":
+                self.emit(f"sc.w {self.dst()}, {t}, ({u})")
+            else:
+                self.emit(f"{aop} {self.dst()}, {t}, ({u})")
+        self.place(end)
+        if fixed:
+            self.lines.append("        .option pop")
+        for line in post:
+            self.emit(line)
+        self.reserved.difference_update(regs)
+
+    def one_of(self, cls, u, target, after):
+        """One instruction of class `cls` (scripts/coverage.py's classes),
+        for pair(): u points at a scratch word, `target` holds the address
+        of the label `after`, which the caller places behind it."""
+        r = self.r
+        same = self.src()
+        if cls == "alu":
+            self.emit(f"{r.choice(R_OPS)} {self.dst()}, {self.src()}, {self.src()}")
+        elif cls in ("lui", "auipc"):
+            self.emit(f"{cls} {self.dst()}, {r.getrandbits(20)}")
+        elif cls == "load":
+            op, size = r.choice(LOADS)
+            self.emit(f"{op} {self.dst()}, {r.randrange(0, 4, size)}({u})")
+        elif cls == "store":
+            op, size = r.choice(STORES)
+            self.emit(f"{op} {self.src()}, {r.randrange(0, 4, size)}({u})")
+        elif cls == "branch:taken":
+            self.emit(f"{r.choice(['beq', 'bge', 'bgeu'])} {same}, {same}, {after}")
+            self.emit(".word 0")        # skipped
+        elif cls == "branch:not":
+            self.emit(f"{r.choice(['bne', 'blt', 'bltu'])} {same}, {same}, {after}")
+        elif cls == "jal":
+            self.emit(f"jal {self.dst()}, {after}")
+            self.emit(".word 0")
+        elif cls == "jalr":
+            self.emit(f"jalr {self.dst()}, 0({target})")
+            self.emit(".word 0")
+        elif cls == "mul":
+            self.emit(f"{r.choice(M_OPS[:4])} {self.dst()}, {self.src()}, {self.src()}")
+        elif cls == "div":
+            self.emit(f"{r.choice(M_OPS[4:])} {self.dst()}, {self.src()}, {self.src()}")
+        elif cls == "csr":
+            self.emit(f"{r.choice(CSR_OPS)} {self.dst()}, {r.choice(['mscratch', 'mepc', 'mcause', 'mtval'])}, {self.src()}")
+        elif cls == "lr":
+            self.emit(f"lr.w {self.dst()}, ({u})")
+        elif cls == "sc":
+            self.emit(f"sc.w {self.dst()}, {self.src()}, ({u})")
+        elif cls == "amo":
+            self.emit(f"{r.choice(A_OPS)} {self.dst()}, {self.src()}, ({u})")
+        else:
+            self.emit(r.choice(["fence", "wfi", "fence.i"]))
+
+    def pair(self):
+        """Two instructions one straight after the other, of classes chosen
+        by a counter: every ordered pair of sixteen classes (a load behind
+        a taken branch, a JALR behind an SC, ...). Their pointers are set up
+        beforehand, so that nothing stands between the two."""
+        n = self.pq
+        self.pq += 1
+        free = [x for x in range(1, 31) if x not in self.reserved]
+        if len(free) < 4:
+            self.arith()
+            return
+        regs = self.r.sample(free, 3)
+        u, a, b = (f"x{x}" for x in regs)
+        self.reserved.update(regs)
+        mid, end = self.label(), self.label()
+        self.emit(f"la {u}, rnd_scratch + {4 * self.r.randrange(16)}")
+        self.emit(f"la {a}, {mid}")
+        self.emit(f"la {b}, {end}")
+        self.one_of(PAIR_CLASSES[n % 16], u, a, mid)
+        self.place(mid)
+        self.one_of(PAIR_CLASSES[(n // 16) % 16], u, b, end)
+        self.place(end)
+        self.reserved.difference_update(regs)
+
     def branch(self, depth):
         skip = self.label()
         a, b = self.src(), self.src()
@@ -582,6 +870,17 @@ class Gen:
                 "        csrsi mstatus, 8"]
         while self.budget > 0:
             self.block(8, 0)
+            # Between the blocks, where every instruction is certain to be
+            # executed (inside a block it may be skipped by a branch): the
+            # systematic sequences. They do not count against the size of
+            # the program; there are 648 + 256 of them to get through,
+            # several times over.
+            left = self.budget
+            for _ in range(4):
+                self.hazard()
+            self.pair()
+            self.pair()
+            self.budget = left
         out += self.lines
         out += ["        li x3, 1",
                 "        la x30, tohost",
@@ -651,6 +950,11 @@ class Gen:
                 "        .align 4",
                 "rnd_data:"]
         for _ in range(DATA_BYTES // 4):
+            out.append(f"        .word {self.word():#010x}")
+        # Sixteen words behind the data region, which no PMP entry of the
+        # program ever covers: accesses here always succeed (hazard()).
+        out.append("rnd_scratch:")
+        for _ in range(16):
             out.append(f"        .word {self.word():#010x}")
         return "\n".join(out) + "\n"
 

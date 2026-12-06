@@ -59,7 +59,8 @@ module tb_top (
     wire [11:0] rvfi_csr_addr;
     wire [31:0] rvfi_insn, rvfi_pc_rdata, rvfi_pc_wdata, rvfi_rd_wdata;
     wire [31:0] rvfi_mem_addr, rvfi_mem_rdata, rvfi_mem_wdata;
-    wire [4:0]  rvfi_rd_addr;
+    wire [4:0]  rvfi_rd_addr, rvfi_rs1_addr, rvfi_rs2_addr;
+    wire [31:0] rvfi_rs1_rdata, rvfi_rs2_rdata;
     wire [3:0]  rvfi_mem_rmask, rvfi_mem_wmask;
 
     reg         msip, extirq;
@@ -102,7 +103,11 @@ module tb_top (
         .rvfi_mem_rmask (rvfi_mem_rmask),
         .rvfi_mem_wmask (rvfi_mem_wmask),
         .rvfi_mem_rdata (rvfi_mem_rdata),
-        .rvfi_mem_wdata (rvfi_mem_wdata)
+        .rvfi_mem_wdata (rvfi_mem_wdata),
+        .rvfi_rs1_addr  (rvfi_rs1_addr),
+        .rvfi_rs2_addr  (rvfi_rs2_addr),
+        .rvfi_rs1_rdata (rvfi_rs1_rdata),
+        .rvfi_rs2_rdata (rvfi_rs2_rdata)
     );
 
     // ------------------------------------------------------------ plusargs
@@ -423,6 +428,31 @@ module tb_top (
         d_held_req <= {dbus_req_wstrb, dbus_req_wdata, dbus_req_addr};
     end
 
+    // ------------------------------------------- operands: what was read
+    // The values an instruction reports for its source registers must be
+    // the values last retired into those registers. This looks at every
+    // instruction from the side the trace does not show: a wrong operand
+    // usually shows as a wrong result too, but not always at once (a
+    // branch that happens to go the same way, a store whose data is never
+    // read back). `shadow` is filled from retired writes only; a register
+    // counts once it has been written.
+    reg [31:0] shadow [1:31];
+    reg [31:1] shadow_ok;
+    wire rs1_bad = rvfi_valid && !rvfi_trap &&
+                   (rvfi_rs1_addr == 5'd0 ? rvfi_rs1_rdata != 32'd0 :
+                    (shadow_ok[rvfi_rs1_addr] && rvfi_rs1_rdata != shadow[rvfi_rs1_addr]));
+    wire rs2_bad = rvfi_valid && !rvfi_trap &&
+                   (rvfi_rs2_addr == 5'd0 ? rvfi_rs2_rdata != 32'd0 :
+                    (shadow_ok[rvfi_rs2_addr] && rvfi_rs2_rdata != shadow[rvfi_rs2_addr]));
+    always @(posedge clk) begin
+        if (rst) begin
+            shadow_ok <= 31'd0;
+        end else if (rvfi_valid && rvfi_rd_addr != 5'd0) begin
+            shadow[rvfi_rd_addr]    <= rvfi_rd_wdata;
+            shadow_ok[rvfi_rd_addr] <= 1'b1;
+        end
+    end
+
     // An instruction that could not be fetched has no instruction word, and
     // an interrupted one has not executed: neither shows one in the trace.
     wire [31:0] trace_insn = (rvfi_trap && (rvfi_cause == 32'd1 || rvfi_cause[31])) ? 32'd0 : rvfi_insn;
@@ -454,6 +484,11 @@ module tb_top (
                             rvfi_csr_wen, rvfi_csr_addr, rvfi_csr_wdata);
             end
 
+            if (rs1_bad || rs2_bad) begin
+                $display("RESULT ERROR operand x%0d reported at retirement is not the value last written to it pc=%08x cycles=%0d",
+                         rs1_bad ? rvfi_rs1_addr : rvfi_rs2_addr, rvfi_pc_rdata, cycles);
+                $finish;
+            end
             if (i_overlap || d_overlap) begin
                 done <= 1;
                 $display("RESULT ERROR %0s bus request offered while a response is outstanding cycles=%0d",

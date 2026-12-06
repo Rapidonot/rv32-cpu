@@ -8,6 +8,13 @@
 #   make isa-ref ISA tests on the reference model alone
 #   make directed  hand-written tests of traps and bus errors, RTL vs reference
 #   make random  random programs, RTL vs reference model, on both simulators
+#   make coverage  what the random programs of 'make random' exercised:
+#                every instruction, every forwarding situation (producer,
+#                consumer, distance) and every pair of instruction classes
+#                must occur in their traces (scripts/coverage.py; exceptions,
+#                with reasons, in tests/coverage_waive.txt)
+#   make random-long  not in check: LONG_SEEDS (default 1000:6000) more random
+#                programs, plain and with bus wait states, on Verilator
 #   make stall   the ISA, directed and random checks again with pseudo-random
 #                wait states on both buses, on both simulators
 #   make soc-test  C programs on the whole SoC (soc/), on both simulators;
@@ -56,9 +63,9 @@ RVC      ?= 1
 export RVC
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
-check: lint mutants-apply isa-ref isa isa-iverilog directed random stall mulslow norvc soc-test bench
+check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc soc-test bench
 	@echo "CHECK PASSED"
 
 lint:
@@ -155,6 +162,20 @@ random-verilator: sim ref
 
 random-iverilog: sim-iverilog ref
 	python3 scripts/run_random.py --sim iverilog --seeds $(SEEDS)
+
+# Which situations the traces just compared contain. Only the run without
+# wait states: with them, distances in the pipeline are not what they are in
+# the program.
+coverage: random-verilator
+	python3 scripts/coverage.py --report $(BUILD)/coverage.txt $(BUILD)/random/seed*.verilator.trace
+
+# More of the same, for an occasional long run (its own build directory, so
+# that the traces of the gate's seeds stay as they are).
+LONG_SEEDS ?= 1000:6000
+random-long:
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/long SEEDS=$(LONG_SEEDS) random-verilator
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/long sim ref
+	BUILD=$(BUILD)/long python3 scripts/run_random.py --sim verilator --seeds $(LONG_SEEDS) --stall 1000
 
 # The same programs with random bus wait states. Traces must be unchanged.
 stall: stall-verilator stall-iverilog

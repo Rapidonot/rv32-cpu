@@ -37,7 +37,7 @@ def build(prefix, seed, size):
     src, elf = OUT / f"seed{seed}.S", OUT / f"seed{seed}.elf"
     binf, hexf = OUT / f"seed{seed}.bin", OUT / f"seed{seed}.hex"
     src.write_text(gen_random.generate(seed, size, rvc=isa.RVC))
-    cmd = [prefix + "gcc", "-march=rv32imac_zicsr" if isa.RVC else "-march=rv32ima_zicsr", "-mabi=ilp32", "-static", "-nostdlib",
+    cmd = [prefix + "gcc", "-march=rv32imac_zicsr_zifencei" if isa.RVC else "-march=rv32ima_zicsr_zifencei", "-mabi=ilp32", "-static", "-nostdlib",
            "-nostartfiles", f"-T{isa.LINK}", str(src), "-o", str(elf)]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:

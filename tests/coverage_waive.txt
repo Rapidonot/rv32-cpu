@@ -1,0 +1,13 @@
+# Coverage bins that 'make coverage' (scripts/coverage.py) does not require.
+#
+#   <bin, * matches anything> <reason>
+#
+# Every other bin must be hit by the random programs of the gate. A waived
+# bin that is hit fails the check too, and so does a waiver that matches no
+# bin: this list can only describe what really is not there. Like
+# tests/isa_skip.txt it may shrink, and grows only with a reason that is a
+# fact about the machine or about how the random programs are built.
+
+fwd:sc>jalr.target@* SC writes 0 or 1 to its register; no code is within JALR's reach of those addresses (RAM begins at 0x80000000), and the random programs' trap handler cannot return from a jump into nothing
+trap:insn-misaligned cannot happen on a core with the C extension: every even address is a legal target (tested on the core without C by 'make norvc': tests/directed/trap_*_misaligned.S)
+trap:insn-access the random programs never jump outside RAM, because their handler reads the instruction at mepc to find its length; fetch faults are tested by tests/directed/rvc_fetch_fault.S and the bus-error and PMP tests

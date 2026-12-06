@@ -91,6 +91,10 @@ module rv32_core #(
     output wire [31:0] rvfi_insn,
     output wire [31:0] rvfi_pc_rdata,   // pc of this instruction
     output wire [31:0] rvfi_pc_wdata,   // pc of the next one
+    output wire [4:0]  rvfi_rs1_addr,   // source registers the instruction reads; 0 if it
+    output wire [4:0]  rvfi_rs2_addr,   // does not read one (or reads x0)
+    output wire [31:0] rvfi_rs1_rdata,  // the values it used for them (after
+    output wire [31:0] rvfi_rs2_rdata,  // forwarding); 0 when the address is 0
     output wire [4:0]  rvfi_rd_addr,    // 0 when no register is written
     output wire [31:0] rvfi_rd_wdata,   // 0 when rd_addr is 0
     output wire [31:0] rvfi_mem_addr,   // word-aligned; 0 when no access
@@ -122,6 +126,7 @@ module rv32_core #(
     reg        ex_is_load, ex_is_store, ex_is_fencei, ex_is_muldiv, ex_alu_imm, ex_alu_alt;
     reg        ex_is_csr, ex_csr_writes, ex_csr_imm, ex_is_mret;
     reg        ex_is_lr, ex_is_sc, ex_is_amo;
+    reg        ex_uses_rs1, ex_uses_rs2;    // for the retire port only
     reg        ex_pred;             // predicted taken in ID: the fetch already follows its target
     reg        ex_trap;             // already known to trap when it left ID
     reg [3:0]  ex_cause;
@@ -151,6 +156,12 @@ module rv32_core #(
     // handler that switches context must clear it with an SC of its own.
     reg        resv_valid;
     reg [29:0] resv_word;
+
+    // The source registers and the operand values an instruction used, on
+    // their way to the retire port. Nothing in the core reads them: when
+    // the port is left unconnected (the SoC), synthesis removes them.
+    reg [4:0]  mem_rs1, mem_rs2, wb_rs1, wb_rs2;
+    reg [31:0] mem_rs1v, mem_rs2v, wb_rs1v, wb_rs2v;
 
     // MEM/WB
     reg        wb_valid;
@@ -508,11 +519,17 @@ module rv32_core #(
     assign dbus_req_valid = ex_req;
     assign dbus_req_addr  = {ex_word, 2'b00};
     wire   ex_amo_write   = ex_is_amo && ex_second;
-    assign dbus_req_wdata = ex_is_amo ? amo_wdata :
-                            ex_second ? ex_wdata8[63:32] : ex_wdata8[31:0];
     assign dbus_req_wstrb = ex_amo_write ? 4'b1111 :
                             !ex_is_store ? 4'b0000 :
                             ex_second    ? ex_lanes8[7:4] : ex_lanes8[3:0];
+    // A read carries zero as write data. Nothing reads it, but a request
+    // that is not accepted must stay as it is (rule 5 of the bus protocol),
+    // and what would otherwise be here is not stable: a load has no rs2,
+    // yet ex_b follows whatever register its immediate happens to name,
+    // and that register may be written by the instruction in front.
+    assign dbus_req_wdata = (dbus_req_wstrb == 4'b0000) ? 32'd0 :
+                            ex_is_amo ? amo_wdata :
+                            ex_second ? ex_wdata8[63:32] : ex_wdata8[31:0];
 
     // What EX holds moves to MEM this cycle / the instruction leaves EX this
     // cycle; neither if it is being killed.
@@ -640,6 +657,10 @@ module rv32_core #(
     assign rvfi_insn      = wb_insn;
     assign rvfi_pc_rdata  = wb_pc;
     assign rvfi_pc_wdata  = wb_npc;
+    assign rvfi_rs1_addr  = wb_rs1;
+    assign rvfi_rs2_addr  = wb_rs2;
+    assign rvfi_rs1_rdata = wb_rs1v;
+    assign rvfi_rs2_rdata = wb_rs2v;
     assign rvfi_rd_addr   = wb_wen ? wb_rd : 5'd0;
     assign rvfi_rd_wdata  = wb_wen ? wb_result : 32'd0;
     wire   wb_ld          = !wb_trap && (wb_is_load || wb_is_amo);
@@ -685,6 +706,10 @@ module rv32_core #(
                 wb_pc       <= mem_pc;
                 wb_insn     <= mem_insn;
                 wb_npc      <= mem_flush ? mem_flush_pc : mem_npc;
+                wb_rs1      <= mem_rs1;
+                wb_rs2      <= mem_rs2;
+                wb_rs1v     <= mem_rs1v;
+                wb_rs2v     <= mem_rs2v;
                 wb_rd       <= mem_rd;
                 wb_rd_wen   <= mem_rd_wen;
                 // (At an AMO's commit mem_is_load is clear: it is the write
@@ -713,6 +738,10 @@ module rv32_core #(
                     mem_pc       <= ex_pc;
                     mem_insn     <= ex_insn;
                     mem_npc      <= ex_npc;
+                    mem_rs1      <= ex_uses_rs1 ? ex_rs1 : 5'd0;
+                    mem_rs2      <= ex_uses_rs2 ? ex_rs2 : 5'd0;
+                    mem_rs1v     <= (ex_uses_rs1 && ex_rs1 != 5'd0) ? ex_a : 32'd0;
+                    mem_rs2v     <= (ex_uses_rs2 && ex_rs2 != 5'd0) ? ex_b : 32'd0;
                     mem_result   <= ex_result;
                     mem_rd       <= ex_rd;
                     mem_rd_wen   <= ex_rd_wen;
@@ -755,6 +784,8 @@ module rv32_core #(
                 ex_rs1       <= id_rs1;
                 ex_rs2       <= id_rs2;
                 ex_rd        <= id_rd;
+                ex_uses_rs1  <= id_uses_rs1;
+                ex_uses_rs2  <= id_uses_rs2;
                 ex_rs1v      <= id_rs1v;
                 ex_rs2v      <= id_rs2v;
                 ex_imm       <= id_imm;
