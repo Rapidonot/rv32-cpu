@@ -113,9 +113,12 @@ Targets marked "aim" are goals to measure against, not gates.
     cost no cycle when predicted right. Cycle budgets in
     `tests/perf_budget.txt` make `make bench` fail if a gain is lost.
   - [ ] The iterative multiplier: 45% of CoreMark's cycles in the
-    configuration that fits the board. More bits per cycle and stopping
-    early, with the LUT cost measured.
-  - [ ] The divider: stop early on small dividends (34 cycles always, now).
+    configuration that fits the board. Four bits per cycle and short cuts
+    for small operands, and the divider skipping the leading zeros of small
+    dividends, are written and measured (CoreMark 1.523 to 2.541, Dhrystone
+    1.062 to 1.176) on the branch `claude/wip-fast-multiplier`. To finish:
+    the list in PROGRESS.md (mutants, `MUL_BITS=1` in the gate, a directed
+    test, budgets, docs), then merge.
   - [ ] Jumps to 32-bit instructions at 2 mod 4 (compressed code): the extra
     lost cycle.
   - [ ] Dynamic prediction (counters, return stack): only if place and

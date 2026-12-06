@@ -244,6 +244,50 @@ of 32-bit instructions at jump targets that are 2 mod 4.
   configuration that does, CoreMark is at 1.52 and the multiplier is what
   to fix next.
 
+### M7, not on `claude/dev` yet: a faster iterative multiplier (branch `claude/wip-fast-multiplier`)
+
+Built and measured in this run, parked on a branch because its proof is
+not complete. **The next run should start here.**
+
+- What it is (one commit on top of `c2be98d`): `MUL_BITS` parameter, 1 or
+  4 multiplier bits per cycle when `MUL_FAST = 0` (three more adders, 8
+  steps instead of 32); if either operand's magnitude is below 2^16 that
+  operand becomes the multiplier and 4 steps are enough; the divider skips
+  the leading 16 or 24 steps when the dividend's magnitude is below 2^16 or
+  2^8 (not for a zero divisor).
+- What I measured on that branch (`make bench`, budgets all met):
+
+| | `claude/dev` | wip branch |
+|---|---|---|
+| CoreMark, iterative multiplier: cycles per iteration, iterations/s per MHz | 656,672, 1.523 | 393,584, **2.541** |
+| the same, compressed code | 668,437, 1.496 | 405,349, 2.467 |
+| Dhrystone, iterative multiplier: cycles per run, DMIPS/MHz | 536.1, 1.062 | 484.1, **1.176** |
+| Dhrystone, single-cycle multiplier (gains from the divider only) | 503.1, 1.131 | 479.1, 1.188 |
+| spmv, iterative multiplier, cycles | 2,109,431 | 1,036,919 |
+| lean core, `synth_gowin -nowidelut`, LUT cells | 4,178 | 4,493 (4,222 with `MUL_BITS=1`) |
+
+  That would meet M7's aim of 2.5 on the configuration that fits the
+  board, for about 315 LUT cells.
+- What passed there: ISA 78 of 78, directed 64 of 64, random 200 of 200 in
+  each of three builds (default; `-GMUL_FAST=0`; `-GMUL_FAST=0
+  -GMUL_BITS=1`), lint clean in all three.
+- **What is missing before it may go to `claude/dev`:**
+  1. Mutants for the new logic (the short-cut conditions, the operand
+     swap, the 16-bit product alignment, each of the four partial
+     products, the divider's two short starts, the zero-divisor
+     exception) and a run showing them caught. The random generator
+     already picks operands of 4, 16 and 32 bits, which should reach every
+     case, but "should" is what mutants are for.
+  2. `MUL_BITS = 1` in the gate. Suggestion: give `make norvc` the flags
+     `-GMUL_FAST=0 -GMUL_BITS=1`, so that each alternative is tested once
+     (default build: single-cycle; `mulslow`: four bits, no predictor;
+     `norvc`: one bit, no C).
+  3. A directed test with operands on both sides of 2^16 and 2^8 for every
+     M instruction, signs included, so that the short cuts do not depend on
+     the random programs alone.
+  4. Lower the budgets in `tests/perf_budget.txt` to the new counts, update
+     `docs/ARCHITECTURE.md` ("Multiply and divide"), README and SOC.md.
+
 ### Size (`make synth-stat`, Yosys 0.33, core alone, no place and route)
 
 | `SYNTH_PMP` `SYNTH_MUL_FAST` `SYNTH_RVC` | LUT cells | of which LUT1 | wide-mux cells | flip-flops |
