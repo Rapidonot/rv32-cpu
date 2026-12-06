@@ -3,10 +3,61 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
-## 2026-12-06 - second scheduled run: M3 finished (interrupts, PMP)
+## 2026-12-06 - second scheduled run: M3 finished (interrupts, PMP), M4 done (M extension)
 
-**State:** M0 to M3 done. `make check` is green on `claude/dev`. Nothing is
-blocked. `make mutants`: see "Proving the new checks can fail" below.
+**State:** M0 to M4 done. `make check` is green on `claude/dev`. Nothing is
+blocked. Next is M5 (SoC and C programs).
+
+**Read this first: a mistake in my own evidence, found and fixed.** Twice in
+this run I ran the whole mutant suite in a scratch clone and got "all
+caught". Both results were worthless. The testbench kept file names in
+128-character registers, the scratch directory's path was longer, so every
+simulation there ended with "cannot open interrupt log" and every mutant
+was counted as caught for that reason alone. I noticed only because I
+opened one mutant's log. Fixed three ways: the registers now hold 1023
+characters; `scripts/run_mutants.py` first runs the *unchanged* RTL through
+the same machinery and refuses to continue unless it passes everything; and
+it reports "cannot open" and similar as BROKEN, never as CAUGHT. The mutant
+results quoted below are from after that fix. Runs made inside the
+repository (short paths) were never affected; that is where the survivors
+described below were found.
+
+**Read this second: the core is too big for the board as it stands.** I
+added `make synth-stat` (yosys `synth_gowin` on the core alone, cell counts
+before place and route; Yosys 0.33 from apt). It is not M9's answer, since
+there is no place and route yet and a newer yosys maps better, but the
+direction is clear. The GW1NR-9 has about 8,640 LUT4.
+
+| `make synth-stat ...` | LUT cells | of which LUT1 | wide-mux cells | flip-flops |
+|---|---|---|---|---|
+| default (`SYNTH_PMP=4 SYNTH_MUL_FAST=1`) | 14,817 | 3,177 | 8,453 | 1,476 |
+| `SYNTH_PMP=4 SYNTH_MUL_FAST=0` | 7,546 | 2,869 | 3,711 | 1,477 |
+| `SYNTH_PMP=0 SYNTH_MUL_FAST=1` | 12,755 | 2,280 | 7,036 | 1,324 |
+| `SYNTH_PMP=0 SYNTH_MUL_FAST=0` | 5,369 | 1,877 | 2,183 | 1,325 |
+
+What I take from it:
+
+- The single-cycle multiplier is **not** mapped to DSP blocks by this yosys
+  (0 multiplier cells) and costs about 7,300 LUT cells. On the board it has
+  to be `MUL_FAST = 0` unless M9 finds a flow that uses the DSPs.
+- Four PMP entries cost about 2,100 LUT cells. Too much for what machine
+  mode alone gets from them; the FPGA build should use `PMP_ENTRIES = 0`
+  until the OS needs them, and then the checker needs a cheaper design.
+- Even the leanest configuration is 5,369 LUT cells, 62% of the device
+  before any SoC. Part of that is this yosys version's mapping (a third of
+  the cells are LUT1 feeding wide muxes; with `synth_gowin -nowidelut`, run
+  by hand, the same configuration is 3,498 LUT cells, and the default one
+  7,293), so the truth is somewhere between, and only nextpnr can say.
+- Suspects for real savings, none measured yet: three separate barrel
+  shifters in the ALU, two 64-bit counters (`mcycle`, `minstret`), the
+  64-bit shifts for misaligned stores and loads, the 64-bit negation in the
+  iterative multiplier, the fetch buffer.
+
+I did not act on this in this run (the roadmap's next milestone is M5, and
+size has its own milestone), but **M9's "fits with 15% spare" is at risk and
+whoever works on M5 to M8 should run `make synth-stat` after every RTL
+change**. If the next run finds the SoC cannot be planned without knowing
+the core's size, doing the size work first is justified.
 
 ### Interrupts (M3 step 3)
 
@@ -45,44 +96,74 @@ blocked. `make mutants`: see "Proving the new checks can fail" below.
   stores in EX before any bus request. Only locked entries restrict, since
   there is only machine mode. `docs/ARCHITECTURE.md`, "Physical memory
   protection".
-- **`rv32mi` passes, 16 of 16, and is in the gate** (`tests/isa_suites.txt`),
-  on the reference model and both simulators, with and without wait states.
+- **`rv32mi` passes, 16 of 16, and is in the gate.**
 - Four directed tests (`pmp_csr`, `pmp_data`, `pmp_tor`, `pmp_exec`). Random
-  programs write the PMP registers at random and lock entries over parts of
-  the data region, so later loads and stores are refused.
+  programs write the PMP registers at random, lock entries over parts of
+  the data region, and aim loads and stores at the edges of those regions.
 - LUT cost and the effect on fmax are **not measured yet** (M9). The data
   check is in series with the EX address adder; noted under "Decisions to
   revisit".
 
+### M extension (M4)
+
+- `rtl/rv32_muldiv.v`: restoring divider, 34 cycles in EX; multiplier in one
+  cycle (33 x 33, `MUL_FAST = 1`, the default) or 34 cycles of shift-and-add
+  in the divider's registers (`MUL_FAST = 0`). The instruction waits in EX;
+  an interrupt or a flush abandons the operation. `docs/ARCHITECTURE.md`,
+  "Multiply and divide".
+- **`rv32um` passes, 8 of 8, and is in the gate**, on both multipliers:
+  `make mulslow` (new, part of `make check`) repeats the ISA, directed and
+  random checks on the `MUL_FAST = 0` build. The two builds really differ:
+  `rv32um/mul` takes 561 cycles on one and 2,244 on the other.
+- Reference model: the eight operations straight from the manual. `misa`
+  reads RV32IM.
+- Random programs: all eight M instructions on random registers and on
+  chosen operand pairs (zero divisor, -2^31 / -1, both signs, small and
+  large). The random trap handler does a divide of its own.
+- One directed test, `muldiv_pipeline.S`: forwarding into and out of M
+  instructions, load-use into them, a divide discarded by a trap or CSR
+  write ahead of it, a divide that is interrupted.
+- **Two existing tests were changed, and why:** `trap_illegal_op_funct7.S`
+  and `trap_return.S` used the MUL encoding as their example of an illegal
+  instruction. MUL is legal now, so both use funct7 = 2 instead; what they
+  check is unchanged. The same word was replaced in the random generator's
+  list of illegal instructions.
+- Whether the 33 x 33 multiply lands in the GW1NR-9's DSP blocks, and the
+  LUT cost of either multiplier, is **not measured yet** (M9).
+
 ### Evidence (commands anyone can rerun)
 
-- `make check`: lint clean. ISA: 59 passed, 0 failed, 0 skipped (rv32ui 43 +
-  rv32mi 16) on the reference model, Verilator and Icarus, with and without
-  bus wait states. Directed: 61 of 61, same four ways.
-- `make random`, seeds 0-199, both simulators: 248,783 trace lines, 4,291
-  interrupts taken (1,482 external, 1,461 software, 1,348 timer), 5,151
-  exceptions, of which 835 are loads or stores refused by PMP. With wait
-  states (`make stall`): 300,148 lines, 8,541 interrupts.
-- Beyond the gate, once: seeds 200-1199 on Verilator, 1,000 of 1,000 match
-  with and without wait states (`scripts/run_random.py --seeds 200:1200
-  [--stall 55]`).
-- Cycles per instruction on these random programs, no wait states: 379,923
-  cycles / 239,341 instructions = 1.59. Higher than before only because one
-  line in 26 is now a trap or interrupt entry plus an MRET, each a
-  three-cycle refetch. Not a benchmark; those come with M5.
+- `make check`: lint clean. ISA: 67 passed, 0 failed, 0 skipped (rv32ui 43,
+  rv32mi 16, rv32um 8) on the reference model, Verilator and Icarus, with
+  and without bus wait states. Directed: 62 of 62, same four ways.
+- `make random`, seeds 0-199, both simulators: 382,091 trace lines; 11,236
+  interrupts taken (4,340 external, 3,722 software, 3,174 timer); 5,940
+  exceptions, of which 1,622 are loads or stores refused by PMP; 22,772 M
+  instructions (17,176 of them the handler's own divide). With wait states
+  (`make stall`): 489,260 lines, 18,978 interrupts.
+- `make mulslow`: ISA 67 of 67, directed 62 of 62, random 200 of 200
+  (410,824 lines, 13,325 interrupts).
+- Beyond the gate, once, before M4: seeds 200-1199 on Verilator, 1,000 of
+  1,000 match with and without wait states. After M4: seeds
+  200-699, 500 of 500 match three ways: default build (990,005 lines,
+  29,714 interrupts), with wait states (`--stall 31`), and on the
+  `MUL_FAST = 0` build (`BUILD=build/mulslow scripts/run_random.py --seeds
+  200:700`).
+- No cycles-per-instruction figure this time: the random programs now spend
+  a third of their time in the trap handler's divide, so the number would
+  say nothing. Benchmarks come with M5.
 
 ### Proving the new checks can fail
 
-44 mutants were added to `tests/mutants.txt` (131 in all): 21 interrupt bugs
-and 23 PMP bugs. Full runs of
-`make mutants`, each in a clean clone so that work in progress could not
-leak in: at commit 1e77115 (before PMP) 107 of 108 caught and 1 reported
-BROKEN, because the interrupt work had changed the line it patches
-(`vectored_exception`, re-targeted since); the run of all 131 on the final
-RTL was still going when this entry was first written. FULL_RUN_RESULT
+62 mutants were added to `tests/mutants.txt` (149 in all): 21 interrupt
+bugs, 23 PMP bugs, 18 multiply/divide bugs. Three older mutants had to be
+re-targeted because the lines they patch changed (`vectored_exception`,
+`fetch_error_ignored`, `irq_exception_first`); the bugs they inject are the
+same.
 
-Interrupt mutants and what caught them (`scripts/run_mutants.py --only irq`,
-`--only mip`):
+FULL_RUN_RESULT
+
+Interrupt mutants and what caught them:
 
 | Injected bug | Caught by |
 |---|---|
@@ -108,26 +189,42 @@ Interrupt mutants and what caught them (`scripts/run_mutants.py --only irq`,
 | `mip` reads 0 | directed, random, stall |
 | `mip` bits swapped | directed, random, stall |
 
-One candidate was dropped because it is not a bug: "an interrupted jump still
-redirects the fetch". The trap's own redirect follows a cycle later and wins;
-the only effect is a wasted fetch. It is kept as a comment in the file.
+PMP mutants: all 23 are caught by the directed tests. At first only 16 were
+also caught by the random programs; three of the misses (NA4 entries
+matching nothing, the `mtval` of a refused second half, the second half
+checked against the first word) were a real weakness, which is why random
+loads and stores are now aimed at the edges of the locked regions. Those
+three are caught by random programs too now. The four that random programs
+still cannot see: the two about instruction fetch (random programs lock only
+data regions), bits 6:5 of `pmpcfg`, and a fifth entry existing.
 
-PMP mutants (`scripts/run_mutants.py --only pmp`): 23 of 23 caught, every one
-by the directed tests. At first only 16 were also caught by the random
-programs; three of the misses (NA4 entries matching nothing, the `mtval` of
-a refused second half, the second half checked against the first word) were
-a real weakness, so random loads and stores are now also aimed at the edges
-of the locked regions, and those three are caught by random programs too.
-The four that random programs still cannot see: the two about instruction
-fetch (random programs lock only data regions), bits 6:5 of `pmpcfg`, and a
-fifth entry existing.
+Multiply/divide mutants: signedness of each MULH variant, MUL returning the
+high half, DIVU treated as signed, quotient negated on division by zero,
+remainder with the divisor's sign, no magnitude taken, divider one step
+short, borrow ignored, REM returning the quotient, the pipeline not waiting,
+the result not used, M illegal, `misa` without M, and three bugs in the
+iterative multiplier, which only `make mulslow` can catch (the runner tries
+that build for anything the default build lets through).
 
-### Mistakes found on the way (all in tests, none in the RTL)
+Three candidates survived and were dropped, each because it turned out not
+to be a bug; they are kept as comments in `tests/mutants.txt`:
 
+- "an interrupted jump still redirects the fetch": the trap's own redirect
+  follows a cycle later and wins; the only effect is a wasted fetch.
+- "the divider's trial subtraction loses the top remainder bit": that bit is
+  always zero while steps remain. The RTL was simplified to match (the
+  trial value is 32 bits, not 33).
+- "a discarded divide leaves its result for the next one": every flush puts
+  an empty cycle into EX, which resets the unit anyway. The explicit reset
+  stays in the RTL; the directed and random handlers now do a divide of
+  their own, which would expose a stale result if the pipeline ever changes.
+
+### Mistakes found on the way
+
+- The worthless mutant runs, above.
 - `scripts/gen_random.py` had an old bug: a store meant to fault at
   `0x7fffff00 + offset` could, with a large offset, land inside RAM and
-  overwrite code. It never bit until the programs changed. Fixed (offsets
-  stay below 0xf8).
+  overwrite code. It never bit until the programs changed. Fixed.
 - Icarus again showed where a test depended on reset state: a counter
   register used before being set (`irq_timer.S`), and the random handler
   saving a not yet initialised x30. Both fixed in the tests; interrupts are
@@ -135,10 +232,16 @@ fifth entry existing.
 - The testbench's "a trapping instruction made no bus request" check had to
   learn that a PMP fault makes none at all, and my first version kept a
   stale flag. Fixed.
+- No RTL bug was found by the tests in this run: interrupts, PMP and the M
+  unit each passed the first time their tests ran. That is not evidence of
+  much by itself, which is why the mutants matter.
 
-**Next:** M4, the M extension: iterative divider, multiplier selectable
-between single-cycle and multi-cycle; reference model first, then
-`rv32um`, then M instructions in the random generator.
+**Next:** M5. `soc/` with RAM, UART, timer and GPIO behind the core's two
+buses and a documented memory map; `sw/` with crt0, linker script and a
+small libc; Hello World, then `third_party/riscv-tests/benchmarks` and
+`make bench` printing Dhrystone DMIPS/MHz. Check first whether CoreMark's
+source is in `third_party/` or can be fetched. The testbench's CLINT-style
+timer (`tb/tb_top.v`) is the model for the SoC's timer.
 
 ## 2026-12-06 - first scheduled run, part 4: M3 step 2 of 4 (run ends here)
 

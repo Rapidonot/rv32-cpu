@@ -14,6 +14,10 @@
 #                multi-cycle multiplier (MUL_FAST=0), on Verilator
 #   make mutants prove the checks catch bugs: inject each RTL bug in
 #                tests/mutants.txt and require a failure (slow; not in check)
+#   make synth-stat  early size check: yosys synth_gowin cell counts for the
+#                core alone, before any place and route (needs yosys; not in
+#                check). SYNTH_PMP=<n> and SYNTH_MUL_FAST=<0|1> pick the
+#                core's parameters.
 #   make lint    Verilator lint, warnings are errors
 #   make clean
 
@@ -30,7 +34,7 @@ NPROC    := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4
 VEXTRA   ?=
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top $(VEXTRA)
 
-.PHONY: check lint mulslow sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: check lint mulslow synth-stat sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 check: lint isa-ref isa isa-iverilog directed random stall mulslow
 	@echo "CHECK PASSED"
@@ -99,6 +103,14 @@ stall-iverilog: sim-iverilog ref
 # simulators apart.
 mulslow:
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/mulslow VEXTRA=-GMUL_FAST=0 isa directed-verilator random-verilator
+
+SYNTH_PMP      ?= 4
+SYNTH_MUL_FAST ?= 1
+synth-stat:
+	@mkdir -p $(BUILD)/synth
+	yosys -q -p "read_verilog $(RTL); chparam -set PMP_ENTRIES $(SYNTH_PMP) -set MUL_FAST $(SYNTH_MUL_FAST) rv32_core; synth_gowin -top rv32_core; tee -o $(BUILD)/synth/stat.txt stat" \
+		> $(BUILD)/synth/yosys.log 2>&1 || (tail -20 $(BUILD)/synth/yosys.log; exit 1)
+	@python3 scripts/synth_summary.py $(BUILD)/synth/stat.txt "PMP_ENTRIES=$(SYNTH_PMP) MUL_FAST=$(SYNTH_MUL_FAST)"
 
 mutants:
 	python3 scripts/run_mutants.py

@@ -3,9 +3,9 @@
 This describes the core as it is in `rtl/` now. It is updated with every
 change to the design; `PROGRESS.md` has the history.
 
-Current state: RV32I + Zicsr, five-stage pipeline, machine mode only,
+Current state: RV32IM + Zicsr, five-stage pipeline, machine mode only,
 exceptions, the three machine interrupts and MRET, misaligned loads and
-stores, PMP. Not yet: the M/A/C extensions, user mode.
+stores, PMP. Not yet: the A and C extensions, user mode.
 
 ## Files
 
@@ -15,6 +15,7 @@ stores, PMP. Not yet: the M/A/C extensions, user mode.
 | `rtl/rv32_fetch.v` | Instruction-bus master and the two-entry fetch buffer |
 | `rtl/rv32_decode.v` | Combinational decoder: instruction word to control signals and immediate |
 | `rtl/rv32_alu.v` | ALU selected by funct3 |
+| `rtl/rv32_muldiv.v` | M extension: iterative divider, single-cycle or iterative multiplier |
 | `rtl/rv32_csr.v` | Machine-mode CSRs; trap entry and MRET state changes; which interrupt is due |
 | `rtl/rv32_pmp.v` | PMP registers (`pmpcfg`, `pmpaddr`) and the two checks: fetch and data |
 | `rtl/rv32_pmp_match.v` | One PMP check: which entry covers a word, and does it deny the access |
@@ -86,12 +87,41 @@ Each stage advances only if the next one can take its instruction:
 ```
 mem_advance = MEM holds no access, or its response is here
 ex_advance  = mem_advance and (EX has no request, or the request is accepted)
+              and (EX is not waiting for a multiply or divide)
 id_advance  = ex_advance and no load-use stall
 ```
 
 EX issues its data-bus request only in a cycle in which `mem_advance` is true.
 That guarantees a request is made exactly once per instruction and that at
 most one response is outstanding.
+
+## Multiply and divide
+
+`rtl/rv32_muldiv.v` sits beside the ALU. An M instruction stays in EX until
+its result is ready (`md_wait` holds `ex_step` low), then carries it to MEM
+like an ALU result, so forwarding needs nothing new. Operands are taken in
+the instruction's first cycle in EX, when forwarding is valid.
+
+| Operation | Cycles in EX | How |
+|---|---|---|
+| DIV, DIVU, REM, REMU | 34 | restoring division on magnitudes, one quotient bit per cycle; signs restored at the end |
+| MUL, MULH, MULHSU, MULHU with `MUL_FAST = 1` (default) | 1 | one 33 x 33-bit signed multiplier |
+| the same with `MUL_FAST = 0` | 34 | shift-and-add on magnitudes in the divider's registers; no multiplier |
+
+Division by zero (quotient all ones, remainder = dividend) and the signed
+overflow -2^31 / -1 (quotient -2^31, remainder 0) fall out of the algorithm;
+the only special case in the hardware is that the quotient is not negated
+when the divisor is zero.
+
+A multiply or divide in progress can be abandoned: if the instruction is
+interrupted (it is then marked as trapping, as any instruction in EX would
+be) or discarded by a flush from MEM, the unit is told that the instruction
+left and starts from scratch for the next one. The instruction runs again
+from the beginning after the handler. So a divide adds nothing to interrupt
+latency.
+
+`make mulslow` (part of `make check`) runs the ISA, directed and random
+checks on the `MUL_FAST = 0` build as well.
 
 ## Bus protocol
 
@@ -323,6 +353,11 @@ unnoticed.
 
 ## Decisions to revisit
 
+**Size comes first.** `make synth-stat` (yosys cell counts, no place and
+route) puts the core well over what the GW1NR-9 can hold in its default
+configuration; the figures and suspects are in `PROGRESS.md`, 2026-12-06,
+second run. Several items below are about that.
+
 - **Register file.** 32 x 32 flip-flop array with two combinational read
   ports. Whether this maps to Gowin distributed RAM or should become a
   block RAM with synchronous read is to be measured in M9 (`make synth`).
@@ -344,4 +379,12 @@ unnoticed.
 - **WFI** is a no-op (see "Traps and CSRs"). A WFI that gates the pipeline
   until an interrupt is pending would save power on the board; it needs an
   answer to `rv32mi/illegal` first.
+- **Multiplier.** `MUL_FAST = 1` is the default because benchmarks want
+  it; whether yosys maps the 33 x 33 multiply onto the GW1NR-9's DSP blocks,
+  and what it costs in LUTs if not, is to be measured in M9. `MUL_FAST = 0`
+  is the fallback and is kept tested. The iterative path negates a 64-bit
+  product combinationally; that adder could be shared if it shows in area.
+- **Divider speed.** Always 34 cycles. Skipping leading zeros of the
+  dividend would shorten typical divides; consider in M7 if Dhrystone or
+  CoreMark show it matters.
 - **Branch prediction** is M7; the fetch unit will be reworked then.

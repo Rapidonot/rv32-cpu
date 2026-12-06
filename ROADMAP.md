@@ -55,7 +55,7 @@ Targets marked "aim" are goals to measure against, not gates.
   `rv32mi` passes, and random programs with randomly timed interrupts match
   the reference model.
 
-- [ ] **M4 - M extension.** Multiply and divide (iterative divider;
+- [x] **M4 - M extension.** Multiply and divide (iterative divider;
   multiplier selectable between single-cycle and multi-cycle).
   *Done when:* `rv32um` passes and the random generator covers M.
 
