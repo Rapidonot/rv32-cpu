@@ -14,10 +14,10 @@
  * Deliberately written as a direct transcription of the ISA manual, sharing
  * no code or structure with the RTL. Extend it with every new core feature.
  *
- * Current scope: RV32I, no CSRs. Anything the core cannot execute yet
- * (illegal encodings, SYSTEM opcodes, misaligned jump targets, misaligned
- * loads and stores) ends the run with RESULT TRAP, exactly as the core's
- * `trap` output does. M3 replaces this with real trap handling.
+ * Current scope: RV32I + Zicsr, machine mode only, synchronous exceptions
+ * (no interrupts yet). Misaligned loads and stores trap. There is no way
+ * for a program to stop the model except by writing tohost; a program that
+ * traps for ever ends with RESULT TIMEOUT.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -31,6 +31,60 @@
 static uint8_t  ram[RAM_BYTES];
 static uint32_t x[32];
 static uint32_t pc = RAM_BASE;
+
+/* ---- machine-mode CSR state ------------------------------------------- */
+static uint32_t mstatus_mie, mstatus_mpie;      /* MPP is hardwired to 3 (M) */
+static uint32_t mie, mtvec, mscratch, mepc, mcause, mtval;
+static uint64_t mcycle, minstret;
+static int      minstret_written;   /* a write suppresses that instruction's increment */
+
+#define MISA_VALUE 0x40000100u      /* RV32I */
+#define MIE_MASK   0x00000888u      /* MEIE, MTIE, MSIE */
+
+enum { CAUSE_FETCH_MISALIGNED = 0, CAUSE_FETCH_ACCESS = 1, CAUSE_ILLEGAL = 2,
+       CAUSE_BREAKPOINT = 3, CAUSE_LOAD_MISALIGNED = 4, CAUSE_LOAD_ACCESS = 5,
+       CAUSE_STORE_MISALIGNED = 6, CAUSE_STORE_ACCESS = 7, CAUSE_ECALL_M = 11 };
+
+/* Read a CSR. Returns 0 if it does not exist. */
+static int csr_read(uint32_t addr, uint32_t *v) {
+    switch (addr) {
+    case 0x300: *v = (mstatus_mie << 3) | (mstatus_mpie << 7) | (3u << 11); return 1;
+    case 0x301: *v = MISA_VALUE; return 1;
+    case 0x304: *v = mie; return 1;
+    case 0x305: *v = mtvec; return 1;
+    case 0x310: *v = 0; return 1;                       /* mstatush */
+    case 0x340: *v = mscratch; return 1;
+    case 0x341: *v = mepc; return 1;
+    case 0x342: *v = mcause; return 1;
+    case 0x343: *v = mtval; return 1;
+    case 0x344: *v = 0; return 1;                       /* mip: no interrupt sources yet */
+    case 0x7a0: case 0x7a1: case 0x7a2: *v = 0; return 1; /* tselect, tdata1/2: no triggers */
+    case 0xb00: case 0xc00: *v = (uint32_t)mcycle; return 1;
+    case 0xb80: case 0xc80: *v = (uint32_t)(mcycle >> 32); return 1;
+    case 0xb02: case 0xc02: *v = (uint32_t)minstret; return 1;
+    case 0xb82: case 0xc82: *v = (uint32_t)(minstret >> 32); return 1;
+    case 0xf11: case 0xf12: case 0xf13: case 0xf14: case 0xf15: *v = 0; return 1;
+    default: return 0;
+    }
+}
+
+/* Write a CSR that exists and is not read-only, applying WARL rules. */
+static void csr_write(uint32_t addr, uint32_t v) {
+    switch (addr) {
+    case 0x300: mstatus_mie = (v >> 3) & 1; mstatus_mpie = (v >> 7) & 1; break;
+    case 0x304: mie = v & MIE_MASK; break;
+    case 0x305: mtvec = v & ~2u; break;                 /* modes 0 (direct) and 1 (vectored) */
+    case 0x340: mscratch = v; break;
+    case 0x341: mepc = v & ~3u; break;                  /* IALIGN = 32 */
+    case 0x342: mcause = v & 0x8000001fu; break;
+    case 0x343: mtval = v; break;
+    case 0xb00: mcycle = (mcycle & 0xffffffff00000000ull) | v; break;
+    case 0xb80: mcycle = (mcycle & 0xffffffffull) | ((uint64_t)v << 32); break;
+    case 0xb02: minstret = (minstret & 0xffffffff00000000ull) | v; minstret_written = 1; break;
+    case 0xb82: minstret = (minstret & 0xffffffffull) | ((uint64_t)v << 32); minstret_written = 1; break;
+    default: break;                                     /* misa, mstatush, mip, triggers: writes ignored */
+    }
+}
 
 static int in_ram(uint32_t addr) { return (uint32_t)(addr - RAM_BASE) < RAM_BYTES; }
 
@@ -78,9 +132,9 @@ int main(int argc, char **argv) {
 
     uint64_t n = 0;                       /* instructions retired so far */
     for (;; n++) {
-        if (!in_ram(pc)) { printf("RESULT BUSERR fetch pc=%08x cycles=%llu\n", pc, (unsigned long long)n); break; }
         /* pc is always 4-byte aligned: misaligned targets trap at the jump. */
-        uint32_t insn = ram_word(pc);
+        int      fetch_ok = in_ram(pc);
+        uint32_t insn = fetch_ok ? ram_word(pc) : 0;
         uint32_t opcode = insn & 0x7f, rd = (insn >> 7) & 31, f3 = (insn >> 12) & 7;
         uint32_t rs1 = (insn >> 15) & 31, rs2 = (insn >> 20) & 31, f7 = insn >> 25;
         uint32_t a = x[rs1], b = x[rs2];
@@ -92,17 +146,28 @@ int main(int argc, char **argv) {
         uint32_t imm_j = sext(((insn >> 31) << 20) | (((insn >> 12) & 0xff) << 12) |
                               (((insn >> 20) & 1) << 11) | (((insn >> 21) & 0x3ff) << 1), 21);
 
-        int      trap = 0, wr_rd = 0;
+        /* trap: -1 = none, otherwise the exception cause; tval goes to mtval */
+        int      trap = -1, wr_rd = 0;
+        uint32_t tval = 0;
         uint32_t rdv = 0, npc = pc + 4;
         uint32_t maddr = 0, rmask = 0, wmask = 0, mrdata = 0, mwdata = 0;
-        int      buserr = 0;
+        int      csr_wen = 0;
+        uint32_t csr_addr = 0, csr_wdata = 0;
+
+        mcycle++;                       /* not comparable with the RTL: it counts instructions here */
+        minstret_written = 0;
+
+#define TRAP(c, v) do { trap = (c); tval = (v); } while (0)
+#define ILLEGAL()  TRAP(CAUSE_ILLEGAL, insn)
+
+        if (!fetch_ok) { TRAP(CAUSE_FETCH_ACCESS, pc); goto done; }
 
         switch (opcode) {
         case 0x37: rdv = imm_u; wr_rd = 1; break;                       /* LUI   */
         case 0x17: rdv = pc + imm_u; wr_rd = 1; break;                  /* AUIPC */
         case 0x6f: rdv = pc + 4; wr_rd = 1; npc = pc + imm_j; break;    /* JAL   */
         case 0x67:                                                      /* JALR  */
-            if (f3 != 0) { trap = 1; break; }
+            if (f3 != 0) { ILLEGAL(); break; }
             rdv = pc + 4; wr_rd = 1; npc = (a + imm_i) & ~1u;
             break;
         case 0x63: {                                                    /* BRANCH */
@@ -114,7 +179,7 @@ int main(int argc, char **argv) {
             case 5: t = (int32_t)a >= (int32_t)b; break;
             case 6: t = a <  b; break;
             case 7: t = a >= b; break;
-            default: t = 0; trap = 1; break;
+            default: t = 0; ILLEGAL(); break;
             }
             if (t) npc = pc + imm_b;
             break;
@@ -124,9 +189,9 @@ int main(int argc, char **argv) {
             if (f3 == 0 || f3 == 4) size = 1;
             else if (f3 == 1 || f3 == 5) size = 2;
             else if (f3 == 2) size = 4;
-            else { trap = 1; break; }
-            if (addr & (size - 1)) { trap = 1; break; }
-            if (!in_ram(addr)) { buserr = 1; maddr = addr; break; }
+            else { ILLEGAL(); break; }
+            if (addr & (size - 1)) { TRAP(CAUSE_LOAD_MISALIGNED, addr); break; }
+            if (!in_ram(addr)) { TRAP(CAUSE_LOAD_ACCESS, addr); break; }
             uint32_t sh = (addr & 3) * 8, v;
             maddr = addr & ~3u;
             rmask = ((1u << size) - 1) << (addr & 3);
@@ -138,10 +203,10 @@ int main(int argc, char **argv) {
         }
         case 0x23: {                                                    /* STORE */
             uint32_t addr = a + imm_s, size;
-            if (f3 > 2) { trap = 1; break; }
+            if (f3 > 2) { ILLEGAL(); break; }
             size = 1u << f3;
-            if (addr & (size - 1)) { trap = 1; break; }
-            if (!in_ram(addr)) { buserr = 1; maddr = addr; break; }
+            if (addr & (size - 1)) { TRAP(CAUSE_STORE_MISALIGNED, addr); break; }
+            if (!in_ram(addr)) { TRAP(CAUSE_STORE_ACCESS, addr); break; }
             maddr = addr & ~3u;
             wmask = ((1u << size) - 1) << (addr & 3);
             for (uint32_t i = 0; i < size; i++) {
@@ -154,14 +219,14 @@ int main(int argc, char **argv) {
             uint32_t sh = rs2;
             switch (f3) {
             case 0: rdv = a + imm_i; break;
-            case 1: if (f7 != 0) trap = 1; rdv = a << sh; break;
+            case 1: if (f7 != 0) ILLEGAL(); rdv = a << sh; break;
             case 2: rdv = (int32_t)a < (int32_t)imm_i; break;
             case 3: rdv = a < imm_i; break;
             case 4: rdv = a ^ imm_i; break;
             case 5:
                 if (f7 == 0x00) rdv = a >> sh;
                 else if (f7 == 0x20) rdv = (a >> sh) | (((a >> 31) && sh) ? ~0u << (32 - sh) : 0);
-                else trap = 1;
+                else ILLEGAL();
                 break;
             case 6: rdv = a | imm_i; break;
             case 7: rdv = a & imm_i; break;
@@ -187,7 +252,7 @@ int main(int argc, char **argv) {
             } else if (f7 == 0x20 && f3 == 5) {
                 rdv = (a >> sh) | (((a >> 31) && sh) ? ~0u << (32 - sh) : 0);
             } else {
-                trap = 1;
+                ILLEGAL();
             }
             wr_rd = 1;
             break;
@@ -195,32 +260,66 @@ int main(int argc, char **argv) {
         case 0x0f:                                                      /* MISC-MEM */
             /* FENCE (f3=0) and FENCE.I (f3=1) are no-ops in this model; all
              * other fields are reserved and must be ignored. */
-            if (f3 > 1) trap = 1;
+            if (f3 > 1) ILLEGAL();
+            break;
+        case 0x73:                                                      /* SYSTEM */
+            if (f3 == 0) {
+                if      (insn == 0x00000073) TRAP(CAUSE_ECALL_M, 0);    /* ECALL  */
+                else if (insn == 0x00100073) TRAP(CAUSE_BREAKPOINT, 0); /* EBREAK */
+                else if (insn == 0x30200073) {                          /* MRET   */
+                    npc = mepc;
+                    mstatus_mie = mstatus_mpie;
+                    mstatus_mpie = 1;
+                }
+                else if (insn == 0x10500073) { /* WFI: a no-op */ }
+                else ILLEGAL();
+            } else if (f3 == 4) {
+                ILLEGAL();
+            } else {                                                    /* CSRRW/S/C[I] */
+                uint32_t addr = insn >> 20, old = 0;
+                uint32_t src = (f3 & 4) ? rs1 : a;                      /* zimm or register */
+                /* CSRRW always writes; CSRRS/C write unless rs1 is x0 (zimm is 0). */
+                int writes = ((f3 & 3) == 1) || rs1 != 0;
+                if (!csr_read(addr, &old) || (writes && (addr >> 10) == 3)) { ILLEGAL(); break; }
+                rdv = old; wr_rd = 1;
+                if (writes) {
+                    csr_wdata = ((f3 & 3) == 1) ? src : ((f3 & 3) == 2) ? (old | src) : (old & ~src);
+                    csr_wen = 1; csr_addr = addr;
+                    csr_write(addr, csr_wdata);
+                }
+            }
             break;
         default:
-            trap = 1;
+            ILLEGAL();
         }
 
         /* Without the C extension a jump to an address that is not a multiple
          * of four is an instruction-address-misaligned exception, raised on
-         * the jump itself. */
-        if (!trap && !buserr && (npc & 3)) trap = 1;
+         * the jump itself. (MRET cannot do this: mepc[1:0] is always zero.) */
+        if (trap < 0 && (npc & 3)) TRAP(CAUSE_FETCH_MISALIGNED, npc);
 
-        if (trap) {
-            printf("RESULT TRAP pc=%08x instr=%08x cycles=%llu\n", pc, insn, (unsigned long long)n);
-            break;
+    done:
+        if (trap >= 0) {
+            /* Take the exception: nothing the instruction did is kept. */
+            mepc = pc; mcause = (uint32_t)trap; mtval = tval;
+            mstatus_mpie = mstatus_mie; mstatus_mie = 0;
+            npc = mtvec & ~3u;          /* exceptions always go to BASE */
+            if (tr)
+                fprintf(tr, "%08x %08x 00 00000000 00000000 0 0 00000000 00000000 %08x 1 %08x %08x 0 000 00000000\n",
+                        pc, insn, npc, (uint32_t)trap, tval);
+            if (n >= max_insns) { printf("RESULT TIMEOUT cycles=%llu\n", (unsigned long long)n); break; }
+            pc = npc;
+            continue;
         }
-        if (buserr) {
-            printf("RESULT BUSERR data addr=%08x pc=%08x cycles=%llu\n", maddr, pc, (unsigned long long)n);
-            break;
-        }
+        if (!minstret_written) minstret++;
 
         if (rmask) mrdata = ram_word(maddr) & ((rmask & 1 ? 0xffu : 0) | (rmask & 2 ? 0xff00u : 0) |
                                                (rmask & 4 ? 0xff0000u : 0) | (rmask & 8 ? 0xff000000u : 0));
         if (wr_rd && rd != 0) x[rd] = rdv; else { rd = 0; rdv = 0; }
         if (tr)
-            fprintf(tr, "%08x %08x %02x %08x %08x %x %x %08x %08x %08x\n",
-                    pc, insn, rd, rdv, maddr, rmask, wmask, mrdata, mwdata, npc);
+            fprintf(tr, "%08x %08x %02x %08x %08x %x %x %08x %08x %08x 0 00000000 00000000 %x %03x %08x\n",
+                    pc, insn, rd, rdv, maddr, rmask, wmask, mrdata, mwdata, npc,
+                    csr_wen, csr_addr, csr_wdata);
 
         if (wmask && maddr == tohost && mwdata != 0) {
             if (mwdata == 1) printf("RESULT PASS cycles=%llu\n", (unsigned long long)n);
@@ -228,7 +327,7 @@ int main(int argc, char **argv) {
             break;
         }
         if (n >= max_insns) {
-            printf("RESULT TIMEOUT pc=%08x cycles=%llu\n", npc, (unsigned long long)n);
+            printf("RESULT TIMEOUT cycles=%llu\n", (unsigned long long)n);
             break;
         }
         pc = npc;

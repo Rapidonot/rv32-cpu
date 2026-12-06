@@ -1,5 +1,7 @@
-// EXPECT: BUSERR
-// Jumping outside RAM is reported as a fetch bus error.
+// EXPECT: PASS
+// Jumping outside RAM raises an instruction access fault at the target.
+#define EXPECT_CAUSE 1
+#define EXPECT_EPC 0x7ffffffc
 #include "directed.h"
 TEST_BEGIN
         li t0, 0x7ffffffc

@@ -14,11 +14,13 @@
 // branches are predicted not-taken and resolved in EX, so a taken branch or
 // jump discards the two younger instructions.
 //
-// There is no CSR or trap handling yet (milestone M3). An instruction that
-// cannot be executed is carried down the pipeline marked as a trap, has no
-// effect on registers or memory, and when it reaches WB it is reported once
-// with rvfi_trap and the core stops (`trap` stays high). Everything older
-// retires normally first; everything younger is discarded.
+// Traps and CSRs: an instruction commits when it leaves MEM. Up to that point
+// it has changed nothing but (for a load or store) the data bus, and an
+// instruction marked as trapping never reaches the bus. At commit a trapping
+// instruction writes mepc/mcause/mtval and redirects the fetch to mtvec
+// instead of taking effect; CSR instructions read and write the CSRs there,
+// and MRET returns to mepc. All three discard every younger instruction, so
+// nothing is ever executed under CSR state older than its own.
 `default_nettype none
 
 module rv32_core #(
@@ -46,14 +48,14 @@ module rv32_core #(
     input  wire        dbus_rsp_err,
     input  wire [31:0] dbus_rsp_rdata,
 
-    // High from the cycle after a trapping instruction reached WB.
-    output reg         trap,
-
     // Retire trace, valid for one cycle per instruction leaving WB.
     output wire        rvfi_valid,
     output wire        rvfi_trap,       // this instruction trapped: no effects
-    output wire [3:0]  rvfi_cause,      // mcause code when rvfi_trap
-    output wire [31:0] rvfi_tval,       // faulting address when rvfi_trap
+    output wire [31:0] rvfi_cause,      // value written to mcause when rvfi_trap
+    output wire [31:0] rvfi_tval,       // value written to mtval when rvfi_trap
+    output wire        rvfi_csr_wen,    // a CSR instruction wrote ...
+    output wire [11:0] rvfi_csr_addr,   // ... this CSR ...
+    output wire [31:0] rvfi_csr_wdata,  // ... with this value (before WARL masking)
     output wire [31:0] rvfi_insn,
     output wire [31:0] rvfi_pc_rdata,   // pc of this instruction
     output wire [31:0] rvfi_pc_wdata,   // pc of the next one
@@ -69,10 +71,12 @@ module rv32_core #(
     localparam [3:0] CAUSE_FETCH_MISALIGNED = 4'd0,
                      CAUSE_FETCH_ACCESS     = 4'd1,
                      CAUSE_ILLEGAL          = 4'd2,
+                     CAUSE_BREAKPOINT       = 4'd3,
                      CAUSE_LOAD_MISALIGNED  = 4'd4,
                      CAUSE_LOAD_ACCESS      = 4'd5,
                      CAUSE_STORE_MISALIGNED = 4'd6,
-                     CAUSE_STORE_ACCESS     = 4'd7;
+                     CAUSE_STORE_ACCESS     = 4'd7,
+                     CAUSE_ECALL_M          = 4'd11;
 
     // =================================================================
     // Pipeline registers
@@ -84,6 +88,7 @@ module rv32_core #(
     reg [2:0]  ex_funct3;
     reg        ex_rd_wen, ex_is_lui, ex_is_auipc, ex_is_jal, ex_is_jalr, ex_is_branch;
     reg        ex_is_load, ex_is_store, ex_is_fencei, ex_alu_imm, ex_alu_alt;
+    reg        ex_is_csr, ex_csr_writes, ex_csr_imm, ex_is_mret;
     reg        ex_trap;             // already known to trap when it left ID
     reg [3:0]  ex_cause;
 
@@ -94,6 +99,7 @@ module rv32_core #(
     reg [2:0]  mem_funct3;
     reg [3:0]  mem_lanes;
     reg        mem_rd_wen, mem_is_load, mem_is_store;
+    reg        mem_is_csr, mem_csr_writes, mem_is_mret;
     reg        mem_trap;
     reg [3:0]  mem_cause;
     reg [31:0] mem_tval;
@@ -107,10 +113,8 @@ module rv32_core #(
     reg        wb_trap;
     reg [3:0]  wb_cause;
     reg [31:0] wb_tval;
-
-    // Set when a trapping instruction leaves EX or MEM: nothing younger may
-    // enter the pipeline any more.
-    reg        halted;
+    reg        wb_csr_wen;
+    reg [31:0] wb_csr_wdata;
 
     reg [31:0] regs [0:31];
 
@@ -121,18 +125,31 @@ module rv32_core #(
     wire mem_access  = mem_valid && !mem_trap && (mem_is_load || mem_is_store);
     wire mem_wait    = mem_access && !dbus_rsp_valid;
     wire mem_advance = !mem_wait;
-    // A bus error makes the instruction in MEM trap, which kills EX and ID.
+    // A bus error makes the instruction in MEM trap.
     wire mem_bus_err = mem_access && dbus_rsp_valid && dbus_rsp_err;
+
+    // Commit: the instruction in MEM leaves it in this cycle.
+    wire mem_commit   = mem_valid && mem_advance;
+    wire mem_trap_any = mem_trap || mem_bus_err;
+    wire take_trap    = mem_commit && mem_trap_any;
+    wire do_mret      = mem_commit && !mem_trap_any && mem_is_mret;
+    wire do_csr       = mem_commit && !mem_trap_any && mem_is_csr;
+    // Traps, MRET and CSR instructions discard everything younger and
+    // restart the fetch (at mtvec, mepc, or the next instruction).
+    wire mem_flush    = take_trap || do_mret || do_csr;
+    // The same condition without waiting for the bus response, to keep a
+    // younger load or store off the bus in the cycle the flush happens.
+    wire mem_kills_ex = (mem_valid && (mem_trap || mem_is_mret || mem_is_csr)) || mem_bus_err;
 
     wire ex_trap_now;               // the instruction in EX traps
     wire ex_access   = ex_valid && !ex_trap_now && (ex_is_load || ex_is_store);
     // The request goes out only in a cycle where MEM can take the
     // instruction, so that it is issued exactly once and at most one
     // response is ever outstanding.
-    wire ex_req      = ex_access && mem_advance && !mem_bus_err;
+    wire ex_req      = ex_access && mem_advance && !mem_kills_ex;
     wire ex_wait     = ex_req && !dbus_req_ready;
     wire ex_advance  = mem_advance && !ex_wait;
-    wire ex_kill     = mem_bus_err;
+    wire ex_kill     = mem_flush;
 
     wire id_valid, load_use;
     wire id_advance  = ex_advance && !load_use;
@@ -140,8 +157,8 @@ module rv32_core #(
     // =================================================================
     // IF
     // =================================================================
-    wire        flush;
-    wire [31:0] flush_pc;
+    wire        flush, ex_flush;
+    wire [31:0] flush_pc, mem_flush_pc, ex_npc;
     wire [31:0] id_pc, id_insn;
     wire        id_fetch_err;
     wire        if_valid;
@@ -151,7 +168,6 @@ module rv32_core #(
         .rst       (rst),
         .flush     (flush),
         .flush_pc  (flush_pc),
-        .halt      (halted || trap),
         .req_valid (ibus_req_valid),
         .req_ready (ibus_req_ready),
         .req_addr  (ibus_req_addr),
@@ -159,7 +175,7 @@ module rv32_core #(
         .rsp_err   (ibus_rsp_err),
         .rsp_rdata (ibus_rsp_rdata),
         .out_valid (if_valid),
-        .out_ready (id_advance && !halted),
+        .out_ready (id_advance),
         .out_pc    (id_pc),
         .out_insn  (id_insn),
         .out_err   (id_fetch_err)
@@ -168,7 +184,7 @@ module rv32_core #(
     // =================================================================
     // ID
     // =================================================================
-    assign id_valid = if_valid && !halted;
+    assign id_valid = if_valid;
 
     wire        id_illegal, id_uses_rs1, id_uses_rs2, id_rd_wen;
     wire [4:0]  id_rs1, id_rs2, id_rd;
@@ -176,9 +192,18 @@ module rv32_core #(
     wire [2:0]  id_funct3;
     wire        id_is_lui, id_is_auipc, id_is_jal, id_is_jalr, id_is_branch;
     wire        id_is_load, id_is_store, id_is_fencei, id_alu_imm, id_alu_alt;
+    wire        id_is_csr, id_csr_writes, id_csr_imm, id_is_ecall, id_is_ebreak, id_is_mret;
+    wire        id_csr_exists;
 
     rv32_decode decode (
         .insn      (id_insn),
+        .csr_exists(id_csr_exists),
+        .is_csr    (id_is_csr),
+        .csr_writes(id_csr_writes),
+        .csr_imm   (id_csr_imm),
+        .is_ecall  (id_is_ecall),
+        .is_ebreak (id_is_ebreak),
+        .is_mret   (id_is_mret),
         .illegal   (id_illegal),
         .rs1       (id_rs1),
         .rs2       (id_rs2),
@@ -200,7 +225,10 @@ module rv32_core #(
         .funct3    (id_funct3)
     );
 
-    wire id_trap = id_fetch_err || id_illegal;
+    wire       id_trap  = id_fetch_err || id_illegal || id_is_ecall || id_is_ebreak;
+    wire [3:0] id_cause = id_fetch_err ? CAUSE_FETCH_ACCESS :
+                          id_illegal   ? CAUSE_ILLEGAL :
+                          id_is_ecall  ? CAUSE_ECALL_M : CAUSE_BREAKPOINT;
 
     // Register read. WB writes at the coming clock edge, so the value it is
     // writing is bypassed here; anything still in EX or MEM is forwarded
@@ -223,7 +251,8 @@ module rv32_core #(
     // wins, so MEM is checked before WB. MEM never holds a load here: the
     // load-use stall keeps a dependent instruction in ID until the load is
     // in WB.
-    wire mem_fwd = mem_valid && !mem_trap && mem_rd_wen && !mem_is_load && mem_rd != 5'd0;
+    wire mem_fwd = mem_valid && !mem_trap && mem_rd_wen && !mem_is_load && !mem_is_csr &&
+                   mem_rd != 5'd0;
 
     wire [31:0] ex_a = (mem_fwd && mem_rd == ex_rs1) ? mem_result :
                        (wb_wen  && wb_rd  == ex_rs1) ? wb_result  : ex_rs1v;
@@ -256,7 +285,7 @@ module rv32_core #(
     wire [31:0] ex_rs1_imm = ex_a + ex_imm;                  // JALR target, data address
     wire        ex_jump    = ex_is_jal || ex_is_jalr || (ex_is_branch && ex_taken);
     wire [31:0] ex_target  = ex_is_jalr ? {ex_rs1_imm[31:1], 1'b0} : ex_pc_imm;
-    wire [31:0] ex_npc     = ex_jump ? ex_target : ex_pc4;
+    assign      ex_npc     = ex_jump ? ex_target : ex_pc4;
 
     // Byte lanes of the data access, and its alignment.
     reg [3:0] ex_lanes;
@@ -279,12 +308,18 @@ module rv32_core #(
                                ex_jump_misaligned ? CAUSE_FETCH_MISALIGNED :
                                ex_is_load         ? CAUSE_LOAD_MISALIGNED :
                                                     CAUSE_STORE_MISALIGNED;
-    wire [31:0] ex_tval_now  = ex_trap            ? ex_pc :
+    // mtval: the address that could not be fetched or accessed, the
+    // instruction word for an illegal instruction, zero for ECALL/EBREAK.
+    wire [31:0] ex_tval_now  = ex_trap ? (ex_cause == CAUSE_FETCH_ACCESS ? ex_pc   :
+                                          ex_cause == CAUSE_ILLEGAL      ? ex_insn : 32'd0) :
                                ex_jump_misaligned ? ex_target : ex_rs1_imm;
 
+    // For a CSR instruction the "result" carried to MEM is its source
+    // operand (rs1 or the 5-bit immediate); the CSR itself is read there.
     wire [31:0] ex_result = ex_is_lui                ? ex_imm    :
                             ex_is_auipc              ? ex_pc_imm :
                             (ex_is_jal | ex_is_jalr) ? ex_pc4    :
+                            ex_is_csr                ? (ex_csr_imm ? {27'd0, ex_rs1} : ex_a) :
                                                        alu_y;
 
     assign dbus_req_valid = ex_req;
@@ -298,8 +333,11 @@ module rv32_core #(
     // Redirect the fetch when a jump leaves EX. FENCE.I refetches the
     // instructions behind it, which may have been fetched before an older
     // store changed them.
-    assign flush    = ex_go && !ex_trap_now && (ex_jump || ex_is_fencei);
-    assign flush_pc = ex_npc;
+    assign ex_flush = ex_go && !ex_trap_now && (ex_jump || ex_is_fencei);
+
+    // A flush from MEM is older than one from EX and wins.
+    assign flush    = mem_flush || ex_flush;
+    assign flush_pc = mem_flush ? mem_flush_pc : ex_npc;
 
     // =================================================================
     // MEM
@@ -318,12 +356,50 @@ module rv32_core #(
         endcase
     end
 
+    // ----------------------------------------------------------- CSRs
+    wire [31:0] csr_rdata, trap_vector, mepc;
+    // CSRRW writes the operand, CSRRS sets its bits, CSRRC clears them.
+    wire [31:0] csr_wdata = (mem_funct3[1:0] == 2'b01) ? mem_result :
+                            (mem_funct3[1:0] == 2'b10) ? (csr_rdata |  mem_result) :
+                                                         (csr_rdata & ~mem_result);
+    wire        csr_wen   = do_csr && mem_csr_writes;
+
+    wire [3:0]  trap_cause = mem_trap    ? mem_cause :
+                             mem_is_load ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS;
+    wire [31:0] trap_tval  = mem_trap    ? mem_tval : mem_addr;
+
+    rv32_csr csr (
+        .clk          (clk),
+        .rst          (rst),
+        .chk_addr     (id_insn[31:20]),
+        .chk_exists   (id_csr_exists),
+        .addr         (mem_insn[31:20]),
+        .rdata        (csr_rdata),
+        .wen          (csr_wen),
+        .wdata        (csr_wdata),
+        .instr_commit (mem_commit && !mem_trap_any),
+        .trap_take    (take_trap),
+        .trap_epc     (mem_pc),
+        .trap_interrupt (1'b0),
+        .trap_code    ({1'b0, trap_cause}),
+        .trap_tval    (trap_tval),
+        .mret_take    (do_mret),
+        .trap_vector  (trap_vector),
+        .mepc_out     (mepc)
+    );
+
+    assign mem_flush_pc = take_trap ? trap_vector :
+                          do_mret   ? mepc : mem_npc;
+
     // =================================================================
     // WB and retire
     // =================================================================
     assign rvfi_valid     = wb_valid;
     assign rvfi_trap      = wb_trap;
-    assign rvfi_cause     = wb_trap ? wb_cause : 4'd0;
+    assign rvfi_cause     = wb_trap ? {28'd0, wb_cause} : 32'd0;
+    assign rvfi_csr_wen   = wb_csr_wen;
+    assign rvfi_csr_addr  = wb_csr_wen ? wb_insn[31:20] : 12'd0;
+    assign rvfi_csr_wdata = wb_csr_wen ? wb_csr_wdata : 32'd0;
     assign rvfi_tval      = wb_trap ? wb_tval  : 32'd0;
     assign rvfi_insn      = wb_insn;
     assign rvfi_pc_rdata  = wb_pc;
@@ -351,33 +427,29 @@ module rv32_core #(
             ex_valid  <= 1'b0;
             mem_valid <= 1'b0;
             wb_valid  <= 1'b0;
-            halted    <= 1'b0;
-            trap      <= 1'b0;
         end else begin
             // ---------------- MEM -> WB
             wb_valid <= mem_valid && mem_advance;
             if (mem_valid && mem_advance) begin
                 wb_pc       <= mem_pc;
                 wb_insn     <= mem_insn;
-                wb_npc      <= mem_npc;
+                wb_npc      <= mem_flush ? mem_flush_pc : mem_npc;
                 wb_rd       <= mem_rd;
                 wb_rd_wen   <= mem_rd_wen;
-                wb_result   <= mem_is_load ? load_val : mem_result;
+                wb_result   <= mem_is_load ? load_val :
+                               mem_is_csr  ? csr_rdata : mem_result;
+                wb_csr_wen  <= csr_wen;
+                wb_csr_wdata <= csr_wdata;
                 wb_is_load  <= mem_is_load;
                 wb_is_store <= mem_is_store;
                 wb_addr     <= {mem_addr[31:2], 2'b00};
                 wb_lanes    <= mem_lanes;
                 wb_wdata    <= mem_wdata & lane_mask;
                 wb_rdata    <= dbus_rsp_rdata & lane_mask;
-                wb_trap     <= mem_trap || mem_bus_err;
-                wb_cause    <= mem_trap     ? mem_cause :
-                               mem_is_load  ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS;
-                wb_tval     <= mem_trap     ? mem_tval : mem_addr;
+                wb_trap     <= mem_trap_any;
+                wb_cause    <= trap_cause;
+                wb_tval     <= trap_tval;
             end
-            if (wb_valid && wb_trap)
-                trap <= 1'b1;
-            if (mem_bus_err)
-                halted <= 1'b1;
 
             // ---------------- EX -> MEM
             if (mem_advance) begin
@@ -398,18 +470,18 @@ module rv32_core #(
                     mem_trap     <= ex_trap_now;
                     mem_cause    <= ex_cause_now;
                     mem_tval     <= ex_tval_now;
-                    if (ex_trap_now)
-                        halted <= 1'b1;
+                    mem_is_csr     <= ex_is_csr;
+                    mem_csr_writes <= ex_csr_writes;
+                    mem_is_mret    <= ex_is_mret;
                 end
             end
 
             // ---------------- ID -> EX
             if (ex_advance || ex_kill) begin
-                // A trap or a load-use stall puts a bubble into EX instead
-                // of the instruction in ID. So does a taken jump: the fetch
-                // unit withdraws its output (id_valid) while `flush` is high.
-                ex_valid <= id_valid && id_advance && !ex_kill &&
-                            !(ex_go && ex_trap_now);
+                // A load-use stall puts a bubble into EX instead of the
+                // instruction in ID. So does any flush: the fetch unit
+                // withdraws its output (id_valid) while `flush` is high.
+                ex_valid <= id_valid && id_advance;
                 ex_pc        <= id_pc;
                 ex_insn      <= id_insn;
                 ex_rs1       <= id_rs1;
@@ -430,8 +502,12 @@ module rv32_core #(
                 ex_is_fencei <= id_is_fencei;
                 ex_alu_imm   <= id_alu_imm;
                 ex_alu_alt   <= id_alu_alt;
+                ex_is_csr    <= id_is_csr;
+                ex_csr_writes <= id_csr_writes;
+                ex_csr_imm   <= id_csr_imm;
+                ex_is_mret   <= id_is_mret;
                 ex_trap      <= id_trap;
-                ex_cause     <= id_fetch_err ? CAUSE_FETCH_ACCESS : CAUSE_ILLEGAL;
+                ex_cause     <= id_cause;
             end else begin
                 // EX is held while MEM and WB may move on, taking the values
                 // being forwarded with them. Capture those values now.

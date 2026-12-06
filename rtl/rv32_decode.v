@@ -9,6 +9,8 @@
 module rv32_decode (
     input  wire [31:0] insn,
 
+    input  wire        csr_exists,  // the CSR in insn[31:20] is implemented
+
     output wire        illegal,     // not an instruction this core implements
     output wire [4:0]  rs1,
     output wire [4:0]  rs2,
@@ -26,6 +28,12 @@ module rv32_decode (
     output wire        is_load,
     output wire        is_store,
     output wire        is_fencei,   // must refetch everything behind it
+    output wire        is_csr,      // CSRRW/S/C[I]
+    output wire        csr_writes,  // ... and it writes the CSR
+    output wire        csr_imm,     // ... with the 5-bit immediate, not rs1
+    output wire        is_ecall,
+    output wire        is_ebreak,
+    output wire        is_mret,
     output wire        alu_imm,     // ALU operand b is the immediate
     output wire        alu_alt,     // SUB instead of ADD, SRA instead of SRL
     output wire [2:0]  funct3
@@ -39,7 +47,8 @@ module rv32_decode (
                      OP_STORE  = 7'b0100011,
                      OP_OPIMM  = 7'b0010011,
                      OP_OP     = 7'b0110011,
-                     OP_MISC   = 7'b0001111;
+                     OP_MISC   = 7'b0001111,
+                     OP_SYSTEM = 7'b1110011;
 
     wire [6:0] opcode = insn[6:0];
     wire [6:0] funct7 = insn[31:25];
@@ -59,6 +68,20 @@ module rv32_decode (
     wire   is_opimm  = opcode == OP_OPIMM;
     wire   is_op     = opcode == OP_OP;
     wire   is_misc   = opcode == OP_MISC;
+    wire   is_system = opcode == OP_SYSTEM;
+
+    // SYSTEM: funct3 = 0 selects the privileged instructions, which are
+    // complete 32-bit patterns; funct3 = 4 is reserved; the rest is Zicsr.
+    assign is_ecall  = insn == 32'h0000_0073;
+    assign is_ebreak = insn == 32'h0010_0073;
+    assign is_mret   = insn == 32'h3020_0073;
+    wire   is_wfi    = insn == 32'h1050_0073;   // executes as a no-op
+    assign is_csr    = is_system && funct3[1:0] != 2'b00;
+    assign csr_imm   = funct3[2];
+    // CSRRW[I] always writes. CSRRS/C[I] write unless the rs1 field is zero
+    // (x0, or a zero immediate); only then is a read-only CSR accessible.
+    assign csr_writes = funct3[1:0] == 2'b01 || rs1 != 5'd0;
+    wire   csr_ok    = csr_exists && !(csr_writes && insn[31:30] == 2'b11);
 
     // FENCE (funct3=0) is a no-op: there is one hart and memory is strongly
     // ordered. FENCE.I (funct3=1) flushes the instructions already fetched.
@@ -81,11 +104,14 @@ module rv32_decode (
                        (is_store  & store_ok) |
                        (is_opimm  & shift_imm_ok) |
                        (is_op     & op_ok) |
-                       (is_misc   & (funct3[2:1] == 2'b00)));
+                       (is_misc   & (funct3[2:1] == 2'b00)) |
+                       (is_csr    & csr_ok) |
+                       is_ecall | is_ebreak | is_mret | is_wfi);
 
-    assign uses_rs1 = is_jalr | is_branch | is_load | is_store | is_opimm | is_op;
+    assign uses_rs1 = is_jalr | is_branch | is_load | is_store | is_opimm | is_op |
+                      (is_csr & !csr_imm);
     assign uses_rs2 = is_branch | is_store | is_op;
-    assign rd_wen   = is_lui | is_auipc | is_jal | is_jalr | is_load | is_opimm | is_op;
+    assign rd_wen   = is_lui | is_auipc | is_jal | is_jalr | is_load | is_opimm | is_op | is_csr;
 
     assign alu_imm  = is_opimm;
     // Bit 30 selects SUB only for OP (in ADDI it is part of the immediate),

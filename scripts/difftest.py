@@ -3,15 +3,22 @@
 
 Usage: scripts/difftest.py <dut.trace> <ref.trace> [--elf prog.elf]
 
-A trace has one line per retired instruction, ten hex fields:
+A trace has one line per retired or trapping instruction, sixteen hex fields:
 
     pc insn rd rd_wdata mem_addr rmask wmask mem_rdata mem_wdata next_pc
+    trap cause tval csr_wen csr_addr csr_wdata
 
     rd, rd_wdata   register written (both 0 when none, or when rd is x0)
     mem_addr       word-aligned address of the load/store (0 when none)
     rmask, wmask   byte lanes read / written within that word
     mem_rdata      the word read, with lanes outside rmask zeroed
     mem_wdata      the word written, with lanes outside wmask zeroed
+    trap           1: the instruction trapped instead of executing. Then rd,
+                   the memory fields and the csr fields are 0, next_pc is the
+                   handler address, and cause/tval are what went into
+                   mcause/mtval. insn is 0 if the fetch itself failed.
+    csr_wen        1: a CSR instruction wrote CSR csr_addr with csr_wdata
+                   (the value before the CSR's own masking of unwritable bits)
 
 Both tb/tb_top.v (+trace=) and ref/rv32_ref.c (+trace=) write this format.
 Exit status 0 when the traces are identical, 1 otherwise.
@@ -20,7 +27,8 @@ import itertools
 import sys
 
 FIELDS = ["pc", "insn", "rd", "rd_wdata", "mem_addr", "rmask", "wmask",
-          "mem_rdata", "mem_wdata", "next_pc"]
+          "mem_rdata", "mem_wdata", "next_pc", "trap", "cause", "tval",
+          "csr_wen", "csr_addr", "csr_wdata"]
 
 
 def result_key(line):

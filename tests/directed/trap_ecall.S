@@ -1,8 +1,10 @@
-// EXPECT: TRAP
-// ECALL is not implemented before M3: the core must stop on it.
+// EXPECT: PASS
+// ECALL from machine mode: cause 11, mepc at the ECALL.
+#define EXPECT_CAUSE 11
+
 #include "directed.h"
 TEST_BEGIN
         nop
-        ecall
+fault:  ecall
         FAIL_END
 TEST_DATA

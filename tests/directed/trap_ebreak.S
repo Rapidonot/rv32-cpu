@@ -1,7 +1,9 @@
-// EXPECT: TRAP
-// EBREAK is not implemented before M3: the core must stop on it.
+// EXPECT: PASS
+// EBREAK: cause 3, mepc at the EBREAK.
+#define EXPECT_CAUSE 3
+
 #include "directed.h"
 TEST_BEGIN
-        ebreak
+fault:  ebreak
         FAIL_END
 TEST_DATA

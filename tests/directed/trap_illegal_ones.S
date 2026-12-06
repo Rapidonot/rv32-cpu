@@ -1,7 +1,9 @@
-// EXPECT: TRAP
+// EXPECT: PASS
 // The all-ones word is an illegal instruction.
+#define EXPECT_CAUSE 2
+
 #include "directed.h"
 TEST_BEGIN
-        .word 0xffffffff
+fault:  .word 0xffffffff
         FAIL_END
 TEST_DATA

@@ -14,9 +14,10 @@
 //                      delayed by up to three extra cycles). The retire
 //                      trace must not depend on this.
 //
-// Exactly one line starting with "RESULT " is printed before $finish. All
-// results are decided when an instruction retires, so everything older has
-// been traced and nothing younger counts.
+// Exactly one line starting with "RESULT " is printed before $finish. The
+// result is decided when the store to tohost retires, so everything older
+// has been traced and nothing younger counts. Traps do not end the run: they
+// appear in the trace and execution continues at mtvec.
 `default_nettype none
 
 module tb_top (
@@ -33,11 +34,9 @@ module tb_top (
     wire        dbus_req_valid, dbus_req_ready, dbus_rsp_valid, dbus_rsp_err;
     wire [31:0] dbus_req_addr, dbus_req_wdata, dbus_rsp_rdata;
     wire [3:0]  dbus_req_wstrb;
-    wire        trap;
-
-    wire        rvfi_valid, rvfi_trap;
-    wire [3:0]  rvfi_cause;
-    wire [31:0] rvfi_tval;
+    wire        rvfi_valid, rvfi_trap, rvfi_csr_wen;
+    wire [31:0] rvfi_cause, rvfi_tval, rvfi_csr_wdata;
+    wire [11:0] rvfi_csr_addr;
     wire [31:0] rvfi_insn, rvfi_pc_rdata, rvfi_pc_wdata, rvfi_rd_wdata;
     wire [31:0] rvfi_mem_addr, rvfi_mem_rdata, rvfi_mem_wdata;
     wire [4:0]  rvfi_rd_addr;
@@ -60,11 +59,13 @@ module tb_top (
         .dbus_rsp_valid (dbus_rsp_valid),
         .dbus_rsp_err   (dbus_rsp_err),
         .dbus_rsp_rdata (dbus_rsp_rdata),
-        .trap           (trap),
         .rvfi_valid     (rvfi_valid),
         .rvfi_trap      (rvfi_trap),
         .rvfi_cause     (rvfi_cause),
         .rvfi_tval      (rvfi_tval),
+        .rvfi_csr_wen   (rvfi_csr_wen),
+        .rvfi_csr_addr  (rvfi_csr_addr),
+        .rvfi_csr_wdata (rvfi_csr_wdata),
         .rvfi_insn      (rvfi_insn),
         .rvfi_pc_rdata  (rvfi_pc_rdata),
         .rvfi_pc_wdata  (rvfi_pc_wdata),
@@ -207,7 +208,8 @@ module tb_top (
 
     // When a trap retires nothing may be left in the queue, except that an
     // access fault has exactly its own (refused) request there.
-    wire        trap_acc  = rvfi_cause == 4'd5 || rvfi_cause == 4'd7;
+    wire        trap_acc  = rvfi_cause == 32'd5 || rvfi_cause == 32'd7;
+    // (q_wr is sampled before a request accepted in this very cycle is added.)
     wire        trap_q_ok = trap_acc ? (q_wr == q_rd + 3'd1 && q_head[31:0] == {rvfi_tval[31:2], 2'b00})
                                      : q_empty;
 
@@ -220,7 +222,9 @@ module tb_top (
                 q[q_wr] <= {dbus_req_wstrb != 4'd0, dbus_req_wstrb, dbus_req_addr};
                 q_wr    <= q_wr + 3'd1;
             end
-            if (ret_mem)
+            // A retired access leaves the queue; so does the refused request
+            // of an access fault.
+            if (ret_mem || (rvfi_valid && rvfi_trap && trap_acc))
                 q_rd <= q_rd + 3'd1;
         end
     end
@@ -244,6 +248,9 @@ module tb_top (
         d_held_req <= {dbus_req_wstrb, dbus_req_wdata, dbus_req_addr};
     end
 
+    // An instruction that could not be fetched has no instruction word.
+    wire [31:0] trace_insn = (rvfi_trap && rvfi_cause == 32'd1) ? 32'd0 : rvfi_insn;
+
     // ------------------------------------------------------------- results
     wire tohost_w = rvfi_valid && !rvfi_trap && rvfi_mem_wmask != 4'd0 &&
                     rvfi_mem_addr == tohost_addr && rvfi_mem_wdata != 32'd0;
@@ -251,13 +258,16 @@ module tb_top (
     always @(posedge clk) begin
         if (!rst && !done) begin
             cycles <= cycles + 1;
-            if (rvfi_valid && !rvfi_trap) begin
-                insns <= insns + 1;
+            if (rvfi_valid) begin
+                if (!rvfi_trap)
+                    insns <= insns + 1;
                 if (trace_fd != 0)
-                    $fwrite(trace_fd, "%08x %08x %02x %08x %08x %x %x %08x %08x %08x\n",
-                            rvfi_pc_rdata, rvfi_insn, rvfi_rd_addr, rvfi_rd_wdata,
+                    $fwrite(trace_fd, "%08x %08x %02x %08x %08x %x %x %08x %08x %08x %x %08x %08x %x %03x %08x\n",
+                            rvfi_pc_rdata, trace_insn, rvfi_rd_addr, rvfi_rd_wdata,
                             rvfi_mem_addr, rvfi_mem_rmask, rvfi_mem_wmask,
-                            rvfi_mem_rdata, rvfi_mem_wdata, rvfi_pc_wdata);
+                            rvfi_mem_rdata, rvfi_mem_wdata, rvfi_pc_wdata,
+                            rvfi_trap, rvfi_cause, rvfi_tval,
+                            rvfi_csr_wen, rvfi_csr_addr, rvfi_csr_wdata);
             end
 
             if (i_overlap || d_overlap) begin
@@ -285,23 +295,6 @@ module tb_top (
                     $display("RESULT PASS cycles=%0d insns=%0d", cycles, insns + 1);
                 else
                     $display("RESULT FAIL testnum=%0d cycles=%0d insns=%0d", rvfi_mem_wdata >> 1, cycles, insns + 1);
-                $finish;
-            end else if (rvfi_valid && rvfi_trap) begin
-                done <= 1;
-                // Bus errors are reported separately from other traps until
-                // M3 gives the core real trap handling.
-                if (rvfi_cause == 4'd1)
-                    $display("RESULT BUSERR fetch pc=%08x cycles=%0d insns=%0d", rvfi_pc_rdata, cycles, insns);
-                else if (rvfi_cause == 4'd5 || rvfi_cause == 4'd7)
-                    $display("RESULT BUSERR data addr=%08x pc=%08x cycles=%0d insns=%0d",
-                             rvfi_tval, rvfi_pc_rdata, cycles, insns);
-                else
-                    $display("RESULT TRAP pc=%08x instr=%08x cycles=%0d insns=%0d",
-                             rvfi_pc_rdata, rvfi_insn, cycles, insns);
-                $finish;
-            end else if (trap) begin
-                done <= 1;
-                $display("RESULT ERROR core halted without reporting a trap cycles=%0d", cycles);
                 $finish;
             end else if (cycles >= max_cycles) begin
                 done <= 1;

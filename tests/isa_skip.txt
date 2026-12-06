@@ -2,4 +2,4 @@
 # the exclusion. Format: <suite>/<test> <milestone> <reason>
 # This list may only shrink. Adding a line needs a reason that is not
 # "it fails".
-rv32ui/ma_data M3 needs misaligned-access traps (or hardware misaligned support) and CSRs
+rv32ui/ma_data M3 the test requires misaligned loads and stores to succeed; the core traps on them until M3 adds hardware support

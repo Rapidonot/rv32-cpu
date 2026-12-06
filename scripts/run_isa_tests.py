@@ -29,7 +29,7 @@ import difftest  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 ISA = ROOT / "third_party/riscv-tests/isa"
-ENV = {"bare": ROOT / "tests/env/bare", "p": ROOT / "third_party/riscv-tests/env/p"}
+ENV = {"p": ROOT / "third_party/riscv-tests/env/p"}
 LINK = ROOT / "third_party/riscv-tests/env/p/link.ld"
 BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
 PREFIXES = ["riscv64-unknown-elf-", "riscv64-elf-", "riscv32-unknown-elf-",

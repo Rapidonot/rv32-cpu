@@ -26,7 +26,6 @@ module rv32_fetch #(
 
     input  wire        flush,
     input  wire [31:0] flush_pc,
-    input  wire        halt,        // stop issuing requests
 
     output wire        req_valid,
     input  wire        req_ready,
@@ -71,7 +70,7 @@ module rv32_fetch #(
     wire room = flush || (count_next <= 2'd1);
     wire idle = !pending || rsp_valid;      // one outstanding request at a time
 
-    assign req_valid = !rst && !halt && room && idle;
+    assign req_valid = !rst && room && idle;
     assign req_addr  = flush ? flush_pc : fetch_pc;
 
     wire req_fire = req_valid && req_ready;

@@ -1,6 +1,6 @@
 # ISA test suites the core must pass. One per line: <suite> <env> <march>
 #   suite : directory under third_party/riscv-tests/isa
-#   env   : bare (tests/env/bare) or p (third_party/riscv-tests/env/p)
+#   env   : p (third_party/riscv-tests/env/p, the official machine-mode environment)
 #   march : -march value used to assemble the suite
 # Add a suite here only once the core passes it. Never remove one.
-rv32ui bare rv32i_zicsr_zifencei
+rv32ui p rv32i_zicsr_zifencei
