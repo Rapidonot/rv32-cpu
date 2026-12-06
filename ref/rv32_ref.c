@@ -15,7 +15,7 @@
  * Deliberately written as a direct transcription of the ISA manual, sharing
  * no code or structure with the RTL. Extend it with every new core feature.
  *
- * Current scope: RV32IM + Zicsr, machine mode only, exceptions, the three
+ * Current scope: RV32IMA + Zicsr, machine mode only, exceptions, the three
  * machine interrupts and PMP (PMP_ENTRIES entries, 4-byte granularity). Misaligned loads and stores work. There is no way
  * for a program to stop the model except by writing tohost; a program that
  * traps for ever ends with RESULT TIMEOUT.
@@ -106,12 +106,19 @@ static int pmp_ok(uint32_t addr, int perm) {
     return 1;
 }
 
-#define MISA_VALUE 0x40001100u      /* RV32IM */
+#define MISA_VALUE 0x40001101u      /* RV32IMA */
 #define MIE_MASK   0x00000888u      /* MEIE, MTIE, MSIE */
 
 enum { CAUSE_FETCH_MISALIGNED = 0, CAUSE_FETCH_ACCESS = 1, CAUSE_ILLEGAL = 2,
-       CAUSE_BREAKPOINT = 3, CAUSE_LOAD_ACCESS = 5, CAUSE_STORE_ACCESS = 7,
-       CAUSE_ECALL_M = 11 };
+       CAUSE_BREAKPOINT = 3, CAUSE_LOAD_MISALIGNED = 4, CAUSE_LOAD_ACCESS = 5,
+       CAUSE_STORE_MISALIGNED = 6, CAUSE_STORE_ACCESS = 7, CAUSE_ECALL_M = 11 };
+
+/* ---- A extension: the reservation made by LR.W -------------------------- */
+/* Set by LR, cleared by every SC (successful or not). Nothing else clears
+ * it: not a trap, not a store by this hart to the reserved word. The manual
+ * allows all of that; this is the choice the core makes. */
+static int      resv_valid;
+static uint32_t resv_addr;
 
 /* Read a CSR. Returns 0 if it does not exist. */
 static int csr_read(uint32_t addr, uint32_t *v) {
@@ -473,6 +480,55 @@ int main(int argc, char **argv) {
                 ILLEGAL();
             }
             wr_rd = 1;
+            break;
+        }
+        case 0x2f: {                                                    /* AMO: LR, SC, AMO*.W */
+            uint32_t f5 = insn >> 27, addr = a, old = 0, v;
+            int is_lr = f5 == 0x02, is_sc = f5 == 0x03;
+            /* aq and rl (insn[26:25]) are ordering hints: ignored. */
+            if (f3 != 2) { ILLEGAL(); break; }
+            if (is_lr ? rs2 != 0 : !(is_sc || f5 == 0x01 || (f5 & 3) == 0)) { ILLEGAL(); break; }
+            /* The address must be aligned; that is checked before anything else. */
+            if (addr & 3) { TRAP(is_lr ? CAUSE_LOAD_MISALIGNED : CAUSE_STORE_MISALIGNED, addr); break; }
+            if (is_lr) {
+                if (!can_access(addr, PMP_R)) { TRAP(CAUSE_LOAD_ACCESS, addr); break; }
+                for (int i = 0; i < 4; i++) old |= read_byte(addr + i) << (8 * i);
+                resv_valid = 1; resv_addr = addr;
+                maddr = addr; rmask = 0xf; mrdata = old;
+                rdv = old; wr_rd = 1;
+                break;
+            }
+            if (is_sc) {
+                /* Without a reservation for this word SC does nothing but
+                 * write 1 to rd; it does not even fault. */
+                int ok = resv_valid && resv_addr == addr;
+                if (ok && !can_access(addr, PMP_W)) { TRAP(CAUSE_STORE_ACCESS, addr); break; }
+                resv_valid = 0;
+                if (ok) {
+                    for (int i = 0; i < 4; i++) write_byte(addr + i, b >> (8 * i));
+                    maddr = addr; wmask = 0xf; mwdata = b;
+                }
+                rdv = !ok; wr_rd = 1;
+                break;
+            }
+            /* AMO: both halves need the word to be writable (PMP never
+             * grants W without R), and a failure is a store fault. */
+            if (!can_access(addr, PMP_W)) { TRAP(CAUSE_STORE_ACCESS, addr); break; }
+            for (int i = 0; i < 4; i++) old |= read_byte(addr + i) << (8 * i);
+            switch (f5) {
+            case 0x01: v = b; break;                                    /* AMOSWAP */
+            case 0x00: v = old + b; break;                              /* AMOADD  */
+            case 0x04: v = old ^ b; break;                              /* AMOXOR  */
+            case 0x0c: v = old & b; break;                              /* AMOAND  */
+            case 0x08: v = old | b; break;                              /* AMOOR   */
+            case 0x10: v = (int32_t)old < (int32_t)b ? old : b; break;  /* AMOMIN  */
+            case 0x14: v = (int32_t)old > (int32_t)b ? old : b; break;  /* AMOMAX  */
+            case 0x18: v = old < b ? old : b; break;                    /* AMOMINU */
+            default:   v = old > b ? old : b; break;                    /* AMOMAXU */
+            }
+            for (int i = 0; i < 4; i++) write_byte(addr + i, v >> (8 * i));
+            maddr = addr; rmask = 0xf; wmask = 0xf; mrdata = old; mwdata = v;
+            rdv = old; wr_rd = 1;
             break;
         }
         case 0x0f:                                                      /* MISC-MEM */

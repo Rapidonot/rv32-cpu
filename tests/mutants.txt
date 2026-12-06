@@ -857,3 +857,95 @@
 @soc/soc_uart.v
 -if (rx_s2) begin                    // a proper stop bit
 +if (1'b1) begin                    // a proper stop bit
+
+# ------------------------------------------------------------ A extension
+
+== a_sc_always: SC.W stores whether or not there is a reservation
+-assign ex_sc_fail = ex_is_sc && !(resv_valid && resv_word == ex_rs1_imm[31:2]);
++assign ex_sc_fail = 1'b0;
+
+== a_sc_any_word: SC.W succeeds with a reservation for any word
+-assign ex_sc_fail = ex_is_sc && !(resv_valid && resv_word == ex_rs1_imm[31:2]);
++assign ex_sc_fail = ex_is_sc && !resv_valid;
+
+== a_sc_keeps_resv: SC.W does not clear the reservation
+-end else if (mem_is_sc) begin
++end else if (1'b0) begin
+
+== a_sc_no_wait: SC.W tests the reservation before the LR ahead of it has committed
+-wire a_wait      = ex_valid && mem_valid && (ex_is_sc || (ex_is_amo && ex_second));
++wire a_wait      = ex_valid && mem_valid && (ex_is_amo && ex_second);
+
+== a_sc_result_inverted: SC.W writes 1 on success and 0 on failure
+-ex_is_sc                 ? {31'd0, ex_sc_fail} :    // 0: stored
++ex_is_sc                 ? {31'd0, !ex_sc_fail} :    // 0: stored
+
+== a_lr_trap_reserves: an LR.W that traps makes a reservation all the same
+-if (mem_commit && !mem_trap_any) begin
++if (mem_commit) begin
+
+== a_amo_no_wait: the write half of an AMO does not wait for the registered read data
+-wire a_wait      = ex_valid && mem_valid && (ex_is_sc || (ex_is_amo && ex_second));
++wire a_wait      = ex_valid && mem_valid && ex_is_sc;
+
+== a_amo_rd_new: an AMO writes the new value to rd
+-wb_result   <= (mem_is_load || mem_is_amo) ? load_val :
++wb_result   <= mem_is_amo ? mem_wdata : mem_is_load ? load_val :
+
+== a_amo_forwarded: the stage after an AMO forwards from it as if it were an ALU instruction
+-!mem_is_amo && mem_rd != 5'd0;
++mem_rd != 5'd0;
+
+== a_amo_no_load_use: an instruction that needs an AMO's result does not wait for it
+-assign load_use = id_valid && !id_trap && ex_valid && (ex_is_load || ex_is_amo) && !ex_trap && ex_rd != 5'd0 &&
++assign load_use = id_valid && !id_trap && ex_valid && ex_is_load && !ex_trap && ex_rd != 5'd0 &&
+
+== a_amomin_unsigned: AMOMIN and AMOMAX compare unsigned
+-wire        amo_lt  = (ex_insn[30] ? 1'b0 : (first_rdata[31] ^ ex_b[31])) ?
++wire        amo_lt  = 1'b0 ?
+
+== a_amomax_as_min: AMOMAX[U] keeps the smaller value
+-default:  amo_wdata = (amo_lt ^ ex_insn[29]) ? first_rdata : ex_b;
++default:  amo_wdata = amo_lt ? first_rdata : ex_b;
+
+== a_amoand_as_or: AMOAND computes OR
+-5'b01100: amo_wdata = first_rdata & ex_b;                    // AMOAND
++5'b01100: amo_wdata = first_rdata | ex_b;                    // AMOAND
+
+== a_amo_next_word: the write half of an AMO goes to the following word
+-wire [29:0] ex_word = ex_rs1_imm[31:2] + {29'd0, ex_second && !ex_is_amo};
++wire [29:0] ex_word = ex_rs1_imm[31:2] + {29'd0, ex_second};
+
+== a_misaligned_ok: a misaligned LR, SC or AMO is carried out
+-wire ex_a_misaligned = (ex_is_lr || ex_is_sc || ex_is_amo) && ex_rs1_imm[1:0] != 2'b00;
++wire ex_a_misaligned = 1'b0;
+
+== a_misaligned_cause: a misaligned AMO reports a load address misaligned
+-ex_a_misaligned ? (ex_is_load ? CAUSE_LOAD_MISALIGNED : CAUSE_STORE_MISALIGNED) :
++ex_a_misaligned ? CAUSE_LOAD_MISALIGNED :
+
+== a_amo_fault_cause: an AMO whose read gets a bus error reports a load access fault
+-(mem_is_load && !mem_is_amo) ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS;
++mem_is_load ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS;
+
+== a_amo_pmp_read: PMP lets an AMO through with read permission only
+-.d_write   (ex_is_store || ex_is_amo),
++.d_write   (ex_is_store),
+
+== a_sc_fail_faults: an SC.W without a reservation still takes a PMP fault
+-wire        ex_pmp_fault = ex_mem_op && !ex_sc_fail && !ex_trap && !ex_a_misaligned && pmp_d_deny;
++wire        ex_pmp_fault = ex_mem_op && !ex_trap && !ex_a_misaligned && pmp_d_deny;
+
+== a_lr_rs2_ignored: LR.W with a non-zero rs2 field is accepted
+@rtl/rv32_decode.v
+-assign is_lr     = amo_w && funct5 == 5'b00010 && rs2 == 5'd0;
++assign is_lr     = amo_w && funct5 == 5'b00010;
+
+== a_funct3_ignored: the A instructions are accepted with any funct3
+@rtl/rv32_decode.v
+-wire   amo_w     = op_amo && funct3 == 3'b010;
++wire   amo_w     = op_amo;
+
+== a_amo_irq_second: an AMO can be interrupted after its read
+-wire        ex_irq = ex_valid && irq_pending && !ex_second && !ex_req_held;
++wire        ex_irq = ex_valid && irq_pending && !(ex_second && !ex_is_amo) && !ex_req_held;

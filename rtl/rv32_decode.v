@@ -29,6 +29,9 @@ module rv32_decode (
     output wire        is_store,
     output wire        is_fencei,   // must refetch everything behind it
     output wire        is_muldiv,   // M extension: funct3 selects the operation
+    output wire        is_lr,       // A extension: LR.W (is_load is set too)
+    output wire        is_sc,       //              SC.W (is_store is set too)
+    output wire        is_amo,      //              AMO*.W: insn[31:27] selects the operation
     output wire        is_csr,      // CSRRW/S/C[I]
     output wire        csr_writes,  // ... and it writes the CSR
     output wire        csr_imm,     // ... with the 5-bit immediate, not rs1
@@ -49,6 +52,7 @@ module rv32_decode (
                      OP_OPIMM  = 7'b0010011,
                      OP_OP     = 7'b0110011,
                      OP_MISC   = 7'b0001111,
+                     OP_AMO    = 7'b0101111,
                      OP_SYSTEM = 7'b1110011;
 
     wire [6:0] opcode = insn[6:0];
@@ -64,8 +68,9 @@ module rv32_decode (
     assign is_jal    = opcode == OP_JAL;
     assign is_jalr   = opcode == OP_JALR;
     assign is_branch = opcode == OP_BRANCH;
-    assign is_load   = opcode == OP_LOAD;
-    assign is_store  = opcode == OP_STORE;
+    wire   op_load   = opcode == OP_LOAD;
+    wire   op_store  = opcode == OP_STORE;
+    wire   op_amo    = opcode == OP_AMO;
     wire   is_opimm  = opcode == OP_OPIMM;
     wire   is_op     = opcode == OP_OP;
     wire   is_misc   = opcode == OP_MISC;
@@ -93,6 +98,20 @@ module rv32_decode (
                         (funct3 == 3'b101) ? (funct7 == 7'b0000000 || funct7 == 7'b0100000) :
                         1'b1;
     assign is_muldiv  = is_op && funct7 == 7'b0000001;
+
+    // A extension. Only the word forms exist on RV32 (funct3 = 2). The
+    // ordering bits aq and rl (insn[26:25]) mean nothing with one hart.
+    // LR and SC travel through the pipeline as a load and a store of a word
+    // at rs1 + 0; the AMOs are a read followed by a write of the same word.
+    wire [4:0] funct5 = insn[31:27];
+    wire   amo_w     = op_amo && funct3 == 3'b010;
+    assign is_lr     = amo_w && funct5 == 5'b00010 && rs2 == 5'd0;
+    assign is_sc     = amo_w && funct5 == 5'b00011;
+    // AMOSWAP is 00001; the other eight (ADD XOR OR AND MIN MAX MINU MAXU)
+    // are every value of funct5[4:2] with funct5[1:0] = 00.
+    assign is_amo    = amo_w && (funct5 == 5'b00001 || funct5[1:0] == 2'b00);
+    assign is_load   = op_load  || is_lr;
+    assign is_store  = op_store || is_sc;
     wire op_ok        = (funct7 == 7'b0000000) || (funct7 == 7'b0000001) ||
                         (funct7 == 7'b0100000 && (funct3 == 3'b000 || funct3 == 3'b101));
     wire branch_ok    = funct3[2:1] != 2'b01;
@@ -102,18 +121,20 @@ module rv32_decode (
     assign illegal = !(is_lui | is_auipc | is_jal |
                        (is_jalr   & (funct3 == 3'b000)) |
                        (is_branch & branch_ok) |
-                       (is_load   & load_ok) |
-                       (is_store  & store_ok) |
+                       (op_load   & load_ok) |
+                       (op_store  & store_ok) |
+                       is_lr | is_sc | is_amo |
                        (is_opimm  & shift_imm_ok) |
                        (is_op     & op_ok) |
                        (is_misc   & (funct3[2:1] == 2'b00)) |
                        (is_csr    & csr_ok) |
                        is_ecall | is_ebreak | is_mret | is_wfi);
 
-    assign uses_rs1 = is_jalr | is_branch | is_load | is_store | is_opimm | is_op |
+    assign uses_rs1 = is_jalr | is_branch | is_load | is_store | is_opimm | is_op | is_amo |
                       (is_csr & !csr_imm);
-    assign uses_rs2 = is_branch | is_store | is_op;
-    assign rd_wen   = is_lui | is_auipc | is_jal | is_jalr | is_load | is_opimm | is_op | is_csr;
+    assign uses_rs2 = is_branch | is_store | is_op | is_amo;
+    assign rd_wen   = is_lui | is_auipc | is_jal | is_jalr | is_load | is_opimm | is_op | is_csr |
+                      is_sc | is_amo;
 
     assign alu_imm  = is_opimm;
     // Bit 30 selects SUB only for OP (in ADDI it is part of the immediate),
@@ -126,6 +147,7 @@ module rv32_decode (
             OP_JAL:           imm = {{11{insn[31]}}, insn[31], insn[19:12], insn[20], insn[30:21], 1'b0};
             OP_BRANCH:        imm = {{19{insn[31]}}, insn[31], insn[7], insn[30:25], insn[11:8], 1'b0};
             OP_STORE:         imm = {{20{insn[31]}}, insn[31:25], insn[11:7]};
+            OP_AMO:           imm = 32'd0;      // the address is rs1 itself
             default:          imm = {{20{insn[31]}}, insn[31:20]};
         endcase
     end

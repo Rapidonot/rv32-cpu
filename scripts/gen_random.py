@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a random, legal, terminating RV32IM program as assembly.
+"""Generate a random, legal, terminating RV32IMA program as assembly.
 
 Usage: scripts/gen_random.py <seed> [--size N] > prog.S
 
@@ -11,6 +11,9 @@ The same seed always gives the same program. Programs are built from:
   * multiply and divide (all eight M instructions), on random registers and
     on operand pairs chosen to hit the special cases: division by zero,
     -2^31 / -1, operands of either sign, small and large magnitudes
+  * the A extension: LR.W/SC.W pairs on the same word or on different
+    ones, SC.W on its own, every AMO; mostly on aligned words of the data
+    region, sometimes misaligned, outside RAM or at a locked PMP region
   * loads and stores of every size into a 4 KiB data region through a
     freshly computed base register; one in four is misaligned, and of those
     many cross a word boundary
@@ -76,12 +79,17 @@ PMP_ENTRIES = 4
 CSR_RO = ["mvendorid", "marchid", "mimpid", "mhartid", "instret", "instreth"]
 CSR_NEVER = {0x305, 0xb00, 0xb80, 0xc00, 0xc80}
 CSR_OPS = ["csrrw", "csrrs", "csrrc"]
+A_OPS = ["amoswap.w", "amoadd.w", "amoxor.w", "amoand.w", "amoor.w",
+         "amomin.w", "amomax.w", "amominu.w", "amomaxu.w"]
 M_OPS = ["mul", "mulh", "mulhsu", "mulhu", "div", "divu", "rem", "remu"]
 M_CORNERS = [0, 1, 2, 3, 7, 0xffffffff, 0xfffffffe, 0x80000000, 0x80000001, 0x7fffffff,
              0x0000ffff, 0x00010000, 0xffff0000, 0x55555555, 0xaaaaaaaa]
 ILLEGAL_WORDS = [0x00000000, 0xffffffff, 0x04a50533, 0x40a54533, 0x02051513,
                  0x00053503, 0x00a53023, 0x00002463, 0x0000200f, 0x10200073,
-                 0x34004073, 0x0000007f]
+                 0x34004073, 0x0000007f,
+                 # A extension: amoadd.d (funct3 = 3), amoadd with funct3 = 0,
+                 # lr.w with rs2 != 0, and two reserved funct5 values
+                 0x00a5352f, 0x00a5052f, 0x1055252f, 0x28a5252f, 0x30a5252f]
 STORES = [("sb", 1), ("sh", 2), ("sw", 4)]
 
 
@@ -181,6 +189,48 @@ class Gen:
             self.emit(f"{op} {self.src()}, {off}({base})")
         else:
             self.emit(f"{op} {self.dst()}, {off}({base})")
+
+    def atomic(self):
+        """A extension: LR/SC pairs (matching or not), lone SCs, AMOs. The
+        address is mostly an aligned word in the data region; sometimes
+        misaligned, at the edge of a locked PMP region, or outside RAM."""
+        def point(base):
+            k = self.r.random()
+            if k < 0.06:
+                addr = self.r.choice([0x00000000, 0x40000000, 0x7ffffffc, 0x80100000, 0xfffffffc])
+                self.emit(f"li {base}, {addr:#x}")
+            else:
+                target = self.r.randrange(0, DATA_BYTES, 4)
+                if k < 0.16:
+                    target = self.r.randrange(0, DATA_BYTES - 4)       # any byte offset
+                elif self.pmp_edges and k < 0.45:
+                    target = (self.r.choice(self.pmp_edges) & ~3) + self.r.choice([-4, 0, 0, 4])
+                    target = min(max(target, 0), DATA_BYTES - 4)
+                self.emit(f"la {base}, rnd_data + {target}")
+            self.budget -= 1
+
+        base = self.dst(allow_zero=False)
+        self.reserved.add(int(base[1:]))        # keep the address while it is in use
+        point(base)
+        k = self.r.random()
+        if k < 0.45:
+            op = self.r.choice(A_OPS)
+            self.emit(f"{op} {self.dst()}, {self.src()}, ({base})")
+            if self.r.random() < 0.3:           # another one straight behind it
+                self.emit(f"{self.r.choice(A_OPS)} {self.dst()}, {self.src()}, ({base})")
+        elif k < 0.60:
+            self.emit(f"sc.w {self.dst()}, {self.src()}, ({base})")    # whatever reservation there is
+        else:
+            self.emit(f"lr.w {self.dst()}, ({base})")
+            for _ in range(self.r.choice([0, 0, 1, 2])):
+                self.arith()
+            if self.r.random() < 0.25:          # ... for a different word
+                self.emit(f"addi {base}, {base}, {self.r.choice([4, -4, 8])}")
+            if self.r.random() < 0.9:
+                self.emit(f"sc.w {self.dst()}, {self.src()}, ({base})")
+            if self.r.random() < 0.3:           # the reservation is used up
+                self.emit(f"sc.w {self.dst()}, {self.src()}, ({base})")
+        self.reserved.discard(int(base[1:]))
 
     def csr(self):
         k = self.r.random()
@@ -375,8 +425,10 @@ class Gen:
                 self.arith()
             elif k < 0.42:
                 self.muldiv()
-            elif k < 0.62:
+            elif k < 0.57:
                 self.mem()
+            elif k < 0.62:
+                self.atomic()
             elif k < 0.68:
                 self.csr()
             elif k < 0.72:

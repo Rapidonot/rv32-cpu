@@ -6,3 +6,4 @@
 rv32ui p rv32i_zicsr_zifencei
 rv32mi p rv32i_zicsr_zifencei
 rv32um p rv32im_zicsr_zifencei
+rv32ua p rv32ia_zicsr_zifencei

@@ -30,7 +30,7 @@ TEST_BEGIN
         csrw misa, x0
         csrr a1, misa
         bne a1, a3, bad
-        li a2, 0x40001100               // RV32IM
+        li a2, 0x40001101               // RV32IMA
         bne a1, a2, bad
         csrw mip, a0                    // no interrupt sources: stays 0
         csrr a1, mip

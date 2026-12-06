@@ -346,10 +346,18 @@ module tb_top (
     wire [7:0]  ret_lanes = {4'd0, rvfi_mem_rmask | rvfi_mem_wmask} << rvfi_mem_addr[1:0];
     wire        ret_split = ret_lanes[7:4] != 4'd0;
     wire [31:0] ret_word  = {rvfi_mem_addr[31:2], 2'b00};
-    wire        ret_ok  = q_count >= (ret_split ? 3'd2 : 3'd1) &&
-                          q_head == {ret_wr, ret_wr ? ret_lanes[3:0] : 4'd0, ret_word} &&
-                          (!ret_split ||
-                           q_next == {ret_wr, ret_wr ? ret_lanes[7:4] : 4'd0, ret_word + 32'd4});
+    // An AMO (it both reads and writes, always one aligned word) is a read
+    // request followed by a write request for the same word.
+    wire        ret_amo = rvfi_mem_rmask != 4'd0 && ret_wr;
+    wire        ret_two = ret_split || ret_amo;
+    wire        ret_ok  = ret_amo ?
+                          (q_count >= 3'd2 && !ret_split &&
+                           q_head == {1'b0, 4'd0, ret_word} &&
+                           q_next == {1'b1, ret_lanes[3:0], ret_word}) :
+                          (q_count >= (ret_split ? 3'd2 : 3'd1) &&
+                           q_head == {ret_wr, ret_wr ? ret_lanes[3:0] : 4'd0, ret_word} &&
+                           (!ret_split ||
+                            q_next == {ret_wr, ret_wr ? ret_lanes[7:4] : 4'd0, ret_word + 32'd4}));
 
     // When a trap retires nothing may be left in the queue, except that an
     // access fault has exactly its own (refused) request there.
@@ -387,7 +395,7 @@ module tb_top (
             // A retired access leaves the queue; so do the requests of an
             // access that ended in an access fault.
             if (ret_mem)
-                q_rd <= q_rd + (ret_split ? 3'd2 : 3'd1);
+                q_rd <= q_rd + (ret_two ? 3'd2 : 3'd1);
             else if (rvfi_valid && rvfi_trap && trap_acc)
                 q_rd <= q_wr;
         end

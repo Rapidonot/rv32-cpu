@@ -91,7 +91,9 @@ module rv32_core #(
                      CAUSE_FETCH_ACCESS     = 4'd1,
                      CAUSE_ILLEGAL          = 4'd2,
                      CAUSE_BREAKPOINT       = 4'd3,
+                     CAUSE_LOAD_MISALIGNED  = 4'd4,
                      CAUSE_LOAD_ACCESS      = 4'd5,
+                     CAUSE_STORE_MISALIGNED = 4'd6,
                      CAUSE_STORE_ACCESS     = 4'd7,
                      CAUSE_ECALL_M          = 4'd11;
 
@@ -106,6 +108,7 @@ module rv32_core #(
     reg        ex_rd_wen, ex_is_lui, ex_is_auipc, ex_is_jal, ex_is_jalr, ex_is_branch;
     reg        ex_is_load, ex_is_store, ex_is_fencei, ex_is_muldiv, ex_alu_imm, ex_alu_alt;
     reg        ex_is_csr, ex_csr_writes, ex_csr_imm, ex_is_mret;
+    reg        ex_is_lr, ex_is_sc, ex_is_amo;
     reg        ex_trap;             // already known to trap when it left ID
     reg [3:0]  ex_cause;
     reg        ex_second;           // doing the second half of a split access
@@ -118,6 +121,7 @@ module rv32_core #(
     reg [2:0]  mem_funct3;
     reg        mem_rd_wen, mem_is_load, mem_is_store;
     reg        mem_is_csr, mem_csr_writes, mem_is_mret;
+    reg        mem_is_lr, mem_is_sc, mem_is_amo;
     reg        mem_trap;
     reg        mem_irq;             // ... because it was interrupted
     reg [3:0]  mem_cause;
@@ -125,13 +129,20 @@ module rv32_core #(
     reg        mem_first;           // first half of a split access: not the whole instruction
     reg        mem_second;          // second half: combine with first_rdata
     reg [31:0] first_rdata;         // what the first half of a split load read
+                                    // (for an AMO: the old value of the word)
+
+    // The reservation made by LR.W: set when an LR commits, cleared when
+    // any SC commits, successful or not. Nothing else touches it; a trap
+    // handler that switches context must clear it with an SC of its own.
+    reg        resv_valid;
+    reg [29:0] resv_word;
 
     // MEM/WB
     reg        wb_valid;
     reg [31:0] wb_pc, wb_insn, wb_npc, wb_result, wb_addr, wb_wdata, wb_rdata;
     reg [4:0]  wb_rd;
     reg [3:0]  wb_mask;
-    reg        wb_rd_wen, wb_is_load, wb_is_store;
+    reg        wb_rd_wen, wb_is_load, wb_is_store, wb_is_amo;
     reg        wb_trap, wb_irq;
     reg [3:0]  wb_cause;
     reg [31:0] wb_tval;
@@ -167,18 +178,26 @@ module rv32_core #(
 
     wire ex_trap_now;               // the instruction in EX traps
     wire ex_split;                  // its data access crosses a word boundary
-    wire ex_access   = ex_valid && !ex_trap_now && (ex_is_load || ex_is_store);
+    wire ex_mem_op   = ex_is_load || ex_is_store || ex_is_amo;
+    wire ex_sc_fail;                // an SC.W without a matching reservation: no store
+    wire ex_access   = ex_valid && !ex_trap_now && ex_mem_op && !ex_sc_fail;
+    // Two A-extension cases wait in EX for the instruction in MEM to leave:
+    //  - SC.W, because the reservation it tests is updated when LR and SC
+    //    commit, so it must see MEM empty to see it up to date;
+    //  - the write half of an AMO, so that the value it writes is computed
+    //    from the registered read data rather than straight off the bus.
+    wire a_wait      = ex_valid && mem_valid && (ex_is_sc || (ex_is_amo && ex_second));
     // The request goes out only in a cycle where MEM can take the
     // instruction, so that it is issued exactly once and at most one
     // response is ever outstanding.
-    wire ex_req      = ex_access && mem_advance && !mem_kills_ex;
+    wire ex_req      = ex_access && mem_advance && !mem_kills_ex && !a_wait;
     wire ex_wait     = ex_req && !dbus_req_ready;
     // ex_step: whatever EX is doing moves on to MEM in this cycle.
     // ex_advance: the instruction itself leaves EX, which for a split access
     // is only after its second half.
     wire ex_first    = ex_access && ex_split && !ex_second;
     wire md_wait;                   // a multiply or divide is still being computed
-    wire ex_step     = mem_advance && !ex_wait && !md_wait;
+    wire ex_step     = mem_advance && !ex_wait && !md_wait && !a_wait;
     wire ex_advance  = ex_step && !ex_first;
     wire ex_kill     = mem_flush;
 
@@ -225,6 +244,7 @@ module rv32_core #(
     wire        id_is_load, id_is_store, id_is_fencei, id_is_muldiv, id_alu_imm, id_alu_alt;
     wire        id_is_csr, id_csr_writes, id_csr_imm, id_is_ecall, id_is_ebreak, id_is_mret;
     wire        id_csr_exists;
+    wire        id_is_lr, id_is_sc, id_is_amo;
 
     rv32_decode decode (
         .insn      (id_insn),
@@ -252,6 +272,9 @@ module rv32_core #(
         .is_store  (id_is_store),
         .is_fencei (id_is_fencei),
         .is_muldiv (id_is_muldiv),
+        .is_lr     (id_is_lr),
+        .is_sc     (id_is_sc),
+        .is_amo    (id_is_amo),
         .alu_imm   (id_alu_imm),
         .alu_alt   (id_alu_alt),
         .funct3    (id_funct3)
@@ -278,7 +301,8 @@ module rv32_core #(
 
     // Load data is only available in WB. If the instruction in EX is a load
     // whose result this one reads, hold this one in ID for a cycle.
-    assign load_use = id_valid && !id_trap && ex_valid && ex_is_load && !ex_trap && ex_rd != 5'd0 &&
+    // An AMO is like a load here: its result is what it read.
+    assign load_use = id_valid && !id_trap && ex_valid && (ex_is_load || ex_is_amo) && !ex_trap && ex_rd != 5'd0 &&
                       ((id_uses_rs1 && id_rs1 == ex_rd) || (id_uses_rs2 && id_rs2 == ex_rd));
 
     // =================================================================
@@ -289,7 +313,7 @@ module rv32_core #(
     // load-use stall keeps a dependent instruction in ID until the load is
     // in WB.
     wire mem_fwd = mem_valid && !mem_trap && mem_rd_wen && !mem_is_load && !mem_is_csr &&
-                   mem_rd != 5'd0;
+                   !mem_is_amo && mem_rd != 5'd0;
 
     wire [31:0] ex_a = (mem_fwd && mem_rd == ex_rs1) ? mem_result :
                        (wb_wen  && wb_rd  == ex_rs1) ? wb_result  : ex_rs1v;
@@ -332,8 +356,32 @@ module rv32_core #(
                          (ex_funct3[1:0] == 2'b01) ? 4'b0011 : 4'b1111;
     wire [7:0] ex_lanes8  = {4'b0000, ex_mask} << ex_off;
     wire [63:0] ex_wdata8 = {32'd0, ex_b} << {ex_off, 3'b000};
-    assign ex_split = (ex_is_load || ex_is_store) && ex_lanes8[7:4] != 4'b0000;
-    wire [29:0] ex_word = ex_rs1_imm[31:2] + {29'd0, ex_second};
+    // An AMO is two requests as well, a read and then a write, but both for
+    // the same word.
+    assign ex_split = ((ex_is_load || ex_is_store) && ex_lanes8[7:4] != 4'b0000) || ex_is_amo;
+    wire [29:0] ex_word = ex_rs1_imm[31:2] + {29'd0, ex_second && !ex_is_amo};
+
+    // A extension. The address of LR, SC and the AMOs must be word-aligned.
+    wire ex_a_misaligned = (ex_is_lr || ex_is_sc || ex_is_amo) && ex_rs1_imm[1:0] != 2'b00;
+    // SC stores only if the reservation is for this word. (a_wait holds it
+    // back until the reservation is up to date.)
+    assign ex_sc_fail = ex_is_sc && !(resv_valid && resv_word == ex_rs1_imm[31:2]);
+    // What an AMO writes back: the old value of the word (first_rdata) and
+    // rs2, combined as insn[31:27] says.
+    wire        amo_lt  = (ex_insn[30] ? 1'b0 : (first_rdata[31] ^ ex_b[31])) ?
+                              first_rdata[31] : (first_rdata < ex_b);    // signed unless insn[30]
+    reg  [31:0] amo_wdata;
+    always @* begin
+        case (ex_insn[31:27])
+            5'b00001: amo_wdata = ex_b;                                  // AMOSWAP
+            5'b00000: amo_wdata = first_rdata + ex_b;                    // AMOADD
+            5'b00100: amo_wdata = first_rdata ^ ex_b;                    // AMOXOR
+            5'b01100: amo_wdata = first_rdata & ex_b;                    // AMOAND
+            5'b01000: amo_wdata = first_rdata | ex_b;                    // AMOOR
+            // AMOMIN[U] (insn[29] = 0) keeps the smaller, AMOMAX[U] the larger.
+            default:  amo_wdata = (amo_lt ^ ex_insn[29]) ? first_rdata : ex_b;
+        endcase
+    end
 
     // Without the C extension a jump to an address that is not a multiple of
     // four traps, on the jump itself. Bit 0 of a target is always zero.
@@ -354,13 +402,17 @@ module rv32_core #(
 
     // PMP denies this load or store (the word it is about to request): it
     // becomes an access fault here, without ever reaching the bus.
-    wire        ex_pmp_fault = (ex_is_load || ex_is_store) && !ex_trap && pmp_d_deny;
+    // A failing SC accesses nothing and cannot fault. An AMO needs write
+    // permission from the start, and faults as a store.
+    wire        ex_pmp_fault = ex_mem_op && !ex_sc_fail && !ex_trap && !ex_a_misaligned && pmp_d_deny;
     wire [31:0] ex_fault_addr = ex_second ? {ex_word, 2'b00} : ex_rs1_imm;
 
     // An interrupt takes priority over any exception of the same instruction.
-    assign ex_trap_now = ex_valid && (ex_irq || ex_trap || ex_jump_misaligned || ex_pmp_fault);
+    assign ex_trap_now = ex_valid && (ex_irq || ex_trap || ex_jump_misaligned || ex_pmp_fault ||
+                                      ex_a_misaligned);
     wire [3:0]  ex_cause_now = ex_irq       ? irq_code :
                                ex_trap      ? ex_cause :
+                               ex_a_misaligned ? (ex_is_load ? CAUSE_LOAD_MISALIGNED : CAUSE_STORE_MISALIGNED) :
                                ex_pmp_fault ? (ex_is_load ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS) :
                                               CAUSE_FETCH_MISALIGNED;
     // mtval: the address that could not be fetched or accessed, the
@@ -369,6 +421,7 @@ module rv32_core #(
     wire [31:0] ex_tval_now  = ex_irq  ? 32'd0 :
                                ex_trap ? (ex_cause == CAUSE_FETCH_ACCESS ? ex_pc   :
                                           ex_cause == CAUSE_ILLEGAL      ? ex_insn : 32'd0) :
+                               ex_a_misaligned ? ex_rs1_imm :
                                ex_pmp_fault ? ex_fault_addr :
                                ex_target;
 
@@ -399,12 +452,16 @@ module rv32_core #(
                             ex_is_auipc              ? ex_pc_imm :
                             (ex_is_jal | ex_is_jalr) ? ex_pc4    :
                             ex_is_csr                ? (ex_csr_imm ? {27'd0, ex_rs1} : ex_a) :
+                            ex_is_sc                 ? {31'd0, ex_sc_fail} :    // 0: stored
                                                        alu_y;
 
     assign dbus_req_valid = ex_req;
     assign dbus_req_addr  = {ex_word, 2'b00};
-    assign dbus_req_wdata = ex_second ? ex_wdata8[63:32] : ex_wdata8[31:0];
-    assign dbus_req_wstrb = !ex_is_store ? 4'b0000 :
+    wire   ex_amo_write   = ex_is_amo && ex_second;
+    assign dbus_req_wdata = ex_is_amo ? amo_wdata :
+                            ex_second ? ex_wdata8[63:32] : ex_wdata8[31:0];
+    assign dbus_req_wstrb = ex_amo_write ? 4'b1111 :
+                            !ex_is_store ? 4'b0000 :
                             ex_second    ? ex_lanes8[7:4] : ex_lanes8[3:0];
 
     // What EX holds moves to MEM this cycle / the instruction leaves EX this
@@ -453,7 +510,7 @@ module rv32_core #(
     wire [31:0] byte_mask = {{8{mem_mask[3]}}, {8{mem_mask[2]}}, {8{mem_mask[1]}}, {8{mem_mask[0]}}};
     // The address of the word the failing request was for: the access
     // address itself, or the start of the next word for a second half.
-    wire [31:0] mem_fault_addr = mem_second ? {mem_addr[31:2] + 30'd1, 2'b00} : mem_addr;
+    wire [31:0] mem_fault_addr = (mem_second && !mem_is_amo) ? {mem_addr[31:2] + 30'd1, 2'b00} : mem_addr;
 
     // ----------------------------------------------------------- CSRs
     wire [31:0] csr_rdata_m, pmp_rdata, trap_vector, mepc;
@@ -471,7 +528,7 @@ module rv32_core #(
     // (a source that does not hold its level), the cause seen in EX is used.
     wire [3:0]  trap_cause = (mem_irq && irq_any) ? irq_code  :
                              mem_trap             ? mem_cause :
-                             mem_is_load ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS;
+                             (mem_is_load && !mem_is_amo) ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS;
     wire [31:0] trap_tval  = mem_trap    ? mem_tval : mem_fault_addr;
 
     rv32_pmp #(.ENTRIES(PMP_ENTRIES)) pmp (
@@ -484,7 +541,7 @@ module rv32_core #(
         .f_word    (id_pc[31:2]),
         .f_deny    (pmp_f_deny),
         .d_word    (ex_word),
-        .d_write   (ex_is_store),
+        .d_write   (ex_is_store || ex_is_amo),
         .d_deny    (pmp_d_deny)
     );
 
@@ -532,7 +589,7 @@ module rv32_core #(
     assign rvfi_pc_wdata  = wb_npc;
     assign rvfi_rd_addr   = wb_wen ? wb_rd : 5'd0;
     assign rvfi_rd_wdata  = wb_wen ? wb_result : 32'd0;
-    wire   wb_ld          = !wb_trap && wb_is_load;
+    wire   wb_ld          = !wb_trap && (wb_is_load || wb_is_amo);
     wire   wb_st          = !wb_trap && wb_is_store;
     assign rvfi_mem_addr  = (wb_ld || wb_st) ? wb_addr : 32'd0;
     assign rvfi_mem_rmask = wb_ld ? wb_mask : 4'd0;
@@ -555,6 +612,7 @@ module rv32_core #(
             wb_valid  <= 1'b0;
             ex_second <= 1'b0;
             ex_req_held <= 1'b0;
+            resv_valid <= 1'b0;
         end else begin
             ex_req_held <= ex_wait;
 
@@ -562,14 +620,25 @@ module rv32_core #(
             wb_valid <= mem_commit;
             if (mem_valid && mem_advance && mem_first)
                 first_rdata <= dbus_rsp_rdata;
+            if (mem_commit && !mem_trap_any) begin
+                if (mem_is_lr) begin
+                    resv_valid <= 1'b1;
+                    resv_word  <= mem_addr[31:2];
+                end else if (mem_is_sc) begin
+                    resv_valid <= 1'b0;
+                end
+            end
             if (mem_commit) begin
                 wb_pc       <= mem_pc;
                 wb_insn     <= mem_insn;
                 wb_npc      <= mem_flush ? mem_flush_pc : mem_npc;
                 wb_rd       <= mem_rd;
                 wb_rd_wen   <= mem_rd_wen;
-                wb_result   <= mem_is_load ? load_val :
+                // (At an AMO's commit mem_is_load is clear: it is the write
+                // half that commits. load_val is then the word read first.)
+                wb_result   <= (mem_is_load || mem_is_amo) ? load_val :
                                mem_is_csr  ? csr_rdata : mem_result;
+                wb_is_amo   <= mem_is_amo;
                 wb_csr_wen  <= csr_wen;
                 wb_csr_wdata <= csr_wdata;
                 wb_is_load  <= mem_is_load;
@@ -595,10 +664,15 @@ module rv32_core #(
                     mem_rd       <= ex_rd;
                     mem_rd_wen   <= ex_rd_wen;
                     mem_funct3   <= ex_funct3;
-                    mem_is_load  <= ex_is_load;
-                    mem_is_store <= ex_is_store;
+                    // An AMO is a load in MEM for its first half and a
+                    // store for its second. A failing SC is neither.
+                    mem_is_load  <= ex_is_load  || (ex_is_amo && !ex_second);
+                    mem_is_store <= (ex_is_store && !ex_sc_fail) || ex_amo_write;
+                    mem_is_lr    <= ex_is_lr;
+                    mem_is_sc    <= ex_is_sc;
+                    mem_is_amo   <= ex_is_amo;
                     mem_addr     <= ex_rs1_imm;
-                    mem_wdata    <= ex_b;
+                    mem_wdata    <= ex_is_amo ? amo_wdata : ex_b;
                     mem_first    <= ex_first;
                     mem_second   <= ex_second;
                     mem_trap     <= ex_trap_now;
@@ -648,6 +722,9 @@ module rv32_core #(
                 ex_csr_writes <= id_csr_writes;
                 ex_csr_imm   <= id_csr_imm;
                 ex_is_mret   <= id_is_mret;
+                ex_is_lr     <= id_is_lr;
+                ex_is_sc     <= id_is_sc;
+                ex_is_amo    <= id_is_amo;
                 ex_trap      <= id_trap;
                 ex_cause     <= id_cause;
             end else begin
