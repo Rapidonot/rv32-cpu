@@ -32,16 +32,16 @@ small    vvadd           2471   # measured 2422
 small    memcpy         20454   # measured 20052
 small    spmv         1057658   # measured 1036919
 
-small-c  dhrystone     258100   # measured 253039
-small-c  coremark    16538230   # measured 16213950
-small-c  median          5029   # measured 4930
-small-c  multiply       27559   # measured 27018
-small-c  qsort         158003   # measured 154904
-small-c  rsort         179803   # measured 176277
-small-c  towers          3984   # measured 3905
-small-c  vvadd           2472   # measured 2423
-small-c  memcpy         24535   # measured 24053
-small-c  spmv         1070713   # measured 1049718
+small-c  dhrystone     249940   # measured 245040
+small-c  coremark    16302612   # measured 15982953
+small-c  median          4823   # measured 4729
+small-c  multiply       24396   # measured 23918
+small-c  qsort         146510   # measured 143638
+small-c  rsort         174603   # measured 171180
+small-c  towers          3984   # measured 3971 with word-aligned jump targets; budget kept from before
+small-c  vvadd           2471   # measured 2423
+small-c  memcpy         20453   # measured 20052
+small-c  spmv         1070713   # measured 1049719 with word-aligned jump targets; budget kept from before
 
 fast     dhrystone     244328   # measured 239537
 fast     coremark    14141429   # measured 13864146
@@ -54,13 +54,13 @@ fast     vvadd           2471   # measured 2422
 fast     memcpy         20454   # measured 20052
 fast     spmv          862307   # measured 845399
 
-fast-c   dhrystone     255550   # measured 250539
-fast-c   coremark    14621446   # measured 14334750
-fast-c   median          5029   # measured 4930
-fast-c   multiply       27559   # measured 27018
-fast-c   qsort         158003   # measured 154904
-fast-c   rsort         179803   # measured 176277
-fast-c   towers          3984   # measured 3905
-fast-c   vvadd           2472   # measured 2423
-fast-c   memcpy         24535   # measured 24053
-fast-c   spmv          875362   # measured 858198
+fast-c   dhrystone     247390   # measured 242540
+fast-c   coremark    14385828   # measured 14103753
+fast-c   median          4823   # measured 4729
+fast-c   multiply       24396   # measured 23918
+fast-c   qsort         146510   # measured 143638
+fast-c   rsort         174603   # measured 171180
+fast-c   towers          3984   # measured 3971 with word-aligned jump targets; budget kept from before
+fast-c   vvadd           2471   # measured 2423
+fast-c   memcpy         20453   # measured 20052
+fast-c   spmv          875362   # measured 858199 with word-aligned jump targets; budget kept from before

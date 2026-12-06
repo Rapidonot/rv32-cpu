@@ -3,7 +3,8 @@
 
 Usage: scripts/run_soc.py <name> [--sim verilator|iverilog] [--march M] [--max-cycles N] [-v]
 
---march rv32imac compiles the program (and sw/common) to compressed code;
+--march rv32imac compiles the program (and sw/common) to compressed code,
+with functions, loops and jump targets aligned to words (see build());
 the default is rv32im.
 
 The program is compiled with sw/common (crt0.S, libc.c, link.ld) for a RAM
@@ -28,6 +29,7 @@ its build.txt replaced by <variant>: one recipe for a family of programs
 (sw/rvbench, the small benchmarks of riscv-tests).
 """
 import argparse
+import os
 import re
 import struct
 import subprocess
@@ -67,6 +69,16 @@ def build(prefix, name, march="rv32im"):
                 includes.append(f"-I{isa.ROOT / val.strip()}")
             elif key == "cflags":
                 cflags = val.split()
+    if "c" in march[4:]:
+        # Compressed code: keep the places that are jumped to on word
+        # boundaries. A 32-bit instruction that starts at 2 mod 4 lies in two
+        # words, and after a jump the core needs a second fetch before it has
+        # the whole of it: one lost cycle (docs/ARCHITECTURE.md, "Fetch").
+        # Costs about 2% of code size; the return addresses of calls cannot
+        # be aligned this way and still pay.
+        cflags += ["-falign-functions=4", "-falign-loops=4", "-falign-jumps=4"]
+    # SW_CFLAGS in the environment: more flags, for experiments.
+    cflags += os.environ.get("SW_CFLAGS", "").split()
     cmd = [prefix + "gcc", f"-march={march}_zicsr", "-mabi=ilp32", *cflags,
            "-ffreestanding", "-fno-builtin", "-nostdlib", "-static", "-ffunction-sections",
            *includes, f"-I{SW / 'common'}", f"-T{SW / 'common/link.ld'}",
