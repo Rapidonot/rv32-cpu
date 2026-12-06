@@ -3,6 +3,90 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-06 - first scheduled run, part 4: M3 step 2 of 4 (run ends here)
+
+**State at the end of this run:** M0, M1, M2 done. M3 half done: steps 1 and
+2 of 4 are in and gated, interrupts and PMP remain. `make check` is green on
+`claude/dev`. Nothing is blocked. Parts 1 to 3 below are the earlier halves
+of this same run.
+
+Done in this step:
+
+- **Misaligned loads and stores work in hardware.** An access whose bytes
+  span two words is made as two bus requests, lower word first
+  (`docs/ARCHITECTURE.md`, "Misaligned loads and stores"). One extra cycle
+  for such an access, none otherwise.
+- **`rv32ui` passes with no skips**: 43 passed, 0 failed, 0 skipped on the
+  reference model, Verilator and Icarus, with and without bus wait states.
+  `tests/isa_skip.txt` is empty.
+- The retire trace now gives the byte address of an access and a mask of the
+  bytes used, so it reads the same whether the access took one bus request
+  or two. The testbench check that bus requests match retired accesses
+  understands split accesses.
+- Directed tests: 48. The five "misaligned access traps" tests are gone
+  (that is no longer the behaviour) and two replace them: `misaligned`
+  (every size at every offset, expected values worked out by hand from the
+  data bytes) and `misaligned_ram_end` (accesses straddling the end of RAM:
+  access fault, `mtval` = first byte outside, a store keeps its first half).
+- Random programs: one load/store in four is at an arbitrary byte offset,
+  and faulting accesses now include ones that straddle either end of RAM.
+  Seeds 0-199: 172,112 trace lines, 16,873 loads/stores of which 1,154 are
+  split, 4,424 traps (causes 0, 2, 3, 5, 7, 11).
+- A simulator difference found on the way: Icarus leaves RAM beyond the
+  loaded image as X where Verilator and the reference model have zero. 16
+  random seeds that read the last bytes of RAM failed on Icarus only. The
+  testbench now zero-fills its RAM.
+- `make mutants` on commit 3a8cf8c: **87 of 87 injected bugs caught**. Ten
+  are new, in the split-access logic:
+
+| Injected bug | Caught by |
+|---|---|
+| an access crossing a word boundary only touches the first word | isa, directed, random, stall |
+| the second half of a split access goes to the first word again | isa, directed, random, stall |
+| the second half of a split store uses the first half's lanes | isa, directed, random, stall |
+| the second half of a split store writes the first half's data | isa, directed, random, stall |
+| a split load takes its low bytes from the second word | isa, directed, random, stall |
+| a split load reads zeros for the bytes in the second word | isa, directed, random, stall |
+| the first half of a split access retires as an instruction | isa, directed, random, stall |
+| a fault in the second half reports the access address | isa, directed, random, stall |
+| the next instruction enters EX during the first half | isa, directed, random, stall |
+| the first half's read data is captured one word late | isa, directed, random, stall |
+
+  The old mutant "misaligned word accesses do not trap" was retired with a
+  note in `tests/mutants.txt`: it describes what is now required.
+- `rv32mi` (still not gated, needs PMP): 15 passed, 1 failed (`pmpaddr`),
+  unchanged.
+- Cycles per instruction on the current random programs, no wait states:
+  237,766 cycles / 167,688 retired instructions = 1.42. This is higher than
+  the 1.15 measured in M2 only because the programs changed: they are now
+  full of CSR instructions and traps, each of which refetches (three cycles).
+  It says nothing about ordinary code; benchmarks come with M5.
+
+Design notes for the next step (interrupts), so the next run does not have to
+rediscover them:
+
+- Take interrupts the same way as exceptions, at commit in MEM. Decide in EX:
+  if an enabled interrupt is pending, mark the instruction in EX as trapping
+  with the interrupt cause *before* it issues any bus request, and never on
+  the second half of a split access. It then commits as a trap with
+  `mepc` = its own pc. This is safe because everything that can change
+  `mstatus.MIE`/`mie` (CSR instructions, traps, MRET) already flushes the
+  younger instructions, so the mark is always made under current CSR state.
+- `rv32_csr.v` already has `trap_interrupt` and a 5-bit cause; `mip` needs
+  its three inputs, and `trap_vector` needs vectoring (base + 4 x cause for
+  interrupts when `mtvec` mode is 1).
+- Difftest: the reference model cannot know when an interrupt arrives. Plan:
+  the testbench records, for each interrupt taken, how many instructions had
+  retired; the reference model takes the same interrupt at the same count and
+  checks that it was legal (enabled in `mie` and `mstatus.MIE` at that
+  point). The trace already has trap/cause fields.
+- WFI should then wait for a pending interrupt instead of being a no-op.
+- `mcycle` and the timer are not comparable with the reference model; the
+  random generator must not read them into registers.
+
+**Next:** M3 step 3 (interrupts, CLINT-style timer in the testbench, random
+interrupt injection), then step 4 (PMP, `rv32mi` into the gate).
+
 ## 2026-12-06 - first scheduled run, part 3: M3 started (step 1 of 4)
 
 M3 is **not done**. Its first step is in and gated; three remain (see the

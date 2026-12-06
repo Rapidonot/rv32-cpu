@@ -41,8 +41,8 @@ Targets marked "aim" are goals to measure against, not gates.
   - [x] Zicsr, machine-mode CSRs, synchronous exceptions, `mret`, `wfi` as a
     no-op; `rv32ui` in the `p` environment; random programs with CSR
     instructions and exceptions.
-  - [ ] Hardware support for misaligned loads and stores. `rv32ui/ma_data`
-    requires them to succeed, so this is what removes the last skip.
+  - [x] Hardware support for misaligned loads and stores. `rv32ui/ma_data`
+    requires them to succeed; `tests/isa_skip.txt` is now empty.
   - [ ] Interrupts: `mip`/`mie`, timer/software/external inputs, vectored
     `mtvec`, CLINT-style timer in the testbench, `wfi` that waits; random
     programs with randomly timed interrupts against the reference model.

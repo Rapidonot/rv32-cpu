@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Install the tools this project needs. Safe to run repeatedly.
 # Needs: verilator, iverilog, a RISC-V bare-metal gcc, make, python3.
+#
+# What has worked:
+#   Ubuntu 24.04 (the scheduled cloud runs), plain apt: Verilator 5.020,
+#     Icarus Verilog 12.0, riscv64-unknown-elf-gcc 13.2.0. About 10 seconds.
+#     No fallback from CLAUDE.md was needed.
+#   macOS with Homebrew (the owner's machine): Verilator 5.054, Icarus 13.0.
 set -u
 
 have() { command -v "$1" >/dev/null 2>&1; }

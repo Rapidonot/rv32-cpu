@@ -11,13 +11,13 @@ the rules it follows and `ROADMAP.md` for the plan.
 | | |
 |---|---|
 | Last run | 2026-12-06 (first scheduled run) |
-| Current milestone | M3 - privileged architecture: step 1 of 4 done (CSRs, exceptions, MRET) |
+| Current milestone | M3 - privileged architecture: steps 1 and 2 of 4 done (CSRs, exceptions, MRET, misaligned accesses); interrupts and PMP remain |
 | Milestones done | 3 of 11 CPU (M0, M1, M2), 0 of 5 OS |
-| Core | five-stage pipeline, RV32I + Zicsr, machine-mode exceptions |
-| Official ISA tests | rv32ui in the official `p` environment: 42 passed, 0 failed, 1 skipped (`make isa`). rv32mi, not gated yet: 15 passed, 1 failed (`scripts/run_isa_tests.py --try-suite rv32mi`) |
-| Other checks in `make check` | 52 directed tests; 200 random programs (173,442 trace lines) compared with the C reference model; everything repeated with random bus wait states; all on both simulators |
-| Do the checks catch bugs? | 78 of 78 injected RTL bugs caught (`make mutants`) |
-| Cycles per instruction | 1.15 on the M2 random programs (see PROGRESS.md); no benchmark yet |
+| Core | five-stage pipeline, RV32I + Zicsr, machine-mode exceptions, misaligned loads/stores |
+| Official ISA tests | rv32ui in the official `p` environment: 43 passed, 0 failed, 0 skipped (`make isa`). rv32mi, not gated yet: 15 passed, 1 failed, needs PMP (`scripts/run_isa_tests.py --try-suite rv32mi`) |
+| Other checks in `make check` | 48 directed tests; 200 random programs (172,112 trace lines) compared with the C reference model; everything repeated with random bus wait states; all on both simulators |
+| Do the checks catch bugs? | 87 of 87 injected RTL bugs caught (`make mutants`) |
+| Cycles per instruction | no benchmark yet (M5); figures for the random test programs are in PROGRESS.md |
 | Simulators | Verilator, Icarus Verilog |
 | Benchmarks | not yet (M5) |
 | FPGA target | Sipeed Tang Nano 9K; size and speed not yet (M9) |
@@ -58,7 +58,7 @@ them.
 | `rtl/` | the CPU ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)) |
 | `ref/` | reference model in C: the golden model the RTL is compared with |
 | `tb/` | simulation testbench (Verilator and Icarus) |
-| `tests/` | test environment, suite list, skip list, directed tests, mutant list |
+| `tests/` | ISA suite list, skip list (empty), directed tests, mutant list |
 | `scripts/` | setup, test runners, random program generator, trace comparison |
 | `docs/` | architecture description |
 | `third_party/riscv-tests/` | official test sources, unmodified |

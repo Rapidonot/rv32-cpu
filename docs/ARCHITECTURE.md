@@ -4,8 +4,8 @@ This describes the core as it is in `rtl/` now. It is updated with every
 change to the design; `PROGRESS.md` has the history.
 
 Current state: RV32I + Zicsr, five-stage pipeline, machine mode only,
-synchronous exceptions and MRET. Not yet: interrupts, hardware support for
-misaligned loads and stores, PMP (all part of M3), and the M/A/C extensions.
+synchronous exceptions and MRET, misaligned loads and stores. Not yet:
+interrupts and PMP (both part of M3), and the M/A/C extensions.
 
 ## Files
 
@@ -126,14 +126,40 @@ Rules:
 6. Writes carry no data in the response; `rsp_err` on a write means the write
    did not happen.
 
-Accesses are always naturally aligned: a misaligned load or store traps in EX
-and never reaches the bus.
+Every request stays inside one word: `req_addr` is word-aligned and
+`req_wstrb` picks the byte lanes. A load or store whose bytes span two words
+is made by the core as two requests (see "Misaligned loads and stores").
 
 The testbench (`tb/tb_top.v`) implements this protocol over one RAM array.
 With `+stall=<seed>` it holds `req_ready` low one cycle in four and delays
 responses by up to three cycles, from an LFSR so that both simulators see the
 same sequence. `make stall` reruns every test that way and requires identical
 retire traces.
+
+## Misaligned loads and stores
+
+Loads and stores work at any byte address (`rv32ui/ma_data` requires it). A
+byte, half or word starting at byte offset 0..3 of a word covers up to eight
+byte lanes; if any of lanes 4..7 are used, the access is **split**:
+
+1. EX issues the request for the first word (lanes 0..3) and stays in EX.
+   What goes to MEM is a partial operation (`mem_first`): it waits for its
+   response like any access, keeps the word it read in `first_rdata`, and
+   then disappears without committing or retiring.
+2. EX issues the request for the next word (lanes 4..7). This is the
+   instruction proper: in MEM a load combines both words, and it commits and
+   retires once.
+
+Cost: one extra cycle for a split access, none for any other access.
+
+Faults: each half can get a bus error on its own. If the first half fails
+it commits as the instruction's access fault with `mtval` = the access
+address. If the second half fails, `mtval` = the start of the second word,
+the first byte that could not be accessed. In that case a store has already
+written its first half; the privileged spec allows a faulting misaligned
+store to be partial, and the reference model does the same. Nothing older can
+flush the instruction between its two halves, because the first request is
+only issued once everything older has committed.
 
 ## Traps and CSRs
 
@@ -165,8 +191,9 @@ Where traps are detected:
 | 2 illegal instruction (also: CSR that does not exist, write to a read-only CSR) | ID | the instruction word |
 | 3 breakpoint (EBREAK), 11 ECALL from M-mode | ID | 0 |
 | 0 instruction address misaligned (jump target not a multiple of 4) | EX, on the jump; rd is not written | the target |
-| 4 / 6 load / store address misaligned | EX | the address |
-| 5 / 7 load / store access fault (`dbus` error) | MEM | the address |
+| 5 / 7 load / store access fault (`dbus` error) | MEM | the address, or the start of the second word if that half failed |
+
+Causes 4 and 6 (misaligned load/store) never occur: those accesses work.
 
 CSRs (`rtl/rv32_csr.v`; anything not listed is an illegal instruction):
 
@@ -194,12 +221,14 @@ it depend on the privilege level.
 
 `rvfi_*` follows the RISC-V Formal Interface in spirit (the full RVFI port
 comes with M8): one cycle per retired or trapping instruction, with its pc,
-the next pc, the register written, the memory access, whether it trapped (and
-then the cause and mtval), and any CSR write. The testbench writes these as a
+the next pc, the register written, the memory access (byte address and a mask
+of the bytes used, however many bus requests it took), whether it trapped
+(and then the cause and mtval), and any CSR write. The testbench writes these as a
 trace; `ref/rv32_ref.c` writes the same trace; `scripts/difftest.py` compares
-them. The testbench also checks that every data-bus request corresponds, in
-order, to a retired load or store, so an instruction that does not retire
-cannot touch memory unnoticed.
+them. The testbench also checks that the data-bus requests correspond, in
+order, to the retired loads and stores (one request each, two for a split
+access), so an instruction that does not retire cannot touch memory
+unnoticed.
 
 ## Decisions to revisit
 
@@ -209,6 +238,9 @@ cannot touch memory unnoticed.
 - **Redirect path.** The branch target goes from the EX comparator straight
   to the instruction-bus address in the same cycle. If that limits fmax on
   the GW1NR-9 it can be registered at the cost of a third penalty cycle.
+- **Misaligned access hardware** is always present. If its LUT cost matters
+  on the GW1NR-9 (M9) it can become a parameter, with trapping as the
+  alternative; `rv32ui/ma_data` needs it on.
 - **Bus-error path.** `dbus_rsp_err` in MEM redirects the fetch in the same
   cycle, so there is a combinational path from the data-bus response to the
   instruction-bus address. Register it if it shows up in timing.
