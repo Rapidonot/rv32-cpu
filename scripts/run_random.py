@@ -2,7 +2,12 @@
 """Differential test: random programs on the RTL against the reference model.
 
 Usage: scripts/run_random.py [--sim verilator|iverilog] [--seeds A:B] [--stall SEED]
-                             [--size N] [-v]
+                             [--irq SEED] [--size N] [-v]
+
+The testbench's interrupt generator is on (--irq, default 1; each program
+uses SEED + its own seed; 0 turns it off), so software, timer and external
+interrupts arrive at random times. The reference model takes them where the
+RTL did and checks that each one was legal (ref/rv32_ref.c).
 
 For each seed in [A, B): generate a program (scripts/gen_random.py), assemble
 it, run it on the RTL simulator and on ref/rv32_ref.c with retire tracing, and
@@ -59,6 +64,8 @@ def main():
     ap.add_argument("--size", type=int, default=400)
     ap.add_argument("--stall", type=int, default=0, metavar="SEED",
                     help="non-zero: random bus wait states; each program uses SEED + its own seed")
+    ap.add_argument("--irq", type=int, default=1, metavar="SEED",
+                    help="random interrupt requests; each program uses SEED + its own seed (0: none)")
     ap.add_argument("--max-cycles", type=int, default=2_000_000)
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
@@ -69,31 +76,39 @@ def main():
     def one(seed):
         hexf, tohost, err = build(prefix, seed, a.size)
         if err:
-            return seed, err, 0
-        res, diff = isa.run_diff(a.sim, hexf, tohost, a.max_cycles, a.stall + seed if a.stall else 0)
+            return seed, err, 0, 0
+        res, diff = isa.run_diff(a.sim, hexf, tohost, a.max_cycles, a.stall + seed if a.stall else 0,
+                                 a.irq + seed if a.irq else 0)
         if diff:
-            return seed, "TRACE_MISMATCH " + diff, 0
+            return seed, "TRACE_MISMATCH " + diff, 0, 0
         tag = f"{a.sim}-stall" if a.stall else a.sim
-        insns = sum(1 for _ in open(str(hexf)[:-4] + f".{tag}.trace"))
+        insns = irqs = 0
+        for line in open(str(hexf)[:-4] + f".{tag}.trace"):
+            insns += 1
+            f = line.split()
+            irqs += f[10] == "1" and f[11][0] in "89abcdef"     # trap with mcause bit 31
         if not res.startswith("PASS"):
-            return seed, "NOT_PASS " + res, insns
-        return seed, "OK", insns
+            return seed, "NOT_PASS " + res, insns, irqs
+        return seed, "OK", insns, irqs
 
     with cf.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as ex:
         results = list(ex.map(one, range(lo, hi)))
 
-    bad = [(s, r) for s, r, _ in results if r != "OK"]
-    total = sum(n for _, _, n in results)
-    for s, r, n in results:
+    bad = [(s, r) for s, r, _, _ in results if r != "OK"]
+    total = sum(n for _, _, n, _ in results)
+    irqs = sum(i for _, _, _, i in results)
+    for s, r, n, i in results:
         if a.verbose and r == "OK":
-            print(f"  OK   seed {s}: {n} instructions")
+            print(f"  OK   seed {s}: {n} instructions, {i} interrupts")
     for s, r in bad:
         print(f"  FAIL seed {s}: {r}")
     stalls = ", random bus stalls" if a.stall else ""
     print(f"Random difftest ({a.sim} vs ref{stalls}): {len(results) - len(bad)} of {len(results)} seeds "
-          f"match, {total} instructions compared")
+          f"match, {total} instructions compared, {irqs} interrupts taken")
     if not results:
         sys.exit("error: empty seed range")
+    if a.irq and not bad and irqs == 0:
+        sys.exit("error: the interrupt generator is on but no interrupt was taken")
     sys.exit(1 if bad else 0)
 
 

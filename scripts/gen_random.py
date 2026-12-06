@@ -23,8 +23,16 @@ The same seed always gives the same program. Programs are built from:
     stores outside RAM (also straddling its ends), jumps to misaligned
     addresses. A handler
     installed at the start returns to the instruction after the trap.
+  * interrupts: the program turns mie bits and mstatus.MIE on and off at
+    random places. The requests themselves come from the testbench's
+    interrupt generator (+irq=<seed>, tb/tb_top.v) at random times; the
+    handler removes the request it was called for (msip, extirq, or
+    mtimecmp back to all ones) and returns. Odd seeds use a vectored mtvec.
 
 x31 belongs to the trap handler and is never written by the program itself.
+The handler borrows mscratch to save x30 while it rearms the timer, so the
+program's own value in mscratch does not survive a timer interrupt (the
+reference model sees the same).
 Every other register is given a random value first, so the result does not
 depend on reset state. The program ends by storing 1 to `tohost` (RESULT
 PASS).
@@ -149,10 +157,26 @@ class Gen:
             while addr in CSR_NEVER:
                 addr = self.r.getrandbits(12)
             name = f"{addr:#x}"
+        # mip shows requests that arrive at times the reference model only
+        # knows to the nearest instruction or two, so its value must not
+        # reach a register (directed tests read it under known conditions).
+        rd = "x0" if name == "mip" else self.dst()
         if self.r.random() < 0.5:
-            self.emit(f"{op} {self.dst()}, {name}, {self.src()}")
+            self.emit(f"{op} {rd}, {name}, {self.src()}")
         else:
-            self.emit(f"{op}i {self.dst()}, {name}, {self.r.choice([0, 0, 1, 8, 31, self.r.randrange(32)])}")
+            self.emit(f"{op}i {rd}, {name}, {self.r.choice([0, 0, 1, 8, 31, self.r.randrange(32)])}")
+
+    def irq_ctl(self):
+        """Turn interrupts on (mostly) or off."""
+        k = self.r.random()
+        if k < 0.55:
+            self.emit("csrsi mstatus, 8")
+        elif k < 0.90:
+            reg = self.dst(allow_zero=False)
+            self.emit(f"li {reg}, {self.r.choice([0x888, 0x888, 0x008, 0x080, 0x800, 0x088, 0x808, 0x880])}")
+            self.emit(f"{self.r.choice(['csrs', 'csrs', 'csrw'])} mie, {reg}")
+        else:
+            self.emit("csrci mstatus, 8")
 
     def trap(self):
         """An instruction that raises an exception. The handler skips it."""
@@ -173,7 +197,9 @@ class Gen:
             self.emit(f"li {base}, {addr:#x}")
             self.budget -= 1
             reg = self.src() if op[0] == "s" else self.dst()
-            off = self.r.choice([0, 0, 0, 1, 2, 4, self.r.randrange(0, 2044)])
+            # Keep the larger offsets below 0x100 - 4: 0x7fffff00 plus more
+            # than that would be inside RAM, where a store could hit code.
+            off = self.r.choice([0, 0, 0, 1, 2, 4, self.r.randrange(0, 0xf8)])
             self.emit(f"{op} {reg}, {off}({base})")
         else:                                               # misaligned jump target
             base = self.dst(allow_zero=False)
@@ -248,14 +274,16 @@ class Gen:
             if self.budget <= 0:
                 return
             k = self.r.random()
-            if k < 0.44:
+            if k < 0.42:
                 self.arith()
-            elif k < 0.64:
+            elif k < 0.62:
                 self.mem()
-            elif k < 0.70:
+            elif k < 0.68:
                 self.csr()
-            elif k < 0.74:
+            elif k < 0.72:
                 self.trap()
+            elif k < 0.75:
+                self.irq_ctl()
             elif k < 0.85 and depth < 4:
                 self.branch(depth)
             elif k < 0.90 and depth < 3:
@@ -273,10 +301,15 @@ class Gen:
                "        .section .text.init",
                "        .globl _start",
                "_start:",
-               f"        la x{HANDLER_REG}, rnd_handler",
+               f"        la x{HANDLER_REG}, {'rnd_vector + 1' if self.seed % 2 else 'rnd_handler'}",
                f"        csrw mtvec, x{HANDLER_REG}"]
         for n in range(1, 32):
             out.append(f"        li x{n}, {self.word():#010x}")
+        # Interrupts on, once every register has a defined value (the
+        # handler saves and restores x30).
+        out += [f"        li x{HANDLER_REG}, 0x888",
+                f"        csrw mie, x{HANDLER_REG}",
+                "        csrsi mstatus, 8"]
         while self.budget > 0:
             self.block(8, 0)
         out += self.lines
@@ -291,10 +324,35 @@ class Gen:
         out += ["        .word 0        # never reached",
                 "",
                 "        .balign 4",
-                "rnd_handler:           # skip the instruction that trapped",
-                f"        csrr x{HANDLER_REG}, mepc",
+                "rnd_vector:            # vectored mtvec (odd seeds): every entry leads to the handler",
+                *["        j rnd_handler"] * 16,
+                "rnd_handler:",
+                f"        csrr x{HANDLER_REG}, mcause",
+                f"        bltz x{HANDLER_REG}, rnd_irq",
+                f"        csrr x{HANDLER_REG}, mepc       # exception: skip the instruction that trapped",
                 f"        addi x{HANDLER_REG}, x{HANDLER_REG}, 4",
                 f"        csrw mepc, x{HANDLER_REG}",
+                "        mret",
+                "rnd_irq:               # interrupt: remove the request and resume",
+                f"        andi x{HANDLER_REG}, x{HANDLER_REG}, 15",
+                f"        addi x{HANDLER_REG}, x{HANDLER_REG}, -3",
+                f"        beqz x{HANDLER_REG}, rnd_soft",
+                f"        addi x{HANDLER_REG}, x{HANDLER_REG}, -4",
+                f"        beqz x{HANDLER_REG}, rnd_timer",
+                f"        lui x{HANDLER_REG}, 0x3000        # external: clear extirq",
+                f"        sw x0, 0(x{HANDLER_REG})",
+                "        mret",
+                "rnd_soft:",
+                f"        lui x{HANDLER_REG}, 0x2000        # software: clear msip",
+                f"        sw x0, 0(x{HANDLER_REG})",
+                "        mret",
+                "rnd_timer:             # timer: mtimecmp = all ones",
+                "        csrw mscratch, x30",
+                "        li x30, -1",
+                f"        lui x{HANDLER_REG}, 0x2004",
+                f"        sw x30, 0(x{HANDLER_REG})",
+                f"        sw x30, 4(x{HANDLER_REG})",
+                "        csrr x30, mscratch",
                 "        mret",
                 "",
                 '        .pushsection .tohost,"aw",@progbits',
