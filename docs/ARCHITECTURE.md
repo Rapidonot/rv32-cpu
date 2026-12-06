@@ -42,7 +42,7 @@ stores, PMP. Not yet: the A and C extensions, user mode.
 |---|---|---|
 | IF | `rv32_fetch` puts `fetch_pc` on the instruction bus | `fetch_pc`, `pending*` |
 | ID | The instruction arrives from the bus (or the fetch buffer). Decode; read the register file, bypassing the value WB is writing in this cycle | none: the bus response or fetch buffer is the IF/ID register |
-| EX | Forward operands from MEM and WB. ALU. Branch decision and target. Detect misaligned targets and addresses. Issue the data-bus request | `ex_*` |
+| EX | Forward operands from MEM and WB. ALU; multiply and divide (which wait here). Branch decision and target. Detect misaligned jump targets. Decide whether an interrupt is taken on this instruction. PMP check, then issue the data-bus request | `ex_*` |
 | MEM | Wait for the data-bus response; select and extend load data. **Commit point**: traps are taken, CSRs are read and written, MRET returns | `mem_*` |
 | WB | Write the register file. The instruction retires and appears on `rvfi_*` | `wb_*` |
 

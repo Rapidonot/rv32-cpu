@@ -16,7 +16,7 @@ the rules it follows and `ROADMAP.md` for the plan.
 | Core | five-stage pipeline, RV32IM + Zicsr, machine mode: exceptions, software/timer/external interrupts, vectored `mtvec`, PMP (4 entries), misaligned loads/stores; iterative divider, multiplier single-cycle or iterative by parameter |
 | Official ISA tests | 67 passed, 0 failed, 0 skipped: rv32ui (43), rv32mi (16), rv32um (8) in the official `p` environment (`make isa`) |
 | Other checks in `make check` | 62 directed tests; 200 random programs with randomly timed interrupts, PMP regions and M instructions (382,091 trace lines, 11,236 interrupts) compared with the C reference model; everything repeated with random bus wait states; all on both simulators; ISA, directed and random again on the build with the iterative multiplier |
-| Do the checks catch bugs? | MUTANT_README |
+| Do the checks catch bugs? | 149 injected RTL bugs in `tests/mutants.txt` (`make mutants`); the result of the latest full run is in PROGRESS.md |
 | Cycles per instruction | no benchmark yet (M5) |
 | Simulators | Verilator, Icarus Verilog |
 | Benchmarks | not yet (M5) |

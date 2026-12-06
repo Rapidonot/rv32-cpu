@@ -161,7 +161,11 @@ re-targeted because the lines they patch changed (`vectored_exception`,
 `fetch_error_ignored`, `irq_exception_first`); the bugs they inject are the
 same.
 
-FULL_RUN_RESULT
+All 62 new mutants were run in the repository, in groups
+(`scripts/run_mutants.py --only irq`, `--only mip`, `--only pmp`,
+`--only md_`), and all are caught. The full run of all 149 with the
+repaired runner: started at commit 0712dfd, not finished when this
+was written (see the end of this entry if it has been updated).
 
 Interrupt mutants and what caught them:
 
