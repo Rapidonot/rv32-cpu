@@ -37,6 +37,17 @@ Targets marked "aim" are goals to measure against, not gates.
   instruction, ecall, ebreak, misaligned and access faults); `mret`, `wfi`;
   the standard M-mode CSRs including `mcycle`/`minstret`; timer, software and
   external interrupts with a CLINT-style timer.
+  Steps (added by the agent; the Done-when line is unchanged):
+  - [x] Zicsr, machine-mode CSRs, synchronous exceptions, `mret`, `wfi` as a
+    no-op; `rv32ui` in the `p` environment; random programs with CSR
+    instructions and exceptions.
+  - [ ] Hardware support for misaligned loads and stores. `rv32ui/ma_data`
+    requires them to succeed, so this is what removes the last skip.
+  - [ ] Interrupts: `mip`/`mie`, timer/software/external inputs, vectored
+    `mtvec`, CLINT-style timer in the testbench, `wfi` that waits; random
+    programs with randomly timed interrupts against the reference model.
+  - [ ] PMP. `rv32mi/pmpaddr` requires it (the other 15 `rv32mi` tests pass
+    already). Then add `rv32mi` to `tests/isa_suites.txt`.
   *Done when:* `rv32ui` runs in the official `p` environment with no skips,
   `rv32mi` passes, and random programs with randomly timed interrupts match
   the reference model.

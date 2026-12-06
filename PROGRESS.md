@@ -3,6 +3,97 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-06 - first scheduled run, part 3: M3 started (step 1 of 4)
+
+M3 is **not done**. Its first step is in and gated; three remain (see the
+step list now under M3 in `ROADMAP.md`).
+
+Done in this step:
+
+- **Zicsr and machine-mode CSRs** (`rtl/rv32_csr.v`), **synchronous
+  exceptions** with `mepc`/`mcause`/`mtval`/`mstatus` handling, **MRET**,
+  WFI as a no-op. Traps are taken when the instruction leaves MEM; CSR
+  instructions and MRET commit there too and flush the younger instructions.
+  The design and the CSR list are in `docs/ARCHITECTURE.md`.
+- The reference model has the same CSRs and trap behaviour. The retire trace
+  grew six fields (trap, cause, tval, CSR write enable/address/data), so a
+  wrong `mcause` or a wrong CSR write is a trace mismatch at that
+  instruction, not something a later read may or may not reveal.
+- **`rv32ui` now runs in the official `p` environment** (machine-mode setup,
+  trap vector, ECALL to finish): 42 passed, 0 failed, 1 skipped, on the
+  reference model and on both simulators, with and without bus wait states.
+  The home-made bare environment is deleted.
+- `rv32mi` is **not in the gate yet** but can be run with
+  `scripts/run_isa_tests.py --try-suite rv32mi [--sim ... --diff]`:
+  15 passed, 1 failed (`pmpaddr`) on the reference model, Verilator and
+  Icarus.
+- Directed tests: 52 (were 40). Trap tests now install a handler that checks
+  `mcause` and `mepc`; new tests for the six CSR instruction forms,
+  unwritable fields, `minstret`, `mstatus` stacking, handlers that return,
+  vectored `mtvec` with an exception, WFI, MRET.
+- Random programs now contain CSR instructions (including illegal ones) and
+  instructions that trap, with a handler that resumes behind them. Over
+  seeds 0-199: 173,442 trace lines per run, of which 4,198 are traps spread
+  over causes 0, 2, 3, 4, 5, 6, 7 and 11 (counted from the traces).
+- `make check`: all green. `make mutants` on commit 2c69b6c: **78 of 78
+  injected bugs caught** (47 from M2 re-targeted, 31 new ones in CSR and trap
+  logic; ). The 31 new ones:
+
+| Injected bug | Caught by |
+|---|---|
+| a trap is recorded but execution just carries on | isa, directed, random, stall |
+| MRET does not jump | isa, directed, random, stall |
+| instructions behind a CSR instruction are not refetched | isa, directed, random, stall |
+| a jump in EX overrides the trap committing in MEM | isa, directed, random, stall |
+| mepc gets the address after the trapping instruction | isa, directed, random, stall |
+| ECALL and EBREAK report each other's cause | isa, directed, random, stall |
+| mtval of an illegal instruction is its pc | isa, directed, random, stall |
+| mtval of an access fault loses its low bits | isa, directed, random, stall |
+| a store access fault reports the load cause | isa, directed, random, stall |
+| exceptions use mtvec without masking the mode bits | isa, directed, random, stall |
+| trap entry does not copy MIE to MPIE | isa, directed, random, stall |
+| MRET does not copy MPIE to MIE | isa, directed, random, stall |
+| MRET leaves MPIE unchanged | isa, directed, random, stall |
+| trap entry does not clear MIE | isa, directed, random, stall |
+| CSRRS overwrites instead of setting bits | isa, directed, random, stall |
+| CSRRC keeps the selected bits instead of clearing them | isa, directed, random, stall |
+| the immediate forms use register rs1 | isa, directed, random, stall |
+| a CSR instruction writes its operand to rd, not the CSR value | isa, directed, random, stall |
+| CSRRS/CSRRC with x0 count as writes | isa, directed, random, stall |
+| writing a read-only CSR does not trap | isa, directed, random, stall |
+| CSRs that do not exist read as zero instead of trapping | isa, directed, random, stall |
+| WFI traps | isa, directed, random, stall |
+| SYSTEM funct3=4 is decoded as a CSR instruction | isa, directed, random, stall |
+| minstret also counts instructions that trap | isa, directed, random, stall |
+| a write to minstret is followed by its own increment | isa, directed, random, stall |
+| minstret does not carry into its high word | isa, directed, random, stall |
+| mepc bits 1:0 are writable | isa, directed, random, stall |
+| mtvec bit 1 is writable | isa, directed, random, stall |
+| mie.MTIE is taken from the wrong write-data bit | isa, directed, random, stall |
+| mstatus.MPP reads as 0 | isa, directed, random, stall |
+| mcause keeps the old value when a trap is taken | isa, directed, random, stall |
+
+Findings the owner should know about:
+
+- **`rv32ui/ma_data` cannot pass by trapping.** The test has no handler: it
+  requires misaligned loads and stores to *work*. So "no skips" in M3's
+  Done-when means the core needs hardware support for misaligned accesses
+  (a load or store split over two bus accesses). That is the next step.
+- **`rv32mi/pmpaddr` requires PMP**, which the roadmap only plans for S0.
+  Since M3's Done-when says `rv32mi` passes and the skip list may only
+  shrink, PMP moves forward into M3 (last step). User mode stays in S0.
+- Debug trigger CSRs (`tselect`, `tdata1`, `tdata2`) exist and read zero,
+  which is the specified way to say "no triggers". `rv32mi/breakpoint` needs
+  them to exist.
+- A slip of my own while writing this entry: a shell quoting mistake made
+  the shell run the commands quoted in the text, including `make mutants`
+  in the working tree. I killed it and deleted `build/mutants`; nothing
+  tracked was changed and nothing was committed from it.
+
+**Next:** M3 step 2, misaligned loads and stores in hardware; then
+interrupts with a timer and random interrupt injection against the reference
+model; then PMP and `rv32mi` into the gate.
+
 ## 2026-12-06 - first scheduled run, part 2: M2 done
 
 **M2 (five-stage pipeline) is done.** The single-cycle core is gone.

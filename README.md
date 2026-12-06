@@ -10,11 +10,14 @@ the rules it follows and `ROADMAP.md` for the plan.
 <!-- STATUS:BEGIN (the agent rewrites this block at the end of every run) -->
 | | |
 |---|---|
-| Last run | 2026-12-06 (setup) |
-| Current milestone | M1 - reference model and differential testing |
-| Milestones done | 1 of 11 CPU, 0 of 5 OS |
-| Core | single-cycle RV32I |
-| Official ISA tests | rv32ui: 42 passed, 0 failed, 1 skipped |
+| Last run | 2026-12-06 (first scheduled run) |
+| Current milestone | M3 - privileged architecture: step 1 of 4 done (CSRs, exceptions, MRET) |
+| Milestones done | 3 of 11 CPU (M0, M1, M2), 0 of 5 OS |
+| Core | five-stage pipeline, RV32I + Zicsr, machine-mode exceptions |
+| Official ISA tests | rv32ui in the official `p` environment: 42 passed, 0 failed, 1 skipped (`make isa`). rv32mi, not gated yet: 15 passed, 1 failed (`scripts/run_isa_tests.py --try-suite rv32mi`) |
+| Other checks in `make check` | 52 directed tests; 200 random programs (173,442 trace lines) compared with the C reference model; everything repeated with random bus wait states; all on both simulators |
+| Do the checks catch bugs? | 78 of 78 injected RTL bugs caught (`make mutants`) |
+| Cycles per instruction | 1.15 on the M2 random programs (see PROGRESS.md); no benchmark yet |
 | Simulators | Verilator, Icarus Verilog |
 | Benchmarks | not yet (M5) |
 | FPGA target | Sipeed Tang Nano 9K; size and speed not yet (M9) |

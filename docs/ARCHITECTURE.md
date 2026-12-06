@@ -3,8 +3,9 @@
 This describes the core as it is in `rtl/` now. It is updated with every
 change to the design; `PROGRESS.md` has the history.
 
-Current state: RV32I, five-stage pipeline, no CSRs or trap handling yet
-(milestone M3), no M/A/C extensions yet.
+Current state: RV32I + Zicsr, five-stage pipeline, machine mode only,
+synchronous exceptions and MRET. Not yet: interrupts, hardware support for
+misaligned loads and stores, PMP (all part of M3), and the M/A/C extensions.
 
 ## Files
 
@@ -14,6 +15,7 @@ Current state: RV32I, five-stage pipeline, no CSRs or trap handling yet
 | `rtl/rv32_fetch.v` | Instruction-bus master and the two-entry fetch buffer |
 | `rtl/rv32_decode.v` | Combinational decoder: instruction word to control signals and immediate |
 | `rtl/rv32_alu.v` | ALU selected by funct3 |
+| `rtl/rv32_csr.v` | Machine-mode CSRs; trap entry and MRET state changes |
 | `ref/rv32_ref.c` | The golden model the RTL is compared against. Shares nothing with the RTL |
 
 ## Pipeline
@@ -38,7 +40,7 @@ Current state: RV32I, five-stage pipeline, no CSRs or trap handling yet
 | IF | `rv32_fetch` puts `fetch_pc` on the instruction bus | `fetch_pc`, `pending*` |
 | ID | The instruction arrives from the bus (or the fetch buffer). Decode; read the register file, bypassing the value WB is writing in this cycle | none: the bus response or fetch buffer is the IF/ID register |
 | EX | Forward operands from MEM and WB. ALU. Branch decision and target. Detect misaligned targets and addresses. Issue the data-bus request | `ex_*` |
-| MEM | Wait for the data-bus response; select and extend load data. A bus error turns the instruction into a trap | `mem_*` |
+| MEM | Wait for the data-bus response; select and extend load data. **Commit point**: traps are taken, CSRs are read and written, MRET returns | `mem_*` |
 | WB | Write the register file. The instruction retires and appears on `rvfi_*` | `wb_*` |
 
 There is no separate IF/ID register for the instruction: with a
@@ -61,6 +63,10 @@ them.
   taken branch or jump.
 - **FENCE.I** flushes the same way, to pc+4, so instructions fetched before
   an older store are fetched again.
+- **Traps, MRET and CSR instructions** flush from MEM when they commit: the
+  three younger instructions are discarded and fetching restarts at mtvec,
+  mepc or pc+4. Cost: three cycles. A flush from MEM beats one from EX in the
+  same cycle, because it belongs to the older instruction.
 - **Stalled EX.** When EX has to wait (the data bus is not ready) while MEM
   and WB move on, the values it was being forwarded would be lost. A stalled
   EX therefore copies its forwarded operands into its own operand registers
@@ -129,30 +135,67 @@ responses by up to three cycles, from an LFSR so that both simulators see the
 same sequence. `make stall` reruns every test that way and requires identical
 retire traces.
 
-## Traps (until M3)
+## Traps and CSRs
 
-There are no CSRs and no trap handler yet. An instruction that cannot be
-executed is marked as a trap with a cause (numbered as in `mcause`) and
-carried to WB with no effect on registers or memory:
+An instruction **commits** when it leaves MEM. Before that it has changed no
+register and no CSR, and the only thing it may have done is put its load or
+store on the data bus, which an instruction marked as trapping never does.
+So everything that changes machine state for good happens at one place, in
+program order:
 
-| Cause | Detected in |
+| Committing instruction | What happens |
 |---|---|
-| 1 instruction access fault (`ibus` error) | ID |
-| 2 illegal instruction (includes ECALL, EBREAK, CSR for now) | ID |
-| 0 instruction address misaligned (jump target not a multiple of 4) | EX, on the jump |
-| 4 / 6 load / store address misaligned | EX |
-| 5 / 7 load / store access fault (`dbus` error) | MEM |
+| marked as a trap | `mepc` = its pc, `mcause`, `mtval` written; `MPIE` = `MIE`, `MIE` = 0; fetch restarts at the mtvec base. The instruction itself has no other effect |
+| CSRRW/S/C[I] | the CSR is read (the value goes to rd in WB) and written; fetch restarts at pc+4 |
+| MRET | `MIE` = `MPIE`, `MPIE` = 1; fetch restarts at `mepc` |
+| anything else | counts in `minstret` and moves to WB |
 
-When the trap is found, everything younger is discarded and fetching stops;
-everything older retires normally. The trapping instruction then appears once
-on the retire port with `rvfi_trap` set, and the core raises `trap` and
-stops. M3 will replace "stop" with a jump to the trap vector.
+All three special cases discard every younger instruction. That is what makes
+it safe: no instruction ever executes, or reaches the data bus, under CSR
+state older than its own, and a load or store behind a trap is stopped in EX
+by the same condition (`mem_kills_ex`). Refetching after every CSR
+instruction costs three cycles; CSR instructions are rare, and it removes any
+need to forward CSR results.
+
+Where traps are detected:
+
+| Cause | Detected in | `mtval` |
+|---|---|---|
+| 1 instruction access fault (`ibus` error) | ID | the pc |
+| 2 illegal instruction (also: CSR that does not exist, write to a read-only CSR) | ID | the instruction word |
+| 3 breakpoint (EBREAK), 11 ECALL from M-mode | ID | 0 |
+| 0 instruction address misaligned (jump target not a multiple of 4) | EX, on the jump; rd is not written | the target |
+| 4 / 6 load / store address misaligned | EX | the address |
+| 5 / 7 load / store access fault (`dbus` error) | MEM | the address |
+
+CSRs (`rtl/rv32_csr.v`; anything not listed is an illegal instruction):
+
+| CSR | Behaviour |
+|---|---|
+| `mstatus` | `MIE`, `MPIE` writable; `MPP` reads 3 (there is only machine mode); the rest 0 |
+| `mstatush`, `mip` | read 0 (no interrupt sources yet), writes ignored |
+| `misa` | reads `0x40000100` (RV32I), writes ignored |
+| `mie` | `MEIE`, `MTIE`, `MSIE` writable (no effect until interrupts exist) |
+| `mtvec` | base and mode bit 0 writable (direct and vectored); bit 1 reads 0 |
+| `mscratch`, `mtval` | 32 bits writable |
+| `mepc` | bits 1:0 read 0 |
+| `mcause` | interrupt bit and a 5-bit code |
+| `mcycle[h]`, `minstret[h]` | 64-bit counters, writable; a write to `minstret` replaces that instruction's own increment |
+| `cycle[h]`, `instret[h]` | read-only views of the above |
+| `mvendorid`, `marchid`, `mimpid`, `mhartid`, `mconfigptr` | read 0 |
+| `tselect`, `tdata1`, `tdata2` | read 0, writes ignored: there are no debug triggers |
+
+WFI is legal and completes at once (it will wait for an interrupt once
+interrupts exist). Whether a CSR exists and may be written is decided in ID
+from the instruction word alone; this will have to move once user mode makes
+it depend on the privilege level.
 
 ## Retire port
 
 `rvfi_*` follows the RISC-V Formal Interface in spirit (the full RVFI port
-comes with M8): one cycle per retired instruction, with its pc, the next pc,
-the register written, and the memory access. The testbench writes these as a
+comes with M8): one cycle per retired or trapping instruction, with its pc,
+the next pc, the register written, the memory access, whether it trapped (and
+then the cause and mtval), and any CSR write. The testbench writes these as a
 trace; `ref/rv32_ref.c` writes the same trace; `scripts/difftest.py` compares
 them. The testbench also checks that every data-bus request corresponds, in
 order, to a retired load or store, so an instruction that does not retire
@@ -166,4 +209,7 @@ cannot touch memory unnoticed.
 - **Redirect path.** The branch target goes from the EX comparator straight
   to the instruction-bus address in the same cycle. If that limits fmax on
   the GW1NR-9 it can be registered at the cost of a third penalty cycle.
+- **Bus-error path.** `dbus_rsp_err` in MEM redirects the fetch in the same
+  cycle, so there is a combinational path from the data-bus response to the
+  instruction-bus address. Register it if it shows up in timing.
 - **Branch prediction** is M7; the fetch unit will be reworked then.

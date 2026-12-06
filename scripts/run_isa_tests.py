@@ -13,6 +13,9 @@ selected test does not PASS. Writes build/isa_results_<sim>.json.
               RTL's retire trace and RESULT line to match it exactly
   --stall N   N != 0: the testbench inserts pseudo-random wait states on both
               buses (seed N); results and traces must not change
+  --try-suite SUITE
+              run a suite that is not in tests/isa_suites.txt yet, e.g.
+              "--try-suite rv32mi", to see which of its tests pass
 """
 import argparse
 import concurrent.futures as cf
@@ -128,6 +131,10 @@ def main():
     ap.add_argument("--stall", type=int, default=0, metavar="SEED",
                     help="non-zero: random bus wait states with this seed")
     ap.add_argument("--only", default="")
+    ap.add_argument("--try-suite", default="", metavar="SUITE",
+                    help="run this suite (p environment) instead of those in "
+                         "tests/isa_suites.txt, to see how far a suite that "
+                         "is not in the gate yet gets")
     ap.add_argument("--max-cycles", type=int, default=2_000_000)
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
@@ -135,7 +142,10 @@ def main():
     prefix = find_prefix()
     skips = {row[0]: " ".join(row[1:]) for row in read_list(ROOT / "tests/isa_skip.txt")}
     jobs = []
-    for suite, env, march in read_list(ROOT / "tests/isa_suites.txt"):
+    suites = read_list(ROOT / "tests/isa_suites.txt")
+    if a.try_suite:
+        suites = [(a.try_suite, "p", "rv32i_zicsr_zifencei")]
+    for suite, env, march in suites:
         for src in sorted((ISA / suite).glob("*.S")):
             tid = f"{suite}/{src.stem}"
             if a.only in tid:
@@ -166,7 +176,7 @@ def main():
         if a.verbose or kind != "PASS":
             print(f"  {kind:4} {tid:28} {res[5:] if kind == 'SKIP' else res}")
     BUILD.mkdir(exist_ok=True)
-    (BUILD / f"isa_results_{a.sim}{'_stall' if a.stall else ''}.json").write_text(json.dumps(
+    (BUILD / f"isa_results_{a.try_suite + '_' if a.try_suite else ''}{a.sim}{'_stall' if a.stall else ''}.json").write_text(json.dumps(
         {"sim": a.sim, "counts": counts, "results": results}, indent=1, sort_keys=True))
     label = a.sim + (" vs ref, traces compared" if a.diff and a.sim != "ref" else "")
     label += ", random bus stalls" if a.stall else ""
