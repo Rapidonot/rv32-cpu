@@ -141,14 +141,16 @@ module tb_top (
     reg        i_err,  d_err;
     reg [31:0] i_data, d_data;
 
+    // Outside the response cycle rdata and err carry rubbish on purpose: a
+    // core that samples them early must not happen to see the right value.
     assign ibus_rsp_valid = i_busy && i_cnt == 2'd0;
-    assign ibus_rsp_err   = i_err;
-    assign ibus_rsp_rdata = i_data;
+    assign ibus_rsp_err   = ibus_rsp_valid ? i_err  : 1'b1;
+    assign ibus_rsp_rdata = ibus_rsp_valid ? i_data : 32'hffff_ffff;
     assign ibus_req_ready = i_accept && (!i_busy || ibus_rsp_valid);
 
     assign dbus_rsp_valid = d_busy && d_cnt == 2'd0;
-    assign dbus_rsp_err   = d_err;
-    assign dbus_rsp_rdata = d_data;
+    assign dbus_rsp_err   = dbus_rsp_valid ? d_err  : 1'b1;
+    assign dbus_rsp_rdata = dbus_rsp_valid ? d_data : 32'hbad0_bad0;
     assign dbus_req_ready = d_accept && (!d_busy || dbus_rsp_valid);
 
     wire i_fire = ibus_req_valid && ibus_req_ready;
@@ -223,6 +225,13 @@ module tb_top (
         end
     end
 
+    // ----------------------------------------- protocol: one outstanding
+    // The core must not offer a request while it still waits for a response
+    // (docs/ARCHITECTURE.md, rule 3). This RAM model would simply not accept
+    // it, but a slave that can queue requests would.
+    wire i_overlap = ibus_req_valid && i_busy && !ibus_rsp_valid;
+    wire d_overlap = dbus_req_valid && d_busy && !dbus_rsp_valid;
+
     // ------------------------------------------------ protocol: stability
     // A data-bus request that was offered but not accepted must be offered
     // again, unchanged, in the next cycle (docs/ARCHITECTURE.md, rule 5).
@@ -251,7 +260,12 @@ module tb_top (
                             rvfi_mem_rdata, rvfi_mem_wdata, rvfi_pc_wdata);
             end
 
-            if (d_changed) begin
+            if (i_overlap || d_overlap) begin
+                done <= 1;
+                $display("RESULT ERROR %0s bus request offered while a response is outstanding cycles=%0d",
+                         d_overlap ? "data" : "instruction", cycles);
+                $finish;
+            end else if (d_changed) begin
                 done <= 1;
                 $display("RESULT ERROR data bus request changed before it was accepted cycles=%0d", cycles);
                 $finish;

@@ -170,8 +170,9 @@
 +assign dbus_req_wdata = ex_rs2v << {ex_rs1_imm[1:0], 3'b000};
 
 == branch_no_flush: the instruction behind a taken branch is not discarded
--ex_valid <= id_valid && id_advance && !flush && !ex_kill &&
-+ex_valid <= id_valid && id_advance && !ex_kill &&
+@rtl/rv32_fetch.v
+-assign out_valid = !flush && (count != 2'd0 || arriving);
++assign out_valid = (count != 2'd0 || arriving);
 
 == fencei_no_flush: FENCE.I does not refetch
 -assign flush    = ex_go && !ex_trap_now && (ex_jump || ex_is_fencei);
@@ -217,9 +218,7 @@
 == fetch_flush_pc_lost: a jump taken while the bus is busy restarts at the old pc
 @rtl/rv32_fetch.v
 -                if (flush)
--                    fetch_pc <= flush_pc;
 +                if (1'b0)
-+                    fetch_pc <= flush_pc;
 
 == fetch_buffer_order: a buffered instruction is overtaken by a newer one
 @rtl/rv32_fetch.v

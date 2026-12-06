@@ -405,9 +405,10 @@ module rv32_core #(
 
             // ---------------- ID -> EX
             if (ex_advance || ex_kill) begin
-                // A taken jump, a trap or a load-use stall puts a bubble
-                // into EX instead of the instruction in ID.
-                ex_valid <= id_valid && id_advance && !flush && !ex_kill &&
+                // A trap or a load-use stall puts a bubble into EX instead
+                // of the instruction in ID. So does a taken jump: the fetch
+                // unit withdraws its output (id_valid) while `flush` is high.
+                ex_valid <= id_valid && id_advance && !ex_kill &&
                             !(ex_go && ex_trap_now);
                 ex_pc        <= id_pc;
                 ex_insn      <= id_insn;

@@ -106,10 +106,11 @@ Rules:
 1. A request is transferred in a cycle where `req_valid` and `req_ready` are
    both high.
 2. Every accepted request gets exactly one response, at least one cycle
-   later. A synchronous-read block RAM answers in the next cycle; slower
+   later. `rsp_rdata` and `rsp_err` mean nothing outside that cycle. A synchronous-read block RAM answers in the next cycle; slower
    devices may take as long as they need.
-3. The core never has more than one request outstanding per bus, but it may
-   issue the next request in the same cycle the previous response arrives.
+3. The core never has more than one request outstanding per bus: it does not
+   even offer a request while it waits for a response. It may offer the next
+   request in the same cycle the previous response arrives.
    That is what gives one instruction per cycle from a block RAM.
 4. A slave may hold `req_ready` low for any number of cycles. `req_ready` and
    `rsp_valid` must not depend combinationally on `req_valid`.
