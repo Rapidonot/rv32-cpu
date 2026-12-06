@@ -1,0 +1,67 @@
+# Cycle budgets for 'make bench' (scripts/bench.py --config <name>).
+#
+#   <config> <benchmark> <max cycles>
+#
+# config: small    the SoC as built by default (iterative multiplier), rv32im code
+#         small-c  the same, programs compiled to compressed code (rv32imac)
+#         fast     single-cycle multiplier (MUL_FAST=1), rv32im code
+#         fast-c   the same with compressed code
+# cycles: Dhrystone: the 500 timed runs; CoreMark: its "Total ticks" (40
+#         iterations); the others: their measured region.
+#
+# A run that needs more cycles than its budget fails the gate. That is how
+# the gate notices when a performance feature (branch prediction, the
+# library's word-at-a-time string functions, ...) stops working: nothing else
+# changes when it does. Each budget is the measured value plus 2%, so that a
+# compiler that lays code out slightly differently does not trip it.
+#
+# Rules: a budget may be lowered when the core or the library gets faster
+# (measure with `scripts/bench.py --config <name> --measure`, plus the
+# --march and --sim-dir options that 'make bench' uses for that config). It
+# may be raised only for a stated reason that is not "it got slower by
+# accident", written here next to the entry.
+
+
+small    dhrystone     273398   # measured 268037
+small    coremark    26792204   # measured 26266866
+small    median          4824   # measured 4729
+small    multiply       24295   # measured 23818
+small    qsort         141417   # measured 138644
+small    rsort         174586   # measured 171162
+small    towers          3977   # measured 3899
+small    vvadd           2471   # measured 2422
+small    memcpy         20454   # measured 20052
+small    spmv         2151620   # measured 2109431
+
+small-c  dhrystone     284620   # measured 279039
+small-c  coremark    27272220   # measured 26737470
+small-c  median          5029   # measured 4930
+small-c  multiply       27559   # measured 27018
+small-c  qsort         158003   # measured 154904
+small-c  rsort         179803   # measured 176277
+small-c  towers          3984   # measured 3905
+small-c  vvadd           2472   # measured 2423
+small-c  memcpy         24535   # measured 24053
+small-c  spmv         2164675   # measured 2122230
+
+fast     dhrystone     256568   # measured 251537
+fast     coremark    14141429   # measured 13864146
+fast     median          4824   # measured 4729
+fast     multiply       24295   # measured 23818
+fast     qsort         141417   # measured 138644
+fast     rsort         174586   # measured 171162
+fast     towers          3977   # measured 3899
+fast     vvadd           2471   # measured 2422
+fast     memcpy         20454   # measured 20052
+fast     spmv          862307   # measured 845399
+
+fast-c   dhrystone     267790   # measured 262539
+fast-c   coremark    14621446   # measured 14334750
+fast-c   median          5029   # measured 4930
+fast-c   multiply       27559   # measured 27018
+fast-c   qsort         158003   # measured 154904
+fast-c   rsort         179803   # measured 176277
+fast-c   towers          3984   # measured 3905
+fast-c   vvadd           2472   # measured 2423
+fast-c   memcpy         24535   # measured 24053
+fast-c   spmv          875362   # measured 858198

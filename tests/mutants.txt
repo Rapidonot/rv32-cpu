@@ -314,17 +314,8 @@
 +assign out_valid = total != 3'd0 && total >= need;
 
 == fencei_no_flush: FENCE.I does not refetch
--assign ex_flush = ex_go && !ex_trap_now && (ex_jump || ex_is_fencei);
-+assign ex_flush = ex_go && !ex_trap_now && ex_jump;
-
-# Retired on 2026-12-06 (second run): "a jump redirects the fetch before it
-# leaves EX" (ex_go without ex_advance). It is not a bug. While the jump is
-# stalled in EX the fetch is redirected early, perhaps several times, but
-# the normal redirect still happens in the cycle the jump leaves, and it
-# resets everything the early ones touched; only fetches are wasted. (At M2
-# the same line also moved the instruction from EX to MEM, and the mutant
-# was a real bug then; it stopped being one when MEM got its own signal.)
-# PROGRESS.md, 2026-12-06 second run, has the details.
+-assign ex_flush = ex_go && !ex_trap_now && ((ex_jump != ex_pred) || ex_is_fencei);
++assign ex_flush = ex_go && !ex_trap_now && (ex_jump != ex_pred);
 
 # ------------------------------------------------- misaligned accesses
 
@@ -393,7 +384,7 @@
 
 == fetch_buffer_overflow: fetch issues a request with no room for the response
 @rtl/rv32_fetch.v
--wire room = flush || (count_next <= 3'd2);
+-wire room = restart || (count_next <= 3'd2);
 +wire room = 1'b1;
 
 == fetch_two_outstanding: fetch issues a request while one is outstanding
@@ -403,8 +394,8 @@
 
 == fetch_flush_pc_lost: a jump taken while the bus is busy restarts at the old pc
 @rtl/rv32_fetch.v
--                if (flush)
-+                if (1'b0)
+-fetch_word <= restart_pc[31:2];
++fetch_word <= fetch_word;
 
 == fetch_buffer_order: a buffered instruction is overtaken by a newer one
 @rtl/rv32_fetch.v
@@ -955,7 +946,7 @@
 
 == c_fetch_no_skip: after a jump to 2 mod 4 the lower half of the word is not thrown away
 @rtl/rv32_fetch.v
--wire flush_odd = (RVC != 0) && flush_pc[1];
+-wire flush_odd = (RVC != 0) && restart_pc[1];
 +wire flush_odd = 1'b0;
 
 == c_fetch_always_two: every instruction takes two parcels
@@ -965,8 +956,8 @@
 
 == c_fetch_room: a request is issued with room for one parcel only
 @rtl/rv32_fetch.v
--wire room = flush || (count_next <= 3'd2);
-+wire room = flush || (count_next <= 3'd3);
+-wire room = restart || (count_next <= 3'd2);
++wire room = restart || (count_next <= 3'd3);
 
 == c_fetch_err_first: a fetch error in the second parcel of an instruction is ignored
 @rtl/rv32_fetch.v
@@ -1235,3 +1226,42 @@
 @rtl/rv32_cexpand.v
 -insn    = {imm_lwsp, 5'd2, 3'b010, rd, OP_LOAD};
 +insn    = {imm_lwsp, 5'd1, 3'b010, rd, OP_LOAD};
+
+# ------------------------------------------------------ branch prediction
+# A prediction that is wrong or missing changes no result if EX corrects it,
+# only the cycle count. Those mutants (bp_off, bp_refetch_always,
+# bp_all_branches) can only be caught by the cycle budgets of 'make bench'.
+
+== bp_off: nothing is ever predicted taken
+-wire        id_pred   = (BPRED != 0) && id_valid && !id_trap &&
++wire        id_pred   = 1'b0 && id_valid && !id_trap &&
+
+== bp_refetch_always: a correctly predicted jump is refetched from EX all the same
+-assign ex_flush = ex_go && !ex_trap_now && ((ex_jump != ex_pred) || ex_is_fencei);
++assign ex_flush = ex_go && !ex_trap_now && ((ex_jump || ex_pred) || ex_is_fencei);
+
+== bp_all_branches: forward branches are predicted taken too
+-(id_is_jal || (id_is_branch && id_imm[31]));
++(id_is_jal || id_is_branch);
+
+== bp_not_corrected: a branch predicted taken that is not taken is not corrected
+-assign ex_flush = ex_go && !ex_trap_now && ((ex_jump != ex_pred) || ex_is_fencei);
++assign ex_flush = ex_go && !ex_trap_now && ((ex_jump && !ex_pred) || ex_is_fencei);
+
+== bp_target: the predicted target is not the jump's target
+-wire [31:0] id_target = id_pc + id_imm;
++wire [31:0] id_target = id_pc + 32'd8;
+
+== bp_pred_lost: EX does not know that the instruction was predicted taken
+-ex_pred      <= id_pred;
++ex_pred      <= 1'b0;
+
+== bp_redirect_unconsumed: the fetch follows a predicted jump that decode has not taken yet
+@rtl/rv32_fetch.v
+-wire        restart    = flush || (redirect && consume);
++wire        restart    = flush || redirect;
+
+== bp_stale_response: a word requested before a predicted jump is used after it
+@rtl/rv32_fetch.v
+-end else if (restart && pending) begin
++end else if (flush && pending) begin

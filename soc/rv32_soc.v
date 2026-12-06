@@ -18,7 +18,8 @@ module rv32_soc #(
     parameter [15:0] UART_DIV    = 16'd233, // clock cycles per bit - 1
     parameter        PMP_ENTRIES = 0,
     parameter        MUL_FAST    = 0,
-    parameter        RVC         = 1
+    parameter        RVC         = 1,
+    parameter        BPRED       = 1
 ) (
     input  wire       clk,
     input  wire       rst,
@@ -53,7 +54,8 @@ module rv32_soc #(
         .RESET_PC    (RAM_BASE),
         .PMP_ENTRIES (PMP_ENTRIES),
         .MUL_FAST    (MUL_FAST),
-        .RVC         (RVC)
+        .RVC         (RVC),
+        .BPRED       (BPRED)
     ) core (
         .clk            (clk),
         .rst            (rst),

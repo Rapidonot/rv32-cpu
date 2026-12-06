@@ -45,6 +45,15 @@ module rv32_fetch #(
     input  wire [31:0] flush_pc,
     /* verilator lint_on UNUSEDSIGNAL */
 
+    // The instruction handed to decode in this cycle is a jump predicted
+    // taken: once it has been consumed, continue at redirect_pc. Unlike a
+    // flush this keeps the instruction itself; only what was fetched behind
+    // it is discarded. Ignored in a cycle in which nothing is consumed.
+    input  wire        redirect,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  wire [31:0] redirect_pc,
+    /* verilator lint_on UNUSEDSIGNAL */
+
     output wire        req_valid,
     input  wire        req_ready,
     output wire [31:0] req_addr,
@@ -107,14 +116,20 @@ module rv32_fetch #(
 
     // The response to a request issued now brings two parcels, and decode
     // may be stalled when it arrives: there must be room for both.
-    wire room = flush || (count_next <= 3'd2);
+    // Restart: by a flush, or behind a jump predicted taken that decode
+    // takes in this cycle. Either way everything still in the buffer or on
+    // its way is dropped and fetching continues at restart_pc.
+    wire        restart    = flush || (redirect && consume);
+    wire [31:1] restart_pc = flush ? flush_pc[31:1] : redirect_pc[31:1];
+
+    wire room = restart || (count_next <= 3'd2);
     wire idle = !pending || rsp_valid;      // one outstanding request at a time
 
     assign req_valid = !rst && room && idle;
-    assign req_addr  = flush ? {flush_pc[31:2], 2'b00} : {fetch_word, 2'b00};
+    assign req_addr  = restart ? {restart_pc[31:2], 2'b00} : {fetch_word, 2'b00};
 
     wire req_fire  = req_valid && req_ready;
-    wire flush_odd = (RVC != 0) && flush_pc[1];
+    wire flush_odd = (RVC != 0) && restart_pc[1];
 
     always @(posedge clk) begin
         if (rst) begin
@@ -130,26 +145,26 @@ module rv32_fetch #(
                 pending      <= 1'b1;
                 pending_kill <= 1'b0;
                 pending_word <= req_addr[31:2];
-                pending_skip <= flush ? flush_odd : fetch_skip;
+                pending_skip <= restart ? flush_odd : fetch_skip;
                 fetch_word   <= req_addr[31:2] + 30'd1;
                 fetch_skip   <= 1'b0;
             end else begin
                 if (rsp_valid) begin
                     pending      <= 1'b0;
                     pending_kill <= 1'b0;
-                end else if (flush && pending) begin
+                end else if (restart && pending) begin
                     pending_kill <= 1'b1;
                 end
-                if (flush) begin
-                    fetch_word <= flush_pc[31:2];
+                if (restart) begin
+                    fetch_word <= restart_pc[31:2];
                     fetch_skip <= flush_odd;
                 end
             end
 
             // ---- parcels
-            if (flush) begin
+            if (restart) begin
                 count   <= 3'd0;
-                head_pc <= flush_pc[31:1];
+                head_pc <= restart_pc[31:1];
             end else begin
                 count   <= count_next;
                 head_pc <= head_pc + {28'd0, used};

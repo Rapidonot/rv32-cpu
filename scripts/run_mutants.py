@@ -10,7 +10,9 @@ three again with random bus wait states. A mutant that survives all of
 those is also tried on the build with the multi-cycle multiplier (`make
 mulslow`), since a bug in that multiplier does not exist in the default
 build, on the build without the C extension (`make norvc`) for the same
-reason, and then on the C programs that run on the whole SoC (`make
+reason, on the benchmarks with their cycle budgets (`make bench`: a bug in
+a performance feature changes no result, only how long things take), and
+then on the C programs that run on the whole SoC (`make
 soc-test`). A mutant of a file under soc/ is tried on `make soc-test` only: the other
 checks do not contain the SoC. Prints which caught it. Exits
 non-zero if a mutant survives them all,
@@ -35,7 +37,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = "baseline_unchanged"
 # Tried only on what the checks above let through (they cost a build each).
-EXTRA = [("mulslow", "mulslow"), ("norvc", "norvc"), ("soc", "soc-test")]
+EXTRA = [("mulslow", "mulslow"), ("norvc", "norvc"), ("soc", "soc-test"), ("bench", "bench")]
 CHECKS = [("isa", "isa"), ("directed", "directed-verilator"), ("random", "random-verilator"),
           ("stall", "stall-verilator")]
 
@@ -119,12 +121,12 @@ def main():
             (work / f"{label}.log").write_text(r.stdout + r.stderr)
             # Failures of the machinery are not catches.
             for sign in ("cannot open", "BUILD_ERROR", "NO_RESULT", "HOST_TIMEOUT", "missing +hex",
-                         "log missing", "trace file missing"):
+                         "log missing", "trace file missing", "No space left"):
                 if sign in r.stdout + r.stderr:
                     return "BROKEN", f"'{goal}' hit an infrastructure error: {sign} (see {work}/{label}.log)"
             if r.returncode != 0:
                 # A mutant that does not even build proves nothing.
-                if not any(sign in r.stdout for sign in ("passed", "seeds match", "SoC program")):
+                if not any(sign in r.stdout for sign in ("passed", "seeds match", "SoC program", "Dhrystone")):
                     return "BROKEN", f"'{goal}' did not run (see {work}/{label}.log)"
                 caught.append(label)
         if caught:

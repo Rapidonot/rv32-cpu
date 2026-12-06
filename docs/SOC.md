@@ -77,6 +77,7 @@ flow really does is for M9 to confirm.
 | `PMP_ENTRIES` | 0 | passed to the core |
 | `MUL_FAST` | 0 | passed to the core: the iterative multiplier |
 | `RVC` | 1 | passed to the core: the C extension, so programs may be compiled to compressed code (`-march=rv32imac`) |
+| `BPRED` | 1 | passed to the core: static branch prediction |
 
 The core parameters default to the small configuration because of what
 `make synth-stat` says about size (PROGRESS.md, 2026-12-06).

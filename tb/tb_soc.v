@@ -34,6 +34,7 @@ module tb_soc (
     parameter        PMP_ENTRIES = 0;
     parameter        MUL_FAST    = 0;
     parameter        RVC         = 1;
+    parameter        BPRED       = 1;
 
     wire       uart_tx;
     reg        uart_rx;             // the line into the SoC, driven below
@@ -45,7 +46,8 @@ module tb_soc (
         .UART_DIV    (UART_DIV),
         .PMP_ENTRIES (PMP_ENTRIES),
         .MUL_FAST    (MUL_FAST),
-        .RVC         (RVC)
+        .RVC         (RVC),
+        .BPRED       (BPRED)
     ) soc (
         .clk      (clk),
         .rst      (rst),

@@ -49,7 +49,30 @@ def main():
     ap.add_argument("--sim-dir", default=None, help="directory holding Vtb_soc (default: build/sim_soc)")
     ap.add_argument("--label", default="SoC as built by default")
     ap.add_argument("--march", default="rv32im", help="rv32im (default) or rv32imac (compressed code)")
+    ap.add_argument("--config", default="", metavar="NAME",
+                    help="check the cycle counts against the budgets for this "
+                         "configuration in tests/perf_budget.txt")
+    ap.add_argument("--measure", action="store_true",
+                    help="also print 'MEASURED <config> <benchmark> <cycles>' lines, "
+                         "from which tests/perf_budget.txt is written")
     a = ap.parse_args()
+
+    # Cycle budgets: "<config> <benchmark> <max cycles>". A performance
+    # feature that stops working does not change any result, only the cycle
+    # counts; this is what makes the gate notice.
+    budgets = {}
+    for line in (run_soc.isa.ROOT / "tests/perf_budget.txt").read_text().splitlines():
+        f = line.split("#", 1)[0].split()
+        if len(f) == 3 and f[0] == a.config:
+            budgets[f[1]] = int(f[2])
+    over = []
+
+    def budget(name, cycles):
+        if a.measure:
+            print(f"MEASURED {a.config} {name} {cycles}")
+        if name in budgets and cycles > budgets[name]:
+            over.append(f"{name}: {cycles} cycles, budget {budgets[name]}")
+        budgets.pop(name, None)
 
     result, output, size, problems = run_soc.run_program(
         "dhrystone", "verilator", sim_dir=Path(a.sim_dir) if a.sim_dir else None, march=a.march)
@@ -70,6 +93,7 @@ def main():
           f"({cycles / instret:.2f} cycles per instruction); "
           f"{per_mhz:.0f} Dhrystones/s per MHz = {per_mhz / 1757:.3f} DMIPS/MHz; "
           f"program {size} bytes")
+    budget("dhrystone", cycles)
 
     failed = False
     result, output, size, problems = run_soc.run_program(
@@ -85,6 +109,7 @@ def main():
         print(f"CoreMark ({a.label}): {n} iterations in simulation, output verified; "
               f"{t / n:.0f} cycles per iteration = {1e6 * n / t:.3f} iterations/s per MHz "
               f"(not a reportable CoreMark score: the run is too short); program {size} bytes")
+        budget("coremark", t)
 
     names = [l.split("#", 1)[0].strip() for l in (run_soc.SW / "rvbench/benchmarks.txt").read_text().splitlines()]
     for name in filter(None, names):
@@ -99,7 +124,12 @@ def main():
         cycles, instret = int(m.group(1)), int(m.group(2))
         print(f"  {name:9} result verified; {cycles:8} cycles, {instret:8} instructions, "
               f"{cycles / instret:.2f} cycles per instruction")
-    sys.exit(1 if failed else 0)
+        budget(name, cycles)
+    for line in over:
+        print(f"  OVER BUDGET ({a.config}) {line}")
+    for name in budgets:
+        print(f"  OVER BUDGET ({a.config}) {name}: in tests/perf_budget.txt but not measured")
+    sys.exit(1 if failed or over or budgets else 0)
 
 
 if __name__ == "__main__":

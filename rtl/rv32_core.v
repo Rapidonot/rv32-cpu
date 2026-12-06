@@ -41,7 +41,13 @@ module rv32_core #(
     // any even address. 0: 16-bit encodings are illegal instructions, and a
     // jump to an address that is not a multiple of four traps (see
     // docs/ARCHITECTURE.md for what else differs).
-    parameter        RVC = 1
+    parameter        RVC = 1,
+    // 1: JAL, and conditional branches that go backwards, are predicted
+    // taken in ID and the fetch continues at their target at once, so that
+    // they cost no cycle when the prediction is right. 0: every taken
+    // branch and jump costs one cycle (docs/ARCHITECTURE.md, "Branch
+    // prediction").
+    parameter        BPRED = 1
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -114,6 +120,7 @@ module rv32_core #(
     reg        ex_is_load, ex_is_store, ex_is_fencei, ex_is_muldiv, ex_alu_imm, ex_alu_alt;
     reg        ex_is_csr, ex_csr_writes, ex_csr_imm, ex_is_mret;
     reg        ex_is_lr, ex_is_sc, ex_is_amo;
+    reg        ex_pred;             // predicted taken in ID: the fetch already follows its target
     reg        ex_trap;             // already known to trap when it left ID
     reg [3:0]  ex_cause;
     reg        ex_fetch_err2;       // the fetch failed in the instruction's second parcel
@@ -230,6 +237,8 @@ module rv32_core #(
         .rst       (rst),
         .flush     (flush),
         .flush_pc  (flush_pc),
+        .redirect  (id_pred),
+        .redirect_pc (id_target),
         .req_valid (ibus_req_valid),
         .req_ready (ibus_req_ready),
         .req_addr  (ibus_req_addr),
@@ -313,6 +322,14 @@ module rv32_core #(
     // A fetch that failed: bus error, or PMP does not allow execution there.
     wire       id_no_exec = id_fetch_err;
     wire       id_trap  = id_no_exec || id_illegal || id_is_ecall || id_is_ebreak;
+    // Branch prediction, static: a JAL is always taken, a conditional
+    // branch probably is if it goes backwards (the bottom of a loop). The
+    // target of both is pc + immediate. EX checks the outcome and corrects
+    // the fetch if the branch went the other way (see ex_flush).
+    wire        id_pred   = (BPRED != 0) && id_valid && !id_trap &&
+                            (id_is_jal || (id_is_branch && id_imm[31]));
+    wire [31:0] id_target = id_pc + id_imm;
+
     wire [3:0] id_cause = id_no_exec   ? CAUSE_FETCH_ACCESS :
                           id_illegal   ? CAUSE_ILLEGAL :
                           id_is_ecall  ? CAUSE_ECALL_M : CAUSE_BREAKPOINT;
@@ -500,10 +517,13 @@ module rv32_core #(
     wire ex_go_step = ex_valid && ex_step    && !ex_kill;
     wire ex_go      = ex_valid && ex_advance && !ex_kill;
 
-    // Redirect the fetch when a jump leaves EX. FENCE.I refetches the
+    // Redirect the fetch when an instruction leaves EX and the fetch is not
+    // where it should be: a jump or taken branch that was not predicted
+    // (to its target), or a branch predicted taken that is not (to the next
+    // instruction); ex_npc is right in both cases. FENCE.I refetches the
     // instructions behind it, which may have been fetched before an older
     // store changed them.
-    assign ex_flush = ex_go && !ex_trap_now && (ex_jump || ex_is_fencei);
+    assign ex_flush = ex_go && !ex_trap_now && ((ex_jump != ex_pred) || ex_is_fencei);
 
     // A flush from MEM is older than one from EX and wins.
     assign flush    = mem_flush || ex_flush;
@@ -756,6 +776,7 @@ module rv32_core #(
                 ex_is_lr     <= id_is_lr;
                 ex_is_sc     <= id_is_sc;
                 ex_is_amo    <= id_is_amo;
+                ex_pred      <= id_pred;
                 ex_trap      <= id_trap;
                 ex_cause     <= id_cause;
                 ex_fetch_err2 <= id_fetch_err2;

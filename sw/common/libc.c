@@ -73,33 +73,86 @@ int printf(const char *fmt, ...) {
     return count;
 }
 
-void *memcpy(void *dst, const void *src, size_t n) {
+/* The string and memory functions work a word at a time where they can:
+ * a byte loop costs four to five instructions per byte on this core, and
+ * programs like Dhrystone spend most of their time in strcpy and strcmp.
+ * Word access to memory of any type goes through word_t (may_alias). A
+ * whole aligned word is read even if the string ends inside it; an aligned
+ * word never reaches into the next one, so this cannot touch memory that a
+ * byte loop would not also have been allowed to read on this machine.
+ *
+ * NOLOOPLIB: without it the compiler may recognise these loops and replace
+ * them with calls to memcpy and memset, that is, to themselves. */
+typedef uint32_t __attribute__((may_alias)) word_t;
+#define NOLOOPLIB   __attribute__((optimize("no-tree-loop-distribute-patterns")))
+#define ALIGNED(p)  ((((uintptr_t)(p)) & 3) == 0)
+/* Non-zero if some byte of w is zero. */
+#define HAS_ZERO(w) (((w) - 0x01010101u) & ~(w) & 0x80808080u)
+
+NOLOOPLIB void *memcpy(void *dst, const void *src, size_t n) {
     unsigned char *d = dst;
     const unsigned char *s = src;
+    if (n >= 8 && (((uintptr_t)d ^ (uintptr_t)s) & 3) == 0) {
+        while (!ALIGNED(d)) { *d++ = *s++; n--; }       /* both become aligned together */
+        word_t *dw = (word_t *)d;
+        const word_t *sw = (const word_t *)s;
+        for (; n >= 4; n -= 4) *dw++ = *sw++;
+        d = (unsigned char *)dw;
+        s = (const unsigned char *)sw;
+    }
     while (n--) *d++ = *s++;
     return dst;
 }
 
-void *memset(void *dst, int c, size_t n) {
+NOLOOPLIB void *memset(void *dst, int c, size_t n) {
     unsigned char *d = dst;
+    if (n >= 8) {
+        uint32_t w = (unsigned char)c * 0x01010101u;
+        while (!ALIGNED(d)) { *d++ = (unsigned char)c; n--; }
+        word_t *dw = (word_t *)d;
+        for (; n >= 4; n -= 4) *dw++ = w;
+        d = (unsigned char *)dw;
+    }
     while (n--) *d++ = (unsigned char)c;
     return dst;
 }
 
 size_t strlen(const char *s) {
-    size_t n = 0;
-    while (s[n]) n++;
-    return n;
+    const char *p = s;
+    while (!ALIGNED(p)) {
+        if (!*p) return (size_t)(p - s);
+        p++;
+    }
+    const word_t *w = (const word_t *)p;
+    while (!HAS_ZERO(*w)) w++;
+    p = (const char *)w;
+    while (*p) p++;
+    return (size_t)(p - s);
 }
 
 char *strcpy(char *dst, const char *src) {
     char *d = dst;
+    if (ALIGNED((uintptr_t)d | (uintptr_t)src)) {
+        word_t *dw = (word_t *)d;
+        const word_t *sw = (const word_t *)src;
+        uint32_t w = *sw;
+        while (!HAS_ZERO(w)) { *dw++ = w; w = *++sw; }
+        d = (char *)dw;
+        src = (const char *)sw;
+    }
     while ((*d++ = *src++))
         ;
     return dst;
 }
 
 int strcmp(const char *a, const char *b) {
+    if (ALIGNED((uintptr_t)a | (uintptr_t)b)) {
+        const word_t *x = (const word_t *)a, *y = (const word_t *)b;
+        uint32_t w = *x;
+        while (w == *y && !HAS_ZERO(w)) { y++; w = *++x; }
+        a = (const char *)x;
+        b = (const char *)y;
+    }
     while (*a && *a == *b) { a++; b++; }
     return (unsigned char)*a - (unsigned char)*b;
 }
