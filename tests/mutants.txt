@@ -409,3 +409,111 @@
 @rtl/rv32_fetch.v
 -assign out_insn  = (count != 2'd0) ? buf_insn[0] : rsp_rdata;
 +assign out_insn  = arriving ? rsp_rdata : buf_insn[0];
+
+# -------------------------------------------------------------- interrupts
+
+== irq_ignores_mstatus_mie: interrupts are taken with mstatus.MIE clear
+@rtl/rv32_csr.v
+-assign irq_pending = mstatus_mie && irq_any;
++assign irq_pending = irq_any;
+
+== irq_ignores_mie_bit: the software interrupt ignores mie.MSIE
+@rtl/rv32_csr.v
+-wire take_soft = irq_software && mie_msie;
++wire take_soft = irq_software;
+
+== irq_never_taken: interrupts are never taken
+@rtl/rv32_csr.v
+-assign irq_pending = mstatus_mie && irq_any;
++assign irq_pending = 1'b0;
+
+== irq_timer_before_soft: the timer interrupt outranks the software interrupt
+@rtl/rv32_csr.v
+-take_soft ? 4'd3  :
++(take_soft && !take_tmr) ? 4'd3  :
+
+== irq_soft_before_ext: the software interrupt outranks the external interrupt
+@rtl/rv32_csr.v
+-assign irq_code    = take_ext  ? 4'd11 :
++assign irq_code    = (take_ext && !take_soft) ? 4'd11 :
+
+== irq_cause_no_bit31: an interrupt is recorded as an exception (mcause bit 31 clear)
+-.trap_interrupt (mem_irq),
++.trap_interrupt (1'b0),
+
+== irq_not_vectored: interrupts enter at the mtvec base in vectored mode
+@rtl/rv32_csr.v
+-assign trap_vector = (trap_interrupt && mtvec[0]) ? mtvec_base + {25'd0, trap_code, 2'b00}
++assign trap_vector = (1'b0 && mtvec[0]) ? mtvec_base + {25'd0, trap_code, 2'b00}
+
+== irq_vectors_exceptions: exceptions are vectored too
+@rtl/rv32_csr.v
+-assign trap_vector = (trap_interrupt && mtvec[0]) ? mtvec_base + {25'd0, trap_code, 2'b00}
++assign trap_vector = mtvec[0] ? mtvec_base + {25'd0, trap_code, 2'b00}
+
+== irq_vector_times_one: the vector offset is the cause, not four times the cause
+@rtl/rv32_csr.v
+-assign trap_vector = (trap_interrupt && mtvec[0]) ? mtvec_base + {25'd0, trap_code, 2'b00}
++assign trap_vector = (trap_interrupt && mtvec[0]) ? mtvec_base + {27'd0, trap_code}
+
+== irq_withdraws_request: an interrupt withdraws a bus request that was not accepted yet
+-wire        ex_irq = ex_valid && irq_pending && !ex_second && !ex_req_held;
++wire        ex_irq = ex_valid && irq_pending && !ex_second;
+
+== irq_between_halves: an interrupt is taken between the halves of a split access
+-wire        ex_irq = ex_valid && irq_pending && !ex_second && !ex_req_held;
++wire        ex_irq = ex_valid && irq_pending && !ex_req_held;
+
+# Tried and dropped, because it is not a bug: "an interrupted jump still
+# redirects the fetch" (ex_flush without the interrupt in ex_trap_now). The
+# trap's own redirect from MEM follows one cycle later and wins, so the only
+# effect is one wasted fetch; nothing architectural changes and nothing can
+# catch it.
+
+== irq_store_still_written: an interrupted load or store still goes to the bus
+-wire ex_access   = ex_valid && !ex_trap_now && (ex_is_load || ex_is_store);
++wire ex_access   = ex_valid && !(ex_trap_now && !(irq_pending && !ex_second && !ex_req_held)) && (ex_is_load || ex_is_store);
+
+== irq_mepc_next: an interrupt saves the address of the next instruction in mepc
+-.trap_epc     (mem_pc),
++.trap_epc     (mem_irq ? mem_npc : mem_pc),
+
+== irq_cause_from_ex: the interrupt cause is the one seen in EX, not the one pending at commit
+-wire [3:0]  trap_cause = (mem_irq && irq_any) ? irq_code  :
++wire [3:0]  trap_cause = 1'b0 ? irq_code  :
+
+== irq_tval_pc: an interrupt writes the pc to mtval
+-wire [31:0] ex_tval_now  = ex_irq  ? 32'd0 :
++wire [31:0] ex_tval_now  = ex_irq  ? ex_pc :
+
+== irq_exception_first: an instruction's own exception is taken although an interrupt is pending
+-wire [3:0]  ex_cause_now = ex_irq  ? irq_code :
++wire [3:0]  ex_cause_now = (ex_irq && !ex_trap) ? irq_code :
+-wire [31:0] ex_tval_now  = ex_irq  ? 32'd0 :
++wire [31:0] ex_tval_now  = (ex_irq && !ex_trap) ? 32'd0 :
+-mem_irq      <= ex_irq;
++mem_irq      <= ex_irq && !ex_trap;
+
+== irq_counts_in_minstret: an interrupted instruction counts in minstret
+-.instr_commit (mem_commit && !mem_trap_any),
++.instr_commit (mem_commit && !(mem_trap_any && !mem_irq)),
+
+== mip_reads_zero: mip always reads 0
+@rtl/rv32_csr.v
+-MIP:               rdata = {20'd0, irq_external, 3'd0, irq_timer, 3'd0, irq_software, 3'd0};
++MIP:               rdata = 32'd0;
+
+== mip_bits_swapped: mip shows the timer request as MSIP and the software request as MTIP
+@rtl/rv32_csr.v
+-MIP:               rdata = {20'd0, irq_external, 3'd0, irq_timer, 3'd0, irq_software, 3'd0};
++MIP:               rdata = {20'd0, irq_external, 3'd0, irq_software, 3'd0, irq_timer, 3'd0};
+
+== irq_external_uses_mtie: the external interrupt is enabled by mie.MTIE
+@rtl/rv32_csr.v
+-wire take_ext  = irq_external && mie_meie;
++wire take_ext  = irq_external && mie_mtie;
+
+== irq_mie_not_cleared: taking an interrupt leaves mstatus.MIE set
+@rtl/rv32_csr.v
+-                mstatus_mie  <= 1'b0;
++                mstatus_mie  <= trap_interrupt && mstatus_mie;
