@@ -8,6 +8,8 @@
 #   make isa-ref ISA tests on the reference model alone
 #   make directed  hand-written tests of traps and bus errors, RTL vs reference
 #   make random  random programs, RTL vs reference model, on both simulators
+#   make stall   the ISA, directed and random checks again with pseudo-random
+#                wait states on both buses, on both simulators
 #   make mutants prove the checks catch bugs: inject each RTL bug in
 #                tests/mutants.txt and require a failure (slow; not in check)
 #   make lint    Verilator lint, warnings are errors
@@ -24,9 +26,9 @@ TB       := tb/tb_top.v
 NPROC    := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top
 
-.PHONY: check lint sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog mutants clean
+.PHONY: check lint sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
-check: lint isa-ref isa isa-iverilog directed random
+check: lint isa-ref isa isa-iverilog directed random stall
 	@echo "CHECK PASSED"
 
 lint:
@@ -75,6 +77,19 @@ random-verilator: sim ref
 
 random-iverilog: sim-iverilog ref
 	python3 scripts/run_random.py --sim iverilog --seeds $(SEEDS)
+
+# The same programs with random bus wait states. Traces must be unchanged.
+stall: stall-verilator stall-iverilog
+
+stall-verilator: sim ref
+	python3 scripts/run_isa_tests.py --sim verilator --diff --stall 1
+	python3 scripts/run_directed.py --sim verilator --stall 2
+	python3 scripts/run_random.py --sim verilator --seeds $(SEEDS) --stall 1000
+
+stall-iverilog: sim-iverilog ref
+	python3 scripts/run_isa_tests.py --sim iverilog --diff --stall 1
+	python3 scripts/run_directed.py --sim iverilog --stall 2
+	python3 scripts/run_random.py --sim iverilog --seeds $(SEEDS) --stall 1000
 
 mutants:
 	python3 scripts/run_mutants.py

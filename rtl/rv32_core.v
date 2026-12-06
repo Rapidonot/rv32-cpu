@@ -1,15 +1,24 @@
-// rv32_core.v - single-cycle RV32I core (milestone M0 baseline).
+// rv32_core.v - five-stage pipelined RV32I core.
 //
-// One instruction per clock. Instruction and data memories are read
-// combinationally and written synchronously. There is no CSR or trap handling
-// yet: ECALL, EBREAK, CSR instructions, illegal encodings, misaligned jump
-// targets and misaligned loads/stores raise `trap`, which freezes the core
-// before the offending instruction changes any state. Later milestones
-// replace this with a pipeline and real trap handling.
+//   IF   rv32_fetch issues the address on the instruction bus
+//   ID   the instruction arrives; decode, read registers
+//   EX   forward operands, ALU, resolve branches, issue the data-bus request
+//   MEM  wait for the data-bus response, align load data
+//   WB   write the register file; the instruction retires (rvfi_*)
 //
-// The rvfi_* outputs describe each retired instruction (in the style of the
-// RISC-V Formal Interface) and are what the testbench traces and compares
-// against the reference model in ref/.
+// Both buses use a request/response protocol that suits synchronous-read
+// block RAM and tolerates any number of wait states (docs/ARCHITECTURE.md).
+//
+// Hazards: results are forwarded from MEM and WB into EX; an instruction that
+// needs the result of a load directly ahead of it waits one cycle in ID;
+// branches are predicted not-taken and resolved in EX, so a taken branch or
+// jump discards the two younger instructions.
+//
+// There is no CSR or trap handling yet (milestone M3). An instruction that
+// cannot be executed is carried down the pipeline marked as a trap, has no
+// effect on registers or memory, and when it reaches WB it is reported once
+// with rvfi_trap and the core stops (`trap` stays high). Everything older
+// retires normally first; everything younger is discarded.
 `default_nettype none
 
 module rv32_core #(
@@ -18,23 +27,33 @@ module rv32_core #(
     input  wire        clk,
     input  wire        rst,
 
-    // Instruction memory, combinational read.
-    output wire [31:0] imem_addr,
-    input  wire [31:0] imem_rdata,
+    // Instruction bus (read only).
+    output wire        ibus_req_valid,
+    input  wire        ibus_req_ready,
+    output wire [31:0] ibus_req_addr,
+    input  wire        ibus_rsp_valid,
+    input  wire        ibus_rsp_err,
+    input  wire [31:0] ibus_rsp_rdata,
 
-    // Data memory, combinational read, synchronous write.
-    output wire [31:0] dmem_addr,
-    output wire        dmem_ren,
-    output wire [31:0] dmem_wdata,
-    output wire [3:0]  dmem_wstrb,
-    input  wire [31:0] dmem_rdata,
+    // Data bus. Addresses are word-aligned; wstrb selects byte lanes and is
+    // zero for a read.
+    output wire        dbus_req_valid,
+    input  wire        dbus_req_ready,
+    output wire [31:0] dbus_req_addr,
+    output wire [31:0] dbus_req_wdata,
+    output wire [3:0]  dbus_req_wstrb,
+    input  wire        dbus_rsp_valid,
+    input  wire        dbus_rsp_err,
+    input  wire [31:0] dbus_rsp_rdata,
 
-    // Set and held when an unsupported or illegal instruction is reached.
+    // High from the cycle after a trapping instruction reached WB.
     output reg         trap,
-    output wire [31:0] dbg_pc,
 
-    // Retire trace, valid in the cycle an instruction completes.
+    // Retire trace, valid for one cycle per instruction leaving WB.
     output wire        rvfi_valid,
+    output wire        rvfi_trap,       // this instruction trapped: no effects
+    output wire [3:0]  rvfi_cause,      // mcause code when rvfi_trap
+    output wire [31:0] rvfi_tval,       // faulting address when rvfi_trap
     output wire [31:0] rvfi_insn,
     output wire [31:0] rvfi_pc_rdata,   // pc of this instruction
     output wire [31:0] rvfi_pc_wdata,   // pc of the next one
@@ -46,208 +65,377 @@ module rv32_core #(
     output wire [31:0] rvfi_mem_rdata,  // only lanes in rmask, others 0
     output wire [31:0] rvfi_mem_wdata   // only lanes in wmask, others 0
 );
-    localparam [6:0] OP_LUI    = 7'b0110111,
-                     OP_AUIPC  = 7'b0010111,
-                     OP_JAL    = 7'b1101111,
-                     OP_JALR   = 7'b1100111,
-                     OP_BRANCH = 7'b1100011,
-                     OP_LOAD   = 7'b0000011,
-                     OP_STORE  = 7'b0100011,
-                     OP_OPIMM  = 7'b0010011,
-                     OP_OP     = 7'b0110011,
-                     OP_MISC   = 7'b0001111;
+    // Trap causes, numbered as in the privileged spec's mcause.
+    localparam [3:0] CAUSE_FETCH_MISALIGNED = 4'd0,
+                     CAUSE_FETCH_ACCESS     = 4'd1,
+                     CAUSE_ILLEGAL          = 4'd2,
+                     CAUSE_LOAD_MISALIGNED  = 4'd4,
+                     CAUSE_LOAD_ACCESS      = 4'd5,
+                     CAUSE_STORE_MISALIGNED = 4'd6,
+                     CAUSE_STORE_ACCESS     = 4'd7;
 
-    reg [31:0] pc;
+    // =================================================================
+    // Pipeline registers
+    // =================================================================
+    // ID/EX
+    reg        ex_valid;
+    reg [31:0] ex_pc, ex_insn, ex_rs1v, ex_rs2v, ex_imm;
+    reg [4:0]  ex_rs1, ex_rs2, ex_rd;
+    reg [2:0]  ex_funct3;
+    reg        ex_rd_wen, ex_is_lui, ex_is_auipc, ex_is_jal, ex_is_jalr, ex_is_branch;
+    reg        ex_is_load, ex_is_store, ex_is_fencei, ex_alu_imm, ex_alu_alt;
+    reg        ex_trap;             // already known to trap when it left ID
+    reg [3:0]  ex_cause;
+
+    // EX/MEM
+    reg        mem_valid;
+    reg [31:0] mem_pc, mem_insn, mem_npc, mem_result, mem_addr, mem_wdata;
+    reg [4:0]  mem_rd;
+    reg [2:0]  mem_funct3;
+    reg [3:0]  mem_lanes;
+    reg        mem_rd_wen, mem_is_load, mem_is_store;
+    reg        mem_trap;
+    reg [3:0]  mem_cause;
+    reg [31:0] mem_tval;
+
+    // MEM/WB
+    reg        wb_valid;
+    reg [31:0] wb_pc, wb_insn, wb_npc, wb_result, wb_addr, wb_wdata, wb_rdata;
+    reg [4:0]  wb_rd;
+    reg [3:0]  wb_lanes;
+    reg        wb_rd_wen, wb_is_load, wb_is_store;
+    reg        wb_trap;
+    reg [3:0]  wb_cause;
+    reg [31:0] wb_tval;
+
+    // Set when a trapping instruction leaves EX or MEM: nothing younger may
+    // enter the pipeline any more.
+    reg        halted;
+
     reg [31:0] regs [0:31];
 
-    assign imem_addr = pc;
-    assign dbg_pc    = pc;
+    // =================================================================
+    // Stage movement, back to front
+    // =================================================================
+    // MEM holds its instruction until the data-bus response is there.
+    wire mem_access  = mem_valid && !mem_trap && (mem_is_load || mem_is_store);
+    wire mem_wait    = mem_access && !dbus_rsp_valid;
+    wire mem_advance = !mem_wait;
+    // A bus error makes the instruction in MEM trap, which kills EX and ID.
+    wire mem_bus_err = mem_access && dbus_rsp_valid && dbus_rsp_err;
 
-    // ---------------------------------------------------------------- decode
-    wire [31:0] instr  = imem_rdata;
-    wire [6:0]  opcode = instr[6:0];
-    wire [4:0]  rd     = instr[11:7];
-    wire [2:0]  funct3 = instr[14:12];
-    wire [4:0]  rs1    = instr[19:15];
-    wire [4:0]  rs2    = instr[24:20];
-    wire [6:0]  funct7 = instr[31:25];
+    wire ex_trap_now;               // the instruction in EX traps
+    wire ex_access   = ex_valid && !ex_trap_now && (ex_is_load || ex_is_store);
+    // The request goes out only in a cycle where MEM can take the
+    // instruction, so that it is issued exactly once and at most one
+    // response is ever outstanding.
+    wire ex_req      = ex_access && mem_advance && !mem_bus_err;
+    wire ex_wait     = ex_req && !dbus_req_ready;
+    wire ex_advance  = mem_advance && !ex_wait;
+    wire ex_kill     = mem_bus_err;
 
-    wire [31:0] imm_i = {{20{instr[31]}}, instr[31:20]};
-    wire [31:0] imm_s = {{20{instr[31]}}, instr[31:25], instr[11:7]};
-    wire [31:0] imm_b = {{19{instr[31]}}, instr[31], instr[7], instr[30:25], instr[11:8], 1'b0};
-    wire [31:0] imm_u = {instr[31:12], 12'b0};
-    wire [31:0] imm_j = {{11{instr[31]}}, instr[31], instr[19:12], instr[20], instr[30:21], 1'b0};
+    wire id_valid, load_use;
+    wire id_advance  = ex_advance && !load_use;
 
-    wire is_lui    = opcode == OP_LUI;
-    wire is_auipc  = opcode == OP_AUIPC;
-    wire is_jal    = opcode == OP_JAL;
-    wire is_jalr   = opcode == OP_JALR;
-    wire is_branch = opcode == OP_BRANCH;
-    wire is_load   = opcode == OP_LOAD;
-    wire is_store  = opcode == OP_STORE;
-    wire is_opimm  = opcode == OP_OPIMM;
-    wire is_op     = opcode == OP_OP;
-    wire is_misc   = opcode == OP_MISC;   // FENCE / FENCE.I: no-ops here
-    // Only funct3 selects between FENCE and FENCE.I; every other field is
-    // reserved and must be ignored (rv32ui/fence_i test 5 checks that).
-    wire misc_legal = funct3[2:1] == 2'b00;
+    // =================================================================
+    // IF
+    // =================================================================
+    wire        flush;
+    wire [31:0] flush_pc;
+    wire [31:0] id_pc, id_insn;
+    wire        id_fetch_err;
+    wire        if_valid;
 
-    wire [31:0] rs1_val = (rs1 == 5'd0) ? 32'd0 : regs[rs1];
-    wire [31:0] rs2_val = (rs2 == 5'd0) ? 32'd0 : regs[rs2];
+    rv32_fetch #(.RESET_PC(RESET_PC)) fetch (
+        .clk       (clk),
+        .rst       (rst),
+        .flush     (flush),
+        .flush_pc  (flush_pc),
+        .halt      (halted || trap),
+        .req_valid (ibus_req_valid),
+        .req_ready (ibus_req_ready),
+        .req_addr  (ibus_req_addr),
+        .rsp_valid (ibus_rsp_valid),
+        .rsp_err   (ibus_rsp_err),
+        .rsp_rdata (ibus_rsp_rdata),
+        .out_valid (if_valid),
+        .out_ready (id_advance && !halted),
+        .out_pc    (id_pc),
+        .out_insn  (id_insn),
+        .out_err   (id_fetch_err)
+    );
 
-    // ------------------------------------------------------------------- ALU
-    wire [31:0] alu_a = rs1_val;
-    wire [31:0] alu_b = is_op ? rs2_val : imm_i;
-    wire [4:0]  shamt = alu_b[4:0];
+    // =================================================================
+    // ID
+    // =================================================================
+    assign id_valid = if_valid && !halted;
 
-    wire        alu_sub = is_op && instr[30];
-    wire [31:0] alu_add = alu_sub ? (alu_a - alu_b) : (alu_a + alu_b);
-    wire        alu_lt  = $signed(alu_a) < $signed(alu_b);
-    wire        alu_ltu = alu_a < alu_b;
-    wire [31:0] alu_sra = $signed(alu_a) >>> shamt;
-    wire [31:0] alu_srl = alu_a >> shamt;
+    wire        id_illegal, id_uses_rs1, id_uses_rs2, id_rd_wen;
+    wire [4:0]  id_rs1, id_rs2, id_rd;
+    wire [31:0] id_imm;
+    wire [2:0]  id_funct3;
+    wire        id_is_lui, id_is_auipc, id_is_jal, id_is_jalr, id_is_branch;
+    wire        id_is_load, id_is_store, id_is_fencei, id_alu_imm, id_alu_alt;
 
-    reg [31:0] alu_out;
+    rv32_decode decode (
+        .insn      (id_insn),
+        .illegal   (id_illegal),
+        .rs1       (id_rs1),
+        .rs2       (id_rs2),
+        .rd        (id_rd),
+        .uses_rs1  (id_uses_rs1),
+        .uses_rs2  (id_uses_rs2),
+        .rd_wen    (id_rd_wen),
+        .imm       (id_imm),
+        .is_lui    (id_is_lui),
+        .is_auipc  (id_is_auipc),
+        .is_jal    (id_is_jal),
+        .is_jalr   (id_is_jalr),
+        .is_branch (id_is_branch),
+        .is_load   (id_is_load),
+        .is_store  (id_is_store),
+        .is_fencei (id_is_fencei),
+        .alu_imm   (id_alu_imm),
+        .alu_alt   (id_alu_alt),
+        .funct3    (id_funct3)
+    );
+
+    wire id_trap = id_fetch_err || id_illegal;
+
+    // Register read. WB writes at the coming clock edge, so the value it is
+    // writing is bypassed here; anything still in EX or MEM is forwarded
+    // later, in EX.
+    wire        wb_wen  = wb_valid && !wb_trap && wb_rd_wen && wb_rd != 5'd0;
+    wire [31:0] id_rs1v = (id_rs1 == 5'd0)           ? 32'd0 :
+                          (wb_wen && wb_rd == id_rs1) ? wb_result : regs[id_rs1];
+    wire [31:0] id_rs2v = (id_rs2 == 5'd0)           ? 32'd0 :
+                          (wb_wen && wb_rd == id_rs2) ? wb_result : regs[id_rs2];
+
+    // Load data is only available in WB. If the instruction in EX is a load
+    // whose result this one reads, hold this one in ID for a cycle.
+    assign load_use = id_valid && !id_trap && ex_valid && ex_is_load && !ex_trap && ex_rd != 5'd0 &&
+                      ((id_uses_rs1 && id_rs1 == ex_rd) || (id_uses_rs2 && id_rs2 == ex_rd));
+
+    // =================================================================
+    // EX
+    // =================================================================
+    // Forwarding: the youngest older instruction that writes the register
+    // wins, so MEM is checked before WB. MEM never holds a load here: the
+    // load-use stall keeps a dependent instruction in ID until the load is
+    // in WB.
+    wire mem_fwd = mem_valid && !mem_trap && mem_rd_wen && !mem_is_load && mem_rd != 5'd0;
+
+    wire [31:0] ex_a = (mem_fwd && mem_rd == ex_rs1) ? mem_result :
+                       (wb_wen  && wb_rd  == ex_rs1) ? wb_result  : ex_rs1v;
+    wire [31:0] ex_b = (mem_fwd && mem_rd == ex_rs2) ? mem_result :
+                       (wb_wen  && wb_rd  == ex_rs2) ? wb_result  : ex_rs2v;
+
+    wire [31:0] alu_y;
+    rv32_alu alu (
+        .a      (ex_a),
+        .b      (ex_alu_imm ? ex_imm : ex_b),
+        .funct3 (ex_funct3),
+        .alt    (ex_alu_alt),
+        .y      (alu_y)
+    );
+
+    reg ex_taken;
     always @* begin
-        case (funct3)
-            3'b000:  alu_out = alu_add;
-            3'b001:  alu_out = alu_a << shamt;
-            3'b010:  alu_out = {31'd0, alu_lt};
-            3'b011:  alu_out = {31'd0, alu_ltu};
-            3'b100:  alu_out = alu_a ^ alu_b;
-            3'b101:  alu_out = instr[30] ? alu_sra : alu_srl;
-            3'b110:  alu_out = alu_a | alu_b;
-            default: alu_out = alu_a & alu_b;
+        case (ex_funct3)
+            3'b000:  ex_taken = ex_a == ex_b;
+            3'b001:  ex_taken = ex_a != ex_b;
+            3'b100:  ex_taken = $signed(ex_a) <  $signed(ex_b);
+            3'b101:  ex_taken = $signed(ex_a) >= $signed(ex_b);
+            3'b110:  ex_taken = ex_a <  ex_b;
+            default: ex_taken = ex_a >= ex_b;
         endcase
     end
 
-    // -------------------------------------------------------------- branches
-    reg branch_taken;
-    reg branch_legal;
+    wire [31:0] ex_pc4     = ex_pc + 32'd4;
+    wire [31:0] ex_pc_imm  = ex_pc + ex_imm;                 // JAL, branch, AUIPC
+    wire [31:0] ex_rs1_imm = ex_a + ex_imm;                  // JALR target, data address
+    wire        ex_jump    = ex_is_jal || ex_is_jalr || (ex_is_branch && ex_taken);
+    wire [31:0] ex_target  = ex_is_jalr ? {ex_rs1_imm[31:1], 1'b0} : ex_pc_imm;
+    wire [31:0] ex_npc     = ex_jump ? ex_target : ex_pc4;
+
+    // Byte lanes of the data access, and its alignment.
+    reg [3:0] ex_lanes;
     always @* begin
-        branch_legal = 1'b1;
-        case (funct3)
-            3'b000:  branch_taken = rs1_val == rs2_val;
-            3'b001:  branch_taken = rs1_val != rs2_val;
-            3'b100:  branch_taken = $signed(rs1_val) <  $signed(rs2_val);
-            3'b101:  branch_taken = $signed(rs1_val) >= $signed(rs2_val);
-            3'b110:  branch_taken = rs1_val <  rs2_val;
-            3'b111:  branch_taken = rs1_val >= rs2_val;
-            default: begin branch_taken = 1'b0; branch_legal = 1'b0; end
+        case (ex_funct3[1:0])
+            2'b00:   ex_lanes = 4'b0001 << ex_rs1_imm[1:0];
+            2'b01:   ex_lanes = 4'b0011 << ex_rs1_imm[1:0];
+            default: ex_lanes = 4'b1111;
         endcase
     end
+    wire ex_data_misaligned = (ex_is_load || ex_is_store) &&
+                              ((ex_funct3[1:0] == 2'b01 && ex_rs1_imm[0]) ||
+                               (ex_funct3[1:0] == 2'b10 && ex_rs1_imm[1:0] != 2'b00));
+    // Without the C extension a jump to an address that is not a multiple of
+    // four traps, on the jump itself. Bit 0 of a target is always zero.
+    wire ex_jump_misaligned = ex_jump && ex_target[1];
 
-    // ------------------------------------------------------------ load/store
-    wire [31:0] mem_addr  = rs1_val + (is_store ? imm_s : imm_i);
-    wire [4:0]  byte_sh   = {mem_addr[1:0], 3'b000};
-    wire [15:0] load_h    = mem_addr[1] ? dmem_rdata[31:16] : dmem_rdata[15:0];
-    wire [7:0]  load_b    = mem_addr[0] ? load_h[15:8] : load_h[7:0];
+    assign ex_trap_now = ex_valid && (ex_trap || ex_data_misaligned || ex_jump_misaligned);
+    wire [3:0]  ex_cause_now = ex_trap            ? ex_cause :
+                               ex_jump_misaligned ? CAUSE_FETCH_MISALIGNED :
+                               ex_is_load         ? CAUSE_LOAD_MISALIGNED :
+                                                    CAUSE_STORE_MISALIGNED;
+    wire [31:0] ex_tval_now  = ex_trap            ? ex_pc :
+                               ex_jump_misaligned ? ex_target : ex_rs1_imm;
 
-    reg [31:0] load_val;
-    reg        load_legal;
+    wire [31:0] ex_result = ex_is_lui                ? ex_imm    :
+                            ex_is_auipc              ? ex_pc_imm :
+                            (ex_is_jal | ex_is_jalr) ? ex_pc4    :
+                                                       alu_y;
+
+    assign dbus_req_valid = ex_req;
+    assign dbus_req_addr  = {ex_rs1_imm[31:2], 2'b00};
+    assign dbus_req_wdata = ex_b << {ex_rs1_imm[1:0], 3'b000};
+    assign dbus_req_wstrb = ex_is_store ? ex_lanes : 4'b0000;
+
+    // The instruction in EX leaves it this cycle and is not being killed.
+    wire ex_go = ex_valid && ex_advance && !ex_kill;
+
+    // Redirect the fetch when a jump leaves EX. FENCE.I refetches the
+    // instructions behind it, which may have been fetched before an older
+    // store changed them.
+    assign flush    = ex_go && !ex_trap_now && (ex_jump || ex_is_fencei);
+    assign flush_pc = ex_npc;
+
+    // =================================================================
+    // MEM
+    // =================================================================
+    wire [31:0] lane_mask  = {{8{mem_lanes[3]}}, {8{mem_lanes[2]}}, {8{mem_lanes[1]}}, {8{mem_lanes[0]}}};
+    wire [15:0] load_h     = mem_addr[1] ? dbus_rsp_rdata[31:16] : dbus_rsp_rdata[15:0];
+    wire [7:0]  load_b     = mem_addr[0] ? load_h[15:8] : load_h[7:0];
+    reg  [31:0] load_val;
     always @* begin
-        load_legal = 1'b1;
-        case (funct3)
+        case (mem_funct3)
             3'b000:  load_val = {{24{load_b[7]}},  load_b};
             3'b001:  load_val = {{16{load_h[15]}}, load_h};
-            3'b010:  load_val = dmem_rdata;
             3'b100:  load_val = {24'd0, load_b};
             3'b101:  load_val = {16'd0, load_h};
-            default: begin load_val = 32'd0; load_legal = 1'b0; end
+            default: load_val = dbus_rsp_rdata;
         endcase
     end
 
-    // Byte lanes touched by a load or store of this size at this address.
-    reg [3:0] mem_lanes;
-    always @* begin
-        case (funct3[1:0])
-            2'b00:   mem_lanes = 4'b0001 << mem_addr[1:0];
-            2'b01:   mem_lanes = 4'b0011 << mem_addr[1:0];
-            default: mem_lanes = 4'b1111;
-        endcase
+    // =================================================================
+    // WB and retire
+    // =================================================================
+    assign rvfi_valid     = wb_valid;
+    assign rvfi_trap      = wb_trap;
+    assign rvfi_cause     = wb_trap ? wb_cause : 4'd0;
+    assign rvfi_tval      = wb_trap ? wb_tval  : 32'd0;
+    assign rvfi_insn      = wb_insn;
+    assign rvfi_pc_rdata  = wb_pc;
+    assign rvfi_pc_wdata  = wb_npc;
+    assign rvfi_rd_addr   = wb_wen ? wb_rd : 5'd0;
+    assign rvfi_rd_wdata  = wb_wen ? wb_result : 32'd0;
+    wire   wb_ld          = !wb_trap && wb_is_load;
+    wire   wb_st          = !wb_trap && wb_is_store;
+    assign rvfi_mem_addr  = (wb_ld || wb_st) ? wb_addr : 32'd0;
+    assign rvfi_mem_rmask = wb_ld ? wb_lanes : 4'd0;
+    assign rvfi_mem_wmask = wb_st ? wb_lanes : 4'd0;
+    assign rvfi_mem_rdata = wb_ld ? wb_rdata : 32'd0;
+    assign rvfi_mem_wdata = wb_st ? wb_wdata : 32'd0;
+
+    // =================================================================
+    // Sequential logic
+    // =================================================================
+    always @(posedge clk) begin
+        if (wb_wen)
+            regs[wb_rd] <= wb_result;
     end
-    wire [3:0] store_strb  = mem_lanes;
-    wire       store_legal = (funct3 == 3'b000) || (funct3 == 3'b001) || (funct3 == 3'b010);
-
-    // An access that is not naturally aligned traps (there is no hardware
-    // support for accesses that straddle a word).
-    wire mem_misaligned = (funct3[1:0] == 2'b01 && mem_addr[0]) ||
-                          (funct3[1:0] == 2'b10 && mem_addr[1:0] != 2'b00);
-
-    // ---------------------------------------------------------- legality
-    wire shift_imm_legal = (funct3 == 3'b001) ? (funct7 == 7'b0000000) :
-                           (funct3 == 3'b101) ? (funct7 == 7'b0000000 || funct7 == 7'b0100000) :
-                           1'b1;
-    wire op_legal        = (funct7 == 7'b0000000) ||
-                           (funct7 == 7'b0100000 && (funct3 == 3'b000 || funct3 == 3'b101));
-
-    wire legal_enc = is_lui | is_auipc | is_jal |
-                     (is_jalr   & (funct3 == 3'b000)) |
-                     (is_branch & branch_legal) |
-                     (is_load   & load_legal  & !mem_misaligned) |
-                     (is_store  & store_legal & !mem_misaligned) |
-                     (is_opimm  & shift_imm_legal) |
-                     (is_op     & op_legal) |
-                     (is_misc   & misc_legal);
-
-    // Without the C extension a jump or taken branch to an address that is
-    // not a multiple of 4 is an instruction-address-misaligned exception,
-    // raised on the jump itself. (Bit 0 can never be set: JAL and branch
-    // offsets are even and JALR clears it.)
-    wire legal = legal_enc && !next_pc[1];
-
-    wire run = !rst && !trap;
-
-    assign dmem_addr  = mem_addr;
-    assign dmem_ren   = run && legal && is_load;
-    assign dmem_wdata = rs2_val << byte_sh;
-    assign dmem_wstrb = (run && legal && is_store) ? store_strb : 4'b0000;
-
-    // ------------------------------------------------------- next state
-    wire [31:0] pc_plus4 = pc + 32'd4;
-    wire [31:0] jalr_tgt = (rs1_val + imm_i) & ~32'd1;
-
-    wire [31:0] next_pc = is_jal                     ? pc + imm_j :
-                          is_jalr                    ? jalr_tgt   :
-                          (is_branch & branch_taken) ? pc + imm_b :
-                                                       pc_plus4;
-
-    wire        rd_wen = is_lui | is_auipc | is_jal | is_jalr | is_load | is_opimm | is_op;
-    wire [31:0] rd_val = is_lui             ? imm_u        :
-                         is_auipc           ? pc + imm_u   :
-                         (is_jal | is_jalr) ? pc_plus4     :
-                         is_load            ? load_val     :
-                                              alu_out;
-
-    // ------------------------------------------------------------ retire
-    wire        ret_rd    = rd_wen && rd != 5'd0;
-    wire        ret_load  = rvfi_valid && is_load;
-    wire        ret_store = rvfi_valid && is_store;
-    wire [31:0] lane_mask = {{8{mem_lanes[3]}}, {8{mem_lanes[2]}}, {8{mem_lanes[1]}}, {8{mem_lanes[0]}}};
-
-    assign rvfi_valid     = run && legal;
-    assign rvfi_insn      = instr;
-    assign rvfi_pc_rdata  = pc;
-    assign rvfi_pc_wdata  = next_pc;
-    assign rvfi_rd_addr   = ret_rd ? rd : 5'd0;
-    assign rvfi_rd_wdata  = ret_rd ? rd_val : 32'd0;
-    assign rvfi_mem_addr  = (ret_load || ret_store) ? {mem_addr[31:2], 2'b00} : 32'd0;
-    assign rvfi_mem_rmask = ret_load  ? mem_lanes : 4'd0;
-    assign rvfi_mem_wmask = ret_store ? mem_lanes : 4'd0;
-    assign rvfi_mem_rdata = ret_load  ? (dmem_rdata & lane_mask) : 32'd0;
-    assign rvfi_mem_wdata = ret_store ? (dmem_wdata & lane_mask) : 32'd0;
 
     always @(posedge clk) begin
         if (rst) begin
-            pc   <= RESET_PC;
-            trap <= 1'b0;
-        end else if (!trap) begin
-            if (!legal) begin
+            ex_valid  <= 1'b0;
+            mem_valid <= 1'b0;
+            wb_valid  <= 1'b0;
+            halted    <= 1'b0;
+            trap      <= 1'b0;
+        end else begin
+            // ---------------- MEM -> WB
+            wb_valid <= mem_valid && mem_advance;
+            if (mem_valid && mem_advance) begin
+                wb_pc       <= mem_pc;
+                wb_insn     <= mem_insn;
+                wb_npc      <= mem_npc;
+                wb_rd       <= mem_rd;
+                wb_rd_wen   <= mem_rd_wen;
+                wb_result   <= mem_is_load ? load_val : mem_result;
+                wb_is_load  <= mem_is_load;
+                wb_is_store <= mem_is_store;
+                wb_addr     <= {mem_addr[31:2], 2'b00};
+                wb_lanes    <= mem_lanes;
+                wb_wdata    <= mem_wdata & lane_mask;
+                wb_rdata    <= dbus_rsp_rdata & lane_mask;
+                wb_trap     <= mem_trap || mem_bus_err;
+                wb_cause    <= mem_trap     ? mem_cause :
+                               mem_is_load  ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS;
+                wb_tval     <= mem_trap     ? mem_tval : mem_addr;
+            end
+            if (wb_valid && wb_trap)
                 trap <= 1'b1;
+            if (mem_bus_err)
+                halted <= 1'b1;
+
+            // ---------------- EX -> MEM
+            if (mem_advance) begin
+                mem_valid <= ex_go;
+                if (ex_go) begin
+                    mem_pc       <= ex_pc;
+                    mem_insn     <= ex_insn;
+                    mem_npc      <= ex_npc;
+                    mem_result   <= ex_result;
+                    mem_rd       <= ex_rd;
+                    mem_rd_wen   <= ex_rd_wen;
+                    mem_funct3   <= ex_funct3;
+                    mem_is_load  <= ex_is_load;
+                    mem_is_store <= ex_is_store;
+                    mem_addr     <= ex_rs1_imm;
+                    mem_lanes    <= ex_lanes;
+                    mem_wdata    <= dbus_req_wdata;
+                    mem_trap     <= ex_trap_now;
+                    mem_cause    <= ex_cause_now;
+                    mem_tval     <= ex_tval_now;
+                    if (ex_trap_now)
+                        halted <= 1'b1;
+                end
+            end
+
+            // ---------------- ID -> EX
+            if (ex_advance || ex_kill) begin
+                // A taken jump, a trap or a load-use stall puts a bubble
+                // into EX instead of the instruction in ID.
+                ex_valid <= id_valid && id_advance && !flush && !ex_kill &&
+                            !(ex_go && ex_trap_now);
+                ex_pc        <= id_pc;
+                ex_insn      <= id_insn;
+                ex_rs1       <= id_rs1;
+                ex_rs2       <= id_rs2;
+                ex_rd        <= id_rd;
+                ex_rs1v      <= id_rs1v;
+                ex_rs2v      <= id_rs2v;
+                ex_imm       <= id_imm;
+                ex_funct3    <= id_funct3;
+                ex_rd_wen    <= id_rd_wen;
+                ex_is_lui    <= id_is_lui;
+                ex_is_auipc  <= id_is_auipc;
+                ex_is_jal    <= id_is_jal;
+                ex_is_jalr   <= id_is_jalr;
+                ex_is_branch <= id_is_branch;
+                ex_is_load   <= id_is_load;
+                ex_is_store  <= id_is_store;
+                ex_is_fencei <= id_is_fencei;
+                ex_alu_imm   <= id_alu_imm;
+                ex_alu_alt   <= id_alu_alt;
+                ex_trap      <= id_trap;
+                ex_cause     <= id_fetch_err ? CAUSE_FETCH_ACCESS : CAUSE_ILLEGAL;
             end else begin
-                pc <= next_pc;
-                if (rd_wen && rd != 5'd0)
-                    regs[rd] <= rd_val;
+                // EX is held while MEM and WB may move on, taking the values
+                // being forwarded with them. Capture those values now.
+                ex_rs1v <= ex_a;
+                ex_rs2v <= ex_b;
             end
         end
     end

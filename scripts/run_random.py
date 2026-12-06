@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Differential test: random programs on the RTL against the reference model.
 
-Usage: scripts/run_random.py [--sim verilator|iverilog] [--seeds A:B] [--size N] [-v]
+Usage: scripts/run_random.py [--sim verilator|iverilog] [--seeds A:B] [--stall SEED]
+                             [--size N] [-v]
 
 For each seed in [A, B): generate a program (scripts/gen_random.py), assemble
 it, run it on the RTL simulator and on ref/rv32_ref.c with retire tracing, and
@@ -52,6 +53,8 @@ def main():
     ap.add_argument("--sim", default="verilator", choices=["verilator", "iverilog"])
     ap.add_argument("--seeds", default="0:200", help="half-open range A:B (default 0:200)")
     ap.add_argument("--size", type=int, default=400)
+    ap.add_argument("--stall", type=int, default=0, metavar="SEED",
+                    help="non-zero: random bus wait states; each program uses SEED + its own seed")
     ap.add_argument("--max-cycles", type=int, default=2_000_000)
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
@@ -63,10 +66,11 @@ def main():
         hexf, tohost, err = build(prefix, seed, a.size)
         if err:
             return seed, err, 0
-        res, diff = isa.run_diff(a.sim, hexf, tohost, a.max_cycles)
+        res, diff = isa.run_diff(a.sim, hexf, tohost, a.max_cycles, a.stall + seed if a.stall else 0)
         if diff:
             return seed, "TRACE_MISMATCH " + diff, 0
-        insns = sum(1 for _ in open(str(hexf)[:-4] + f".{a.sim}.trace"))
+        tag = f"{a.sim}-stall" if a.stall else a.sim
+        insns = sum(1 for _ in open(str(hexf)[:-4] + f".{tag}.trace"))
         if not res.startswith("PASS"):
             return seed, "NOT_PASS " + res, insns
         return seed, "OK", insns
@@ -81,7 +85,8 @@ def main():
             print(f"  OK   seed {s}: {n} instructions")
     for s, r in bad:
         print(f"  FAIL seed {s}: {r}")
-    print(f"Random difftest ({a.sim} vs ref): {len(results) - len(bad)} of {len(results)} seeds "
+    stalls = ", random bus stalls" if a.stall else ""
+    print(f"Random difftest ({a.sim} vs ref{stalls}): {len(results) - len(bad)} of {len(results)} seeds "
           f"match, {total} instructions compared")
     if not results:
         sys.exit("error: empty seed range")

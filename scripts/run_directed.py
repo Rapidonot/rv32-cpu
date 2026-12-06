@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the directed tests in tests/directed/ on the RTL and the reference model.
 
-Usage: scripts/run_directed.py [--sim verilator|iverilog] [--only SUBSTR] [-v]
+Usage: scripts/run_directed.py [--sim verilator|iverilog] [--stall SEED] [--only SUBSTR] [-v]
 
 Each tests/directed/*.S starts with "// EXPECT: <KIND>" where KIND is the
 first word of the RESULT line the run must end with (PASS, FAIL, TRAP,
@@ -46,6 +46,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sim", default="verilator", choices=["verilator", "iverilog"])
     ap.add_argument("--only", default="")
+    ap.add_argument("--stall", type=int, default=0, metavar="SEED",
+                    help="non-zero: random bus wait states with this seed")
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
     prefix = isa.find_prefix()
@@ -65,7 +67,7 @@ def main():
         if err:
             print(f"  FAIL {src.stem}: {err}")
             continue
-        res, diff = isa.run_diff(a.sim, hexf, tohost, 100000)
+        res, diff = isa.run_diff(a.sim, hexf, tohost, 100000, a.stall)
         if res.split()[0] != expect:
             print(f"  FAIL {src.stem}: expected {expect}, got '{res}'")
         elif diff:
@@ -74,7 +76,8 @@ def main():
             npass += 1
             if a.verbose:
                 print(f"  OK   {src.stem}: {res}")
-    print(f"Directed tests ({a.sim} vs ref): {npass} of {total} passed")
+    stalls = ", random bus stalls" if a.stall else ""
+    print(f"Directed tests ({a.sim} vs ref{stalls}): {npass} of {total} passed")
     if total == 0:
         sys.exit("error: no tests selected")
     sys.exit(0 if npass == total else 1)

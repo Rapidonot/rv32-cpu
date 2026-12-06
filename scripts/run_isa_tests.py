@@ -2,7 +2,7 @@
 """Build and run the official riscv-tests ISA suites against the core.
 
 Usage: scripts/run_isa_tests.py [--sim verilator|iverilog|ref] [--diff]
-                                [--only SUBSTR] [-v]
+                                [--stall SEED] [--only SUBSTR] [-v]
 
 Reads tests/isa_suites.txt and tests/isa_skip.txt. Exits non-zero if any
 selected test does not PASS. Writes build/isa_results_<sim>.json.
@@ -11,6 +11,8 @@ selected test does not PASS. Writes build/isa_results_<sim>.json.
               of the RTL
   --diff      also run every test on the reference model and require the
               RTL's retire trace and RESULT line to match it exactly
+  --stall N   N != 0: the testbench inserts pseudo-random wait states on both
+              buses (seed N); results and traces must not change
 """
 import argparse
 import concurrent.futures as cf
@@ -82,10 +84,12 @@ def build(prefix, suite, env, march, src):
     return hexf, tohost[-8:], None
 
 
-def run(sim, hexf, tohost, max_cycles, trace=None):
+def run(sim, hexf, tohost, max_cycles, trace=None, stall=0):
     args = [f"+hex={hexf}", f"+tohost={tohost}", f"+max_cycles={max_cycles}"]
     if trace:
         args.append(f"+trace={trace}")
+    if stall and sim != "ref":
+        args.append(f"+stall={stall}")      # random bus wait states, see tb/tb_top.v
     if sim == "verilator":
         cmd = [str(BUILD / "sim/Vtb_top")] + args
     elif sim == "ref":
@@ -102,12 +106,13 @@ def run(sim, hexf, tohost, max_cycles, trace=None):
     return "NO_RESULT " + (r.stdout + r.stderr).strip()[-200:]
 
 
-def run_diff(sim, hexf, tohost, max_cycles):
+def run_diff(sim, hexf, tohost, max_cycles, stall=0):
     """Run on the RTL and on the reference model; return (result, diff) where
     diff is None when RESULT line and retire trace both match."""
     base = str(hexf)[:-len(".hex")]
-    dut_tr, ref_tr = f"{base}.{sim}.trace", f"{base}.{sim}-ref.trace"
-    res = run(sim, hexf, tohost, max_cycles, dut_tr)
+    tag = f"{sim}-stall" if stall else sim
+    dut_tr, ref_tr = f"{base}.{tag}.trace", f"{base}.{tag}-ref.trace"
+    res = run(sim, hexf, tohost, max_cycles, dut_tr, stall)
     ref = run("ref", hexf, tohost, max_cycles, ref_tr)
     if difftest.result_key(res) != difftest.result_key(ref):
         return res, f"RESULT differs: {sim}='{res}' ref='{ref}'"
@@ -120,6 +125,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sim", default="verilator", choices=["verilator", "iverilog", "ref"])
     ap.add_argument("--diff", action="store_true")
+    ap.add_argument("--stall", type=int, default=0, metavar="SEED",
+                    help="non-zero: random bus wait states with this seed")
     ap.add_argument("--only", default="")
     ap.add_argument("--max-cycles", type=int, default=2_000_000)
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -142,11 +149,11 @@ def main():
         if err:
             return tid, err
         if a.diff and a.sim != "ref":
-            res, diff = run_diff(a.sim, hexf, tohost, a.max_cycles)
+            res, diff = run_diff(a.sim, hexf, tohost, a.max_cycles, a.stall)
             if diff:
                 return tid, "TRACE_MISMATCH " + diff
             return tid, res
-        return tid, run(a.sim, hexf, tohost, a.max_cycles)
+        return tid, run(a.sim, hexf, tohost, a.max_cycles, stall=a.stall)
 
     with cf.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as ex:
         results = dict(ex.map(one, jobs))
@@ -159,9 +166,10 @@ def main():
         if a.verbose or kind != "PASS":
             print(f"  {kind:4} {tid:28} {res[5:] if kind == 'SKIP' else res}")
     BUILD.mkdir(exist_ok=True)
-    (BUILD / f"isa_results_{a.sim}.json").write_text(json.dumps(
+    (BUILD / f"isa_results_{a.sim}{'_stall' if a.stall else ''}.json").write_text(json.dumps(
         {"sim": a.sim, "counts": counts, "results": results}, indent=1, sort_keys=True))
     label = a.sim + (" vs ref, traces compared" if a.diff and a.sim != "ref" else "")
+    label += ", random bus stalls" if a.stall else ""
     print(f"ISA tests ({label}): {counts['PASS']} passed, {counts['FAIL']} failed, "
           f"{counts['SKIP']} skipped, {len(results)} total")
     if not results:

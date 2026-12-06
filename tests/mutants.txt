@@ -1,8 +1,9 @@
 # Deliberate RTL bugs used to prove that the checks can fail.
 # `make mutants` (scripts/run_mutants.py) applies each one to a private copy
-# of rtl/, runs the ISA, directed and random checks on Verilator against it,
-# and requires at least one of them to fail. A mutant nobody catches is a
-# hole in the tests: fix the tests, never delete the mutant.
+# of rtl/, runs the ISA, directed and random checks on Verilator against it
+# (with and without random bus wait states), and requires at least one of
+# them to fail. A mutant nobody catches is a hole in the tests: fix the
+# tests, never delete the mutant.
 #
 # Format, one mutant per block:
 #   == <name>: <what the bug is>
@@ -11,80 +12,216 @@
 # A block may hold several -/+ pairs; all are applied together.
 # The file is rtl/rv32_core.v unless a line "@<path>" follows the == line.
 
-== sub_as_add: SUB computes ADD
--wire        alu_sub = is_op && instr[30];
-+wire        alu_sub = 1'b0;
+# ---------------------------------------------------------------- datapath
 
-== blt_unsigned: BLT compares unsigned
--3'b100:  branch_taken = $signed(rs1_val) <  $signed(rs2_val);
-+3'b100:  branch_taken = rs1_val < rs2_val;
+== sub_as_add: SUB computes ADD
+@rtl/rv32_alu.v
+-wire [31:0] sum   = alt ? (a - b) : (a + b);
++wire [31:0] sum   = a + b;
 
 == sra_as_srl: arithmetic right shifts do not sign-extend
--3'b101:  alu_out = instr[30] ? alu_sra : alu_srl;
-+3'b101:  alu_out = alu_srl;
+@rtl/rv32_alu.v
+-3'b101:  y = alt ? sra : srl;
++3'b101:  y = srl;
 
 == sltu_off_by_one: unsigned less-than is less-or-equal
--wire        alu_ltu = alu_a < alu_b;
-+wire        alu_ltu = alu_a <= alu_b;
+@rtl/rv32_alu.v
+-wire        ltu   = a < b;
++wire        ltu   = a <= b;
+
+== addi_bit30_subtracts: ADDI with immediate bit 10 set subtracts
+@rtl/rv32_decode.v
+-assign alu_alt  = insn[30] && (is_op || (is_opimm && funct3 == 3'b101));
++assign alu_alt  = insn[30] && (is_op || is_opimm);
+
+== blt_unsigned: BLT compares unsigned
+-3'b100:  ex_taken = $signed(ex_a) <  $signed(ex_b);
++3'b100:  ex_taken = ex_a < ex_b;
 
 == jalr_keeps_bit0: JALR does not clear bit 0 of the target
--wire [31:0] jalr_tgt = (rs1_val + imm_i) & ~32'd1;
-+wire [31:0] jalr_tgt = (rs1_val + imm_i);
+-wire [31:0] ex_target  = ex_is_jalr ? {ex_rs1_imm[31:1], 1'b0} : ex_pc_imm;
++wire [31:0] ex_target  = ex_is_jalr ? ex_rs1_imm : ex_pc_imm;
 
 == jal_link_pc: JAL/JALR link the address of the jump, not the next one
--(is_jal | is_jalr) ? pc_plus4     :
-+(is_jal | is_jalr) ? pc           :
+-(ex_is_jal | ex_is_jalr) ? ex_pc4    :
++(ex_is_jal | ex_is_jalr) ? ex_pc     :
 
 == auipc_plus4: AUIPC uses pc+4 as its base
--is_auipc           ? pc + imm_u   :
-+is_auipc           ? pc_plus4 + imm_u :
+-ex_is_auipc              ? ex_pc_imm :
++ex_is_auipc              ? ex_pc4 + ex_imm :
 
 == lb_zero_extends: LB zero-extends like LBU
 -3'b000:  load_val = {{24{load_b[7]}},  load_b};
 +3'b000:  load_val = {24'd0, load_b};
 
+== lh_wrong_half: LH always reads the low half of the word
+-wire [15:0] load_h     = mem_addr[1] ? dbus_rsp_rdata[31:16] : dbus_rsp_rdata[15:0];
++wire [15:0] load_h     = dbus_rsp_rdata[15:0];
+
 == sh_one_byte: SH writes only its low byte
--2'b01:   mem_lanes = 4'b0011 << mem_addr[1:0];
-+2'b01:   mem_lanes = 4'b0001 << mem_addr[1:0];
+-2'b01:   ex_lanes = 4'b0011 << ex_rs1_imm[1:0];
++2'b01:   ex_lanes = 4'b0001 << ex_rs1_imm[1:0];
 
 == store_imm_i: stores use the I-type immediate for the address
--wire [31:0] mem_addr  = rs1_val + (is_store ? imm_s : imm_i);
-+wire [31:0] mem_addr  = rs1_val + imm_i;
-
-== x0_writable: x0 can be written and read back
--wire [31:0] rs1_val = (rs1 == 5'd0) ? 32'd0 : regs[rs1];
-+wire [31:0] rs1_val = regs[rs1];
--if (rd_wen && rd != 5'd0)
-+if (rd_wen)
+@rtl/rv32_decode.v
+-OP_STORE:         imm = {{20{insn[31]}}, insn[31:25], insn[11:7]};
++OP_STORE:         imm = {{20{insn[31]}}, insn[31:20]};
 
 == branch_imm_bit11: branch offset bit 11 taken from the wrong place
--wire [31:0] imm_b = {{19{instr[31]}}, instr[31], instr[7], instr[30:25], instr[11:8], 1'b0};
-+wire [31:0] imm_b = {{19{instr[31]}}, instr[31], instr[31], instr[30:25], instr[11:8], 1'b0};
-
-== no_jump_align_trap: misaligned jump targets do not trap
--wire legal = legal_enc && !next_pc[1];
-+wire legal = legal_enc;
-
-== no_load_align_trap: misaligned loads do not trap
--(is_load   & load_legal  & !mem_misaligned) |
-+(is_load   & load_legal) |
-
-== mul_decodes_as_add: any funct7 is accepted for OP (MUL runs as ADD)
--wire op_legal        = (funct7 == 7'b0000000) ||
-+wire op_legal        = 1'b1 || (funct7 == 7'b0000000) ||
-
-== trap_still_writes: a trapping store still writes memory
--assign dmem_wstrb = (run && legal && is_store) ? store_strb : 4'b0000;
-+assign dmem_wstrb = (run && is_store) ? store_strb : 4'b0000;
+@rtl/rv32_decode.v
+-OP_BRANCH:        imm = {{19{insn[31]}}, insn[31], insn[7], insn[30:25], insn[11:8], 1'b0};
++OP_BRANCH:        imm = {{19{insn[31]}}, insn[31], insn[31], insn[30:25], insn[11:8], 1'b0};
 
 == jal_imm_bit19: JAL offset bit 19 taken from the wrong place
--wire [31:0] imm_j = {{11{instr[31]}}, instr[31], instr[19:12], instr[20], instr[30:21], 1'b0};
-+wire [31:0] imm_j = {{11{instr[31]}}, instr[31], instr[31], instr[18:12], instr[20], instr[30:21], 1'b0};
+@rtl/rv32_decode.v
+-OP_JAL:           imm = {{11{insn[31]}}, insn[31], insn[19:12], insn[20], insn[30:21], 1'b0};
++OP_JAL:           imm = {{11{insn[31]}}, insn[31], insn[31], insn[18:12], insn[20], insn[30:21], 1'b0};
 
 == jal_imm_bit11: JAL offset bit 11 taken from the wrong place
--wire [31:0] imm_j = {{11{instr[31]}}, instr[31], instr[19:12], instr[20], instr[30:21], 1'b0};
-+wire [31:0] imm_j = {{11{instr[31]}}, instr[31], instr[19:12], instr[21], instr[30:21], 1'b0};
+@rtl/rv32_decode.v
+-OP_JAL:           imm = {{11{insn[31]}}, insn[31], insn[19:12], insn[20], insn[30:21], 1'b0};
++OP_JAL:           imm = {{11{insn[31]}}, insn[31], insn[19:12], insn[21], insn[30:21], 1'b0};
 
-== trap_still_reads: a trapping load still asserts the read strobe
--assign dmem_ren   = run && legal && is_load;
-+assign dmem_ren   = run && is_load;
+== x0_writable: x0 can be written and read back
+-wire        wb_wen  = wb_valid && !wb_trap && wb_rd_wen && wb_rd != 5'd0;
++wire        wb_wen  = wb_valid && !wb_trap && wb_rd_wen;
+
+== x0_forwarded: a result destined for x0 is forwarded from MEM
+-wire mem_fwd = mem_valid && !mem_trap && mem_rd_wen && !mem_is_load && mem_rd != 5'd0;
++wire mem_fwd = mem_valid && !mem_trap && mem_rd_wen && !mem_is_load;
+
+# ------------------------------------------------------------------ traps
+
+== no_jump_align_trap: misaligned jump targets do not trap
+-wire ex_jump_misaligned = ex_jump && ex_target[1];
++wire ex_jump_misaligned = 1'b0 && ex_jump && ex_target[1];
+
+== no_load_align_trap: misaligned word accesses do not trap
+-(ex_funct3[1:0] == 2'b10 && ex_rs1_imm[1:0] != 2'b00));
++(1'b0 && ex_funct3[1:0] == 2'b10 && ex_rs1_imm[1:0] != 2'b00));
+
+== mul_decodes_as_add: any funct7 is accepted for OP (MUL runs as ADD)
+@rtl/rv32_decode.v
+-wire op_ok        = (funct7 == 7'b0000000) ||
++wire op_ok        = 1'b1 || (funct7 == 7'b0000000) ||
+
+== trap_still_accesses: a trapping load or store still goes to the bus
+-wire ex_access   = ex_valid && !ex_trap_now && (ex_is_load || ex_is_store);
++wire ex_access   = ex_valid && (ex_is_load || ex_is_store);
+
+== trap_not_killing_younger: the instruction behind a trap in EX executes
+-!(ex_go && ex_trap_now);
++1'b1;
+
+== buserr_not_killing_younger: a store behind a faulting access reaches the bus
+-wire ex_req      = ex_access && mem_advance && !mem_bus_err;
++wire ex_req      = ex_access && mem_advance;
+
+== fetch_error_ignored: an instruction-bus error is executed as an instruction
+-wire id_trap = id_fetch_err || id_illegal;
++wire id_trap = id_illegal;
+
+# --------------------------------------------------------------- pipeline
+
+== no_mem_forward_rs1: no forwarding from MEM to operand a
+-wire [31:0] ex_a = (mem_fwd && mem_rd == ex_rs1) ? mem_result :
++wire [31:0] ex_a = (1'b0 && mem_fwd && mem_rd == ex_rs1) ? mem_result :
+
+== no_mem_forward_rs2: no forwarding from MEM to operand b
+-wire [31:0] ex_b = (mem_fwd && mem_rd == ex_rs2) ? mem_result :
++wire [31:0] ex_b = (1'b0 && mem_fwd && mem_rd == ex_rs2) ? mem_result :
+
+== no_wb_forward_rs1: no forwarding from WB to operand a
+-(wb_wen  && wb_rd  == ex_rs1) ? wb_result  : ex_rs1v;
++(1'b0 && wb_wen  && wb_rd  == ex_rs1) ? wb_result  : ex_rs1v;
+
+== no_wb_forward_rs2: no forwarding from WB to operand b
+-(wb_wen  && wb_rd  == ex_rs2) ? wb_result  : ex_rs2v;
++(1'b0 && wb_wen  && wb_rd  == ex_rs2) ? wb_result  : ex_rs2v;
+
+== forward_priority: WB is preferred over MEM when both write the register
+-wire [31:0] ex_a = (mem_fwd && mem_rd == ex_rs1) ? mem_result :
++wire [31:0] ex_a = (mem_fwd && mem_rd == ex_rs1 && !(wb_wen && wb_rd == ex_rs1)) ? mem_result :
+
+== no_wb_bypass_rs1: register read in ID misses the value WB is writing
+-(wb_wen && wb_rd == id_rs1) ? wb_result : regs[id_rs1];
++(1'b0 && wb_wen && wb_rd == id_rs1) ? wb_result : regs[id_rs1];
+
+== no_wb_bypass_rs2: register read in ID misses the value WB is writing
+-(wb_wen && wb_rd == id_rs2) ? wb_result : regs[id_rs2];
++(1'b0 && wb_wen && wb_rd == id_rs2) ? wb_result : regs[id_rs2];
+
+== no_load_use_stall: no stall behind a load whose result is needed
+-assign load_use = id_valid &&
++assign load_use = 1'b0 && id_valid &&
+
+== load_use_ignores_rs2: load-use stall only looks at rs1
+-((id_uses_rs1 && id_rs1 == ex_rd) || (id_uses_rs2 && id_rs2 == ex_rd));
++((id_uses_rs1 && id_rs1 == ex_rd));
+
+== load_forwarded_from_mem: a load's address is forwarded as if it were its data
+-wire mem_fwd = mem_valid && !mem_trap && mem_rd_wen && !mem_is_load && mem_rd != 5'd0;
++wire mem_fwd = mem_valid && !mem_trap && mem_rd_wen && mem_rd != 5'd0;
+-assign load_use = id_valid &&
++assign load_use = 1'b0 && id_valid &&
+
+== store_data_not_forwarded: stores write the stale register value
+-assign dbus_req_wdata = ex_b << {ex_rs1_imm[1:0], 3'b000};
++assign dbus_req_wdata = ex_rs2v << {ex_rs1_imm[1:0], 3'b000};
+
+== branch_no_flush: the instruction behind a taken branch is not discarded
+-ex_valid <= id_valid && id_advance && !flush && !ex_kill &&
++ex_valid <= id_valid && id_advance && !ex_kill &&
+
+== fencei_no_flush: FENCE.I does not refetch
+-assign flush    = ex_go && !ex_trap_now && (ex_jump || ex_is_fencei);
++assign flush    = ex_go && !ex_trap_now && ex_jump;
+
+== flush_while_stalled: a jump redirects the fetch before it leaves EX
+-wire ex_go = ex_valid && ex_advance && !ex_kill;
++wire ex_go = ex_valid && !ex_kill;
+
+# ----------------------------------------- wait states (bus handshakes)
+
+== mem_wait_ignored: MEM does not wait for the data-bus response
+-wire mem_wait    = mem_access && !dbus_rsp_valid;
++wire mem_wait    = 1'b0 && mem_access && !dbus_rsp_valid;
+
+== ex_wait_ignored: EX does not wait for the data-bus request to be accepted
+-wire ex_advance  = mem_advance && !ex_wait;
++wire ex_advance  = mem_advance;
+
+== request_while_mem_waits: EX issues its request while MEM is still waiting
+-wire ex_req      = ex_access && mem_advance && !mem_bus_err;
++wire ex_req      = ex_access && !mem_bus_err;
+
+== no_operand_capture: operands forwarded to a stalled EX are lost
+-ex_rs1v <= ex_a;
++ex_rs1v <= ex_rs1v;
+
+== fetch_kill_ignored: a response fetched before a jump is used after it
+@rtl/rv32_fetch.v
+-wire arriving = pending && rsp_valid && !pending_kill;
++wire arriving = pending && rsp_valid;
+
+== fetch_buffer_overflow: fetch issues a request with no room for the response
+@rtl/rv32_fetch.v
+-wire room = flush || (count_next <= 2'd1);
++wire room = 1'b1;
+
+== fetch_two_outstanding: fetch issues a request while one is outstanding
+@rtl/rv32_fetch.v
+-wire idle = !pending || rsp_valid;      // one outstanding request at a time
++wire idle = 1'b1;
+
+== fetch_flush_pc_lost: a jump taken while the bus is busy restarts at the old pc
+@rtl/rv32_fetch.v
+-                if (flush)
+-                    fetch_pc <= flush_pc;
++                if (1'b0)
++                    fetch_pc <= flush_pc;
+
+== fetch_buffer_order: a buffered instruction is overtaken by a newer one
+@rtl/rv32_fetch.v
+-assign out_insn  = (count != 2'd0) ? buf_insn[0] : rsp_rdata;
++assign out_insn  = arriving ? rsp_rdata : buf_insn[0];

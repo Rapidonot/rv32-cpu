@@ -2,15 +2,17 @@
 """Prove the checks can fail: inject each bug in tests/mutants.txt and
 require the test suites to catch it.
 
-Usage: scripts/run_mutants.py [--only SUBSTR] [--seeds A:B]
+Usage: scripts/run_mutants.py [--only SUBSTR] [--seeds A:B] [-j N]
 
 For every mutant: copy rtl/ to build/mutants/<name>/rtl, apply the change, build the Verilator simulator from the copy, and run the ISA suite
-(with trace comparison), the directed tests and the random difftest. Prints
-which of the three caught it. Exits non-zero if a mutant survives all three,
+(with trace comparison), the directed tests, the random difftest, and all
+three again with random bus wait states. Prints which caught it. Exits
+non-zero if a mutant survives them all,
 or if a mutant no longer applies (the RTL changed; update tests/mutants.txt).
 rtl/ itself is never modified.
 """
 import argparse
+import concurrent.futures as cf
 import os
 import shutil
 import subprocess
@@ -18,7 +20,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CHECKS = [("isa", "isa"), ("directed", "directed-verilator"), ("random", "random-verilator")]
+CHECKS = [("isa", "isa"), ("directed", "directed-verilator"), ("random", "random-verilator"),
+          ("stall", "stall-verilator")]
 
 
 def parse(path):
@@ -41,11 +44,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--seeds", default="0:200")
+    ap.add_argument("-j", "--jobs", type=int, default=2, help="mutants tested in parallel")
     a = ap.parse_args()
     mutants = [m for m in parse(ROOT / "tests/mutants.txt") if a.only in m["name"]]
     base = ROOT / "build/mutants"
-    survivors, broken = [], []
-    for m in mutants:
+    def one(m):
+        """Returns (status, message) with status CAUGHT, SURVIVED or BROKEN."""
         work = base / m["name"]
         shutil.rmtree(work, ignore_errors=True)
         shutil.copytree(ROOT / "rtl", work / "rtl")
@@ -53,9 +57,7 @@ def main():
         text = target.read_text()
         bad = [old for old, _ in m["edits"] if text.count(old) != 1]
         if bad:
-            print(f"  BROKEN   {m['name']}: not exactly one match in {m['file']} for: {bad[0]}")
-            broken.append(m["name"])
-            continue
+            return "BROKEN", f"not exactly one match in {m['file']} for: {bad[0]}"
         for old, new in m["edits"]:
             text = text.replace(old, new)
         target.write_text(text)
@@ -69,16 +71,20 @@ def main():
             if r.returncode != 0:
                 # A mutant that does not even build proves nothing.
                 if "passed" not in r.stdout and "seeds match" not in r.stdout:
-                    print(f"  BROKEN   {m['name']}: '{goal}' did not run (see {work}/{label}.log)")
-                    broken.append(m["name"])
-                    break
+                    return "BROKEN", f"'{goal}' did not run (see {work}/{label}.log)"
                 caught.append(label)
-        else:
-            if caught:
-                print(f"  CAUGHT   {m['name']:22} by {', '.join(caught):22} ({m['desc']})")
-            else:
-                print(f"  SURVIVED {m['name']:22} ({m['desc']})")
+        if caught:
+            return "CAUGHT", f"by {', '.join(caught):30} ({m['desc']})"
+        return "SURVIVED", f"({m['desc']})"
+
+    survivors, broken = [], []
+    with cf.ThreadPoolExecutor(max_workers=a.jobs) as ex:
+        for m, (status, msg) in zip(mutants, ex.map(one, mutants)):
+            print(f"  {status:8} {m['name']:26} {msg}", flush=True)
+            if status == "SURVIVED":
                 survivors.append(m["name"])
+            elif status == "BROKEN":
+                broken.append(m["name"])
     n = len(mutants)
     print(f"Mutants: {n - len(survivors) - len(broken)} of {n} caught, "
           f"{len(survivors)} survived, {len(broken)} broken")
