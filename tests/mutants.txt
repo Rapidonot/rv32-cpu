@@ -517,3 +517,113 @@
 @rtl/rv32_csr.v
 -                mstatus_mie  <= 1'b0;
 +                mstatus_mie  <= trap_interrupt && mstatus_mie;
+
+# --------------------------------------------------------------------- PMP
+
+== pmp_never_denies: PMP never refuses a load or store
+@rtl/rv32_pmp.v
+-.cfg_all(cfg_all[8*16-1:0]), .addr_all(addr_all), .deny(d_deny)
++.cfg_all(128'd0), .addr_all(addr_all), .deny(d_deny)
+
+== pmp_fetch_not_checked: PMP never refuses an instruction fetch
+-wire       id_no_exec = id_fetch_err || pmp_f_deny;
++wire       id_no_exec = id_fetch_err;
+
+== pmp_unlocked_denies: an unlocked entry restricts machine mode
+@rtl/rv32_pmp_match.v
+-deny = cfg_all[8*k+7] && (cfg_all[8*k +: 3] & need) == 3'd0;
++deny = (cfg_all[8*k +: 3] & need) == 3'd0;
+
+== pmp_highest_wins: the highest-numbered matching entry decides
+@rtl/rv32_pmp_match.v
+-for (k = 15; k >= 0; k = k - 1) begin
++for (k = 0; k <= 15; k = k + 1) begin
+
+== pmp_store_needs_r: a store is checked against R, not W
+@rtl/rv32_pmp.v
+-.word(d_word), .need(d_write ? 3'b010 : 3'b001),
++.word(d_word), .need(3'b001),
+
+== pmp_fetch_needs_r: a fetch is checked against R, not X
+@rtl/rv32_pmp.v
+-.word(f_word), .need(3'b100),
++.word(f_word), .need(3'b001),
+
+== pmp_tor_inclusive: a TOR range includes its top address
+@rtl/rv32_pmp_match.v
+-assign m_tor = a >= addr_all[32*(i-1) +: 32] && a < pa;
++assign m_tor = a >= addr_all[32*(i-1) +: 32] && a <= pa;
+
+== pmp_tor_from_zero: a TOR range always starts at address 0
+@rtl/rv32_pmp_match.v
+-assign m_tor = a >= addr_all[32*(i-1) +: 32] && a < pa;
++assign m_tor = a < pa;
+
+== pmp_napot_as_na4: NAPOT matches only one word
+@rtl/rv32_pmp_match.v
+-wire        m_napot  = ((a ^ pa) & ~dontcare) == 32'd0;
++wire        m_napot  = a == pa;
+
+== pmp_napot_half_size: a NAPOT region is half as big as it should be
+@rtl/rv32_pmp_match.v
+-wire [31:0] dontcare = pa ^ (pa + 32'd1);
++wire [31:0] dontcare = (pa ^ (pa + 32'd1)) >> 1;
+
+== pmp_na4_off: NA4 entries match nothing
+@rtl/rv32_pmp_match.v
+-(mode == 2'd2) ? m_na4 :
++(mode == 2'd2) ? 1'b0 :
+
+== pmp_lock_ignored: a locked entry's configuration can still be written
+@rtl/rv32_pmp.v
+-if (cfg_sel && !cfg[7])
++if (cfg_sel)
+
+== pmp_locked_addr_writable: a locked entry's address can still be written
+@rtl/rv32_pmp.v
+-if (addr_sel && !cfg[7] && !next_tor_locked)
++if (addr_sel && !next_tor_locked)
+
+== pmp_tor_base_writable: the address below a locked TOR entry can still be written
+@rtl/rv32_pmp.v
+-if (addr_sel && !cfg[7] && !next_tor_locked)
++if (addr_sel && !cfg[7])
+
+== pmp_w_without_r: W without R is stored as written
+@rtl/rv32_pmp.v
+-cfg <= {w_l, 2'b00, w_a, w_x, w_w & w_r, w_r};
++cfg <= {w_l, 2'b00, w_a, w_x, w_w, w_r};
+
+== pmp_cfg_bits65: bits 6:5 of a configuration byte are writable
+@rtl/rv32_pmp.v
+-cfg <= {w_l, 2'b00, w_a, w_x, w_w & w_r, w_r};
++cfg <= {w_l, csr_wdata[8*(i%4)+5 +: 2], w_a, w_x, w_w & w_r, w_r};
+
+== pmp_fault_reaches_bus: a load or store refused by PMP still goes to the bus
+-wire ex_access   = ex_valid && !ex_trap_now && (ex_is_load || ex_is_store);
++wire ex_access   = ex_valid && !(ex_trap_now && !pmp_d_deny) && (ex_is_load || ex_is_store);
+
+== pmp_tval_first_half: a fault on the second half of a split access reports the access address
+-wire [31:0] ex_fault_addr = ex_second ? {ex_word, 2'b00} : ex_rs1_imm;
++wire [31:0] ex_fault_addr = ex_rs1_imm;
+
+== pmp_store_fault_as_load: a refused store is reported as a load access fault
+-ex_pmp_fault ? (ex_is_load ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS) :
++ex_pmp_fault ? CAUSE_LOAD_ACCESS :
+
+== pmp_checks_first_word: the second half of a split access is checked against the first word
+-.d_word    (ex_word),
++.d_word    (ex_rs1_imm[31:2]),
+
+== pmp_csr_reads_zero: the PMP registers read as zero
+-wire [31:0] csr_rdata  = csr_is_pmp ? pmp_rdata : csr_rdata_m;
++wire [31:0] csr_rdata  = csr_rdata_m;
+
+== pmp_cfg_wrong_byte: a pmpcfg write puts every entry's byte into entry 0's position
+@rtl/rv32_pmp.v
+-wire        w_r      = csr_wdata[8*(i%4)];
++wire        w_r      = csr_wdata[0];
+
+== pmp_extra_entry: a fifth PMP entry exists
+-parameter        PMP_ENTRIES = 4
++parameter        PMP_ENTRIES = 5
