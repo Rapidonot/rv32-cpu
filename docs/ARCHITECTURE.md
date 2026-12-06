@@ -64,15 +64,18 @@ instructions").
 - **Load-use.** Load data exists only at the end of MEM. If EX holds a load
   and the instruction in ID reads its destination, ID waits one cycle; the
   value is then forwarded from WB. Cost: one cycle.
-- **Control.** Fetch always continues at pc+4 (predict not-taken). Jumps and
-  taken branches are resolved in EX; when one leaves EX the fetch unit is
-  flushed and restarted at the target in the same cycle. Cost: two cycles per
-  taken branch or jump.
+- **Control.** Jumps and branches are resolved in EX. If the fetch unit is
+  not already where the program goes next, it is flushed and restarted there
+  in the cycle the instruction leaves EX; the instruction that was in ID is
+  discarded, so one cycle is lost. With `BPRED = 1` JAL and backward
+  branches are predicted taken in ID and lose nothing when that is right
+  (see "Branch prediction").
 - **FENCE.I** flushes the same way, to pc+4, so instructions fetched before
   an older store are fetched again.
 - **Traps, MRET and CSR instructions** flush from MEM when they commit: the
   three younger instructions are discarded and fetching restarts at mtvec,
-  mepc or pc+4. Cost: three cycles. A flush from MEM beats one from EX in the
+  mepc or pc+4. Cost: two lost cycles, one more than a jump because the
+  flush comes one stage later. A flush from MEM beats one from EX in the
   same cycle, because it belongs to the older instruction.
 - **Stalled EX.** When EX has to wait (the data bus is not ready) while MEM
   and WB move on, the values it was being forwarded would be lost. A stalled
@@ -118,8 +121,8 @@ the oldest two otherwise, wherever the word boundary falls. So:
   and the fetch unit simply requests less often;
 - after a jump to an address that is 2 mod 4 the lower half of the first
   word is thrown away. If the instruction there is 32 bits long it needs a
-  second word, so such a jump costs three cycles instead of two. (This shows
-  in the benchmarks; see `PROGRESS.md`, 2026-12-06, third run.)
+  second word, so such a jump loses one cycle more. (This shows in the
+  benchmarks; see `PROGRESS.md`, 2026-12-06, third run.)
 
 A request is issued only if both its parcels will have room even if decode
 takes nothing in the meantime (at most two parcels left in the buffer).
@@ -145,6 +148,58 @@ instruction (`mtval` = the whole word), a jump to an address that is not a
 multiple of four traps on the jump (cause 0, `mtval` = the target), `mepc`
 bit 1 reads 0 and `misa` shows RV32IMA. `make norvc` tests this build; the
 directed tests marked `// REQUIRES: RVC=0` run only there.
+
+## Branch prediction
+
+With `BPRED = 1` (the default) the core predicts in ID, statically:
+
+| Instruction in ID | Prediction |
+|---|---|
+| JAL | taken (it always is) |
+| conditional branch with a negative offset (a loop's closing branch) | taken |
+| conditional branch forwards, JALR | not taken / not predicted |
+
+A prediction of "taken" makes the fetch unit continue at pc + immediate in
+the same cycle in which decode passes the instruction on to EX
+(`redirect` in `rv32_fetch`): the jump itself is kept, what was fetched
+behind it is dropped, and the target arrives in ID in the next cycle. A
+correctly predicted jump therefore loses no cycle at all.
+
+EX knows the truth one cycle later and compares it with the prediction
+(`ex_pred`). Only the direction can be wrong, never the target, because the
+predicted target is the same pc + immediate that EX computes. If the
+direction was wrong, either way, EX flushes and restarts the fetch at the
+right place exactly as an unpredicted jump does, one lost cycle. So a
+branch costs: 0 if predicted right, 1 if predicted wrong; JALR always 1.
+
+Nothing architectural depends on the prediction: a mispredicted path is
+discarded before any of its instructions reaches MEM, as wrong-path
+instructions always were. An instruction that will trap in ID is never
+predicted. If a predicted jump is itself interrupted or its target is
+misaligned (`RVC = 0`), it commits as a trap and the trap's flush overrides
+the redirect.
+
+What it buys (`make bench`, iterative multiplier, rv32im code): Dhrystone
+563.1 to 536.1 cycles per run, CoreMark 682,789 to 656,672 cycles per
+iteration, the small loops (vvadd, memcpy) to 1.00 cycles per instruction.
+What it costs: a 32-bit adder in ID, a mux in front of the instruction-bus
+address, about 30 LUT4 and 31 carry cells by `synth_gowin -nowidelut`; and
+a combinational path from the instruction bus's read data through the
+expander, the decoder and that adder back to the instruction bus's address.
+That path is the price of the zero-cycle redirect; if it limits fmax (M9)
+the alternative is to register the prediction and lose the cycle again.
+
+Not built, with the numbers that decided it (lost cycles in a whole
+Dhrystone run of 468,285 cycles / a CoreMark run of 27.4 million, measured
+before prediction): a return-address stack would save at most 7,658 /
+72,955 cycles (1.6% / 0.3%) for four 31-bit registers and a comparator; a
+table of two-bit counters could recover part of what static prediction
+leaves, at most 8,050 / 432,830 cycles (1.7% / 1.6%). Both wait until
+place and route shows how many LUTs are left.
+
+`BPRED = 0` removes the predictor; `make mulslow` tests that build. The
+cycle budgets in `tests/perf_budget.txt` (checked by `make bench`) fail if
+the predictor stops working, which no other check would notice.
 
 ## Atomic instructions (A extension)
 
@@ -295,7 +350,7 @@ All three special cases discard every younger instruction. That is what makes
 it safe: no instruction ever executes, or reaches the data bus, under CSR
 state older than its own, and a load or store behind a trap is stopped in EX
 by the same condition (`mem_kills_ex`). Refetching after every CSR
-instruction costs three cycles; CSR instructions are rare, and it removes any
+instruction loses two cycles; CSR instructions are rare, and it removes any
 need to forward CSR results.
 
 Where traps are detected:
@@ -452,7 +507,7 @@ second run. Several items below are about that.
   block RAM with synchronous read is to be measured in M9 (`make synth`).
 - **Redirect path.** The branch target goes from the EX comparator straight
   to the instruction-bus address in the same cycle. If that limits fmax on
-  the GW1NR-9 it can be registered at the cost of a third penalty cycle.
+  the GW1NR-9 it can be registered at the cost of another lost cycle.
 - **Misaligned access hardware** is always present. If its LUT cost matters
   on the GW1NR-9 (M9) it can become a parameter, with trapping as the
   alternative; `rv32ui/ma_data` needs it on.
@@ -476,8 +531,13 @@ second run. Several items below are about that.
 - **Divider speed.** Always 34 cycles. Skipping leading zeros of the
   dividend would shorten typical divides; consider in M7 if Dhrystone or
   CoreMark show it matters.
-- **Branch prediction** is M7; the fetch unit will be reworked then.
-- **Jumps to 32-bit instructions at 2 mod 4** cost a third cycle (see
+- **Branch prediction** is static for now (see "Branch prediction"). A
+  return-address stack and a table of counters are measured there and
+  postponed until the LUT budget is known.
+- **Prediction path.** Instruction-bus read data to instruction-bus address
+  through expander, decoder and an adder, in one cycle. First candidate if
+  M9's timing report complains.
+- **Jumps to 32-bit instructions at 2 mod 4** lose an extra cycle (see
   "Compressed instructions"). Compiled compressed code is 18 to 26% smaller
   but, because of this, a few percent slower on this core. Remedies to weigh
   in M7: a predictor that starts the second fetch early, or telling the

@@ -3,14 +3,18 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
-## 2026-12-06 - third scheduled run: M6 done (A and C extensions)
+## 2026-12-06 - third scheduled run: M6 done (A and C extensions), M7 started (profile, library, static branch prediction)
 
-**State:** M0 to M6 done. Next is M7 (performance). `make check` is green on
-`claude/dev`. Nothing is blocked.
+**State:** M0 to M6 done. M7 (performance) is under way: three of its steps
+are done, the next is the iterative multiplier (see ROADMAP.md). `make
+check` is green on `claude/dev`. Nothing is blocked.
 
 Headline: the core is RV32IMAC. 78 official ISA tests pass (rv32ui 43,
-rv32mi 16, rv32um 8, rv32ua 10, rv32uc 1). Two things the next reader should
-know before the details:
+rv32mi 16, rv32um 8, rv32ua 10, rv32uc 1). Dhrystone went from 0.772 to
+1.062 DMIPS/MHz in the configuration that fits the board (1.131 with the
+single-cycle multiplier), CoreMark's program from 1.465 to 1.523 (2.683 to
+2.885) iterations/s per MHz. Three things the next reader should know
+before the details:
 
 **Read this first: C is correct but not free.** Compiled to compressed code
 the benchmarks are 18 to 26% smaller and a few percent *slower* (Dhrystone
@@ -28,6 +32,17 @@ with their meaning unchanged. So that it cannot go unnoticed again,
 `make mutants-apply` (`scripts/run_mutants.py --check`, a fraction of a
 second) checks that every mutant still matches the RTL, and it is now part
 of `make check`.
+
+**Read this third: the size figures from yosys' default mapping cannot be
+used to compare features.** Adding the branch predictor made the lean
+core's LUT-cell count go *down* from 8,376 to 6,760 by `make synth-stat`,
+which is nonsense as a cost; the same two builds are 4,150 and 4,178 with
+`synth_gowin -nowidelut`. The default mapping's wide-mux decisions swing by
+a thousand cells on small changes. From here on I quote the `-nowidelut`
+figure for comparisons and treat both as provisional until nextpnr (M9).
+`make synth-stat` should get a switch for it; it does not have one yet.
+(As the tree is now, `make synth-stat` gives 15,664 LUT cells for the
+core's defaults and 6,760 with `SYNTH_PMP=0 SYNTH_MUL_FAST=0`.)
 
 ### A extension (M6 step 1)
 
@@ -122,6 +137,113 @@ start that way) show it most. Something for M7: a predictor hides it, and
 `-falign-functions`/`-falign-loops` or keeping branch targets aligned would
 avoid it. Not measured yet, so not claimed.
 
+### M7: where the cycles go (measured before changing anything)
+
+A profiler for the SoC simulation (`make profile`, new: the testbench
+writes one line per retired instruction with the cycles since the previous
+one; `scripts/profile.py` adds them up by function and by cause) on the
+SoC as built by default (iterative multiplier), rv32im code, whole program
+including start-up and printing:
+
+| Lost cycles (beyond one per instruction) | Dhrystone, 468,285 cycles | CoreMark, 27,360,230 cycles |
+|---|---|---|
+| multiply and divide, 33 extra cycles each | 38,709 (8.3%) | 12,408,891 (45.4%) |
+| after a taken conditional branch | 45,774 (9.8%) | 1,307,597 (4.8%) |
+| after JAL | 11,806 (2.5%) | 175,261 (0.6%) |
+| after a return (JALR) | 7,658 (1.6%) | 72,955 (0.3%) |
+| load-use | 28,318 (6.0%) | 817,957 (3.0%) |
+
+(These are from before this run's M7 changes. To see them again: the
+library as it was, `git show 11e4577:sw/common/libc.c`, and a simulator
+without the predictor, `make profile VEXTRA=-GBPRED=0 BUILD=build/nobp`.
+`make profile` on the tree as it is now shows 81,576 lost cycles of 366,036
+for Dhrystone, of which taken or mispredicted conditional branches are
+9,576 and JAL none.)
+
+And by function, Dhrystone spent 20.2% of its cycles in `strcpy` and 19.4%
+in `strcmp` (44% of all instructions executed): the library's byte loops.
+Three conclusions: the library first; then prediction, where a static rule
+already gets most of it (of 45,774 + 19,285 conditional branches in
+Dhrystone, 41,104 are backward and taken, 15,905 forward and not taken);
+and for CoreMark on the board's configuration nothing matters as much as
+the multiplier. One correction to my own documentation on the way: a taken
+branch loses one cycle, not two (the profile shows gaps of exactly one);
+`docs/ARCHITECTURE.md` now says so.
+
+### M7 step: the library
+
+`strcpy`, `strcmp`, `strlen`, `memcpy`, `memset` in `sw/common/libc.c` work
+a word at a time when alignment allows. This is the standard thing for a C
+library to do and Dhrystone's rules allow library string functions, but it
+is a change to the software, not to the core, and I say so wherever the
+number appears.
+
+| `make bench`, iterative multiplier, rv32im | before | after |
+|---|---|---|
+| Dhrystone, instructions per run | 554.1 | 428.1 |
+| Dhrystone, cycles per run | 737.1 | 563.1 |
+| Dhrystone, DMIPS/MHz | 0.772 | 1.011 |
+| memcpy benchmark, cycles | 96,035 | 24,051 |
+
+`sw/strtest` (new, in `make soc-test`, rv32im and rv32imac, both
+simulators) compares every function with a byte loop for all 16
+combinations of source and destination alignment and every length from 0
+to 24: 11,984 cases, including return values, bytes outside the
+destination, differences at every position and bytes above 127.
+
+- **Proving it can fail, and a false start.** My first version of the
+  test needed more than the 5 million cycles the runner allows (a multiply
+  and a divide per pseudo-random byte), so it ended in TIMEOUT, and the
+  eight library bugs I then injected all "failed" for that reason alone.
+  The unmodified library failing is what gave it away. With the test made
+  cheap (it passes in 2.2 million cycles) the eight again: six caught
+  (zero-byte detector constant; `strcpy` skipping a word; `strcmp` running
+  past the terminator; `memcpy` copying a word when three bytes are left;
+  `memset` filling three bytes of four; `strlen` stepping two words), and
+  two that are not bugs on this machine (word copies from a misaligned
+  source work, because the core supports misaligned loads; plain `char`
+  is unsigned on RISC-V, so dropping a cast changes nothing).
+- A real mistake found by `-Werror`, not by the test: `HAS_ZERO(w = *p)`
+  evaluated the assignment twice. The benchmark build has warnings off, so
+  it had compiled silently there.
+
+### M7 step: static branch prediction (`BPRED`)
+
+JAL and backward conditional branches are predicted taken in ID; the fetch
+unit continues at the target in the same cycle, so a right prediction
+costs nothing; EX corrects a wrong one at the old price of one cycle.
+`docs/ARCHITECTURE.md`, "Branch prediction", has the mechanism, the path it
+adds, and why a return stack and a counter table are not built yet.
+
+| `make bench` (library change included in both columns) | `BPRED=0` | `BPRED=1` |
+|---|---|---|
+| Dhrystone, iterative multiplier: cycles per run, DMIPS/MHz | 563.1, 1.011 | 536.1, **1.062** |
+| Dhrystone, single-cycle multiplier | 530.1, 1.074 | 503.1, **1.131** |
+| CoreMark, iterative: cycles per iteration, iterations/s per MHz | 682,789, 1.465 | 656,672, **1.523** |
+| CoreMark, single-cycle multiplier | 372,721, 2.683 | 346,604, **2.885** |
+| median / qsort / vvadd / memcpy, cycles | 5,101 / 150,335 / 2,721 / 24,051 | 4,729 / 138,644 / 2,422 / 20,052 |
+
+Compressed code gains too but stays behind uncompressed (Dhrystone 558.1
+cycles per run, 1.020 DMIPS/MHz; CoreMark 668,437, 1.496), still because
+of 32-bit instructions at jump targets that are 2 mod 4.
+
+- **Kept**, by the roadmap's rule: every benchmark improved and every check
+  passes. Cost: about 30 LUT4 and 31 carry cells (`-nowidelut`), and a new
+  long path (instruction-bus data to instruction-bus address).
+- **Is it tested?** The predictor changes no result, so the ISA, directed
+  and random checks cannot tell whether it works, only that it does no
+  harm (they all still compare every retired instruction with the
+  reference model, and the random programs' branches go both ways).
+  `tests/perf_budget.txt` (new) gives every benchmark in `make bench` a
+  cycle budget 2% above its measured count, in all four configurations;
+  `make bench` fails above it. Without the predictor Dhrystone is 5% and
+  CoreMark 4% over. `make mulslow` now also sets `BPRED=0`, so the core
+  without the predictor stays tested.
+- The aim of M7 (2.5 CoreMark/MHz or 1.5 DMIPS/MHz) is met only with the
+  single-cycle multiplier, which does not fit the board. On the
+  configuration that does, CoreMark is at 1.52 and the multiplier is what
+  to fix next.
+
 ### Size (`make synth-stat`, Yosys 0.33, core alone, no place and route)
 
 | `SYNTH_PMP` `SYNTH_MUL_FAST` `SYNTH_RVC` | LUT cells | of which LUT1 | wide-mux cells | flip-flops |
@@ -141,7 +263,9 @@ costs about 130. I do not know which is closer; nextpnr will say (M9). What
 is certain: the default configuration (four PMP entries, single-cycle
 multiplier) does not fit by either measure, the size work listed in the
 last entry is still to do, and it has become more urgent. If M9 finds C too
-expensive, `RVC = 0` is a tested configuration.
+expensive, `RVC = 0` is a tested configuration. (These rows were measured
+before the branch predictor was added. With it, `-nowidelut`: 4,178 LUT
+cells for the SoC's configuration, 4,150 with `BPRED=0`.)
 
 ### Evidence (commands anyone can rerun)
 

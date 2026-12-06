@@ -26,6 +26,8 @@
 #                the C extension (RVC=0), on Verilator
 #   make mutants prove the checks catch bugs: inject each RTL bug in
 #                tests/mutants.txt and require a failure (slow; not in check)
+#   make profile PROG=<name>  not a check: cycles by function and lost cycles
+#                by cause for a program under sw/ (default dhrystone)
 #   make mutants-apply  quick: every mutant still matches the RTL (in check)
 #   make synth-stat  early size check: yosys synth_gowin cell counts for the
 #                core alone, before any place and route (needs yosys; not in
@@ -53,7 +55,7 @@ RVC      ?= 1
 export RVC
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: check lint mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 check: lint mutants-apply isa-ref isa isa-iverilog directed random stall mulslow norvc soc-test bench
 	@echo "CHECK PASSED"
@@ -115,6 +117,11 @@ bench: sim-soc
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/soc_mulfast VEXTRA=-GMUL_FAST=1 sim-soc
 	python3 scripts/bench.py --config fast --sim-dir $(BUILD)/soc_mulfast/sim_soc --label "single-cycle multiplier, MUL_FAST=1"
 	python3 scripts/bench.py --config fast-c --sim-dir $(BUILD)/soc_mulfast/sim_soc --march rv32imac --label "single-cycle multiplier, compressed code (rv32imac)"
+
+# Not a check: where the cycles of a program go. PROG=<name under sw/>.
+PROG ?= dhrystone
+profile: sim-soc
+	python3 scripts/profile.py $(PROG)
 
 ref: $(BUILD)/ref/rv32_ref
 $(BUILD)/ref/rv32_ref: ref/rv32_ref.c

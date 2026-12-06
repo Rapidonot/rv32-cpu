@@ -104,6 +104,24 @@ Targets marked "aim" are goals to measure against, not gates.
   return stack) and any pipeline changes that pay for themselves. Keep a
   change only if the benchmarks improve and every check still passes; record
   before/after in PROGRESS.md.
+  Steps (added by the agent; the aim is unchanged):
+  - [x] Profile first: where the cycles of Dhrystone and CoreMark go
+    (PROGRESS.md, 2026-12-06, third run).
+  - [x] Library: word-at-a-time `strcpy`, `strcmp`, `strlen`, `memcpy`,
+    `memset` in `sw/common/libc.c`, tested by `sw/strtest`.
+  - [x] Static branch prediction in ID (`BPRED`): JAL and backward branches
+    cost no cycle when predicted right. Cycle budgets in
+    `tests/perf_budget.txt` make `make bench` fail if a gain is lost.
+  - [ ] The iterative multiplier: 45% of CoreMark's cycles in the
+    configuration that fits the board. More bits per cycle and stopping
+    early, with the LUT cost measured.
+  - [ ] The divider: stop early on small dividends (34 cycles always, now).
+  - [ ] Jumps to 32-bit instructions at 2 mod 4 (compressed code): the extra
+    lost cycle.
+  - [ ] Dynamic prediction (counters, return stack): only if place and
+    route (M9) leaves LUTs for it; the possible gain is measured in
+    `docs/ARCHITECTURE.md`, "Branch prediction".
+  - [ ] Load-use: 6% of Dhrystone's cycles; look for a cheap way.
   *Aim:* at least 2.5 CoreMark/MHz or 1.5 DMIPS/MHz.
 
 - [ ] **M8 - Formal verification.** Add a full RVFI port and run

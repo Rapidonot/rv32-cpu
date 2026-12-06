@@ -18,7 +18,8 @@
 // a '~' is sent with a low stop bit, a framing error (the '~' is not sent).
 //
 // Plusargs: +hex=<file> (32-bit words, loaded at 0x8000_0000),
-//           +max_cycles=<n> (default 5,000,000), +uart_in=<text>
+//           +max_cycles=<n> (default 5,000,000), +uart_in=<text>,
+//           +profile=<file> (see "Profile" below)
 //
 // The UART runs at 4 clock cycles per bit here (UART_DIV = 3) to keep
 // simulations short; the program does not know and must not care.
@@ -159,6 +160,26 @@ module tb_soc (
     reg [15:0] rx_cnt;
     reg [3:0]  rx_bit;
     reg [7:0]  rx_sh;
+
+    // Profile (+profile=<file>): one line per retired instruction,
+    // "pc insn cycles-since-the-previous-one trapped". scripts/profile.py
+    // turns that into where the cycles went.
+    reg [8191:0] prof_file;
+    integer      prof_fd;
+    reg [63:0]   prof_last;
+    initial begin
+        prof_fd   = 0;
+        prof_last = 0;
+        if ($value$plusargs("profile=%s", prof_file))
+            prof_fd = $fopen(prof_file, "w");
+    end
+    always @(posedge clk) begin
+        if (!rst && prof_fd != 0 && soc.core.wb_valid) begin
+            $fwrite(prof_fd, "%08x %08x %0d %0d\n", soc.core.wb_pc, soc.core.wb_insn,
+                    cycles - prof_last, soc.core.wb_trap);
+            prof_last <= cycles;
+        end
+    end
 
     always @(posedge clk) begin
         prompt <= 1'b0;
