@@ -6,6 +6,7 @@
 #                (each also compared, trace line by trace line, with the
 #                reference model)
 #   make isa-ref ISA tests on the reference model alone
+#   make directed  hand-written tests of traps and bus errors, RTL vs reference
 #   make random  random programs, RTL vs reference model, on both simulators
 #   make mutants prove the checks catch bugs: inject each RTL bug in
 #                tests/mutants.txt and require a failure (slow; not in check)
@@ -23,9 +24,9 @@ TB       := tb/tb_top.v
 NPROC    := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top
 
-.PHONY: check lint sim sim-iverilog ref isa isa-iverilog isa-ref random random-verilator random-iverilog mutants clean
+.PHONY: check lint sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog mutants clean
 
-check: lint isa-ref isa isa-iverilog random
+check: lint isa-ref isa isa-iverilog directed random
 	@echo "CHECK PASSED"
 
 lint:
@@ -56,6 +57,14 @@ isa: sim ref
 
 isa-iverilog: sim-iverilog ref
 	python3 scripts/run_isa_tests.py --sim iverilog --diff
+
+directed: directed-verilator directed-iverilog
+
+directed-verilator: sim ref
+	python3 scripts/run_directed.py --sim verilator
+
+directed-iverilog: sim-iverilog ref
+	python3 scripts/run_directed.py --sim iverilog
 
 random: random-verilator random-iverilog
 

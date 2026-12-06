@@ -1,0 +1,90 @@
+# Deliberate RTL bugs used to prove that the checks can fail.
+# `make mutants` (scripts/run_mutants.py) applies each one to a private copy
+# of rtl/, runs the ISA, directed and random checks on Verilator against it,
+# and requires at least one of them to fail. A mutant nobody catches is a
+# hole in the tests: fix the tests, never delete the mutant.
+#
+# Format, one mutant per block:
+#   == <name>: <what the bug is>
+#   -<a line fragment that occurs exactly once in the named file>
+#   +<its replacement>
+# A block may hold several -/+ pairs; all are applied together.
+# The file is rtl/rv32_core.v unless a line "@<path>" follows the == line.
+
+== sub_as_add: SUB computes ADD
+-wire        alu_sub = is_op && instr[30];
++wire        alu_sub = 1'b0;
+
+== blt_unsigned: BLT compares unsigned
+-3'b100:  branch_taken = $signed(rs1_val) <  $signed(rs2_val);
++3'b100:  branch_taken = rs1_val < rs2_val;
+
+== sra_as_srl: arithmetic right shifts do not sign-extend
+-3'b101:  alu_out = instr[30] ? alu_sra : alu_srl;
++3'b101:  alu_out = alu_srl;
+
+== sltu_off_by_one: unsigned less-than is less-or-equal
+-wire        alu_ltu = alu_a < alu_b;
++wire        alu_ltu = alu_a <= alu_b;
+
+== jalr_keeps_bit0: JALR does not clear bit 0 of the target
+-wire [31:0] jalr_tgt = (rs1_val + imm_i) & ~32'd1;
++wire [31:0] jalr_tgt = (rs1_val + imm_i);
+
+== jal_link_pc: JAL/JALR link the address of the jump, not the next one
+-(is_jal | is_jalr) ? pc_plus4     :
++(is_jal | is_jalr) ? pc           :
+
+== auipc_plus4: AUIPC uses pc+4 as its base
+-is_auipc           ? pc + imm_u   :
++is_auipc           ? pc_plus4 + imm_u :
+
+== lb_zero_extends: LB zero-extends like LBU
+-3'b000:  load_val = {{24{load_b[7]}},  load_b};
++3'b000:  load_val = {24'd0, load_b};
+
+== sh_one_byte: SH writes only its low byte
+-2'b01:   mem_lanes = 4'b0011 << mem_addr[1:0];
++2'b01:   mem_lanes = 4'b0001 << mem_addr[1:0];
+
+== store_imm_i: stores use the I-type immediate for the address
+-wire [31:0] mem_addr  = rs1_val + (is_store ? imm_s : imm_i);
++wire [31:0] mem_addr  = rs1_val + imm_i;
+
+== x0_writable: x0 can be written and read back
+-wire [31:0] rs1_val = (rs1 == 5'd0) ? 32'd0 : regs[rs1];
++wire [31:0] rs1_val = regs[rs1];
+-if (rd_wen && rd != 5'd0)
++if (rd_wen)
+
+== branch_imm_bit11: branch offset bit 11 taken from the wrong place
+-wire [31:0] imm_b = {{19{instr[31]}}, instr[31], instr[7], instr[30:25], instr[11:8], 1'b0};
++wire [31:0] imm_b = {{19{instr[31]}}, instr[31], instr[31], instr[30:25], instr[11:8], 1'b0};
+
+== no_jump_align_trap: misaligned jump targets do not trap
+-wire legal = legal_enc && !next_pc[1];
++wire legal = legal_enc;
+
+== no_load_align_trap: misaligned loads do not trap
+-(is_load   & load_legal  & !mem_misaligned) |
++(is_load   & load_legal) |
+
+== mul_decodes_as_add: any funct7 is accepted for OP (MUL runs as ADD)
+-wire op_legal        = (funct7 == 7'b0000000) ||
++wire op_legal        = 1'b1 || (funct7 == 7'b0000000) ||
+
+== trap_still_writes: a trapping store still writes memory
+-assign dmem_wstrb = (run && legal && is_store) ? store_strb : 4'b0000;
++assign dmem_wstrb = (run && is_store) ? store_strb : 4'b0000;
+
+== jal_imm_bit19: JAL offset bit 19 taken from the wrong place
+-wire [31:0] imm_j = {{11{instr[31]}}, instr[31], instr[19:12], instr[20], instr[30:21], 1'b0};
++wire [31:0] imm_j = {{11{instr[31]}}, instr[31], instr[31], instr[18:12], instr[20], instr[30:21], 1'b0};
+
+== jal_imm_bit11: JAL offset bit 11 taken from the wrong place
+-wire [31:0] imm_j = {{11{instr[31]}}, instr[31], instr[19:12], instr[20], instr[30:21], 1'b0};
++wire [31:0] imm_j = {{11{instr[31]}}, instr[31], instr[19:12], instr[21], instr[30:21], 1'b0};
+
+== trap_still_reads: a trapping load still asserts the read strobe
+-assign dmem_ren   = run && legal && is_load;
++assign dmem_ren   = run && is_load;

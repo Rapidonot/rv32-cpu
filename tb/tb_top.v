@@ -114,7 +114,13 @@ module tb_top (
                         rvfi_pc_rdata, rvfi_insn, rvfi_rd_addr, rvfi_rd_wdata,
                         rvfi_mem_addr, rvfi_mem_rmask, rvfi_mem_wmask,
                         rvfi_mem_rdata, rvfi_mem_wdata, rvfi_pc_wdata);
-            if (tohost_w && tohost_v != 32'd0) begin
+            if ((wr || dmem_ren) && !rvfi_valid) begin
+                // Only an instruction that retires may touch the data bus:
+                // one that traps must leave memory and devices alone.
+                done <= 1;
+                $display("RESULT ERROR data bus access without retire pc=%08x cycles=%0d", dbg_pc, cycles);
+                $finish;
+            end else if (tohost_w && tohost_v != 32'd0) begin
                 done <= 1;
                 if (tohost_v == 32'd1)
                     $display("RESULT PASS cycles=%0d", cycles);
