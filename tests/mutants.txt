@@ -92,13 +92,9 @@
 
 # ------------------------------------------------------- traps and CSRs
 
-== no_jump_align_trap: misaligned jump targets do not trap
--wire ex_jump_misaligned = ex_jump && ex_target[1];
+== no_jump_align_trap: (core without C) misaligned jump targets do not trap
+-wire ex_jump_misaligned = (RVC == 0) && ex_jump && ex_target[1];
 +wire ex_jump_misaligned = 1'b0 && ex_jump && ex_target[1];
-
-# (M3: "misaligned word accesses do not trap" used to be a mutant here. It is
-# now the required behaviour; the mutants for it are under "misaligned
-# accesses" below.)
 
 == mul_decodes_as_add: any funct7 is accepted for OP (an unknown one runs as ADD)
 @rtl/rv32_decode.v
@@ -106,8 +102,8 @@
 +wire op_ok        = 1'b1 || (funct7 == 7'b0000000) ||
 
 == trap_still_accesses: a trapping load or store still goes to the bus
--wire ex_access   = ex_valid && !ex_trap_now && (ex_is_load || ex_is_store);
-+wire ex_access   = ex_valid && (ex_is_load || ex_is_store);
+-wire ex_access   = ex_valid && !ex_trap_now && ex_mem_op && !ex_sc_fail;
++wire ex_access   = ex_valid && ex_mem_op && !ex_sc_fail;
 
 == trap_not_killing_younger: a store behind a trapping instruction reaches the bus
 -wire mem_kills_ex = (mem_valid && (mem_trap || mem_is_mret || mem_is_csr)) || mem_bus_err;
@@ -118,8 +114,8 @@
 +wire mem_kills_ex = (mem_valid && (mem_trap || mem_is_mret || mem_is_csr));
 
 == fetch_error_ignored: an instruction-bus error is executed as an instruction
--wire       id_no_exec = id_fetch_err || pmp_f_deny;
-+wire       id_no_exec = pmp_f_deny;
+-.rsp_err   (ibus_rsp_err || pmp_f_deny),
++.rsp_err   (pmp_f_deny),
 
 == trap_no_redirect: a trap is recorded but execution just carries on
 -wire mem_flush    = take_trap || do_mret || do_csr;
@@ -156,8 +152,8 @@
 +wire [31:0] trap_tval  = mem_trap    ? mem_tval : {mem_fault_addr[31:2], 2'b00};
 
 == store_fault_as_load: a store access fault reports the load cause
--mem_is_load ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS;
-+mem_is_load ? CAUSE_LOAD_ACCESS : CAUSE_LOAD_ACCESS;
+-(mem_is_load && !mem_is_amo) ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS;
++(mem_is_load && !mem_is_amo) ? CAUSE_LOAD_ACCESS : CAUSE_LOAD_ACCESS;
 
 == vectored_exception: exceptions use mtvec without masking the mode bits
 @rtl/rv32_csr.v
@@ -239,9 +235,9 @@
 -minstret <= minstret + 64'd1;
 +minstret <= {minstret[63:32], minstret[31:0] + 32'd1};
 
-== mepc_low_bits: mepc bits 1:0 are writable
+== mepc_low_bits: mepc bit 0 is writable (and bit 1, also on a core without C)
 @rtl/rv32_csr.v
--MEPC:      mepc     <= {wdata[31:2], 2'b00};           // IALIGN = 32
+-MEPC:      mepc     <= {wdata[31:2], (RVC != 0) && wdata[1], 1'b0};
 +MEPC:      mepc     <= wdata;
 
 == mtvec_mode_bit1: mtvec bit 1 is writable
@@ -314,8 +310,8 @@
 
 == branch_no_flush: the instruction behind a taken branch is not discarded
 @rtl/rv32_fetch.v
--assign out_valid = !flush && (count != 2'd0 || arriving);
-+assign out_valid = (count != 2'd0 || arriving);
+-assign out_valid = !flush && total != 3'd0 && total >= need;
++assign out_valid = total != 3'd0 && total >= need;
 
 == fencei_no_flush: FENCE.I does not refetch
 -assign ex_flush = ex_go && !ex_trap_now && (ex_jump || ex_is_fencei);
@@ -333,11 +329,11 @@
 # ------------------------------------------------- misaligned accesses
 
 == split_never: an access crossing a word boundary only touches the first word
--assign ex_split = (ex_is_load || ex_is_store) && ex_lanes8[7:4] != 4'b0000;
-+assign ex_split = 1'b0 && (ex_is_load || ex_is_store) && ex_lanes8[7:4] != 4'b0000;
+-assign ex_split = ((ex_is_load || ex_is_store) && ex_lanes8[7:4] != 4'b0000) || ex_is_amo;
++assign ex_split = ex_is_amo;
 
 == split_same_word: the second half of a split access goes to the first word again
--wire [29:0] ex_word = ex_rs1_imm[31:2] + {29'd0, ex_second};
+-wire [29:0] ex_word = ex_rs1_imm[31:2] + {29'd0, ex_second && !ex_is_amo};
 +wire [29:0] ex_word = ex_rs1_imm[31:2];
 
 == split_store_strobes: the second half of a split store uses the first half's lanes
@@ -345,8 +341,8 @@
 +ex_lanes8[3:0];
 
 == split_store_data: the second half of a split store writes the first half's data
--assign dbus_req_wdata = ex_second ? ex_wdata8[63:32] : ex_wdata8[31:0];
-+assign dbus_req_wdata = ex_wdata8[31:0];
+-ex_second ? ex_wdata8[63:32] : ex_wdata8[31:0];
++ex_wdata8[31:0];
 
 == split_load_low: a split load takes its low bytes from the second word
 -wire [31:0] load_lo = mem_second ? first_rdata : dbus_rsp_rdata;
@@ -361,7 +357,7 @@
 +wire mem_commit   = mem_valid && mem_advance;
 
 == split_fault_tval: a fault in the second half reports the access address
--wire [31:0] mem_fault_addr = mem_second ? {mem_addr[31:2] + 30'd1, 2'b00} : mem_addr;
+-wire [31:0] mem_fault_addr = (mem_second && !mem_is_amo) ? {mem_addr[31:2] + 30'd1, 2'b00} : mem_addr;
 +wire [31:0] mem_fault_addr = mem_addr;
 
 == split_overtaken: the next instruction enters EX during the first half
@@ -379,12 +375,12 @@
 +wire mem_wait    = 1'b0 && mem_access && !dbus_rsp_valid;
 
 == ex_wait_ignored: EX does not wait for the data-bus request to be accepted
--wire ex_step     = mem_advance && !ex_wait && !md_wait;
-+wire ex_step     = mem_advance && !md_wait;
+-wire ex_step     = mem_advance && !ex_wait && !md_wait && !a_wait;
++wire ex_step     = mem_advance && !md_wait && !a_wait;
 
 == request_while_mem_waits: EX issues its request while MEM is still waiting
--wire ex_req      = ex_access && mem_advance && !mem_kills_ex;
-+wire ex_req      = ex_access && !mem_kills_ex;
+-wire ex_req      = ex_access && mem_advance && !mem_kills_ex && !a_wait;
++wire ex_req      = ex_access && !mem_kills_ex && !a_wait;
 
 == no_operand_capture: operands forwarded to a stalled EX are lost
 -ex_rs1v <= ex_a;
@@ -392,12 +388,12 @@
 
 == fetch_kill_ignored: a response fetched before a jump is used after it
 @rtl/rv32_fetch.v
--wire arriving = pending && rsp_valid && !pending_kill;
-+wire arriving = pending && rsp_valid;
+-wire        arriving = pending && rsp_valid && !pending_kill;
++wire        arriving = pending && rsp_valid;
 
 == fetch_buffer_overflow: fetch issues a request with no room for the response
 @rtl/rv32_fetch.v
--wire room = flush || (count_next <= 2'd1);
+-wire room = flush || (count_next <= 3'd2);
 +wire room = 1'b1;
 
 == fetch_two_outstanding: fetch issues a request while one is outstanding
@@ -412,8 +408,8 @@
 
 == fetch_buffer_order: a buffered instruction is overtaken by a newer one
 @rtl/rv32_fetch.v
--assign out_insn  = (count != 2'd0) ? buf_insn[0] : rsp_rdata;
-+assign out_insn  = arriving ? rsp_rdata : buf_insn[0];
+-wire [16:0] q0 = (count == 3'd0) ? in_0  : parcel[0];
++wire [16:0] q0 = arriving ? in_0  : parcel[0];
 
 # -------------------------------------------------------------- interrupts
 
@@ -476,8 +472,8 @@
 # catch it.
 
 == irq_store_still_written: an interrupted load or store still goes to the bus
--wire ex_access   = ex_valid && !ex_trap_now && (ex_is_load || ex_is_store);
-+wire ex_access   = ex_valid && !(ex_trap_now && !(irq_pending && !ex_second && !ex_req_held)) && (ex_is_load || ex_is_store);
+-wire ex_access   = ex_valid && !ex_trap_now && ex_mem_op && !ex_sc_fail;
++wire ex_access   = ex_valid && !(ex_trap_now && !(irq_pending && !ex_second && !ex_req_held)) && ex_mem_op && !ex_sc_fail;
 
 == irq_mepc_next: an interrupt saves the address of the next instruction in mepc
 -.trap_epc     (mem_pc),
@@ -531,8 +527,8 @@
 +.cfg_all(128'd0), .addr_all(addr_all), .deny(d_deny)
 
 == pmp_fetch_not_checked: PMP never refuses an instruction fetch
--wire       id_no_exec = id_fetch_err || pmp_f_deny;
-+wire       id_no_exec = id_fetch_err;
+-.rsp_err   (ibus_rsp_err || pmp_f_deny),
++.rsp_err   (ibus_rsp_err),
 
 == pmp_unlocked_denies: an unlocked entry restricts machine mode
 @rtl/rv32_pmp_match.v
@@ -605,8 +601,8 @@
 +cfg <= {w_l, csr_wdata[8*(i%4)+5 +: 2], w_a, w_x, w_w & w_r, w_r};
 
 == pmp_fault_reaches_bus: a load or store refused by PMP still goes to the bus
--wire ex_access   = ex_valid && !ex_trap_now && (ex_is_load || ex_is_store);
-+wire ex_access   = ex_valid && !(ex_trap_now && !pmp_d_deny) && (ex_is_load || ex_is_store);
+-wire ex_access   = ex_valid && !ex_trap_now && ex_mem_op && !ex_sc_fail;
++wire ex_access   = ex_valid && !(ex_trap_now && !pmp_d_deny) && ex_mem_op && !ex_sc_fail;
 
 == pmp_tval_first_half: a fault on the second half of a split access reports the access address
 -wire [31:0] ex_fault_addr = ex_second ? {ex_word, 2'b00} : ex_rs1_imm;
@@ -1027,10 +1023,6 @@
 -ex_pc + {30'd0, ex_fetch_err2, 1'b0} :
 +ex_pc :
 
-== c_pmp_fetch_off: PMP is not applied to fetches
--.rsp_err   (ibus_rsp_err || pmp_f_deny),
-+.rsp_err   (ibus_rsp_err),
-
 == c_pmp_fetch_pc: PMP checks the word the instruction in ID starts in, not the word arriving
 -.f_word    (if_rsp_word),
 +.f_word    (id_pc[31:2]),
@@ -1058,10 +1050,6 @@
 @rtl/rv32_csr.v
 -MEPC:      mepc     <= {wdata[31:2], (RVC != 0) && wdata[1], 1'b0};
 +MEPC:      mepc     <= {wdata[31:2], wdata[1], 1'b0};
-
-== norvc_jump_ok: (core without C) a jump to an address that is 2 mod 4 does not trap
--wire ex_jump_misaligned = (RVC == 0) && ex_jump && ex_target[1];
-+wire ex_jump_misaligned = 1'b0;
 
 == norvc_misa_c: (core without C) misa shows C
 @rtl/rv32_csr.v

@@ -4,16 +4,18 @@ This describes the core as it is in `rtl/` now. The system built around it
 (memory, UART, timer, GPIO) is described in `docs/SOC.md`. It is updated with every
 change to the design; `PROGRESS.md` has the history.
 
-Current state: RV32IM + Zicsr, five-stage pipeline, machine mode only,
-exceptions, the three machine interrupts and MRET, misaligned loads and
-stores, PMP. Not yet: the A and C extensions, user mode.
+Current state: RV32IMAC + Zicsr + Zifencei, five-stage pipeline, machine mode
+only, exceptions, the three machine interrupts and MRET, misaligned loads
+and stores, PMP. The C extension is a parameter (`RVC`, default 1). Not yet:
+user mode.
 
 ## Files
 
 | File | Contents |
 |---|---|
 | `rtl/rv32_core.v` | The pipeline: stage registers, hazards, forwarding, branch resolution, data-bus master, retire (RVFI-style) outputs |
-| `rtl/rv32_fetch.v` | Instruction-bus master and the two-entry fetch buffer |
+| `rtl/rv32_fetch.v` | Instruction-bus master and the fetch buffer of 16-bit parcels; finds where each instruction starts and ends |
+| `rtl/rv32_cexpand.v` | C extension: a 16-bit instruction to the 32-bit instruction it stands for |
 | `rtl/rv32_decode.v` | Combinational decoder: instruction word to control signals and immediate |
 | `rtl/rv32_alu.v` | ALU selected by funct3 |
 | `rtl/rv32_muldiv.v` | M extension: iterative divider, single-cycle or iterative multiplier |
@@ -42,16 +44,17 @@ stores, PMP. Not yet: the A and C extensions, user mode.
 | Stage | What happens | Registers at its input |
 |---|---|---|
 | IF | `rv32_fetch` puts `fetch_pc` on the instruction bus | `fetch_pc`, `pending*` |
-| ID | The instruction arrives from the bus (or the fetch buffer). Decode; read the register file, bypassing the value WB is writing in this cycle | none: the bus response or fetch buffer is the IF/ID register |
-| EX | Forward operands from MEM and WB. ALU; multiply and divide (which wait here). Branch decision and target. Detect misaligned jump targets. Decide whether an interrupt is taken on this instruction. PMP check, then issue the data-bus request | `ex_*` |
+| ID | The instruction arrives from the bus (or the fetch buffer). If it is compressed, expand it. Decode; read the register file, bypassing the value WB is writing in this cycle | none: the bus response or fetch buffer is the IF/ID register |
+| EX | Forward operands from MEM and WB. ALU; multiply and divide (which wait here). Branch decision and target. Decide whether an interrupt is taken on this instruction. PMP check, then issue the data-bus request; for SC.W test the reservation, for an AMO compute the value to write back | `ex_*` |
 | MEM | Wait for the data-bus response; select and extend load data. **Commit point**: traps are taken, CSRs are read and written, MRET returns | `mem_*` |
 | WB | Write the register file. The instruction retires and appears on `rvfi_*` | `wb_*` |
 
 There is no separate IF/ID register for the instruction: with a
 synchronous-read memory the word arrives a cycle after its address, so the
 memory's own output register plays that role and the pipeline is five stages
-deep, not six. The fetch buffer holds instructions only when ID cannot take
-them.
+deep, not six. The fetch buffer holds what ID cannot take yet, and the half
+word left over when instructions do not line up with words (see "Compressed
+instructions").
 
 ### Hazards
 
@@ -95,6 +98,85 @@ id_advance  = ex_advance and no load-use stall
 EX issues its data-bus request only in a cycle in which `mem_advance` is true.
 That guarantees a request is made exactly once per instruction and that at
 most one response is outstanding.
+
+## Compressed instructions (C extension)
+
+With `RVC = 1` (the default) instructions are 16 or 32 bits long and start
+at any even address.
+
+**Fetch.** The instruction bus still delivers whole aligned words, in
+ascending order. `rv32_fetch` treats each word as two 16-bit *parcels* and
+keeps up to four of them, each with a flag saying its word could not be
+fetched; the word arriving on the bus counts as two more behind those. The
+next instruction is the oldest parcel if its low two bits are not 11, and
+the oldest two otherwise, wherever the word boundary falls. So:
+
+- a stream of 32-bit instructions at addresses that are 2 mod 4 still flows
+  at one instruction per cycle (one parcel stays in the buffer, one word
+  arrives per cycle);
+- a stream of compressed instructions uses one fetch for two instructions,
+  and the fetch unit simply requests less often;
+- after a jump to an address that is 2 mod 4 the lower half of the first
+  word is thrown away. If the instruction there is 32 bits long it needs a
+  second word, so such a jump costs three cycles instead of two. (This shows
+  in the benchmarks; see `PROGRESS.md`, 2026-12-06, third run.)
+
+A request is issued only if both its parcels will have room even if decode
+takes nothing in the meantime (at most two parcels left in the buffer).
+
+**Expansion.** `rv32_cexpand` turns a 16-bit instruction into the 32-bit
+instruction it is short for, in ID, ahead of the decoder; the rest of the
+core works on the expansion. The pipeline carries the instruction as it was
+fetched (16 bits, zero-extended) for the retire port and for `mtval`, and
+derives the length from its low two bits: next pc and link value are pc + 2.
+RV32C without F and D, so the floating-point loads and stores are illegal,
+as are shifts with shamt[5] set and the RV64-only encodings. HINT encodings
+(for example `c.li` with rd = x0) execute as what their fields say, which
+changes nothing.
+
+**What else differs.** No jump can be misaligned (cause 0 does not occur);
+`mepc` keeps bit 1; `misa` shows C. A fetch that fails in the second half of
+an instruction lying across two words reports `mepc` = the instruction and
+`mtval` = pc + 2, the address of the half that failed.
+
+**`RVC = 0`** builds a core without all this: the fetch unit takes every
+instruction as 32 bits, a word whose low bits are not 11 is an illegal
+instruction (`mtval` = the whole word), a jump to an address that is not a
+multiple of four traps on the jump (cause 0, `mtval` = the target), `mepc`
+bit 1 reads 0 and `misa` shows RV32IMA. `make norvc` tests this build; the
+directed tests marked `// REQUIRES: RVC=0` run only there.
+
+## Atomic instructions (A extension)
+
+LR.W, SC.W and the nine AMO*.W instructions; `aq` and `rl` are ignored (one
+hart, strongly ordered memory). The address is rs1 and must be a multiple
+of four, otherwise the instruction traps (cause 4 for LR, 6 for SC and the
+AMOs, `mtval` = the address); this is checked before anything else.
+
+- **LR.W** is a load of a word that also makes a reservation for that word
+  when it commits. **SC.W** stores only if there is a reservation for
+  exactly that word, and writes 0 to rd; otherwise it makes no bus request
+  at all, cannot fault, and writes 1. Every SC that commits clears the
+  reservation. Nothing else does: not a trap, not an interrupt, not a store
+  or AMO to the reserved word. The manual allows all of this; a context
+  switch must clear the reservation with an SC of its own, as the manual
+  recommends anyway. An LR that traps makes no reservation and leaves an
+  older one alone.
+- The reservation register changes when LR and SC commit (in MEM), but SC
+  needs it in EX. Instead of forwarding, an SC waits in EX until MEM is
+  empty, which costs one cycle only when it directly follows another
+  instruction that is still in MEM.
+- **AMOs** use the path that already carries a misaligned access as two bus
+  requests: first a read of the word, then a write of the same word. The
+  value written is computed in EX from the read data, taken from a register
+  rather than straight off the bus, so the write half waits one cycle for
+  the read half to leave MEM. rd receives the value read. An AMO needs
+  write permission from PMP from the start and a failure of either half is
+  a store access fault (cause 7). Like the second half of a split access,
+  the write half cannot be interrupted: an interrupt is taken before the
+  AMO or after it.
+- Nothing between the two halves can change the word: there is one hart and
+  the data bus carries one request at a time.
 
 ## Multiply and divide
 
@@ -220,14 +302,16 @@ Where traps are detected:
 
 | Cause | Detected in | `mtval` |
 |---|---|---|
-| 1 instruction access fault (`ibus` error, or PMP forbids execution) | ID | the pc |
-| 2 illegal instruction (also: CSR that does not exist, write to a read-only CSR) | ID | the instruction word |
+| 1 instruction access fault (`ibus` error, or PMP forbids execution) | per fetched word, reported in ID | the pc, or pc + 2 if only the second half of the instruction could not be fetched |
+| 2 illegal instruction (also: CSR that does not exist, write to a read-only CSR) | ID | the instruction word (16 bits for a compressed one) |
 | 3 breakpoint (EBREAK), 11 ECALL from M-mode | ID | 0 |
-| 0 instruction address misaligned (jump target not a multiple of 4) | EX, on the jump; rd is not written | the target |
+| 0 instruction address misaligned (jump target not a multiple of 4) | only with `RVC = 0`: EX, on the jump; rd is not written | the target |
+| 4 / 6 load / store address misaligned | EX; only LR.W (4), SC.W and the AMOs (6) | the address |
 | 5 / 7 load / store access fault (`dbus` error) | MEM | the address, or the start of the second word if that half failed |
 | 5 / 7 load / store access fault (PMP forbids the access) | EX, before any bus request | the same |
 
-Causes 4 and 6 (misaligned load/store) never occur: those accesses work.
+Ordinary loads and stores never raise causes 4 and 6: misaligned accesses
+work. Only the A-extension instructions require an aligned address.
 
 CSRs (`rtl/rv32_csr.v`; anything not listed is an illegal instruction):
 
@@ -236,11 +320,11 @@ CSRs (`rtl/rv32_csr.v`; anything not listed is an illegal instruction):
 | `mstatus` | `MIE`, `MPIE` writable; `MPP` reads 3 (there is only machine mode); the rest 0 |
 | `mstatush` | reads 0, writes ignored |
 | `mip` | `MEIP`, `MTIP`, `MSIP` show the three interrupt inputs as they are in that cycle; writes ignored |
-| `misa` | reads `0x40001100` (RV32IM), writes ignored |
+| `misa` | reads `0x40001105` (RV32IMAC), or `0x40001101` with `RVC = 0`; writes ignored |
 | `mie` | `MEIE`, `MTIE`, `MSIE` writable |
 | `mtvec` | base and mode bit 0 writable (direct and vectored); bit 1 reads 0 |
 | `mscratch`, `mtval` | 32 bits writable |
-| `mepc` | bits 1:0 read 0 |
+| `mepc` | bit 0 reads 0; so does bit 1 with `RVC = 0` |
 | `mcause` | interrupt bit and a 5-bit code |
 | `mcycle[h]`, `minstret[h]` | 64-bit counters, writable; a write to `minstret` replaces that instruction's own increment |
 | `cycle[h]`, `instret[h]` | read-only views of the above |
@@ -276,7 +360,8 @@ Where it is checked:
 
 | Access | Checked in | On the address | If denied |
 |---|---|---|---|
-| instruction | ID | the instruction's pc | instruction access fault (1), `mtval` = pc. The word has been read from the bus but is not executed |
+| instruction | when the word arrives from the instruction bus | the word's address | the word's two parcels are marked as not fetchable, exactly like a bus error; an instruction containing one is an instruction access fault (1). The word has been read from the bus but is not executed |
+| LR.W; SC.W with a reservation, AMO | EX | the word | as a load; as a store (an AMO needs W, which implies R) |
 | load, store | EX | the word about to be requested | load/store access fault (5/7); **no bus request is made** |
 
 Both buses carry one word per request and no region covers part of a word,
@@ -287,7 +372,9 @@ written its first half. The privileged spec explicitly allows a misaligned
 access to be decomposed this way; the reference model does the same.
 
 The checks always see current PMP registers, by the argument used for all
-CSR state: a CSR write flushes everything younger when it commits.
+CSR state: a CSR write flushes everything younger when it commits. That
+includes every word already fetched, and a word still on its way is thrown
+away, so no word checked under the old registers survives the write.
 
 Cost: per entry and per check one 32-bit magnitude comparison (two for TOR),
 one equality and a mask. The data check sits between the address adder in EX
@@ -349,8 +436,9 @@ shows no instruction word in the trace), and any CSR write. The testbench writes
 trace; `ref/rv32_ref.c` writes the same trace; `scripts/difftest.py` compares
 them. The testbench also checks that the data-bus requests correspond, in
 order, to the retired loads and stores (one request each, two for a split
-access), so an instruction that does not retire cannot touch memory
-unnoticed.
+access, a read and then a write for an AMO), so an instruction that does not
+retire cannot touch memory unnoticed. A compressed instruction appears as
+its 16 bits, zero-extended.
 
 ## Decisions to revisit
 
@@ -389,3 +477,15 @@ second run. Several items below are about that.
   dividend would shorten typical divides; consider in M7 if Dhrystone or
   CoreMark show it matters.
 - **Branch prediction** is M7; the fetch unit will be reworked then.
+- **Jumps to 32-bit instructions at 2 mod 4** cost a third cycle (see
+  "Compressed instructions"). Compiled compressed code is 18 to 26% smaller
+  but, because of this, a few percent slower on this core. Remedies to weigh
+  in M7: a predictor that starts the second fetch early, or telling the
+  compiler to align branch targets.
+- **Cost of C.** The two yosys mappings tried so far disagree about how
+  many LUTs the C extension costs (about 130 or about 2,000; `PROGRESS.md`,
+  2026-12-06, third run). Place and route (M9) decides whether the FPGA
+  build keeps `RVC = 1`.
+- **SC.W and AMO wait states.** One cycle each (see "Atomic instructions");
+  forwarding the reservation or the read data would remove them. Not worth
+  LUTs unless a workload shows it.

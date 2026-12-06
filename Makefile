@@ -24,8 +24,8 @@
 #                tests/mutants.txt and require a failure (slow; not in check)
 #   make synth-stat  early size check: yosys synth_gowin cell counts for the
 #                core alone, before any place and route (needs yosys; not in
-#                check). SYNTH_PMP=<n> and SYNTH_MUL_FAST=<0|1> pick the
-#                core's parameters.
+#                check). SYNTH_PMP=<n>, SYNTH_MUL_FAST=<0|1> and
+#                SYNTH_RVC=<0|1> pick the core's parameters.
 #   make lint    Verilator lint, warnings are errors
 #   make clean
 
@@ -162,11 +162,12 @@ norvc:
 
 SYNTH_PMP      ?= 4
 SYNTH_MUL_FAST ?= 1
+SYNTH_RVC      ?= 1
 synth-stat:
 	@mkdir -p $(BUILD)/synth
-	yosys -q -p "read_verilog $(RTL); chparam -set PMP_ENTRIES $(SYNTH_PMP) -set MUL_FAST $(SYNTH_MUL_FAST) rv32_core; synth_gowin -top rv32_core; tee -o $(BUILD)/synth/stat.txt stat" \
+	yosys -q -p "read_verilog $(RTL); chparam -set PMP_ENTRIES $(SYNTH_PMP) -set MUL_FAST $(SYNTH_MUL_FAST) -set RVC $(SYNTH_RVC) rv32_core; synth_gowin -top rv32_core; tee -o $(BUILD)/synth/stat.txt stat" \
 		> $(BUILD)/synth/yosys.log 2>&1 || (tail -20 $(BUILD)/synth/yosys.log; exit 1)
-	@python3 scripts/synth_summary.py $(BUILD)/synth/stat.txt "PMP_ENTRIES=$(SYNTH_PMP) MUL_FAST=$(SYNTH_MUL_FAST)"
+	@python3 scripts/synth_summary.py $(BUILD)/synth/stat.txt "PMP_ENTRIES=$(SYNTH_PMP) MUL_FAST=$(SYNTH_MUL_FAST) RVC=$(SYNTH_RVC)"
 
 mutants:
 	python3 scripts/run_mutants.py
