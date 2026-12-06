@@ -1,0 +1,6 @@
+build/
+*.log
+*.vcd
+*.fst
+__pycache__/
+.DS_Store

@@ -1,0 +1,4 @@
+Vendored from https://github.com/riscv-software-src/riscv-tests
+riscv-tests commit: d354105370717e634014241eae710b1dec6d2f72
+riscv-test-env commit: 6de71edb142be36319e380ce782c3d1830c65d68
+Copied: isa/, benchmarks/, env/p, env/encoding.h, licenses. Do not edit these files.

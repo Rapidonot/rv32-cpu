@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Build and run the official riscv-tests ISA suites against the core.
+
+Usage: scripts/run_isa_tests.py [--sim verilator|iverilog] [--only SUBSTR] [-v]
+
+Reads tests/isa_suites.txt and tests/isa_skip.txt. Exits non-zero if any
+selected test does not PASS. Writes build/isa_results.json.
+"""
+import argparse
+import concurrent.futures as cf
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ISA = ROOT / "third_party/riscv-tests/isa"
+ENV = {"bare": ROOT / "tests/env/bare", "p": ROOT / "third_party/riscv-tests/env/p"}
+LINK = ROOT / "third_party/riscv-tests/env/p/link.ld"
+BUILD = ROOT / "build"
+PREFIXES = ["riscv64-unknown-elf-", "riscv64-elf-", "riscv32-unknown-elf-",
+            "riscv32-elf-", "riscv-none-elf-", "riscv64-linux-gnu-"]
+
+
+def find_prefix():
+    env = os.environ.get("RISCV_PREFIX")
+    if env:
+        return env
+    for p in PREFIXES:
+        if shutil.which(p + "gcc"):
+            return p
+    sys.exit("error: no RISC-V gcc found (set RISCV_PREFIX or run scripts/setup.sh)")
+
+
+def read_list(path):
+    rows = []
+    for line in path.read_text().splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line:
+            rows.append(line.split(None, 2))
+    return rows
+
+
+def build(prefix, suite, env, march, src):
+    name = src.stem
+    out = BUILD / "isa" / suite
+    out.mkdir(parents=True, exist_ok=True)
+    elf, binf, hexf = out / f"{name}.elf", out / f"{name}.bin", out / f"{name}.hex"
+    cmd = [prefix + "gcc", f"-march={march}", "-mabi=ilp32", "-static",
+           "-mcmodel=medany", "-fvisibility=hidden", "-nostdlib", "-nostartfiles",
+           f"-I{ENV[env]}", f"-I{ROOT / 'third_party/riscv-tests/env'}",
+           f"-I{ISA / 'macros/scalar'}", f"-T{LINK}", str(src), "-o", str(elf)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0 and "_z" in march:
+        # Older toolchains do not know the Zicsr/Zifencei names; retry without.
+        cmd[1] = "-march=" + march.split("_z")[0]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        return None, None, "BUILD_ERROR " + r.stderr.strip().splitlines()[-1]
+    subprocess.run([prefix + "objcopy", "-O", "binary", str(elf), str(binf)], check=True)
+    data = binf.read_bytes()
+    data += b"\0" * (-len(data) % 4)
+    with hexf.open("w") as f:
+        for (w,) in struct.iter_unpack("<I", data):
+            f.write(f"{w:08x}\n")
+    nm = subprocess.run([prefix + "nm", str(elf)], capture_output=True, text=True, check=True)
+    tohost = next((l.split()[0] for l in nm.stdout.splitlines() if l.endswith(" tohost")), None)
+    if tohost is None:
+        return None, None, "BUILD_ERROR no tohost symbol"
+    return hexf, tohost[-8:], None
+
+
+def run(sim, hexf, tohost, max_cycles):
+    args = [f"+hex={hexf}", f"+tohost={tohost}", f"+max_cycles={max_cycles}"]
+    if sim == "verilator":
+        cmd = [str(BUILD / "sim/Vtb_top")] + args
+    else:
+        cmd = ["vvp", "-n", str(BUILD / "sim_iverilog/tb.vvp")] + args
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        return "HOST_TIMEOUT"
+    for line in r.stdout.splitlines():
+        if line.startswith("RESULT "):
+            return line[len("RESULT "):].strip()
+    return "NO_RESULT " + (r.stdout + r.stderr).strip()[-200:]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--sim", default="verilator", choices=["verilator", "iverilog"])
+    ap.add_argument("--only", default="")
+    ap.add_argument("--max-cycles", type=int, default=2_000_000)
+    ap.add_argument("-v", "--verbose", action="store_true")
+    a = ap.parse_args()
+
+    prefix = find_prefix()
+    skips = {row[0]: " ".join(row[1:]) for row in read_list(ROOT / "tests/isa_skip.txt")}
+    jobs = []
+    for suite, env, march in read_list(ROOT / "tests/isa_suites.txt"):
+        for src in sorted((ISA / suite).glob("*.S")):
+            tid = f"{suite}/{src.stem}"
+            if a.only in tid:
+                jobs.append((tid, suite, env, march, src))
+
+    def one(job):
+        tid, suite, env, march, src = job
+        if tid in skips:
+            return tid, "SKIP " + skips[tid]
+        hexf, tohost, err = build(prefix, suite, env, march, src)
+        if err:
+            return tid, err
+        return tid, run(a.sim, hexf, tohost, a.max_cycles)
+
+    with cf.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as ex:
+        results = dict(ex.map(one, jobs))
+
+    counts = {"PASS": 0, "SKIP": 0, "FAIL": 0}
+    for tid in sorted(results):
+        res = results[tid]
+        kind = "PASS" if res.startswith("PASS") else "SKIP" if res.startswith("SKIP") else "FAIL"
+        counts[kind] += 1
+        if a.verbose or kind != "PASS":
+            print(f"  {kind:4} {tid:28} {res[5:] if kind == 'SKIP' else res}")
+    BUILD.mkdir(exist_ok=True)
+    (BUILD / "isa_results.json").write_text(json.dumps(
+        {"sim": a.sim, "counts": counts, "results": results}, indent=1, sort_keys=True))
+    print(f"ISA tests ({a.sim}): {counts['PASS']} passed, {counts['FAIL']} failed, "
+          f"{counts['SKIP']} skipped, {len(results)} total")
+    if not results:
+        sys.exit("error: no tests selected")
+    sys.exit(1 if counts["FAIL"] else 0)
+
+
+if __name__ == "__main__":
+    main()

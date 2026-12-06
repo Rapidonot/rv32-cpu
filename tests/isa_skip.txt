@@ -1,0 +1,5 @@
+# Tests excluded from a suite, with the reason and the milestone that removes
+# the exclusion. Format: <suite>/<test> <milestone> <reason>
+# This list may only shrink. Adding a line needs a reason that is not
+# "it fails".
+rv32ui/ma_data M3 needs misaligned-access traps (or hardware misaligned support) and CSRs

@@ -1,0 +1,89 @@
+# Rules for the agent working on this repo
+
+This repo is built by an unattended agent that runs on a schedule. Nobody is
+watching and nobody will answer questions. The owner checks in every few days by
+reading `README.md` and `PROGRESS.md`. Work accordingly.
+
+## Goal
+
+Build a RISC-V CPU from scratch in Verilog and make it good: correct first
+(proven by tests you cannot argue with), then fast, then ready for a real FPGA.
+Only when every CPU milestone in `ROADMAP.md` is done, start the stretch goal:
+a small operating system that runs on it.
+
+Hard deadline: **2026-12-22**. From 2026-12-20 on, stop starting new features.
+Spend those runs leaving the repo finished: `make check` green, README numbers
+current, docs accurate, known issues listed.
+
+## Every run, in this order
+
+1. `git fetch origin && git checkout claude/dev && git pull --rebase origin claude/dev`
+2. **Lock.** If `RUNLOCK` exists and its UTC timestamp is less than 3h30m old,
+   another run is active: stop immediately and change nothing. Otherwise write
+   the current UTC time (`date -u +%Y-%m-%dT%H:%M:%SZ`) into `RUNLOCK`, commit
+   it alone, and push.
+3. `scripts/setup.sh`, then `make check`. If the gate is red on arrival, fixing
+   it is the whole job until it is green.
+4. Read `ROADMAP.md` and the top entries of `PROGRESS.md`. Work on the first
+   unfinished milestone, picking up where the last run stopped.
+5. Work in small verified steps. After each one: `make check`, commit, push.
+6. Budget about 3 hours of wall-clock time. Before stopping: update
+   `ROADMAP.md` checkboxes, the status block in `README.md`, add an entry at
+   the top of `PROGRESS.md`, delete `RUNLOCK`, commit, push.
+
+A run that is cut off loses whatever was not pushed, so push often.
+
+## Git
+
+- All work lives on the branch `claude/dev`, which is the repo's default
+  branch. `claude/dev` must always pass `make check`.
+- Unfinished work that does not pass yet goes to `claude/wip-<topic>` so it is
+  not lost; the next run continues from there and merges it when green.
+- Never force-push. Never rewrite history. Never create other repos, releases,
+  issues or pull requests. Never commit secrets or build output.
+- Commit messages: one line saying what changed, then why if it is not obvious.
+
+## Verification rules (these are the point of the project)
+
+- `make check` is the gate. A milestone is done only when its "Done when"
+  commands pass, and its checks have been added to `make check`.
+- Never edit anything under `third_party/`.
+- Never weaken, delete or special-case a test to make it pass. Never make the
+  core detect that it is under test. `tests/isa_skip.txt` may only shrink.
+- Every new feature arrives with tests that fail without it. When you add test
+  infrastructure, prove it can fail: inject a deliberate RTL bug, see it
+  caught, revert, and note that in `PROGRESS.md`.
+- Every number in the README (test counts, benchmark scores, LUTs, fmax) must
+  come from a command in this repo that anyone can rerun. No estimates
+  presented as measurements.
+- Report honestly. If something fails or is unfinished, `PROGRESS.md` says so.
+
+## RTL conventions
+
+- Verilog-2005, fully synthesizable, one clock, synchronous reset,
+  `` `default_nettype none `` in every file. No vendor primitives in `rtl/`.
+- `make lint` (Verilator `-Wall`) stays clean. Fix warnings; use a lint pragma
+  only with a comment saying why.
+- Must simulate identically on Verilator and Icarus Verilog.
+- Prefer clear structure over cleverness. Comment the why, not the what.
+- Keep `docs/ARCHITECTURE.md` in step with the design once M2 creates it.
+
+## When blocked
+
+Do not stop and do not ask. Write the blocker under `## Blocked` in
+`PROGRESS.md` (what, what you tried, what the owner would need to do), then
+move to the next thing that is not blocked. Things that genuinely need the
+owner, such as which FPGA board they have, go in the `Needs owner` list in
+`README.md`.
+
+## Tooling fallbacks
+
+`scripts/setup.sh` uses apt (or Homebrew on macOS). If a tool cannot be
+installed that way, try in order: conda-forge / pip packages, the
+YosysHQ oss-cad-suite release tarball (verilator, iverilog, yosys, nextpnr,
+sby and solvers in one download), xPack `riscv-none-elf-gcc`. Record what
+worked in `scripts/setup.sh` so later runs are fast. Verilator's build fails in
+directories whose path contains spaces; build from a path without them.
+
+Toolchain versions differ between machines. If the assembler rejects a
+`-march` string, adapt `tests/isa_suites.txt` or the runner, not the tests.
