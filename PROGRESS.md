@@ -5,6 +5,17 @@ next. Blockers go under **Blocked** at the bottom.
 
 
 
+
+## 2026-12-07 - third note from the owner (not a scheduled run)
+
+The roadmap after M10 has been rewritten, because the work is going much
+faster than planned: K1 (January kit), then a much more ambitious operating
+system (S0 to S7: virtual memory, Unix-style kernel, persistent filesystem,
+C library, shell and editor, a ported scripting language, graphics, a
+browser demo, a board build), then booting Linux (L1) and an out-of-order
+core (X1). The old S0 to S4 are replaced. The README status block's
+"0 of 5 OS" count needs updating to the new list.
+
 ## 2026-12-07 - second note from the owner (not a scheduled run)
 
 The owner will not have the Tang Nano 9K until January 2027. Read the new

@@ -209,16 +209,107 @@ Targets marked "aim" are goals to measure against, not gates.
   cannot be made to fit or meet timing, document why and keep the simulated
   demo.
 
-## Stretch: a small operating system (only after M0-M10)
+## January kit (after M10, before the operating system)
 
-- [ ] **S0 - Core support.** User mode and PMP in the core, with tests. The OS
-  must also run on the Tang Nano 9K, so either keep it within block RAM or
-  add a controller for the board's in-package PSRAM first.
-- [ ] **S1 - Kernel boots.** Machine-mode kernel in C and assembly on the SoC:
-  UART console, trap handling, timer tick, page allocator, kernel printf.
-- [ ] **S2 - Processes.** User-mode processes isolated with PMP, system calls
-  through `ecall`, preemptive round-robin scheduling.
-- [ ] **S3 - Shell.** RAM filesystem, a shell, and a few user programs.
-  *Done when:* `make os-test` boots the OS in simulation, runs scripted shell
-  commands and checks their output.
-- [ ] **S4 - Virtual memory (optional).** Supervisor mode and Sv32 paging.
+- [ ] **K1 - January kit.** As specified in CLAUDE.md, "The board arrives in
+  January 2027": `january/` with prebuilt bitstreams, the ladder of bring-up
+  tests, verified fallbacks and `START_HERE.md`. Keep it current afterwards.
+  *Done when:* every bitstream in `january/` is rebuilt by one make target,
+  each ladder step passes in simulation as RTL and as synthesized netlist,
+  and the fallbacks pass the same.
+
+## The operating system (after K1)
+
+The goal is an OS a stranger can sit down at and use, not a toy kernel. The
+full system targets simulation and the browser demo, with as much memory as
+it needs; a cut-down build for the Tang Nano 9K comes last. Every stage adds
+its tests to `make check` (or to a separate `make os-check` that `make check`
+calls if time allows; otherwise it must run at the end of every run that
+touched the OS).
+
+- [ ] **S0 - Supervisor mode and virtual memory in the core.** User and
+  supervisor modes, Sv32 paging with a TLB, the S-mode CSRs, trap
+  delegation, `sret`, `sfence.vma`, in the core, the reference model and
+  the random program generator. Selectable by parameter so the small
+  board build is unaffected.
+  *Done when:* `rv32si` and the virtual-memory (`v` environment) runs of the
+  official tests pass, and random programs running under paging with page
+  faults and interrupts match the reference model.
+
+- [ ] **S1 - Kernel.** Unix-style kernel in C: each process in its own
+  address space, preemptive scheduling, `fork`/`exec`/`wait`/`exit`, pipes,
+  signals enough to kill a process, file descriptors, demand-zero and
+  copy-on-write pages if time allows. A user program that crashes, loops
+  forever, or touches memory it does not own must not harm the system.
+  *Done when:* scripted tests of every system call pass, and tests that
+  deliberately crash and misbehave prove the isolation.
+
+- [ ] **S2 - Filesystem and block device.** A simulated block device in the
+  SoC (and SD card over SPI for the board later), with an on-disk
+  filesystem that has directories and survives a reboot. A consistency
+  checker run by the tests after stress runs and after simulated power
+  loss.
+  *Done when:* a test writes files, reboots the simulated machine, and
+  reads them back; the stress and power-loss tests leave a filesystem the
+  checker accepts or repairs.
+
+- [ ] **S3 - Userland.** A C library sufficient to compile existing
+  software. A shell with pipes, redirection, job control basics and
+  scripts; the usual tools (`ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `grep`,
+  `wc`, `head`, `ps`, `kill`, ...); a full-screen text editor.
+  *Done when:* `make os-test` boots, runs scripted sessions that use pipes,
+  redirection and the editor, and checks the output.
+
+- [ ] **S4 - Real software.** Port a scripting language (Lua preferred) by
+  compiling its unmodified source against the C library. A user must be
+  able to write a program in the editor, save it and run it, all inside
+  the OS. If its source cannot be obtained in the cloud environment, record
+  that under Blocked and write a small interpreter for this project
+  instead.
+  *Done when:* the language's own test programs (or a meaningful subset,
+  with the subset stated) pass inside the OS in simulation.
+
+- [ ] **S5 - Graphics.** Framebuffer console (a terminal drawn in pixels)
+  and at least one original game, using the M10 framebuffer.
+  *Done when:* frames dumped from simulation are checked against stored
+  references, and a capture is in `docs/` and the README.
+
+- [ ] **S6 - Try it in the browser.** Build the C reference model, with the
+  SoC's devices, into a self-contained web page (WebAssembly, or a
+  JavaScript port if the toolchain cannot be installed) that boots the OS
+  with a working terminal and framebuffer. The page must say plainly that
+  it runs the reference model, which the Verilog is checked against, not
+  the Verilog itself. Put it in `web/` so it can be opened from a file or
+  hosted as a static site; do not publish it anywhere yourself.
+  *Done when:* a headless test loads the page, boots to a shell prompt and
+  runs a command; and booting the same disk image on the RTL in simulation
+  reaches the same prompt.
+
+- [ ] **S7 - Board build.** A cut-down configuration that runs on the Tang
+  Nano 9K: a controller for the in-package PSRAM, and whichever of the
+  above fits (without paging if it must be). Add it to the January kit as
+  a further ladder step with honest notes on what is left out.
+
+## Beyond (after the operating system)
+
+- [ ] **L1 - Boot Linux.** With S0 in place: OpenSBI and an unmodified
+  mainline Linux kernel (rv32, with a device tree for this SoC) booting to
+  a shell on the RTL in simulation, with a small userland (BusyBox).
+  Sources by `git clone`; if they cannot be obtained, record under Blocked.
+  *Done when:* `make linux-boot` boots to a shell prompt and runs commands,
+  on the reference model and on the RTL.
+
+- [ ] **X1 - Out-of-order core.** A second core, `rtl_ooo/`, superscalar
+  and out-of-order (register renaming, reorder buffer, issue queues,
+  load/store queue with forwarding, precise exceptions, a real branch
+  predictor), behind the same bus and trace interfaces. It is not for the
+  Tang Nano 9K; report its size for a larger FPGA. Start only if at least
+  four days remain before 2026-12-20; otherwise leave it and polish.
+  *Done when:* it passes everything the pipeline passes (official tests,
+  directed tests, random programs against the reference model, with bus
+  stalls and interrupts), boots this project's OS, and its CoreMark/MHz
+  and Dhrystone figures are in the README beside the pipeline's. A partial
+  result must be labelled as partial, with what passes and what does not.
+
+- [ ] **X2 - Own C compiler (if time remains).** A C compiler written for
+  this project targeting the CPU, good enough to build programs for the OS.

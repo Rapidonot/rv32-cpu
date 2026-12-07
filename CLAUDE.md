@@ -8,8 +8,11 @@ reading `README.md` and `PROGRESS.md`. Work accordingly.
 
 Build a RISC-V CPU from scratch in Verilog and make it good: correct first
 (proven by tests you cannot argue with), then fast, then ready for a real FPGA.
-Only when every CPU milestone in `ROADMAP.md` is done, start the stretch goal:
-a small operating system that runs on it.
+When the CPU milestones in `ROADMAP.md` are done, the work continues in the
+order the roadmap gives: the January kit, an operating system that is
+genuinely usable, booting Linux, and an out-of-order core. The same
+verification rules apply to all of it: no stage is done without tests that
+can fail.
 
 Hard deadline: **2026-12-22**. From 2026-12-20 on, stop starting new features.
 Spend those runs leaving the repo finished: `make check` green, README numbers
@@ -89,12 +92,12 @@ board has; the FPGA build must be honest about what fits.
 The owner cannot get the Tang Nano 9K before January 2027, after this
 project's deadline. Nothing will be tried on hardware while you are working.
 Do not wait for it and do not list it under `Needs owner`. Carry on with the
-roadmap (M10 in simulation and through the FPGA tools, then the OS).
+roadmap in its order.
 
 In January the owner brings the board up with an assistant (Claude Opus) that
 can read this repo and reason about what the board does, but probably cannot
 run long unattended sessions. Anything that needs hours of work must be done
-before the deadline. So, before starting the OS, build the **January kit** in
+before the deadline. So build the **January kit** (roadmap K1) in
 `january/`, and keep it current until the last run:
 
 - **Prebuilt bitstreams**, committed, each with the commit it was built from
