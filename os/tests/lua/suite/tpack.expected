@@ -1,0 +1,18 @@
+rv32 kernel: <n> KiB of RAM, <n> pages free
+disk: <n> blocks, 256 inodes
+$ cd /t
+$ lua -e '_port=true _soft=true' tpack.lua; echo status $?
+testing pack/unpack
+platform:
+	short 2, int 4, long 4, size_t 4, float 4, double 8,
+	lua Integer 8, lua Number 8
+	little endian
+	alignment: 8
+testing invalid formats
+testing pack/unpack of floating-point numbers
+testing pack/unpack of strings
+testing alignment
+OK
+status 0
+$ exit
+init exited, status 0: stopping

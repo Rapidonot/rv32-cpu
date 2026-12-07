@@ -8,8 +8,9 @@ For every mutant: copy os/ to build/os_mutants/<name>/os, apply the change,
 build the image (scripts/run_os.py) and boot it on the reference model with
 os/tests/ktest.input typed. A mutant whose name starts with fs_ is judged by the filesystem's tests
 instead (scripts/os_fs_test.py: reboot, stress, power loss), run on the
-copy, and one whose name starts with u_ by the sessions at the shell
-(scripts/os_session.py). The mutant is caught if the console output
+copy, one whose name starts with u_ by the sessions at the shell
+(scripts/os_session.py), and one whose name starts with l_ by files of
+Lua's own test suite run inside the system (scripts/os_lua_test.py). The mutant is caught if the console output
 differs from os/tests/ktest.expected or the system does not shut down
 within the instruction limit; one that does not compile is an error in the
 list. Exits non-zero if a
@@ -36,6 +37,8 @@ ROOT = isa.ROOT
 BASELINE = "baseline_unchanged"
 MAX_INSNS = 150_000_000      # the unchanged suite takes about 25 million
 FS_CUTS = 12                 # power cuts tried on each filesystem mutant
+# What judges an l_ mutant: the quicker files of Lua's suite, and its sessions.
+LUA_FILES = "strings,math,literals,pm,sort,files,tpack,attrib,events,first,program"
 
 
 def try_mutant(m):
@@ -61,6 +64,18 @@ def try_mutant(m):
             return m["name"], "error", (lines[-1] if lines else r.stderr[-300:])
         detail = next((l.strip() for l in lines if l.startswith("  ")), "")
         return m["name"], ("caught" if r.returncode else "survived"), detail
+    if m["name"].startswith("l_"):
+        # The C library as Lua uses it: judged by files of Lua's own test
+        # suite and the Lua sessions (scripts/os_lua_test.py), on the copy.
+        r = subprocess.run([sys.executable, str(ROOT / "scripts/os_lua_test.py"), "--only", LUA_FILES],
+                           capture_output=True, text=True,
+                           env=dict(os.environ, OS_ROOT=str(work / "os"), OS_OUT=str(work / "build")))
+        lines = r.stdout.strip().splitlines()
+        shutil.rmtree(work, ignore_errors=True)
+        if r.returncode not in (0, 1) or "build failed" in r.stderr:
+            return m["name"], "error", (r.stderr.strip()[-400:] or (lines[-1] if lines else ""))
+        failed = [l.split()[2] for l in lines if l.endswith("FAILED")]
+        return m["name"], ("caught" if r.returncode else "survived"), ("by " + ", ".join(failed) if failed else "")
     if m["name"].startswith("u_"):
         # The userland and what the kernel does for it: judged by the
         # sessions at the shell (scripts/os_session.py), on the copy.
@@ -112,6 +127,10 @@ def main():
         name, verdict, detail = try_mutant({"name": "fs_" + BASELINE, "file": "os/kernel/fs.c"})
         if verdict != "survived":
             sys.exit(f"error: the unchanged system does not pass the filesystem tests in the mutant machinery: {detail}")
+    if any(m["name"].startswith("l_") for m in mutants):
+        name, verdict, detail = try_mutant({"name": "l_" + BASELINE, "file": "os/bin/sh.c"})
+        if verdict != "survived":
+            sys.exit(f"error: the unchanged system does not pass Lua's tests in the mutant machinery: {detail}")
     if any(m["name"].startswith("u_") for m in mutants):
         name, verdict, detail = try_mutant({"name": "u_" + BASELINE, "file": "os/bin/sh.c"})
         if verdict != "survived":
@@ -121,7 +140,7 @@ def main():
         for name, verdict, detail in ex.map(try_mutant, mutants):
             print(f"  {verdict:8} {name}" + (f": {detail[:150]}" if detail else ""), flush=True)
             bad += verdict != "caught"
-    print(f"OS mutants: {len(mutants) - bad} of {len(mutants)} caught by the kernel tests, the filesystem tests and the sessions (on the reference model)")
+    print(f"OS mutants: {len(mutants) - bad} of {len(mutants)} caught by the kernel tests, the filesystem tests, the sessions and Lua's test suite (on the reference model)")
     sys.exit(1 if bad else 0)
 
 

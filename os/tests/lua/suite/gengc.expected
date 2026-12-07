@@ -1,0 +1,13 @@
+rv32 kernel: <n> KiB of RAM, <n> pages free
+disk: <n> blocks, 256 inodes
+$ cd /t
+$ lua -e '_port=true _soft=true' gengc.lua; echo status $?
+testing generational garbage collection
++
+
+ >>> testC not active: skipping some generational tests <<<
+
+OK
+status 0
+$ exit
+init exited, status 0: stopping

@@ -119,7 +119,7 @@ PSEEDS   ?= 0:200
 IVTOP    ?=
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: lua-test lua-test-full fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test os-check
 	@echo "CHECK PASSED"
@@ -216,6 +216,7 @@ os-check: ref os-verilator
 	python3 scripts/os_fs_test.py
 	python3 scripts/os_fs_test.py --on verilator --cuts $(OS_FS_RTL_CUTS) --quick-cuts 6
 	$(MAKE) --no-print-directory os-test
+	$(MAKE) --no-print-directory lua-test
 
 # Sessions at the shell (scripts/os_session.py, os/tests/sessions): the
 # system boots with init, a shell and the programs of os/bin on its disk,
@@ -228,6 +229,22 @@ os-test: ref fp-host
 	python3 scripts/os_session.py
 	python3 scripts/os_session.py --on verilator
 	python3 scripts/os_session.py --on iverilog --only hello
+
+# Roadmap S4 (scripts/os_lua_test.py): Lua, compiled from its unmodified
+# source in third_party/lua against os/libc, runs the Lua team's own test
+# suite inside the system, file by file, in the suite's portable mode: all
+# 31 files on the reference model (a machine with 64 MiB), six short ones on
+# the RTL as well; and sessions with Lua on the disk, one of which writes a
+# program in the editor, saves it and runs it. lua-test-full runs
+# testes/all.lua, the suite as its authors run it, in one go on the
+# reference model: most of an hour, and not part of the gate.
+lua-test: ref
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
+	python3 scripts/os_lua_test.py
+	python3 scripts/os_lua_test.py --on verilator
+
+lua-test-full: ref
+	python3 scripts/os_lua_test.py --part all
 
 # The C library's conversions between doubles and text (os/libc/float.c),
 # compiled for the host and run against 4,500 results worked out by Python

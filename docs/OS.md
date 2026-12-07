@@ -164,14 +164,14 @@ repair.
 | `exit(status)` | ends the process; the low 8 bits of `status` reach the parent |
 | `fork()` | 0 in the child, the child's pid in the parent; fails when the process table is full or fewer than 16 pages are free |
 | `wait(pid, &status, options)` | waits for the child `pid`, or any child if -1; returns its pid. `WNOHANG`: 0 at once if none has ended. `status`: bits 6:0 the signal that killed it, else bits 15:8 its exit status |
-| `exec(path, argv)` | replaces the program with the file `path`, or with the built-in program of that last component if there is no such file. At most 32 arguments, which must fit in one page with their pointers |
+| `exec(path, argv, envp)` | replaces the program with the file `path`, or with the built-in program of that last component if there is no such file. `envp` is the environment, a second vector of strings like `argv`, or 0 for an empty one; the kernel only carries it. At most 32 arguments and 32 environment strings, which must all fit in one page with their pointers. The new program starts with `argc` in `a0`, `argv` in `a1` and `envp` in `a2`; `envp` follows `argv`'s closing null on the stack |
 | `getpid()`, `getppid()` | |
 | `read(fd, buf, n)`, `write(fd, buf, n)`, `close(fd)`, `dup(fd)` | a pipe's `read` waits for data and returns what there is; `write` waits until everything is written |
 | `pipe(fds)` | a pipe of 2,048 bytes; `fds[0]` reads, `fds[1]` writes |
 | `kill(pid, sig)` | `sig` 0 only tests whether the process exists |
 | `sbrk(incr)` | moves the end of the heap, returns the old end |
 | `sleep(ticks)`, `uptime()`, `yield()` | a tick is 100,000 clock cycles |
-| `open(path, flags)` | `O_RDONLY`, `O_WRONLY`, `O_RDWR`, with `O_CREAT`, `O_TRUNC`, `O_APPEND`. A directory can be opened for reading only and reads as its entries. `/dev/console` is the console |
+| `open(path, flags)` | `O_RDONLY`, `O_WRONLY`, `O_RDWR`, with `O_CREAT`, `O_TRUNC`, `O_APPEND`. A directory can be opened for reading only and reads as its entries. `/dev/console` is the console. A process can have 32 files open, the system 128. The empty path names nothing |
 | `lseek(fd, offset, whence)` | files only; beyond the end is allowed, and a later write leaves a hole that reads as zeros |
 | `stat(path, &st)`, `fstat(fd, &st)` | type, inode number, number of names, size |
 | `mkdir(path)`, `chdir(path)` | |
@@ -200,11 +200,36 @@ joined); `stdio` with buffers (`stdout` is flushed at every newline,
 modifiers but **without floating point**; `strtol`, `qsort`, `rand`;
 `setjmp` and `longjmp`; `opendir` and `readdir`.
 
-What is not: floating point (`math.h`, `%f`, `strtod`), `scanf`, time,
-locales, signals' handlers, an environment (`getenv` returns nothing),
-`errno` values worth the name (the kernel says only "failed"). Roadmap S4
-(a scripting language compiled from its unmodified source) will need most
-of that list.
+**For roadmap S4** (what Lua's source, compiled unchanged, asks of a C
+library) it grew four more files' worth:
+
+- **Doubles to text and back, exactly** (`os/libc/float.c`): `strtod`
+  (decimal and hexadecimal) and `printf`'s `%e %f %g %a`, done with whole
+  numbers on the bits, so every result is the correctly rounded one. The
+  core has no floating-point unit: arithmetic on doubles is libgcc's
+  routines, and these conversions do not even use those.
+- **`math.h`** (`os/libc/math.c`): `fabs`, `floor`, `ceil`, `trunc`,
+  `modf`, `frexp`, `ldexp`, `fmod` and `sqrt` exact or correctly rounded;
+  `exp`, `log`, `log2`, `log10`, `pow`, `sin`, `cos`, `tan`, `atan`,
+  `atan2`, `asin`, `acos` within 1 or 2 units in the last place of the
+  host's library on the inputs `make fp-host` tries (see Tests).
+- **An environment.** `exec` passes the caller's `environ`; `execve`,
+  `getenv`, `setenv`, `unsetenv`.
+- **`time.h` on a machine with no clock** (`os/libc/extra.c`): `time()` is
+  seconds since power-on, taken as seconds after 1 January 1970, at 270
+  ticks to the second (the board's 27 MHz); `clock`, `gmtime`, `localtime`
+  (one time zone), `mktime`, `strftime` with every C99 conversion.
+- **The rest** (`extra.c`, `libc.c`): one locale; `signal()`, which can
+  refuse SIGINT and SIGTERM and take them back but never calls a handler;
+  `system()` through the shell; `tmpfile`, `tmpnam`; `freopen`,
+  `setvbuf`; streams open for reading and writing at once; an error flag
+  and `errno` (`EBADF`, `EIO`) when a stream is used the wrong way.
+
+What is not: `scanf`, wide characters, signal handlers that run, a clock
+that knows the date, more than one locale, `long double` conversions,
+`errno` values worth the name from the kernel (it says only "failed"; the
+library tells apart the few cases it can). A program may have 32 streams
+open (the kernel's 32 descriptors, three of them taken).
 
 ### The shell
 
@@ -215,11 +240,12 @@ of that list.
 | pipelines and lists | `a \| b`, `a ; b`, `a && b`, `a \|\| b`, `a &` |
 | redirection | `< file`, `> file`, `>> file`, `2> file`, `2>&1` |
 | quoting | `'as it is'`, `"with $NAME and $(command)"`, `\x` |
-| variables | `NAME=value`, `$NAME`, `${NAME}`, `$?`, `$$`, `$!`, `$#`, `$0` to `$9`, `$*`, `"$@"`; they belong to the shell, there is no environment |
+| variables | `NAME=value`, `$NAME`, `${NAME}`, `$?`, `$$`, `$!`, `$#`, `$0` to `$9`, `$*`, `"$@"` |
+| environment | `export NAME`, `export NAME=value`, `export` alone to list: an exported variable is in the environment of every program started afterwards and follows the variable's changes; `unset` takes it out. A shell exports what it was itself given. The first shell is given nothing and sets and exports `PATH=/bin` |
 | substitution | `$(command)`, `$((1 + 2 * N))` with `+ - * / %`, comparisons and parentheses |
 | patterns | `*`, `?`, `[a-z]`, `[!x]` in any part of a path; names with a dot in front only if the pattern has it |
 | control | `if`/`then`/`elif`/`else`/`fi`, `while`/`do`/`done`, `for NAME in ...`, `break`, `continue` |
-| built in | `cd`, `pwd`, `echo`, `exit`, `test` and `[`, `read`, `shift`, `unset`, `.`, `jobs`, `fg`, `wait`, `kill`, `true`, `false`, `:`, `help` |
+| built in | `cd`, `pwd`, `echo`, `exit`, `test` and `[`, `read`, `shift`, `unset`, `export`, `.`, `jobs`, `fg`, `wait`, `kill`, `true`, `false`, `:`, `help` |
 | scripts | `sh FILE ARG...`, `sh -c 'COMMANDS'`, or by name: a file that is not a program is read as a script |
 
 A command that is not complete (an open quote, `if` without `fi`) gets a
@@ -233,13 +259,14 @@ reported (`Segmentation fault`) and its status is 128 plus the signal.
 
 Not there: stopping a job and continuing it (control-Z, `bg`), functions,
 `case`, here-documents, subshells in parentheses, redirection of a whole
-`if` or loop, an environment handed to programs, line editing beyond
-backspace, history. Programs are looked for in `/bin` (or along `$PATH` if
-that is set).
+`if` or loop, an assignment in front of a command that lasts only for
+that command (`NAME=value command` sets the shell's variable, as
+`NAME=value; command` would), line editing beyond backspace, history.
+Programs are looked for along `$PATH`.
 
 ### The tools
 
-`cat`, `cmp`, `cp`, `echo`, `free`, `grep` (`-n -v -i -c`; patterns with
+`cat`, `cmp`, `cp`, `echo`, `env` (prints the environment), `free`, `grep` (`-n -v -i -c`; patterns with
 `.`, `*`, `^`, `$`, `[...]`, `\x`), `head`, `hexdump`, `kill`, `ln`, `ls`
 (`-l -a`), `mkdir` (`-p`), `mv`, `ps`, `rm` (`-r -f`), `rmdir`, `sleep`
 (in ticks of 100,000 clock cycles: the system has no clock that knows
@@ -375,7 +402,8 @@ the library, 7 in the editor) by these sessions on the reference model.
 ## What is not there
 
 No signal handlers, no stopping and continuing of jobs, no `mmap`, no
-floating point, no users or permissions, no clock, one processor. The
+floating-point unit (doubles are computed in software), no users or
+permissions, no clock that knows the date, one processor. The
 userland's own gaps are listed with the library and the shell above. Kernel stacks have no guard page. The
 kernel's own code and data are writable by the kernel (one megapage). The
 console sends each character through the firmware, which waits for the

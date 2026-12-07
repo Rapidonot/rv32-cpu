@@ -1,0 +1,7 @@
+rv32 kernel: <n> KiB of RAM, <n> pages free
+disk: <n> blocks, 256 inodes
+$ cd /t
+$ lua -e '_port=true _soft=true' main.lua; echo status $?
+status 0
+$ exit
+init exited, status 0: stopping

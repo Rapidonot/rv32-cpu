@@ -824,3 +824,57 @@
 @os/libc/libc.c
 -    f->unbuffered = mode == _IONBF;
 +    f->unbuffered = 0;
+
+# ----------------------------- the C library as Lua uses it (l_: judged by
+# files of Lua's own test suite, scripts/os_lua_test.py). These say what
+# the port's test can see, not what the library's own tests can.
+
+== l_floor_truncates: floor of a negative number rounds toward zero
+@os/libc/math.c
+-double floor(double x) { return to_whole(x, (int)(bits_of(x) >> 63)); }
++double floor(double x) { return to_whole(x, 0); }
+
+== l_fmod_positive: fmod loses the sign of its first argument
+@os/libc/math.c
+-    return __make_double(neg, mx, ey - 1075, 0);
++    return __make_double(0, mx, ey - 1075, 0);
+
+== l_ties_away: a number half-way between two doubles goes to the larger
+@os/libc/float.c
+-    if (rest > half || (rest == half && (sticky || (kept & 1)))) {
++    if (rest >= half) {
+
+== l_strcoll_backwards: strcoll compares its arguments the wrong way round
+@os/libc/libc.c
+-int strcoll(const char *a, const char *b) { return strcmp(a, b); }
++int strcoll(const char *a, const char *b) { return strcmp(b, a); }
+
+== l_memchr_short: memchr does not look at the last byte
+@os/libc/libc.c
+-    for (const unsigned char *p = s; n--; p++)
++    for (const unsigned char *p = s; n-- > 1; p++)
+
+== l_strpbrk_blind: strpbrk never finds anything
+@os/libc/libc.c
+-    return *s ? (char *)s : 0;
++    return *s ? (char *)0 : 0;
+
+== l_ungetc_lost: a character pushed back is forgotten
+@os/libc/libc.c
+-int ungetc(int c, FILE *f) { f->unget = c; return c; }
++int ungetc(int c, FILE *f) { (void)f; return c; }
+
+== l_ftell_ignores_buffer: ftell reports the kernel's position, not the stream's
+@os/libc/libc.c
+-    return f->writing ? at + f->pos : at - (f->len - f->pos) - (f->unget >= 0);
++    return at + 0 * (f->writing + f->pos);
+
+== l_sqrt_of_negative: the square root of a negative number is zero
+@os/libc/math.c
+-    if (b >> 63) return from_bits(0x7ff8ull << 48);     /* negative */
++    if (b >> 63) return 0.0;                            /* negative */
+
+== l_decimal_comma: the locale says numbers are written with a comma
+@os/libc/extra.c
+-    static struct lconv c = { ".", "", "" };
++    static struct lconv c = { ",", "", "" };

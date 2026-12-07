@@ -395,7 +395,7 @@ static void t_files(void) {
     fd = open("libtest.d/three", O_RDONLY);
     CHECK(fd >= 0 && dup2(fd, 9) == 9 && read(9, &c, 1) == 1 && c == '1');     /* 9 was the pipe: now the file */
     CHECK(dup2(fd, fd) == fd && dup2(fd, 99) < 0 && dup2(77, 9) < 0 && dup2(12, 12) < 0 && dup2(fd, 32) < 0);
-    CHECK(dup2(fd, 31) == 31 && read(31, &c, 1) == 1 && c == '1' && close(31) == 0 && lseek(fd, 0, SEEK_SET) == 0);   /* the last slot there is */
+    CHECK(dup2(fd, 31) == 31 && lseek(31, 0, SEEK_SET) == 0 && read(31, &c, 1) == 1 && c == '1' && close(31) == 0);   /* the last slot there is */
     CHECK(lseek(9, 0, SEEK_SET) == 0 && read(9, &c, 1) == 1 && c == '1');      /* a failed dup2 closed nothing */
     int probe = dup(0);                                     /* nothing was left open on the way */
     CHECK(probe >= 0);

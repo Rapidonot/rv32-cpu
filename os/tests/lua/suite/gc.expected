@@ -1,0 +1,23 @@
+rv32 kernel: <n> KiB of RAM, <n> pages free
+disk: <n> blocks, 256 inodes
+$ cd /t
+$ lua -e '_port=true _soft=true' gc.lua; echo status $?
+testing incremental garbage collection
+creating many objects
+functions with errors
+long strings
+steps
+steps (2)
+clearing tables
+weak tables
++
+
+ >>> testC not active: skipping userdata GC tests <<<
+
+self-referenced threads
+OK
+>>> closing state <<<
+
+status 0
+$ exit
+init exited, status 0: stopping
