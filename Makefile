@@ -43,10 +43,22 @@
 #   make profile PROG=<name>  not a check: cycles by function and lost cycles
 #                by cause for a program under sw/ (default dhrystone)
 #   make mutants-apply  quick: every mutant still matches the RTL (in check)
-#   make synth-stat  early size check: yosys synth_gowin cell counts for the
-#                core alone, before any place and route (needs yosys; not in
-#                check). SYNTH_PMP=<n>, SYNTH_MUL_FAST=<0|1> and
+#   make synth-stat  size of the core alone by yosys synth_gowin cell counts,
+#                without place and route (needs yosys; not in check; 'make
+#                synth' has the real figures for the board). SYNTH_PMP=<n>, SYNTH_MUL_FAST=<0|1> and
 #                SYNTH_RVC=<0|1> pick the core's parameters.
+#   make board-test  the Tang Nano 9K design (fpga/tangnano9k/) as RTL: the
+#                testbench is the computer on the serial cable and loads
+#                programs through the UART bootloader at the real bit rate,
+#                after showing it every kind of bad frame; on Verilator, and
+#                a short version on Icarus (scripts/run_board.py)
+#   make synth   the bitstream for the board, build/fpga/tn9k.fs, with yosys,
+#                nextpnr and gowin_pack; reports LUTs, flip-flops, block RAMs
+#                and fmax, and fails unless 15% of the LUTs are spare, timing
+#                is met at 27 MHz and the memories are block RAM in the
+#                expected configuration (scripts/synth.py). Skipped when
+#                nothing it depends on has changed since it last passed
+#   make board-gate  the board-test on the netlist that synthesis wrote
 #   make lint    Verilator lint, warnings are errors
 #   make clean
 
@@ -83,6 +95,9 @@ lint:
 	@# The SoC, with the core in its default configuration. (The core is
 	@# not lint-clean yet with PMP_ENTRIES=0 or MUL_FAST=0: unused signals.)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module rv32_soc $(RTL) $(SOC)
+	@# The SoC with the boot ROM, and the board's top level (same remark).
+	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 -GBOOT_ROM=1 --top-module rv32_soc $(RTL) $(SOC)
+	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module tn9k_top $(FPGA_TOP) $(RTL) $(SOC)
 
 sim: $(BUILD)/sim/Vtb_top
 $(BUILD)/sim/Vtb_top: $(RTL) $(TB) tb/sim_main.cpp
@@ -250,6 +265,8 @@ board-test: sim-board sim-board-iverilog
 	python3 scripts/run_board.py --sim verilator --test full
 	python3 scripts/run_board.py --sim verilator --test full --prog hello --march rv32im
 	python3 scripts/run_board.py --sim iverilog --test quick
+	@# The program that sends to the real board, against a stand-in for it.
+	python3 scripts/test_upload.py
 
 # Bitstream and report: build/fpga/tn9k.fs, build/fpga/summary.txt.
 synth:

@@ -1,18 +1,18 @@
 # The system on chip
 
 `soc/rv32_soc.v` puts the core (`rtl/`) together with memory and a few
-devices. This describes what is there now; it grows with milestone M5 and
-becomes the Tang Nano 9K design in M9. The board top level, pins and clock
-are not here yet.
+devices. The Tang Nano 9K design (`fpga/tangnano9k/`, `docs/FPGA.md`) is
+this SoC with 32 KiB of RAM and the boot ROM, plus pins, clock and reset.
 
 ## Memory map
 
 | Address | Size | What | File |
 |---|---|---|---|
+| `0x0001_0000` | 1 KiB | boot ROM with the UART bootloader, only if `BOOT_ROM` = 1; the core then starts executing here. Instruction fetches only | `soc/soc_bootrom.v` |
 | `0x0200_0000` | 64 KiB | timer and software interrupt (CLINT layout) | `soc/soc_timer.v` |
 | `0x1000_0000` | 16 bytes | UART | `soc/soc_uart.v` |
 | `0x1001_0000` | 8 bytes | GPIO | in `soc/rv32_soc.v` |
-| `0x8000_0000` | `RAM_WORDS` x 4 bytes | RAM; the core starts executing here | `soc/soc_ram.v` |
+| `0x8000_0000` | `RAM_WORDS` x 4 bytes | RAM; the core starts executing here unless there is a boot ROM | `soc/soc_ram.v` |
 
 An access anywhere else, or to an address in a device's range where there is
 no register, gets a bus error, which the core turns into an access fault
@@ -44,8 +44,9 @@ when moving it down, as `sw/hello/hello.c` does.
 
 The receiver holds a single byte: one that arrives while another is still
 waiting is lost and sets the overrun bit, and one without a stop bit is
-dropped. That is enough for a person typing; loading programs over the UART
-(the bootloader of M9) will want a FIFO or a faster reader.
+dropped. That is enough for a person typing, and for the bootloader, which
+does nothing but read while a program arrives: at 115200 baud a byte takes
+2,340 clock cycles and its loop a few dozen.
 
 ### GPIO, `0x1001_0000`
 
@@ -59,14 +60,27 @@ dropped. That is enough for a person typing; loading programs over the UART
 The core's two buses (`docs/ARCHITECTURE.md`, "Bus protocol") go straight to
 the devices. Everything is always ready and answers in the cycle after the
 request, which is block-RAM timing; so the SoC never makes the core wait.
-The instruction bus reaches RAM only. Interrupts: the timer block drives
+The instruction bus reaches RAM and, if there is one, the boot ROM; the
+data bus does not reach the ROM (a load from it is an access fault).
+Interrupts: the timer block drives
 `irq_timer` and `irq_software`; the UART's receive interrupt is
 `irq_external`.
 
 RAM is four arrays of bytes, one per byte lane, each with two ports (the
 instruction port reads, the data port reads and writes), read synchronously
-and never reset, so that an FPGA tool can infer block RAM. Whether the Gowin
-flow really does is for M9 to confirm.
+and never reset. yosys infers Gowin block RAM from it: 16 blocks for 32 KiB.
+Three rules follow from what is known to work on the board (`docs/FPGA.md`,
+"Block RAM"; the header of `soc/soc_ram.v` has them in full):
+
+- Both ports read in every cycle; there is no read enable, and read data is
+  only meaningful in the cycle after the request it belongs to.
+- A byte lane that is being written keeps its previous read data.
+- If the instruction port reads the word the data port is writing in the
+  same cycle, the result is undefined (in simulation: deliberately wrong).
+
+The boot ROM is two arrays of 16-bit words, for the same reason, with its
+contents read from two hex files that `scripts/build_boot.py` writes from
+`sw/boot/boot.S`.
 
 ## Parameters
 
@@ -79,9 +93,13 @@ flow really does is for M9 to confirm.
 | `MUL_BITS` | 4 | passed to the core: the iterative multiplier does four bits per cycle |
 | `RVC` | 1 | passed to the core: the C extension, so programs may be compiled to compressed code (`-march=rv32imac`) |
 | `BPRED` | 1 | passed to the core: static branch prediction |
+| `BOOT_ROM` | 0 | 1: the boot ROM exists and the core starts in it. 0: the core starts at the beginning of RAM, which a testbench has filled |
+| `BOOT_AW` | 8 | address bits of the boot ROM: 2^8 words, 1 KiB |
+| `BOOT_LO`, `BOOT_HI` | `build/boot/boot_lo.hex`, `boot_hi.hex` | the ROM's contents, low and high 16 bits of each word; relative to where the simulator or yosys is started, which is the repository root |
 
-The core parameters default to the small configuration because of what
-`make synth-stat` says about size (PROGRESS.md, 2026-12-06).
+The core parameters default to the small configuration, which is the one
+the board uses; `docs/FPGA.md` has its size and speed after place and
+route.
 
 ## Software
 

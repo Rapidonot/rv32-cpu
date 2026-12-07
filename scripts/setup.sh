@@ -10,6 +10,7 @@
 #
 # Also installs yosys if it can ('make synth-stat' needs it, and 'make
 # formal' its yosys-abc). Ubuntu 24.04 apt: Yosys 0.33.
+# And the Gowin flow for the board from PyPI (fpga_tools below).
 set -u
 
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -68,9 +69,43 @@ formal_tools() {
         echo "setup: STILL MISSING: riscv-formal at $commit in $dir; 'make formal' will fail"
 }
 
+# For 'make synth' and 'make board-gate' (the Tang Nano 9K bitstream, part of
+# the gate): yosys, nextpnr for Gowin and Apicula's gowin_pack, from PyPI
+# into build/fpga-venv. The YoWASP packages are WebAssembly builds of the
+# current releases and run anywhere Python does; about 30 seconds.
+# What was tried on the scheduled cloud machines (2026-12-07) and why it is
+# not used: apt's nextpnr-gowin 0.6 with python3-apycula 0.10 (too old: no
+# block RAM, and yosys 0.33's 'synth_gowin -json' quietly turns the RAM into
+# LUTs for it); the oss-cad-suite tarball (GitHub release downloads are
+# refused there). Versions that worked: yowasp-yosys 0.71,
+# yowasp-nextpnr-himbaechel-gowin 0.11.1, Apycula 0.32 (the one that nextpnr
+# package asks for; the two must match).
+fpga_tools() {
+    local root venv
+    root="$(cd "$(dirname "$0")/.." && pwd)"
+    venv="$root/build/fpga-venv"
+    if [ ! -x "$venv/bin/yowasp-yosys" ] || [ ! -x "$venv/bin/yowasp-nextpnr-himbaechel-gowin" ] ||
+       [ ! -x "$venv/bin/gowin_pack" ]; then
+        if ! python3 -m venv "$venv" >/dev/null 2>&1; then
+            # Debian and Ubuntu keep venv in a package of its own.
+            if have apt-get; then
+                local sudo=""
+                [ "$(id -u)" -ne 0 ] && have sudo && sudo="sudo"
+                $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-venv >/dev/null 2>&1
+            fi
+            python3 -m venv "$venv" >/dev/null 2>&1
+        fi
+        "$venv/bin/pip" install -q yowasp-yosys yowasp-nextpnr-himbaechel-gowin apycula >/dev/null 2>&1
+    fi
+    { [ -x "$venv/bin/yowasp-yosys" ] && [ -x "$venv/bin/yowasp-nextpnr-himbaechel-gowin" ] &&
+      [ -x "$venv/bin/gowin_pack" ]; } ||
+        echo "setup: STILL MISSING: the Gowin tools in $venv; 'make synth' and 'make board-gate' will fail"
+}
+
 if [ -z "$(missing)" ]; then
     optional
     formal_tools
+    fpga_tools
     echo "setup: all tools present"
     exit 0
 fi
@@ -94,4 +129,5 @@ if [ -n "$(missing)" ]; then
 fi
 optional
 formal_tools
+fpga_tools
 echo "setup: all tools present"
