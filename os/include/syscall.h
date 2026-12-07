@@ -31,7 +31,12 @@
 #define SYS_unlink   23
 #define SYS_link     24
 #define SYS_chdir    25
-#define SYS_COUNT    26
+#define SYS_setpgid  26
+#define SYS_consctl  27
+#define SYS_sigign   28
+#define SYS_procinfo 29
+#define SYS_killpg   30
+#define SYS_COUNT    31
 
 /* wait(): options */
 #define WNOHANG 1
@@ -43,8 +48,10 @@
 #define WIFSIGNALED(s) (((s) & 0x7f) != 0)
 #define WTERMSIG(s)    ((s) & 0x7f)
 
-/* Signals. There are no handlers yet: every signal ends the process. The
- * kernel sends SIGILL, SIGTRAP, SIGBUS, SIGSEGV and SIGPIPE itself. */
+/* Signals. There are no handlers: a signal ends the process, unless it is
+ * SIGINT or SIGTERM and the process has asked not to get it (sigign). The
+ * kernel sends SIGILL, SIGTRAP, SIGBUS, SIGSEGV and SIGPIPE itself, and
+ * SIGINT to the console's foreground process group on control-C. */
 #define SIGINT   2
 #define SIGILL   4
 #define SIGTRAP  5
@@ -54,6 +61,24 @@
 #define SIGPIPE 13
 #define SIGTERM 15
 #define NSIG    32
+#define SIG_IGNORABLE ((1u << SIGINT) | (1u << SIGTERM))
+
+/* consctl(op, arg): the console as a terminal. */
+#define CONS_GETMODE 0      /* returns the mode */
+#define CONS_SETMODE 1      /* arg: the mode; input not yet read is thrown away */
+#define CONS_SETFG   2      /* arg: the process group that control-C goes to (0: nobody) */
+#define CONS_GETFG   3
+#define CONS_ISATTY  4      /* arg: a file descriptor; 1 if it is the console */
+#define CONS_RAW     1      /* mode bit: every byte reaches the reader at once, no echo, no editing */
+
+/* procinfo(slot, &info): one entry of the process table, for ps. Returns
+ * -1 past the end of the table, 0 for a free slot, 1 with info filled in. */
+struct procinfo {
+    int  pid, ppid, pgid;
+    int  state;             /* 1 runnable, 2 running, 3 sleeping, 4 zombie */
+    int  pages;             /* of memory of its own or shared */
+    char name[16];
+};
 
 /* open(): flags */
 #define O_RDONLY 0

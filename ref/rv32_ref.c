@@ -80,7 +80,9 @@
  * as it does in tb/tb_soc.v, and +uart_in is the same as there: lines
  * separated by '|', the next one typed each time the program sends '>'
  * (a leading '!' and the '~' escape are accepted and ignored; the model's
- * receiver never loses a byte). The transmitter is never busy. This is a
+ * receiver never loses a byte). +uart_idle=<n> and +uart_prompt=<chars>
+ * are the other way of typing that tb/tb_soc.v describes, with
+ * instructions for clock cycles. The transmitter is never busy. This is a
  * model of what the machine computes, not of how long it takes: programs
  * whose output depends on the exact time are not comparable with the RTL.
  */
@@ -223,6 +225,14 @@ static const char *uart_typed = ""; /* +uart_in: what has not been typed yet */
 static int         uart_line_left;  /* 1: the rest of the current line is being typed */
 static uint64_t    uart_next;       /* mtime at which the next character arrives */
 static int         soc_exit;        /* the program sent 0x04 */
+/* +uart_idle=<n>: the other way of typing (see tb/tb_soc.v). A line is
+ * typed when the last thing sent was one of the +uart_prompt characters,
+ * with only spaces after it, and nothing has been sent for n instructions.
+ * In this mode '^' and the character after it are a control character. */
+static uint64_t    uart_idle;       /* 0: the old way */
+static const char *uart_prompts = ">";
+static int         uart_armed;
+static uint64_t    uart_fire;       /* mtime at which the armed line starts */
 
 /* The disk: its contents as memory at DISK_ADDR, and a read-only register
  * with its size in bytes (0: there is none). */
@@ -236,14 +246,36 @@ static int in_disk(uint32_t addr) { return soc && (uint32_t)(addr - DISK_ADDR) <
 
 static uint64_t mtime64(void) { return (uint64_t)mtime[1] << 32 | mtime[0]; }
 
+/* +uart_idle: a line is waiting for silence. One that starts with "^~"
+ * does not need a prompt before it. */
+static int uart_can_fire(void) {
+    return uart_idle && !uart_line_left && *uart_typed &&
+           (uart_armed || (uart_typed[0] == '^' && uart_typed[1] == '~'));
+}
+
 /* Characters arrive one at a time, when the receiver is empty. */
 static void uart_tick(void) {
+    if (uart_can_fire() && mtime64() >= uart_fire) {
+        if (uart_typed[0] == '^' && uart_typed[1] == '~') uart_typed += 2;
+        uart_armed = 0;
+        uart_line_left = 1;
+        uart_next = mtime64();
+    }
     while (uart_line_left && uart_rx < 0 && mtime64() >= uart_next) {
         char c = *uart_typed;
         if (c == 0 || c == '|') {
             if (c) uart_typed++;
             uart_line_left = 0;
             c = '\n';
+        } else if (uart_idle && c == '^' && uart_typed[1]) {
+            c = uart_typed[1];
+            uart_typed += 2;
+            if (c == '.') {                         /* "^." ends a line that has no newline */
+                if (*uart_typed == '|') uart_typed++;
+                uart_line_left = 0;
+                break;
+            }
+            if (c != '^' && c != '|') c &= 0x1f;
         } else {
             uart_typed++;
             if (c == '~' || c == '!') continue;     /* testbench escapes, see the header */
@@ -256,6 +288,12 @@ static void uart_tick(void) {
 static void uart_send(uint32_t c) {
     if (c == 0x04) { soc_exit = 1; return; }
     putchar((int)c);
+    if (uart_idle) {
+        if (c && strchr(uart_prompts, (int)c)) uart_armed = 1;
+        else if (c != ' ') uart_armed = 0;
+        uart_fire = mtime64() + uart_idle;
+        return;
+    }
     if (c == '>' && !uart_line_left && *uart_typed) {
         uart_line_left = 1;
         uart_next = mtime64() + UART_GAP;
@@ -683,6 +721,10 @@ int main(int argc, char **argv) {
     if (socarg) soc = atoi(socarg) != 0;
     if (ramarg) ram_bytes = (uint32_t)strtoul(ramarg, NULL, 0) & ~3u;
     if (typed) uart_typed = typed;
+    const char *idlearg = arg_val(argc, argv, "+uart_idle=");
+    const char *promptarg = arg_val(argc, argv, "+uart_prompt=");
+    if (idlearg) uart_idle = strtoull(idlearg, NULL, 10);
+    if (promptarg) uart_prompts = promptarg;
     const char *diskname = arg_val(argc, argv, "+disk=");
     const char *diskout  = arg_val(argc, argv, "+disk_out=");
     const char *cutarg = arg_val(argc, argv, "+disk_cut=");
@@ -1068,6 +1110,7 @@ int main(int argc, char **argv) {
                          * or the next typed character, whichever is first. */
                         uint64_t t = (uint64_t)mtimecmp[1] << 32 | mtimecmp[0];
                         if (uart_line_left && uart_rx < 0 && uart_next < t) t = uart_next;
+                        if (uart_can_fire() && uart_fire < t) t = uart_fire;
                         if (t != ~0ull && t > mtime64()) { mtime[0] = (uint32_t)t; mtime[1] = (uint32_t)(t >> 32); }
                     }
                 }

@@ -35,6 +35,11 @@ int  mkdir(const char *path) { return (int)syscall(SYS_mkdir, (long)path, 0, 0);
 int  unlink(const char *path) { return (int)syscall(SYS_unlink, (long)path, 0, 0); }
 int  link(const char *old, const char *new) { return (int)syscall(SYS_link, (long)old, (long)new, 0); }
 int  chdir(const char *path) { return (int)syscall(SYS_chdir, (long)path, 0, 0); }
+int  killpg(int pgid, int sig) { return (int)syscall(SYS_killpg, pgid, sig, 0); }
+int  setpgid(int pid, int pgid) { return (int)syscall(SYS_setpgid, pid, pgid, 0); }
+int  consctl(int op, int arg) { return (int)syscall(SYS_consctl, op, arg, 0); }
+int  sigign(unsigned mask) { return (int)syscall(SYS_sigign, (long)mask, 0, 0); }
+int  procinfo(int slot, struct procinfo *pi) { return (int)syscall(SYS_procinfo, slot, (long)pi, 0); }
 
 void *memset(void *dst, int c, size_t n) {
     uint8_t *d = dst;
