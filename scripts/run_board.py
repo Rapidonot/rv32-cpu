@@ -156,7 +156,7 @@ def main():
         seen = "; 2 frames decoded from the HDMI pins have the mode's timing and the expected pictures"
     what = {"verilator": "RTL, Verilator", "iverilog": "RTL, Icarus",
             "gate": "netlist after synthesis, Verilator"}[a.sim]
-    which = " with HDMI" if a.video else f", fallback '{a.fallback}'," if a.fallback else ""
+    which = " with HDMI," if a.video else f", fallback '{a.fallback}'," if a.fallback else ","
     label = f"Board{which} {a.test} bootloader test ({what})"
     if problems:
         print(f"{label}: FAILED")

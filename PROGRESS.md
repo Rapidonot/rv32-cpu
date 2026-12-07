@@ -6,17 +6,28 @@ next. Blockers go under **Blocked** at the bottom.
 
 
 
-## 2026-12-07 - sixth scheduled run: the gate was red on arrival (fixed); M10 done in simulation (framebuffer, demo, HDMI build); January kit begun
+## 2026-12-07 - sixth scheduled run: the gate was red on arrival (fixed); M10 done in simulation (framebuffer, demo, HDMI build); K1 done (the January kit: ladder, fallbacks, prebuilt bitstreams, START_HERE)
 
 **State:** M0 to M10 done by their "Done when" lines. `make check` is green
 on `claude/dev` and now also includes `make video-test`, `make demo-quick`,
 the board design with HDMI in `make board-test` and `make board-gate`, and
-its synthesis in `make synth`. K1 (the January kit) is in progress: the end of this entry says how far.
-**Nothing has been on a board.**
+its synthesis in `make synth`. K1 (the January kit) is done as well, and
+`make january-test` is in the gate. Next is S0 (supervisor mode and virtual
+memory in the core). **Nothing has been on a board.**
 
-Three things to read first:
+Four things to read first:
 
-**Read this first: `make check` was red when the run started.** The owner's
+**Read this first: a change to the design now needs `make january`, or
+the gate is red.** `make january-test`, in the gate, fails when anything
+the prebuilt bitstreams in `january/` are built from has changed since the
+commit their manifest names. CLAUDE.md asks that they be rebuilt whenever
+the board design changes; this is how a run, or the owner, cannot forget.
+The cost: after a change under `rtl/`, `soc/`, `fpga/`, `january/src/` or
+`sw/boot/`, commit, run `make january` (about half an hour), commit
+`january/`. A run that changes the processor several times should do it
+once, at the end, and push only then.
+
+**Also: `make check` was red when the run started.** The owner's
 fix for Icarus Verilog 13 (declaring `id_pred` and `id_target` above the
 fetch unit) changed the text of two lines that mutants `bp_off` and
 `bp_target` match, so `make mutants-apply` failed: "280 of 282 apply". Both
@@ -31,7 +42,7 @@ accept both forms, so that 5.054 and 13.0 are satisfied is an inference
 from the warning's description, not a test. The scan was a throwaway
 script, not a check in the gate.
 
-**Read this second: every video cell on the FPGA is simulated with a model
+**Second: every video cell on the FPGA is simulated with a model
 I wrote.** The HDMI build needs a PLL (`rPLL`), a clock divider (`CLKDIV`),
 four serialisers (`OSER10`) and differential outputs, and yosys ships empty
 shells for the first three. `tb/gowin_video_sim.v` models what the design
@@ -43,7 +54,7 @@ comes from the PLL**: if it does not lock, nothing runs. The plain design
 has no PLL, which is why it stays, as its own bitstream and its own step in
 the January ladder.
 
-**Read this third: my DVI encoder disagrees with the one in Apicula's
+**Third: my DVI encoder disagrees with the one in Apicula's
 example, and I believe mine.** I wrote `fpga/tangnano9k/tmds_encoder.v`
 from the DVI 1.0 encode algorithm as I remember it, without a copy of the
 specification. To check it against something independent I compared it,
@@ -146,7 +157,7 @@ Apicula: the rules of this project forbid opening issues.
 - `tests/mutants.txt`: 19 new mutants (17 in `soc_video.v`, 2 in the SoC's
   decoding), 301 in all. `scripts/run_mutants.py` tries SoC mutants on
   `make video-test` too. Run in this run (`--first --match
-  '^(video_|soc_video|soc_reads_ram_only)'`): 17 of the 20 caught when this was written, none surviving, 3 still running (`video_size_swapped` and the two `soc_video_*`); the end of this entry has the final count if the run got that far.
+  '^(video_|soc_video|soc_reads_ram_only)'`): 20 of 20 caught: `soc_reads_ram_only` by the SoC programs, the other 19 by `make video-test`.
 - By hand, in `fpga/` (which the mutant machinery does not copy), each
   restored afterwards, against `make sim-vboard` and `scripts/run_board.py
   --video --test load --prog fbtest`. Caught: data bits never inverted and

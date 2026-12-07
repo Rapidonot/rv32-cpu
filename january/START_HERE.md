@@ -179,15 +179,17 @@ scripts/upload.py PORT --bin january/programs/hello.bin
 `leds = 2a, buttons = 2` reads `buttons = 3` unless you hold the other
 button down; three LEDs lit at the end.
 
-Then, pressing reset before each: `january/programs/echo.bin` (type a line,
-it answers; Ctrl-C leaves).
+Then, pressing reset before each: `january/programs/memtest.bin` (writes
+and reads back all 32 KiB of RAM above itself, three ways; it must print
+`0 wrong` three times) and `january/programs/echo.bin` (type a line, it
+answers; Ctrl-C leaves).
 
 | If | Likely cause, and where to look |
 |---|---|
 | No LED, no `boot`, but steps 1 to 3 passed | The processor does not get out of reset or does not run. The reset is held until the reset button has read "released" for 2.4 ms: if the button's pin reads pressed all the time, nothing ever starts. Try `btn_rst_n` on the other button pin (3 and 4 in `tn9k.cst`; which is printed S1 and which S2 is not known). Otherwise this is timing or a synthesis problem in the large design that the small ones do not have: note it and see "For the assistant" |
 | `boot` appears, the upload says the bootloader does not answer | The receive direction in the big design, or the port was still open in `screen` |
 | The upload answers `C` (sum does not match) or `T` (timeout) | Bytes are lost or damaged on the way in. Try again; if it persists, it is the receive path at speed or RAM writes. Step 3 passing makes RAM less likely |
-| `K`, then nothing, or garbage, or it stops part way | The program was loaded and started and then went wrong: RAM contents, or the processor. Try `january/programs/tiny.bin` (86 bytes, prints one line, uses no RAM beyond itself). If `tiny` works and `hello` does not, write down exactly where `hello`'s output stops: each of its lines tests one thing (`sw/hello/hello.c`) |
+| `K`, then nothing, or garbage, or it stops part way | The program was loaded and started and then went wrong: RAM contents, or the processor. Try `january/programs/tiny.bin` (86 bytes: prints `tiny`, lights three LEDs, waits for one key, ends; it uses no RAM beyond itself). If `tiny` works and `hello` does not, write down exactly where `hello`'s output stops: each of its lines tests one thing (`sw/hello/hello.c`) |
 
 ### If step 4 fails: three fallbacks
 
@@ -198,8 +200,8 @@ them.
 
 | Try | When | Command | What it tells you |
 |---|---|---|---|
-| `fallback_banks.fs` | step 3 reported `RAM=FAIL`, or step 4 prints `boot` but programs fail | `openFPGALoader -b tangnano9k -m january/bitstreams/fallback_banks.fs`, then `hello.bin` as in step 4 | The RAM is built from blocks 8 bits wide instead of 2, the shape the tools' own hardware tests cover. If this works and step 4 does not, 2-bit-wide dual-port block RAM is broken with these tools, and this design is simply the one to use from now on (the HDMI design would need the same change: parameter `RAM_KIND` of `rv32_soc`) |
-| `fallback_lut.fs` | step 3 reported `ROM=FAIL`, or nothing with block RAM works | `openFPGALoader -b tangnano9k -m january/bitstreams/fallback_lut.fs`, then `scripts/upload.py PORT --bin january/programs/tiny.bin` | No block RAM anywhere: 512 bytes of RAM and the boot ROM are made of LUTs. `boot` on reset means the processor and the ROM contents are fine; `tiny` printing its line means loading and running work. Only `tiny.bin` fits (the others answer `S`: too long). If this works and nothing else does, the processor is sound and the problem is block RAM |
+| `fallback_banks.fs` | step 3 reported `RAM=FAIL`, or step 4 prints `boot` but programs fail | `openFPGALoader -b tangnano9k -m january/bitstreams/fallback_banks.fs`, then `hello.bin` and `memtest.bin` as in step 4 | The RAM is built from blocks 8 bits wide instead of 2, the shape the tools' own hardware tests cover. If this works and step 4 does not, 2-bit-wide dual-port block RAM is broken with these tools, and this design is simply the one to use from now on (the HDMI design would need the same change: parameter `RAM_KIND` of `rv32_soc`) |
+| `fallback_lut.fs` | step 3 reported `ROM=FAIL`, or nothing with block RAM works | `openFPGALoader -b tangnano9k -m january/bitstreams/fallback_lut.fs`, then `scripts/upload.py PORT --bin january/programs/tiny.bin` | No block RAM anywhere: 512 bytes of RAM and the boot ROM are made of LUTs. `boot` on reset means the processor and the ROM contents are fine; `tiny` printing `tiny` (it then waits for one key and ends) means loading and running work. Only `tiny.bin` fits (the others answer `S`: too long). If this works and nothing else does, the processor is sound and the problem is block RAM |
 | `fallback_slow.fs` | step 4 works sometimes, or stops at different places | `openFPGALoader -b tangnano9k -m january/bitstreams/fallback_slow.fs`, then `hello.bin` | The same design at 13.5 MHz. If this is reliable and step 4 is not, the design does not meet timing at 27 MHz on the real chip, whatever nextpnr reports. Everything takes twice as long; the serial port's bit rate is the same |
 
 If `fallback_lut` shows no `boot` either, the fault is not in memory: reset

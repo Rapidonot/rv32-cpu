@@ -152,6 +152,9 @@ soc-test hello: sim-soc sim-soc-iverilog
 	python3 scripts/run_soc.py strtest --sim verilator
 	python3 scripts/run_soc.py strtest --march rv32imac --sim verilator
 	python3 scripts/run_soc.py strtest --sim iverilog
+	@# All of RAM above the program, word by word and byte by byte (sw/memtest).
+	python3 scripts/run_soc.py memtest --sim verilator
+	python3 scripts/run_soc.py memtest --march rv32imac --sim verilator
 
 # The video device seen from outside: frames recorded from the simulated
 # video output, checked for timing and picture (scripts/run_video.py).
@@ -315,6 +318,8 @@ sim-board-fallbacks: $(BUILD)/sim_board_banks/Vtb_board $(BUILD)/sim_board_lut/V
 # design's memory size, and sw/tiny on the one with 512 bytes of LUT RAM.
 fallback-test: sim-board-fallbacks
 	python3 scripts/run_board.py --sim verilator --fallback banks --test full
+	@# The banks have to be told apart: sw/hello lives in the first of them.
+	python3 scripts/run_board.py --sim verilator --fallback banks --test load --prog memtest
 	python3 scripts/run_board.py --sim verilator --fallback slow --test full
 	python3 scripts/run_board.py --sim verilator --fallback lut --test quick
 
@@ -332,6 +337,7 @@ define GATE_FALLBACK
 		tb/tb_board.v build/fpga-$(1)/tn9k_synth.v tb/gowin_bsram_sim.v $(GOWIN_SIM) $(abspath tb/sim_board.cpp) > $(BUILD)/sim_board_$(1)_gate/verilate.log 2>&1 || (tail -30 $(BUILD)/sim_board_$(1)_gate/verilate.log; exit 1)
 	$(MAKE) -s -C $(BUILD)/sim_board_$(1)_gate -f Vtb_board.mk -j $(NPROC) > $(BUILD)/sim_board_$(1)_gate/compile.log 2>&1 || (tail -30 $(BUILD)/sim_board_$(1)_gate/compile.log; exit 1)
 	python3 scripts/run_board.py --sim gate --fallback $(1) --test $(3)
+	$(if $(filter banks,$(1)),python3 scripts/run_board.py --sim gate --fallback banks --test load --prog memtest)
 endef
 fallback-gate: fallback-synth
 	@test -n "$(GOWIN_SIM)" || (echo "error: the Gowin simulation models were not found (scripts/setup.sh)"; exit 1)
@@ -350,6 +356,8 @@ board-test: sim-board sim-board-iverilog sim-vboard fallback-test
 	python3 scripts/run_board.py --sim verilator --test full
 	python3 scripts/run_board.py --sim verilator --test full --prog hello --march rv32im
 	python3 scripts/run_board.py --sim iverilog --test quick
+	@# The board's 32 KiB, all of it.
+	python3 scripts/run_board.py --sim verilator --test load --prog memtest
 	@# The design with HDMI: sw/fbtest loaded through the bootloader, its
 	@# pictures decoded from the HDMI pins by a DVI receiver (tb/tb_vboard.v).
 	python3 scripts/run_board.py --sim verilator --video --test load --prog fbtest

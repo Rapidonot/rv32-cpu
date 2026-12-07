@@ -329,6 +329,7 @@ PROGRAMS = {
     "tiny": ("tiny", "rv32i", "", "86 bytes of assembly: prints one line and lights LEDs"),
     "hello": ("hello", "rv32imac", "", "sw/hello: UART, multiply and divide, LEDs, buttons, interrupts, faults"),
     "echo": ("echo", "rv32imac", "", "sw/echo: answers lines typed on the UART"),
+    "memtest": ("memtest", "rv32imac", "", "sw/memtest: writes and reads back all of RAM above itself"),
     "fbtest": ("fbtest", "rv32imac", "", "sw/fbtest: the video test pattern, two pictures (step 5)"),
     "demo": ("demo", "rv32imac", "-DDEMO_FOREVER", "sw/demo, repeating until reset (step 5)"),
 }

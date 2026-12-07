@@ -231,18 +231,22 @@ Targets marked "aim" are goals to measure against, not gates.
 
 ## January kit (after M10, before the operating system)
 
-- [ ] **K1 - January kit.** As specified in CLAUDE.md, "The board arrives in
+- [x] **K1 - January kit.** As specified in CLAUDE.md, "The board arrives in
   January 2027": `january/` with prebuilt bitstreams, the ladder of bring-up
   tests, verified fallbacks and `START_HERE.md`. Keep it current afterwards.
   Steps (added by the agent; the Done-when line is unchanged):
-  - [ ] Ladder steps 1 to 3 (`january/src/`: blink, UART echo, block RAM
+  - [x] Ladder steps 1 to 3 (`january/src/`: blink, UART echo, block RAM
     test without a processor), simulated as RTL and as netlists; steps 4
-    and 5 are the two board designs. In progress: see PROGRESS.md.
-  - [ ] `january/bitstreams/` and `january/programs/` with manifests;
-    `make january` rebuilds them, `make january-test` in the gate.
-  - [ ] Fallbacks: SoC with RAM in 8-bit-wide blocks, SoC without block
-    RAM, SoC on a slower clock; each built and simulated.
-  - [ ] `january/START_HERE.md` complete, with the handoff section.
+    and 5 are the two board designs.
+  - [x] `january/bitstreams/` (8) and `january/programs/` (5) with
+    manifests; `make january` rebuilds them, `make january-test` in the
+    gate, which also fails when the sources have changed since.
+  - [x] Fallbacks (`fpga/tangnano9k/tn9k_fallbacks.v`): RAM in blocks of
+    2,048 x 8, no block RAM at all, half the clock; each built, and
+    simulated as RTL (in the gate) and as netlist (`make fallback-gate`).
+  - [x] `january/START_HERE.md` with the handoff section.
+  - [ ] To keep doing: `make january` after every change to the design
+    (the gate insists), and new ladder steps when the OS exists (S7).
   *Done when:* every bitstream in `january/` is rebuilt by one make target,
   each ladder step passes in simulation as RTL and as synthesized netlist,
   and the fallbacks pass the same.

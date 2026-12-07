@@ -1,0 +1,5 @@
+memtest: <n> words from <x>
+words: 0 wrong
+opposite: 0 wrong
+bytes: 0 wrong
+[exit 0]
