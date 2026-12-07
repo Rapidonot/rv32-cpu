@@ -43,11 +43,13 @@ endmodule
 
 // ---------------------------------------------------------------- step 1
 module tb_step1;
+    // The netlist's counter has its real length: 16.8 million cycles to
+    // the first change, which is as far as that run goes.
 `ifdef SLOW
-    localparam integer HALF = 1 << 24;
+    localparam integer HALF = 1 << 24, LAST = HALF + 1000, WANT = 1;
     step1_blink dut (.clk(clk), .led_n(led_n));
 `else
-    localparam integer HALF = 1 << 5;
+    localparam integer HALF = 1 << 5, LAST = 3 * HALF, WANT = 3;
     step1_blink #(.BITS(6)) dut (.clk(clk), .led_n(led_n));
 `endif
     reg clk = 0;
@@ -59,8 +61,8 @@ module tb_step1;
         @(negedge clk);
         last = led_n[0];
         if (led_n[0] !== 1'b1) bad = bad + 1;               // dark at first
-        // Three half periods: LED 0 must change exactly at each boundary.
-        for (i = 1; i <= 3 * HALF; i = i + 1) begin
+        // LED 0 must change exactly at each boundary between half periods.
+        for (i = 1; i <= LAST; i = i + 1) begin
             @(negedge clk);
             if (led_n[5:1] !== 5'b11111) bad = bad + 1;
             if (led_n[0] !== last) begin
@@ -69,10 +71,12 @@ module tb_step1;
                 last = led_n[0];
             end
         end
-        if (changes == 3 && bad == 0)
-            $display("RESULT PASS step1: LED 0 changes every %0d clock cycles, the others stay dark", HALF);
+        if (changes == WANT && bad == 0)
+            $display("RESULT PASS step1: LED 0 changes every %0d clock cycles (%0d changes seen), the others stay dark",
+                     HALF, changes);
         else
-            $display("RESULT FAIL step1: %0d changes of LED 0 (expected 3), %0d wrong samples", changes, bad);
+            $display("RESULT FAIL step1: %0d changes of LED 0 (expected %0d), %0d wrong samples",
+                     changes, WANT, bad);
         $finish;
     end
 endmodule
@@ -123,25 +127,37 @@ module tb_step2;
         got = 0;
         // The banner comes by itself.
         repeat (BIT * 10 * 30) @(posedge clk);
-        if (n_got != 28 || got[8*28-1:0] != "step2 uart: type something\r\n") begin
+        if (n_got != 28 || got[8*28-1:0] != {"step2 uart: type something", 8'h0d, 8'h0a}) begin
             bad = bad + 1;
-            $display("  banner: %0d bytes, '%0s'", n_got, got);
+            $display("  banner: %0d bytes, %0h", n_got, got);
         end
         // Three bytes, two of them back to back; each must come back and
         // change LED 1.
         led1 = led_n[1];
         send("a");
         repeat (BIT * 12) @(posedge clk);
-        if (led_n[1] === led1) bad = bad + 1;
+        if (led_n[1] === led1) begin
+            bad = bad + 1;
+            $display("  LED 1 did not change with the first byte");
+        end
         send("Z"); send(8'h80);
         repeat (BIT * 24) @(posedge clk);
         if (n_got != 31 || got[23:0] != {"a", "Z", 8'h80}) begin
             bad = bad + 1;
             $display("  echo: %0d bytes in all, last three %h", n_got, got[23:0]);
         end
-        if (led_n[1] === led1) bad = bad + 1;               // changed three times
-        if (led_n[5:2] !== 4'b1111) bad = bad + 1;
-        if (ferr) bad = bad + 1;
+        if (led_n[1] === led1) begin                        // changed three times
+            bad = bad + 1;
+            $display("  LED 1 is not the opposite of what it was after three bytes");
+        end
+        if (led_n[5:2] !== 4'b1111) begin
+            bad = bad + 1;
+            $display("  LEDs 5 to 2 are not dark: %b", led_n[5:2]);
+        end
+        if (ferr) begin
+            bad = bad + 1;
+            $display("  a byte from the board had no stop bit");
+        end
         if (bad == 0)
             $display("RESULT PASS step2: banner received, three bytes echoed, LED 1 follows");
         else

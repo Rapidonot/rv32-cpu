@@ -35,7 +35,10 @@ module step2_uart #(
 
     // The banner, sent while nothing has been received.
     localparam LEN = 29;
-    localparam [8*LEN-1:0] TEXT = "step2 uart: type something\r\n ";
+    // Carriage return and line feed as numbers: "\r" in a string is not
+    // standard Verilog, and the simulator and the synthesis tool disagree
+    // about it (the netlist simulation found that).
+    localparam [8*LEN-1:0] TEXT = {"step2 uart: type something", 8'h0d, 8'h0a, " "};
 
     reg       seen;                 // a byte has been received
     reg       toggled;              // LED 1
