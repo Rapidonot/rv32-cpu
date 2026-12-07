@@ -327,11 +327,32 @@ touched the OS).
   *Done when:* scripted tests of every system call pass, and tests that
   deliberately crash and misbehave prove the isolation.
 
-- [ ] **S2 - Filesystem and block device.** A simulated block device in the
+- [x] **S2 - Filesystem and block device.** A simulated block device in the
   SoC (and SD card over SPI for the board later), with an on-disk
   filesystem that has directories and survives a reboot. A consistency
   checker run by the tests after stress runs and after simulated power
   loss.
+  Steps (added by the agent; the Done-when line is unchanged):
+  - [x] The disk: memory that keeps its contents, at `0x3000_0000`, its
+    size at `0x1002_0000` (`docs/SOC.md`); SoC parameter `DISK` and ports
+    to a memory outside it, which `tb/tb_soc.v` provides; the same device
+    in the reference model; both can end a run after the n-th word
+    written to the disk (a power loss).
+  - [x] `os/kernel/fs.c`: 1 KiB blocks, inodes with direct, indirect and
+    double-indirect blocks, directories, hard links, a write-ahead log
+    with a checksum so that every system call's change is all or
+    nothing, nameless files freed at start; `open` (create, truncate,
+    append), `lseek`, `stat`, `fstat`, `mkdir`, `chdir`, `link`,
+    `unlink`; `exec` from the disk (`docs/OS.md`, "Filesystem").
+  - [x] `scripts/osfs.py`: `mkfs` and the consistency checker, on the
+    host. `scripts/os_fs_test.py`, in `make os-check`, on the reference
+    model and on the RTL: reboot, stress, power loss (64 cuts on the
+    model, 18 on the RTL), log entries written by hand.
+  - [x] 27 bugs injected into the filesystem are each caught
+    (`tests/os_mutants.txt`, the `fs_` ones; `make os-mutants`).
+  - [ ] Not done: the checker does not repair anything the kernel would
+    not (a disk damaged otherwise is reported, not mended); no RTL
+    mutants for the SoC's disk decoding; no SD card (S7).
   *Done when:* a test writes files, reboots the simulated machine, and
   reads them back; the stress and power-loss tests leave a filesystem the
   checker accepts or repairs.

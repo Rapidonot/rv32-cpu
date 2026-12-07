@@ -372,8 +372,8 @@ All of it. In particular:
 5. The reset scheme (flip-flops relying on their value at configuration).
 6. `scripts/upload.py` against a real serial port (it is tested against a
    stand-in on a pseudo-terminal).
-7. Timing at 27 MHz beyond nextpnr's report (30 to 40 MHz depending on the
-   design and the placement seed).
+7. Timing at 27 MHz beyond nextpnr's report (28.6 to 38 MHz depending on
+   the design and the placement; `bitstreams/MANIFEST.txt` has each).
 8. The fallbacks, including the divided clock of `fallback_slow` (a
    flip-flop's output used as a clock) and LUT RAM as yosys builds it
    (which the processor's register file also relies on in every design).

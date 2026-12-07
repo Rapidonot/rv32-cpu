@@ -7,6 +7,176 @@ next. Blockers go under **Blocked** at the bottom.
 
 
 
+## 2026-12-07 - ninth scheduled run: S2 done (a filesystem with a log on a simulated disk; files survive restarts and power cuts; 27 injected bugs caught)
+
+**State:** M0 to M10, K1, S0 and S1 done; **S2 done by its "Done when"
+line**: a test writes files, the simulated machine is shut down and
+started again, and the files are read back; after a stress run and after
+power cut at 64 chosen moments (18 on the RTL) the host's checker finds
+every disk consistent, where finishing or forgetting the log's entry and
+freeing nameless files are the only repairs it may make. All of it is in
+`make os-check`, which `make check` runs, on the reference model and on
+the RTL in Verilator. The gate was green on arrival (`CHECK PASSED`).
+GATE_SENTENCE Next is S3 (userland). **Nothing has been on a board.**
+
+Read these first:
+
+**1. The board designs changed and lost timing margin.** The disk needs a
+size register in the SoC's address decoding and six ports, which the board
+top levels tie off. That is 23 more LUT sites, and after `make january`
+the plain design reports 31.17 MHz (38.14 before) and the HDMI one 33.37
+(45.79 before), against 27 needed. Everything still meets its limits,
+`fallback_lut` with the least room (28.62 MHz). I have not separated the
+decoding's cost from placement noise; this design has moved between 34
+and 40 MHz before without its logic changing, but 31 is below that
+range. Not done and worth doing: build with two or three other seeds
+(`scripts/synth.py` takes one), and if the decoding is the cause, keep
+the size register out of builds with `DISK = 0`. README "Needs owner" 3
+says the same.
+
+**2. The January kit was rebuilt** (`make january`) from the merge commit
+`fdfa995`; five of its eight bitstreams changed (steps 4 and 5 and the
+three fallbacks), the programs did not. The manifests name that commit.
+
+**3. The disk is a simulation device.** Memory at `0x3000_0000` that
+keeps its contents, provided by `tb/tb_soc.v` and by the reference model
+(`docs/SOC.md`, "Disk"). The kernel reads and writes it without waiting,
+which is why the filesystem has no locks. A real disk (SD card, S7) will
+need the kernel to sleep in the middle of filesystem code, and `fs.c`
+says where that bites.
+
+### What was done in this run
+
+The filesystem itself was written in the eighth run on `claude/wip-fs`
+(its entry below describes it). This run:
+
+- Merged `claude/dev` into it, rebuilt the January kit, and brought it to
+  the gate.
+- **Nameless files are freed at start** (`free_nameless` in `fs.c`). A
+  file removed while open has no name; if the power goes then, its
+  blocks belonged to nobody afterwards. The host checker freed them, the
+  kernel did not. The stress workload now keeps such a file open most of
+  the time, so that power cuts produce them (61 in the model's 64 cuts),
+  and the restart must leave a disk on which the checker finds nothing
+  to free.
+- **Directory and inode scans a block at a time** (`dir_scan`, `ialloc`)
+  instead of an entry at a time through `readi`. `fstest` on the
+  reference model: 242,195,602 instructions before, 102,279,673 after.
+  (The eighth run's guess that this was where the time went was right.)
+- **Filesystem bugs in `tests/os_mutants.txt`** (names `fs_...`), judged
+  by `scripts/os_fs_test.py` on a private copy (`OS_ROOT`, `OS_OUT`).
+  `make os-mutants`, all 60 (33 older, 27 filesystem): 60 caught. That
+  took three rounds:
+  - First round, 30 filesystem bugs, 21 caught, 9 survived.
+  - Four of the nine were not bugs, and I took them out of the list
+    before it was ever committed: removing `.` or `..` (refused anyway,
+    because the directory is then in use or not empty); creating a file
+    in a removed directory (a directory somebody is in cannot be
+    removed, so the check is dead code; I left the check in); `exec` of
+    a directory (fails at the ELF header either way); a name comparison
+    changed in a way that compared the same characters. The last was
+    replaced by a real one (the 28th character not compared).
+  - `O_RDONLY | O_TRUNC` emptying a file, and the 28th character: no
+    test looked. Two checks added to `fstest.c`; both caught.
+  - Recovery that does not replay the log, replays blocks to the wrong
+    places, or does not include the logged blocks in the checksum: the
+    random cuts had not shown them. New part of the test, "crafted
+    logs": a log entry written by hand onto a clean disk must be carried
+    out block for block, and one whose second block is incomplete (which
+    this disk model never produces by itself, since blocks are written
+    before the header) must be ignored. And the cuts were re-divided:
+    a quarter at instruction counts, a sixth inside header writes, the
+    rest at disk writes.
+  - **A commit that never writes the log's header survived even that.**
+    Without a header nothing is ever replayed, so a cut during the
+    writes to the blocks' own places leaves half a change; but with
+    this workload's small changes the half is visible only in a narrow
+    window (by hand: cut after disk word 882,094 consistent, 882,600
+    broken, 883,000 consistent again). So the test now makes 40 more
+    cuts at disk writes on the model (6 on the RTL) whose disks are
+    only checked on the host, without a restart, which makes them cheap.
+    With those it is caught.
+- `docs/OS.md` ("Filesystem", "The filesystem's tests", the system call
+  table), `docs/SOC.md` ("Disk", the `DISK` parameter, the two addresses),
+  `docs/FPGA.md` (the new figures).
+- Three SoC mutants in `tests/mutants.txt` no longer applied, because the
+  disk's decoding had changed the lines they name (`soc_reads_ram_only`,
+  `soc_video_pix_as_reg`, `soc_video_reg_as_gpio`); ported to the new
+  lines, same bugs. MUTANT3_SENTENCE
+
+### Evidence
+
+```
+$ make os-check        (the filesystem's part)
+Filesystem, reboot (reference model): 7 tests on a new disk, restart, the
+  files are there; both disks consistent
+Filesystem, stress (reference model): 400 operations in 29035970 instructions,
+  disk consistent, 4 files with 529 whole records
+Filesystem, power loss (reference model): 64 cuts: every disk consistent (30
+  with a change to finish from the log, 3 with a half-written one to forget,
+  61 nameless files freed), 50761 records all whole, every restart ran the
+  workload to its end; that count includes 40 more cuts at disk writes whose
+  disks were checked without a restart
+Filesystem, crafted logs (reference model): a complete entry is carried out,
+  block for block; one whose second block is not all there is ignored
+Filesystem, reboot (RTL, Verilator): 7 tests on a new disk, restart, the files
+  are there; both disks consistent
+Filesystem, stress (RTL, Verilator): 400 operations in 32961933 clock cycles,
+  disk consistent, 4 files with 529 whole records
+Filesystem, power loss (RTL, Verilator): 18 cuts: every disk consistent (5
+  with a change to finish from the log, 2 with a half-written one to forget,
+  15 nameless files freed), 12980 records all whole, every restart ran the
+  workload to its end; that count includes 6 more cuts at disk writes whose
+  disks were checked without a restart
+Filesystem, crafted logs (RTL, Verilator): a complete entry is carried out,
+  block for block; one whose second block is not all there is ignored
+$ make os-mutants
+OS mutants: 60 of 60 caught by the kernel and filesystem tests (on the reference model)
+```
+
+### Not done, and limits
+
+- The power-loss test on the RTL makes 18 cuts, not 64, and restarts
+  from 12 of them: each costs a simulation of tens of millions of cycles.
+- The disk model writes words in order and loses nothing it was given
+  before the cut. A real medium can tear a block or reorder writes; the
+  checksum over the logged blocks is there for that and only the crafted
+  entry tests it.
+- No RTL mutants for the SoC's disk decoding (`d_disk`, the size
+  register, `SEL_DISK`). The filesystem tests on Verilator would be what
+  catches them; `scripts/run_mutants.py --os` boots only the kernel
+  suite, which has no disk.
+- The host checker repairs only what the kernel repairs. Any other
+  damage is reported and left.
+- No `rename`, no permissions, no times, no symbolic links.
+- The full `make mutants` (356 RTL mutants) is still due, as before.
+- `scripts/setup.sh` puts the FPGA tools and riscv-formal under `build/`
+  of the checkout it runs in. A second worktree (which I used to keep
+  the gate running on `claude/dev` while working on the branch) has to
+  link `build/fpga-venv` and `build/formal/riscv-formal` from the first;
+  I lost one kit build and one gate run finding that out.
+
+### Next
+
+S3, userland. In this order, I suggest:
+
+1. What the kernel still owes a shell: signal handlers or at least
+   control-C, `rename`, reading a directory through a call that hides
+   the on-disk entry, a way to get typed input into a test that is
+   better than "the next line at each '>'" (eighth run, note 3).
+2. A C library in `os/user` split from `ulib.c` (stdio with buffering,
+   `malloc`, strings, `qsort`), with S4 in mind: Lua needs `setjmp`,
+   `strtod`, formatted output of floating point, and a soft-float
+   build.
+3. The shell, then the tools, then the editor; `make os-test` with
+   scripted sessions.
+4. The timing margin of the board designs (note 1 above), early in the
+   run, since every later change to `soc/` rebuilds the kit anyway.
+
+
+
+
+
 ## 2026-12-07 - eighth scheduled run: S1 done (a kernel: processes in their own address spaces, fork/exec/wait/kill, pipes, time slices; its tests pass on the reference model and on the RTL)
 
 **State:** M0 to M10, K1 and S0 done; **S1 done by its "Done when" line**:

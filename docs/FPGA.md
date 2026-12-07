@@ -36,10 +36,10 @@ From `make synth` (yosys 0.71 `synth_gowin -nowidelut`, nextpnr-himbaechel
 
 | | Used | Available | |
 |---|---|---|---|
-| LUT sites | 6,145 | 8,640 | 71.1%; 28.9% spare. 4,731 LUTs, 1,158 adder cells, and 32 LUT-RAM cells (the register file) which take 8 sites each |
+| LUT sites | 6,168 | 8,640 | 71.4%; 28.6% spare. 4,754 LUTs, 1,158 adder cells, and 32 LUT-RAM cells (the register file) which take 8 sites each |
 | Flip-flops | 1,487 | 6,480 | 22.9% |
 | Block RAMs | 18 | 26 | 16 RAM, 2 boot ROM |
-| fmax | 38.14 MHz | 27 MHz needed | 41.3% margin, nextpnr seed 1 (40.47 MHz in the build before this one, of logic that differs by two LUT sites: the figure moves with the placement) |
+| fmax | 31.17 MHz | 27 MHz needed | 15.4% margin, nextpnr seed 1. The build before this one had 38.14 MHz and 23 fewer LUT sites; what changed is the SoC's address decoding (the disk's size register and the unused disk ports of roadmap S2). It is the lowest figure this design has had, and whether the decoding or the placement cost the 7 MHz has not been separated: the figure has moved by as much between builds of the same logic |
 
 `make synth` fails if less than 15% of the LUT sites are spare, if timing
 is not met at 27 MHz, or if the memories are not block RAM in the
@@ -65,7 +65,7 @@ The first row is the build.
 
 | Configuration | LUT sites | Flip-flops | fmax | |
 |---|---|---|---|---|
-| the build (seed 1) | 6,145 (71.1%) | 1,487 | 38.14 MHz | the rows below were measured on the version of the fifth run, which had 6,162 sites and 38.49 MHz on seed 1. Changes since then that leave the logic as it was (reset registers, unused video ports, the memory's place in the hierarchy) moved the size by up to 24 sites and fmax between 34.26 and 40.47 MHz: the same kind of variation as between seeds |
+| the build (seed 1) | 6,168 (71.4%) | 1,487 | 31.17 MHz | the build before it, without the disk's size register, had 6,145 sites and 38.14 MHz. The rows below were measured on the version of the fifth run, which had 6,162 sites and 38.49 MHz on seed 1. Changes since then that leave the logic as it was (reset registers, unused video ports, the memory's place in the hierarchy) moved the size by up to 24 sites and fmax between 34.26 and 40.47 MHz: the same kind of variation as between seeds |
 | the same, seed 2 | 6,162 | 1,487 | 36.00 MHz | |
 | the same, seed 3 | 6,162 | 1,487 | 36.42 MHz | an earlier run of the same design with nextpnr's default seed: 33.78 MHz |
 | without C (`RVC=0`) | 5,956 (68.9%) | 1,469 | 35.62 MHz | the C extension costs 206 LUT sites: kept |
@@ -109,10 +109,10 @@ colours) shown four times enlarged in 720x480p at 59.94 Hz, sent as DVI.
 
 | | Used | Available | |
 |---|---|---|---|
-| LUT sites | 6,727 | 8,640 | 77.9%; 22.1% spare (needed: 15%) |
+| LUT sites | 6,751 | 8,640 | 78.1%; 21.9% spare (needed: 15%) |
 | Flip-flops | 1,670 | 6,480 | |
 | Block RAMs | 23 | 26 | 16 RAM, 2 boot ROM, 5 framebuffer |
-| fmax | 45.79 MHz (36.68 in the build before) | 27 MHz needed | the pixel clock, which is also the processor's |
+| fmax | 33.37 MHz (45.79 and 36.68 in the two builds before) | 27 MHz needed | the pixel clock, which is also the processor's |
 
 How it works, and why it is built this way:
 

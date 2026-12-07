@@ -180,13 +180,13 @@ of the whole SoC. The output is the same text on both; the time it takes is
 not comparable (the model counts instructions).
 
 `make os-mutants` proves the suite can fail: each of the 33 bugs in
-`tests/os_mutants.txt`, in the kernel and the firmware, must change the
-output. It runs on the reference model only.
+`tests/os_mutants.txt` in the kernel and the firmware must change the
+output (the 27 filesystem ones are judged by the filesystem's tests, below). It runs on the reference model only.
 
 ### The filesystem's tests
 
 `scripts/os_fs_test.py` (in `make os-check`, on the reference model and on
-the RTL in Verilator) does three things:
+the RTL in Verilator) does four things; the first three:
 
 1. **Reboot.** `os/user/fstest.c` runs as the first process on a new disk:
    seven tests of the file system calls (files, directories and paths,
@@ -211,7 +211,16 @@ the RTL in Verilator) does three things:
    host checker, run the workload to its end and leave a disk that needs
    no repair at all.
 
-FS_TESTS_NUMBERS
+On the reference model the gate makes 64 cuts (24 with a restart, 40
+checked on the host only), on the RTL 18 (12 and 6). The fourth part,
+**crafted logs**, writes a log entry by hand onto the stress run's disk:
+complete, the kernel must carry it out at the next start, block for
+block; with its second block incomplete, as a disk that writes out of
+order could leave it, the checksum must make the kernel ignore it.
+
+`make os-mutants` runs these tests against the 27 filesystem bugs in
+`tests/os_mutants.txt` (the `fs_` ones) on the reference model, with 12
+and 40 cuts; all 27 are caught.
 
 ## What is not there
 
