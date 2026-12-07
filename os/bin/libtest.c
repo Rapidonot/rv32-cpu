@@ -220,7 +220,10 @@ static void t_malloc(void) {
     /* realloc in place: shrinking never moves, and the space given back
      * is taken again when the block grows. */
     char *same = realloc(whole, 100);
-    CHECK(same == whole && realloc(same, M * 10) == whole && sbrk(0) == top);
+    char *tail = malloc(M * 10);                            /* fits in what the shrinking gave back */
+    CHECK(same == whole && tail > whole && tail < whole + M * 20 && sbrk(0) == top);
+    free(tail);
+    CHECK(realloc(same, M * 10) == whole && sbrk(0) == top);
     free(whole);
     CHECK(__malloc_check() == 0);
     int *z = calloc(100, sizeof(int));

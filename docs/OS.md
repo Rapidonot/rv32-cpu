@@ -434,23 +434,29 @@ that ended with status 0, and the disk must be consistent afterwards.
 `_port` ("avoid non-portable tests") and `_soft` ("avoid long or memory
 consuming tests") are the suite's own switches; its user mode sets both.
 
-- **On the reference model, 29 of the suite's 31 files pass**, on a
-  machine with 64 MiB of RAM and an 8 MiB disk: `main gc db calls strings
-  literals tpack attrib gengc constructs code nextvar pm utf8 api events
-  vararg closure coroutine goto errors math sort bitwise verybig files`
-  (26 of the 28 that `all.lua` runs, in its order) and `bwcoercion`,
-  `heavy` and `big`, which it does not run.
-- **`locals.lua` and `cstack.lua` do not pass.** Both make Lua's stack
-  overflow on purpose, several times, in the main thread and in
-  coroutines: each time it grows to its limit of 1,000,000 slots (16 MB)
-  with some 300,000 call records beside it. The C library's allocator
-  never gives memory back to the kernel, and what is left between two
-  overflows adds up: with 64 MiB Lua answers "not enough memory" where
-  the test wants "stack overflow"; with 128 MiB the first overflow is
-  reported rightly and at the second the kernel kills Lua for want of
-  memory. So **`all.lua`, the suite as its authors run it in one go,
-  does not pass either** (`make lua-test-full` tries it; it is not in
-  the gate). PROGRESS.md has what was tried.
+- **On the reference model, all 31 files of the suite pass**: `main gc
+  db calls strings literals tpack attrib gengc locals constructs code
+  cstack nextvar pm utf8 api events vararg closure coroutine goto errors
+  math sort bitwise verybig files` (the 28 that `all.lua` runs, in its
+  order) and `bwcoercion`, `heavy` and `big`, which it does not run. 29 of
+  them on a machine with 64 MiB of RAM and an 8 MiB disk.
+- **`locals.lua` and `cstack.lua` on a machine with 256 MiB**, and what
+  that means needs saying. Both make Lua's stack overflow on purpose,
+  several times, in the main thread and in coroutines: each time it grows
+  to its limit of 1,000,000 slots (16 MB) with some 300,000 call records
+  beside it. The kernel cannot manage more than 64 MiB of pages whatever
+  the machine has (`MAX_RAM`), and these tests do not touch more than
+  that. What they need is a heap that may *span* more than 64 MiB: the C
+  library never gives memory back to the kernel, so the heap's span only
+  grows, and the kernel lets a heap span as much as the machine's RAM.
+  With 64 MiB Lua answers "not enough memory" where the tests want "stack
+  overflow". So: they pass on a kernel with 64 MiB of pages that promises
+  256 MiB of heap. An allocator that returned memory, or reused it
+  better, would let them pass on the 64 MiB machine; that is not done.
+- **`all.lua`**, the suite as its authors run it in one go (`lua -e
+  '_U=true' all.lua`), is `make lua-test-full`, on the same 256 MiB
+  machine, and is not in the gate. PROGRESS.md (eleventh run) has what it
+  did when it was run.
 - **On the RTL** (the OS's SoC in Verilator, 4 MiB of RAM, 2 MiB disk):
   six of the files, `goto bitwise events strings vararg tpack`, chosen
   because they are short and print nothing that depends on the machine's
