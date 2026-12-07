@@ -7,6 +7,295 @@ next. Blockers go under **Blocked** at the bottom.
 
 
 
+## 2026-12-07 - tenth scheduled run: S3 done (a C library, a shell with pipes, redirection, scripts and jobs, 22 tools, a full-screen editor; typed sessions on the reference model and on the RTL; a real bug found in the new library by its own test; 63 more injected bugs caught)
+
+**State:** M0 to M10, K1, S0, S1 and S2 done; **S3 done by its "Done when"
+line**: `make os-test` boots the system, runs scripted sessions that use
+pipes, redirection and the editor, and checks the output, on the reference
+model and on the RTL in Verilator (the shortest session on Icarus too). It
+is part of `make os-check` and so of `make check`. The gate was green on
+arrival (`CHECK PASSED`). It is green now with S3 merged: one uninterrupted `make check` on commit `f4ed36c`, `CHECK PASSED`, 74 minutes beside other work on the same machine (the commits after it change only `README.md`, `PROGRESS.md`, `ROADMAP.md` and `docs/OS.md`). Next is S4 (a scripting language
+compiled from its unmodified source). **Nothing has been on a board.**
+
+Read these first:
+
+**1. "Done" is by the roadmap's test, not by the roadmap's first sentence.**
+S3 asks for "a C library sufficient to compile existing software". What is
+there compiles this system's own shell, tools and editor; it has no
+floating point, no `scanf`, no time, no signal handlers. Whether it is
+sufficient is what S4 tests, and S4 will have to add to it. The ROADMAP
+entry says so under "Not done". (The additions have begun, on a branch
+that is not gated: the end of this entry.)
+
+**2. Nobody has sat at this system.** Every character it has received was
+typed by a testbench from a file. The sessions type only when the system
+is waiting (after a prompt, or after a long silence), so typing ahead, and
+keys that race with programs, are untested. I know of one thing that
+depends on such a race and is not handled: a line typed while a command is
+being stopped by control-C may be thrown away with the rest of the input
+(the shell empties the console's buffer after a job dies of a signal, in
+case the job left it in raw mode).
+
+**3. The simulation's way of typing changed, in the testbench and in the
+reference model** (`tb/tb_soc.v`, `ref/rv32_ref.c`: `+uart_idle`,
+`+uart_prompt`, `+uart_idle_unasked`). The old way (the next line at once
+whenever the program prints `>`) is what every older test still uses and
+is untouched; the new one is only switched on by `scripts/os_session.py`.
+It is described in `docs/OS.md`, "How the typing works", with what it
+cannot test. `tb/tb_soc.v` is not one of the files the January kit is
+built from; `make january-test` still passes without a rebuild.
+
+**4. No RTL changed in this run.** `rtl/`, `soc/` and `fpga/` are as the
+ninth run left them, and so are the board designs' figures and the kit.
+The timing margin that run's entry worries about (31.17 MHz against 27)
+has not been looked at: S3 came first in the roadmap's order. It is still
+"Needs owner" 3 in the README.
+
+### What was done in this run
+
+- **Kernel** (`os/kernel`): process groups (`setpgid`, `killpg`; a child
+  is born into its parent's group); `sigign`, by which a process refuses
+  SIGINT and SIGTERM and nothing else; the console as a terminal
+  (`consctl`): raw mode, the group in front, control-C (drops the line,
+  SIGINT to that group, an empty line to whoever reads next), a flag a
+  shell can ask for its own loops, and "is this descriptor the console";
+  `procinfo` for `ps`. `kill` with a negative pid still fails, as
+  `ktest.c` has always required; group signals are a call of their own.
+- **`os/libc`**: headers and a C library in one file of 821 lines.
+- **`os/bin/sh.c`** (1,283 lines), **22 tools**, **`os/bin/edit.c`** (433
+  lines), **`os/user/init.c`**. `docs/OS.md`, "Userland", lists what each
+  can do and, as plainly, what it cannot.
+- **`scripts/os_session.py`** and six sessions in `os/tests/sessions`
+  (`hello`, `shell`, `jobs`, `script`, `edit`, `libc`), with the files of
+  `os/tests/disk` on the disk. The console output is compared byte for
+  byte with `NAME.expected`. Those files were written by the system
+  itself (`--update`), so they are only worth what the reading of them
+  is: I read the shell, jobs, script and libc ones line by line against
+  what each command should print, and their differences each time a
+  change regenerated them. The editor's stream of escape sequences I did
+  not read byte for byte; what I checked there is `edit.screens` (what
+  the screen showed each time the editor was left, reconstructed from the
+  escape sequences) and the `cat` of each saved file.
+- **`os/bin/libtest.c`**, run by the session `libc`: the library tested
+  function by function, nine groups. I wrote it after the sessions passed,
+  because most of the library was then only tested through the shell and
+  the tools, and some of it (`setjmp`, `fseek`, most of `printf`) not at
+  all. **It found a bug at once:** `dup2(from, to)` with `from` not open
+  closed `to` before failing. Fixed (it now asks first whether `from` is
+  open), and the old behaviour is one of the mutants.
+- **`os/user/ktest.c`**: a 21st test, for the new system calls: groups and
+  `killpg` (who is reached and who is not), what can be refused and that
+  the refusal is inherited, that a fault cannot be refused, `procinfo`
+  with slots outside the table and pointers into the kernel, into nothing
+  and into the program's own code, `consctl` with bad arguments.
+- `scripts/run_os.py` builds the library and `os/bin`; the programs are
+  stripped and go on the disk only, not into the kernel image.
+
+### What went wrong on the way, and what it says about the tests
+
+- **The first way of typing was wrong three times**, and each time the
+  reference model passed and the RTL did not, which is what the RTL runs
+  are for. (a) "Type after 500,000 silent cycles": a pipeline of three
+  programs takes longer than that to start on the RTL, so control-C
+  arrived before the shell had told the console which job was in front,
+  and the session hung. The shell now names the group in front as soon as
+  its first process exists (a real fix: a fast typist would have hit the
+  same), and lines that no prompt asks for wait 3,000,000 cycles. (b)
+  "The editor's cursor movement is its prompt": saving takes the RTL
+  longer than the silence, so the next line was typed into the editor
+  while it was still writing the file. The editor now rings the bell for a
+  key that means nothing, and a session ends each line it types at the
+  editor with such a key; the bell is the prompt. (c) The model kept
+  treating `!` and `~` as the old typing's escapes in the new mode, which
+  ate the `~` of the Delete key's sequence.
+- **`kill(-1, ...)`.** I first made a negative pid mean a group, as on
+  Unix; `ktest.c` requires `kill(-1, SIGKILL)` to fail, and it killed the
+  test runner. I changed the kernel, not the test.
+- A test I wrote read a sleeping child's state from the process table and
+  required "asleep". A process in `sleep()` is woken at every tick to look
+  at the time, so the answer depended on the moment. The test now uses a
+  child blocked on an empty pipe.
+- `os/user/init.c` and `--init NAME` both wanted the built-in name `init`;
+  the kernel tests booted the real init instead of themselves. The real
+  one is built in as `init.c` unless it is the one asked for.
+
+### Injected bugs
+
+`tests/os_mutants.txt` has 123 now (60 before).
+
+- **11 in the kernel's new code**, judged by `ktest.c`: 11 of 11 caught.
+- **36 in the userland** (`u_`: 4 in the console's terminal behaviour, 12
+  in the shell, 8 in the tools, 5 in the library, 7 in the editor), judged
+  by the sessions on the reference model. First run: 31 caught, 2 that
+  did not compile (my mistakes in the list; rewritten as the same bugs),
+  **3 survived**:
+  - `strtol` reading hex digits in base 10: nothing gave a number with a
+    letter in it. The `shell` session now does (`[ 1a -eq 1 ]`, and
+    `$((0x1f + 010 + 9))`).
+  - the editor not redrawing a line whose new text is as long as the old:
+    every change in the session changed a length. A fourth visit to the
+    editor swaps `abc` and `xyz`.
+  - the editor's find not wrapping to before the cursor: no search did.
+    One does now.
+  After that, all 36 caught.
+- **16 more in the library**, written with `libtest.c` and judged by it
+  through the `libc` session: 15 caught, one did not compile (rewritten),
+  then 16 of 16.
+- **The 32 older kernel and firmware mutants**, because kernel files
+  changed: 32 of 32 caught.
+- At the end all 52 userland ones once more, on the code as merged
+  (after the `dup2` fix and the sixth session): 52 of 52. So 96 of the
+  123 were run in this run on the final kernel and userland (44 kernel
+  and firmware, 52 userland), and all 96 were caught.
+- One older mutant (`kill_leaves_sleepers`) named a line that moved into a
+  new function; ported, same bug, caught.
+- **The 27 filesystem mutants were not rerun.** I started a whole
+  `make os-mutants` and stopped it: each filesystem mutant runs the
+  filesystem's tests with their power cuts, and beside the gate the first
+  of them had not finished after ten minutes. `fs.c` and `file.c` did not
+  change in this run; `syscall.c`, where 3 of the 27 are, only got new
+  cases in its switch (`scripts/os_mutants.py --check`, in the gate, says
+  all 123 still apply). They were 27 of 27 in the ninth run.
+- **RTL bugs under the sessions** (the proof CLAUDE.md asks for when test
+  infrastructure is added): a scratch copy of the tree, the simulator built from it, the
+  five sessions that existed then run on it in Verilator. Unchanged, all
+  five pass. With each of five bugs from `tests/mutants.txt` applied to
+  the copy's RTL, a session fails: `soc_timer_frozen` (`jobs`: the
+  `[1] Done  sleep 2` never comes, the run times out),
+  `s_sfence_no_flush` (the system stops before the first prompt),
+  `s_delegated_irq_in_machine` (nothing after the kernel's first line),
+  `soc_uart_bit_short` (the console shows garbage),
+  `s_store_needs_no_w` (`edit`: the last command's exit status comes out
+  as 0 instead of 1, the one visible trace of fork's copy-on-write no
+  longer protecting anything; a thin catch, and the kernel tests are what
+  really catch this one). The copies were deleted; `rtl/` was not touched.
+
+### Evidence
+
+```
+$ make os-test
+OS session edit (reference model): as expected, 445 characters typed, 6224969 instructions
+OS session hello (reference model): as expected, 27 characters typed, 928064 instructions
+OS session jobs (reference model): as expected, 522 characters typed, 8720369 instructions
+OS session libc (reference model): as expected, 54 characters typed, 13583878 instructions
+OS session script (reference model): as expected, 684 characters typed, 8282011 instructions
+OS session shell (reference model): as expected, 1638 characters typed, 16837188 instructions
+OS session edit (RTL, Verilator): as expected, 445 characters typed, 23260060 clock cycles
+OS session hello (RTL, Verilator): as expected, 27 characters typed, 1468022 clock cycles
+OS session jobs (RTL, Verilator): as expected, 522 characters typed, 37198648 clock cycles
+OS session libc (RTL, Verilator): as expected, 54 characters typed, 16813062 clock cycles
+OS session script (RTL, Verilator): as expected, 684 characters typed, 30306354 clock cycles
+OS session shell (RTL, Verilator): as expected, 1638 characters typed, 32198278 clock cycles
+OS session hello (RTL, Icarus): as expected, 27 characters typed, 1468022 clock cycles
+```
+
+`make check` on the final tree: `CHECK PASSED`, started 19:48:08 UTC, 74 minutes, on commit `f4ed36c`. While it ran, other work of mine used the same four processors (the S4 branch's host tests and reference-model runs, and for its first minutes the mutant run), so the time is an upper bound; nothing the gate measures is wall-clock time.
+
+### Not done, and what I would do next
+
+- **S4 has begun, on the branch `claude/wip-lua`. That branch has not been
+  through `make check`.** I worked on it while this run's gate was
+  running on `claude/dev`'s code and there was no second gate's worth of
+  time; the next run should merge it and gate it before anything else.
+  What is on it, in the order it was done:
+  - **Lua 5.4.7, unchanged, in `third_party/lua`.** Lua's own site cannot
+    be reached from here (`curl https://www.lua.org/ftp/lua-5.4.7.tar.gz`:
+    "CONNECT tunnel failed, response 403"); the Lua team's repository on
+    GitHub can be cloned, and its tag `v5.4.7` has the source, the manual
+    and the test suite (`testes/`). So S4 is not blocked.
+  - **Doubles to text and back, exactly** (`os/libc/float.c`): `strtod`,
+    decimal and hexadecimal, and `printf`'s `%e %f %g %a`, done with
+    whole numbers on the bits, so every result is the correctly rounded
+    one. The core has no floating-point unit; doubles are libgcc's
+    routines, and these conversions do not even use those.
+    `scripts/gen_fptest.py` takes the expected results from Python (and,
+    for points half-way between two doubles, from exact decimal
+    arithmetic); `make fp-host` runs 4,091 of them against `float.c`
+    compiled for the host: 0 wrong, and with each of four bugs put into a
+    copy (ties not to even in either direction, too short a quotient, a
+    carry reported when there is none) 26, 15, 1,039 and 420 wrong.
+    Inside the system `libtest` runs 656 of them as a tenth group.
+  - **`math.h`** (`os/libc/math.c`). Exact or correctly rounded, on the
+    bits: `fabs`, `floor`, `ceil`, `trunc`, `modf`, `frexp`, `ldexp`,
+    `fmod`, `sqrt`; compiled for the host and compared with the host's
+    library on 300,000 inputs of every kind each, 0 results differ (with
+    each of five bugs put into a copy, between 1,123 and 79,362 do).
+    Approximate, each held by the same test to a distance from the
+    host's result in units in the last place: `exp` 1, `log` 1, `log2` 1
+    (2 allowed; exact for powers of two), `log10` 2, `pow` 1, `sin` 1,
+    `cos` 1, `tan` 2, `atan` 1, `atan2` 1 (2 allowed), `asin` 2, `acos` 2.
+    Two things the comparison caught on the way: `pow` was up to 12
+    units off for results near the ends of the range until its logarithm
+    was carried as a pair of doubles (an error of 2^-60 there is
+    multiplied by an exponent in the hundreds); and the reduction of
+    `sin`'s argument, which is exact for every double (1,216 bits of
+    2/pi), shifted by a negative amount for arguments very close to a
+    multiple of pi/2. The constants that need more than a double are
+    generated by `scripts/gen_mathtab.py`. The comparison is with the
+    host's library on random inputs: strong evidence for the bounds, not
+    a proof of them, and the host's own results are not always the
+    nearest double either.
+  - **The rest of what Lua's source wants, in the simplest honest form**
+    (`os/libc/extra.c` and `stdio`): `time.h` on a machine with no clock
+    (seconds since power-on, taken as 1970), one locale, a `signal()`
+    that can refuse SIGINT and never calls a handler, `system()` through
+    the shell, `tmpfile`, `tmpnam`, `freopen`, `setvbuf`, streams open
+    for reading and writing. **None of this has tests of its own yet.**
+  - **And Lua runs.** All 33 of its source files compile unchanged
+    (one warning, which was mine: `rename` belonged in `stdio.h`), link
+    into 226 KiB, and `scripts/build_lua.py --session
+    os/tests/lua/first.txt` shows, on the reference model:
+
+    ```
+    $ lua -e 'print("hello from Lua", 2^10, 10/3, math.sqrt(2), #"abc", 7 // 2, 2^53, math.pi)'
+    hello from Lua	1024.0	3.3333333333333	1.4142135623731	3	3	9.007199254741e+15	3.1415926535898
+    $ lua /tmp/fib.lua
+    6765 10946 17711 28657 46368
+    $ echo 'print(1 + nil)' > /tmp/bad.lua; lua /tmp/bad.lua; echo status $?
+    lua: /tmp/bad.lua:1: attempt to perform arithmetic on a nil value
+    stack traceback: ...
+    status 1
+    ```
+
+    That is a demonstration, not S4's test. A first look at the test,
+    by hand, with 16 MiB of RAM and an 8 MiB disk on the reference model
+    (`lua -e '_port=true' FILE` in the directory of `testes/`; two
+    minutes of host time for the three): **`strings.lua` ends with
+    `OK`** (it includes `string.format` with `%a`, `%g` and `%.99f`),
+    **`math.lua` ends with `OK`**, and **`sort.lua` is killed** in
+    "testing unpack". Following it up: the statement is
+    `pcall(table.unpack, {}, 1, (1 << 31) - 1)`, which makes Lua give
+    up with "too many results", but not before it has enlarged its own
+    stack to report the error, to 1,000,200 slots of 16 bytes, and filled
+    them: 16 MB on a machine that had 16 MiB. (As a program of one line
+    that statement gets through, just; inside the test file, with more
+    already allocated, it does not.) So this is the
+    test needing more memory than I gave it, not a fault, and the next
+    try should have 64 MiB. I started one with eight files
+    (`sort vararg goto bitwise utf8 tpack locals closure`) and had to stop
+    it after twenty minutes of host time, when this run's time was up:
+    it prints only at its end, so **there is no result from it**, not
+    even for `sort.lua`. On the way I made `sbrk` refuse a heap larger
+    than all of RAM, which it could never have kept (the kernel still
+    promises more than may be free, as S1's out-of-memory test requires);
+    `ktest.c` checks it and a mutant without it is caught. That is on the
+    branch too.
+  - **Not done on that branch:** the gate; any run on the RTL; a check
+    of Lua's output against anything (the session above is only shown);
+    the other 30 files of Lua's suite, which is S4's "Done when"; tests
+    for `extra.c`; the build of Lua as part of `make check` (it takes
+    about a minute, and the mutant machinery must not pay it 123 times);
+    a program written in the editor, saved and run, which S4 also asks
+    for and which should simply work.
+- The shell lacks control-Z, functions, `case`, here-documents and an
+  environment; the console has no line editing beyond backspace and no
+  history. None is needed by S3's test. An environment (`exec` passing
+  `envp`) is the one S4 is most likely to want.
+- A disk image for people rather than tests (`/etc/motd`, a home
+  directory with something to read) belongs with S6.
+- The board designs' timing margin (ninth run, README "Needs owner" 3).
+- A full `make mutants` over the RTL is still due (README).
+
 ## 2026-12-07 - ninth scheduled run: S2 done (a filesystem with a log on a simulated disk; files survive restarts and power cuts; 27 injected bugs caught)
 
 **State:** M0 to M10, K1, S0 and S1 done; **S2 done by its "Done when"
