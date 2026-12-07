@@ -282,7 +282,9 @@ touched the OS).
   - [x] `scripts/gen_random_s.py`: random programs in machine, supervisor
     and user mode under paging, with page faults of every kind, PMP,
     delegation and interrupts; `make smode`, in `make check`, on both
-    simulators, with and without bus wait states.
+    simulators, with and without bus wait states, and once more with a
+    TLB of two entries. 49 bugs injected into the new logic are each
+    caught (`tests/mutants.txt`, the `s_` ones).
   - [ ] Not done, for later stages or if time remains: the SoC does not
     pass `SUPERVISOR` on yet (S1 needs it); the supervisor timer and
     external interrupts have no inputs (they are `mip` bits for

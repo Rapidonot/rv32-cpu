@@ -7,6 +7,243 @@ next. Blockers go under **Blocked** at the bottom.
 
 
 
+## 2026-12-07 - seventh scheduled run: S0 done (supervisor and user modes, Sv32 paging in the core and the reference model; rv32si and the `v` environment pass; random paging programs)
+
+**State:** M0 to M10 and K1 done; **S0 done by its "Done when" line**: with
+the core built with `SUPERVISOR=1`, `rv32si` (6 tests) and the official
+tests in the virtual-memory `v` environment (rv32ui, um, ua, uc: 62 tests)
+pass, and 200 random programs that run in machine, supervisor and user mode
+under paging, with page faults of every kind and randomly timed interrupts,
+match the reference model instruction for instruction, with and without bus
+wait states, on both simulators. All of it is in `make check` (`make
+smode`). 49 bugs injected into the new logic are each caught; seven of
+them were not at first, and each of those led to a new test. The gate was
+green on arrival (35 min 50 s) and is green now.
+Next is S1 (the kernel). **Nothing has been on a board.**
+
+Read these first:
+
+**1. `SUPERVISOR` is a parameter and its default is 0.** The board
+designs, the SoC, the benchmarks and the formal checks all still build the
+machine-mode-only core. The plain board design came out at 6,145 LUT sites
+and 1,487 flip-flops after the change (6,143 and 1,487 before), so the new
+logic really is absent there. Because `rtl/` changed, the January kit was
+rebuilt (`make january`) and its manifests name this run's commit. Nobody
+has measured what `SUPERVISOR=1` costs in LUTs or in clock speed: it is a
+simulation configuration until S7 decides what the board gets. The SoC
+(`soc/rv32_soc.v`) does not pass the parameter on yet; S1 will need that.
+
+**2. The core never writes the A and D bits of a page-table entry.** An
+access that needs one set is a page fault, and software sets the bit. The
+privileged manual allows both schemes, the official `v` environment and
+`rv32si/dirty` are written to accept either, and it keeps the page-table
+walker read-only. A kernel for this core must handle those two faults.
+
+**3. A stale TLB is the software's problem, as the manual says, and one
+case is particular to this core.** The reference model has no TLB, the RTL
+has one of 16 entries, and they agree only if the program executes
+SFENCE.VMA after changing a page-table entry (every write to `satp` also
+empties the TLB here). The generated programs always do. The particular
+case: fetches run ahead of execution, so a *fetch* page fault can be found
+before an older store to that page's entry has taken place; with the
+SFENCE.VMA in between it cannot. A kernel that maps a page and jumps to it
+without SFENCE.VMA could see a spurious fault on this core.
+`docs/ARCHITECTURE.md`, "Privilege modes and paging", has the design.
+
+**4. Seven older directed tests do not run on the `SUPERVISOR=1` core,
+and I did not change what they check.** They state facts about a
+machine-mode-only core (mstatus.MPP reads 3, `satp` does not exist, SRET is
+illegal, a bare MRET stays in machine mode) and now say so on their second
+line (`// REQUIRES: SMODE=0`), the way the five tests for a core without C
+already did. They run in the default gate as before: 66 of 66.
+
+### What was built
+
+- **Reference model first** (`ref/rv32_ref.c`, `+smode=1`): the mode,
+  `mstatus` as one word with SIE/SPIE/SPP/MPP/MPRV/SUM/MXR/TVM/TW/TSR,
+  `medeleg`/`mideleg`/`mcounteren`, the supervisor CSRs, the three
+  supervisor interrupts as `mip` bits, SRET, SFENCE.VMA, WFI's and MRET's
+  privilege rules, ECALL's three causes, PMP below machine mode, MPRV, and
+  an Sv32 walk on every access (megapages, every fault). It passed
+  `rv32si` and the four `v` suites before any RTL existed.
+- **`third_party/riscv-tests/env/v`**: the virtual-memory environment was
+  not vendored. Added, unchanged, from riscv-test-env at the commit
+  `env/p` was taken from (`VENDORED-env-v.txt` beside the existing note;
+  I added files under `third_party/` and edited none). It is C: the
+  runner compiles `vm.c`, `string.c` and `entry.S` with each test as the
+  upstream Makefile does (`-march=rv32g`, `ENTROPY` from the test's name).
+  The toolchain here has no C library headers, so `tests/env_v/` has three
+  stubs (`string.h`, `stdio.h`, `ctype.h`). The kernel writes `tohost`
+  through its own mapping, so the runner gives the simulators that
+  virtual address.
+- **`rtl/rv32_csr.v`**: everything above, behind `SUPERVISOR`. Where a
+  trap goes is decided at commit (`trap_to_s`).
+- **`rtl/rv32_mmu.v`** (new): TLB of 16 entries (4 KiB pages and
+  megapages, no ASIDs) with two combinational lookups, and the page-table
+  walker, which reads through the data bus when EX is not using it.
+- **`rtl/rv32_core.v`**: privilege checks in ID; SRET and SFENCE.VMA
+  commit in MEM like MRET and CSR instructions; data addresses translated
+  in EX, fetch addresses between the fetch unit and the instruction bus;
+  page faults and the walker's access faults carried like the other
+  exceptions. `rtl/rv32_fetch.v` is untouched: a fetch that faults is
+  answered like a bus error and the kind of fault travels in the data of
+  the failed word.
+- **PMP** (`rv32_pmp_match.v`): below machine mode every entry applies and
+  no match means no access; a third matcher for the walker's reads.
+- **Testbench** (`tb/tb_top.v`, parameter `SUPERVISOR`): its check that
+  every bus request belongs to a retired instruction now takes the
+  physical word addresses from two new retire outputs and leaves out the
+  walker's reads (a new side-band output says which they are). For
+  `SUPERVISOR=0` the old expressions are still the ones used.
+- **`scripts/gen_random_s.py`** (new) and `scripts/run_random.py
+  --paging`: see its header. One body of code is mapped three ways and
+  runs in M, S and U mode, switching at random; loads, stores, atomics and
+  jumps go to a pool of addresses behind page-table entries of every kind,
+  megapages, forbidden pointers, entries beyond 4 GiB or where there is no
+  memory, at page ends; it rewrites entries (with SFENCE.VMA), switches
+  `satp`, toggles MPRV/SUM/MXR, delegation and interrupt enables; traps go
+  to a machine-mode handler or an identical supervisor-mode one. The
+  runner prints what the programs ran into and fails if a kind of trap
+  never happened.
+- **Six directed tests** (`tests/directed/smode_*.S`): an instruction
+  across two pages with the second page unmapped, not executable, a user
+  page (`mtval` = pc + 2); what each mode may not execute, with
+  TW/TVM/TSR and the counter-enable registers, delegated and not; PMP on
+  the walker's reads; PMP below machine mode and with MPRV; the WARL
+  fields and the MPRV rules of the returns; `satp` switched while the
+  walker is busy. The last three exist because mutants survived (below).
+- **`make smode`** (in `make check`; about eleven minutes): the
+  `SUPERVISOR=1` core on Verilator and Icarus, and once more on Verilator
+  with a TLB of two entries. `tests/isa_suites.txt` has five more lines.
+- **`scripts/gen_random.py`** (the older generator) also runs on that
+  core, with two adaptations that apply only there: its handler clears
+  the supervisor interrupt bits its random writes to `mip` can raise, and
+  its list of illegal words has SRET with a non-zero rd in place of SRET.
+  Random writes to all of `mstatus` are left out there. On the default
+  core its programs are byte for byte what they were (588,334 instructions).
+
+### Evidence
+
+- **Reference model alone**, before the RTL existed: `rv32si` 6 of 6, the
+  `v` suites 62 of 62 (`SMODE=1 scripts/run_isa_tests.py --sim ref`).
+- **`make smode`** (in the gate): on Verilator and on Icarus, ISA 146 of
+  146 (78 in `p`, 6 `rv32si`, 62 in `v`), directed 65 of 65, with and
+  without bus wait states. The older random programs on this core: 200 of
+  200 (656,899 instructions, 18,826 interrupts). The paging programs: 200
+  of 200 on both simulators, 1,884,480 instructions and 35,094 interrupts
+  compared (2,533,534 and 66,559 with wait states), in which there were
+  2,381 fetch, 8,238 load and 11,742 store page faults, 1,454 + 4,678 +
+  4,850 access faults, 6,197 illegal instructions, 1,263 ECALLs from U,
+  1,652 from S and 744 from M, and 103 supervisor software interrupts. The
+  same on Verilator with `TLB_ENTRIES=2`: 146, 65, 200 of 200 (1,902,747
+  and 2,563,134 instructions).
+- **The default core is what it was:** `make isa`, `directed` (66 of 66),
+  `random` (the same 588,334 instructions), `stall`, `mulslow`, `norvc`,
+  the benchmarks within their cycle budgets, formal, the board tests.
+  Plain board design after `make january`: 6,145 LUT sites, 1,487
+  flip-flops, 18 block RAMs, 38.14 MHz; with HDMI 6,727, 1,670, 23, 45.79
+  MHz. `scripts/january.py verify` accepts the rebuilt kit.
+- **Do the new checks catch bugs? 49 injected bugs in the new logic**
+  (`tests/mutants.txt`, names starting with `s_`; `scripts/run_mutants.py`
+  tries them on `make smode-verilator`): 49 of 49 are caught, as the checks now stand. Seven of
+  them survived their first run, and each survivor was a hole in the
+  tests, not an equivalent change:
+  - *EX starting a bus request while the walker has the bus*
+    (`s_walker_shares_bus`): with sixteen TLB entries the walker is almost
+    never busy while the pipeline is full. Hence the second build with a
+    TLB of two entries, which catches it.
+  - *PMP treating fetches below machine mode as machine mode's*, and *PMP
+    ignoring MPRV*: the generator's PMP region was a few bytes of data.
+    It is now often whole pages, the page of `jr x30` among them, and
+    `tests/directed/smode_pmp_modes.S` tests both directly.
+  - *MRET leaving MPRV set*, *MPP accepting 2*, *medeleg with a bit for
+    ECALL from M*: `tests/directed/smode_csr_warl.S`. The first of these
+    had been hidden by my own generator, whose handler clears MPRV itself.
+  - *A page-table walk that survives a flush* (`s_walk_kill_ignored`): the
+    mutant ignores the flush only in the cycle it arrives, and the walker
+    remembers it a cycle later anyway, so it matters only if the walk's
+    last read returns in that very cycle. `tests/directed/
+    smode_satp_switch.S` switches `satp` at the end of a page, four times
+    with zero to three failing SC.W instructions in front of the write to
+    move it against the walk, and the third timing catches it. (Loads did
+    not work as the delay: they queue behind the walker.) A second mutant,
+    `s_walker_never_killed`, is the plain version of the bug.
+- **Something the two-entry TLB found that was not in the core:** on one
+  seed with bus wait states the reference model took a machine timer
+  interrupt where the core took the supervisor software interrupt. The
+  core was right. The testbench's generator had raised the timer between
+  the handler's two stores that put `mtimecmp` back to all ones, leaving
+  a value that is neither 0 nor all ones; the reference model then counts
+  the timer as "may be pending", which was harmless as long as the timer
+  was the lowest-priority interrupt there was. The model now also knows
+  the timer is off when `mtimecmp` is beyond the run's cycle limit and the
+  program has not written `mtime` (stricter, not looser).
+- **The 24 older mutants whose text had to be ported** to lines this run
+  changed (same bugs, in the default core): 24 of 24 caught
+  (`scripts/run_mutants.py --first`). The other 283 were not rerun; a full
+  `make mutants` is still due.
+- **The gate at the end of the run:** `make check`: CHECK PASSED, 40 min 57 s (with
+  mutant runs going on beside it). It was started before the last change
+  to `tests/directed/smode_satp_switch.S` and the last mutant; after
+  those, `make lint mutants-apply`, `make smode`, `make directed` and
+  `make january-test` were run again on the tree as pushed: all passed
+  (10 min 13 s).
+
+### What went wrong on the way
+
+- **Nothing in the RTL failed a test after the first compile except
+  `misa`** (S and U bits missing). I do not take that as proof of much:
+  the reference model and the RTL were written by the same author on the
+  same day from the same reading of the manual. What is independent: the
+  official tests (rv32si, the `v` kernel with its own assertions about A
+  and D bits, rv32mi's TVM/TW/TSR checks) and the bus-protocol and
+  retirement checks in the testbench. The mutants below say how sharp the
+  rest is.
+- **The random generator took four tries, all its own bugs**, each seen
+  as programs that never ended while the two traces still agreed: the
+  linker's relaxation shortened the code and moved the page tables that
+  `.org` had placed (now `.option norelax` and `-mno-relax`, and the
+  runner checks where `tohost` ended up); `.balign` does not pad after
+  `.option norvc`, so a trap vector landed at 2 mod 4 and `mtvec` dropped
+  the bit (now aligned before the option, and checked); the machine-mode
+  handler changed MPP while the body had left MPRV set, so its own loads
+  were translated; and a jump target whose bits 29:15 were zero was taken
+  by the handler for the code itself.
+- **Five mistakes in my own directed tests** (a register clobbered by the
+  monitor routine; MPP assumed to survive an MRET, three times; a
+  delegation left switched on). The reference model agreed with the RTL
+  each time, which is how I knew where to look.
+
+### Not done, and limits
+
+- **No formal coverage of any of this.** riscv-formal runs on the default
+  core. The coverage check (`make coverage`) looks at the older
+  generator's traces only; for the paging programs there is just the
+  count of traps by cause.
+- **`SUPERVISOR=1` has never been synthesized.** No LUT count, no fmax.
+- **The supervisor external and timer interrupts have no inputs.** SEIP,
+  STIP and SSIP are `mip` bits that machine-mode software sets (as an SBI
+  would for the timer). The random programs raise only SSIP, because a
+  supervisor-mode handler cannot remove the other two.
+- **Not in the random paging programs:** mstatus.TVM, TW and TSR (two
+  directed tests and `rv32mi/illegal` cover them), compressed
+  instructions that trap, loops, a page fault inside a trap handler,
+  changing an entry of the code's own mapping.
+- **No address-space identifiers**; `satp.ASID` reads zero. A context
+  switch empties the TLB.
+- **Icarus prints a warning for `rv32_mmu.v`** ("@* is sensitive to all
+  16 words in array") in the `-Wall` build. It is right and harmless; the
+  two simulators give identical traces.
+- `make smode` adds about eleven minutes to the gate.
+
+### Next
+
+S1, the kernel. First steps as I see them: pass `SUPERVISOR` (and
+supervisor interrupt inputs, if the kernel is to take the timer directly)
+through `soc/rv32_soc.v` with a simulation memory large enough for a
+kernel; decide whether there is an SBI layer in machine mode or the kernel
+runs there itself for now; a simulated block device can wait for S2.
+
 ## 2026-12-07 - fourth note from the owner (not a scheduled run)
 
 Two stretch goals added to the roadmap: **G1**, a GPU, between S5 and S6;
