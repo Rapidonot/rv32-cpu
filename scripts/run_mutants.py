@@ -3,7 +3,7 @@
 require the test suites to catch it.
 
 Usage: scripts/run_mutants.py [--check] [--first] [--only SUBSTR] [--match REGEX]
-                              [--seeds A:B] [--os] [-j N]
+                              [--seeds A:B] [--os] [--lua] [-j N]
 
 For every mutant: copy rtl/ and soc/ to build/mutants/<name>/, apply the change, build the Verilator simulator from the copy, and run the ISA suite
 (with trace comparison), the directed tests, the random difftest, and all
@@ -30,6 +30,8 @@ kernel's test suite (os/user/ktest.c) on the SoC built from the mutated
 RTL. That is not a substitute for the checks above (a kernel uses a small
 part of what the core can do) and a survivor is not a failure of anything;
 the count says how much of the supervisor logic the OS tests lean on.
+--lua is the same with `make lua-rtl` (Lua's own tests and the Lua sessions
+on the SoC built from the mutated RTL, scripts/os_lua_test.py).
 
 Before any mutant, the unchanged RTL goes through exactly the same machinery
 and must pass every check (the "baseline"). Without that, something wrong
@@ -85,6 +87,8 @@ def main():
     ap.add_argument("--os", action="store_true",
                     help="the only check is the operating system's test suite on the mutated RTL; "
                          "survivors are reported, not an error")
+    ap.add_argument("--lua", action="store_true",
+                    help="like --os, but the only check is `make lua-rtl`: Lua's tests on the mutated RTL")
     ap.add_argument("-j", "--jobs", type=int, default=2, help="mutants tested in parallel")
     a = ap.parse_args()
     mutants = [m for m in parse(ROOT / "tests/mutants.txt")
@@ -102,7 +106,7 @@ def main():
         sys.exit(1 if stale or not mutants else 0)
     if stale:
         sys.exit("error: update tests/mutants.txt first (the meaning of each mutant must stay the same)")
-    base = ROOT / ("build/mutants_os" if a.os else "build/mutants")
+    base = ROOT / ("build/mutants_lua" if a.lua else "build/mutants_os" if a.os else "build/mutants")
     def one(m):
         """Returns (status, message) with status CAUGHT, SURVIVED or BROKEN."""
         work = base / m["name"]
@@ -135,6 +139,8 @@ def main():
             checks = [("smode", "smode-verilator")]
         if a.os:
             checks = [("os", "os-verilator")]
+        if a.lua:
+            checks = [("lua", "lua-rtl")]
         for label, goal in checks:
             if (label, goal) in EXTRA and caught and m["name"] != BASELINE:
                 break
@@ -155,7 +161,7 @@ def main():
                     return "BROKEN", f"'{goal}' hit an infrastructure error: {sign} (see {work}/{label}.log)"
             if r.returncode != 0:
                 # A mutant that does not even build proves nothing.
-                if not any(sign in r.stdout for sign in ("passed", "seeds match", "SoC program", "Dhrystone", "Board, ", "Video test", "OS ktest")):
+                if not any(sign in r.stdout for sign in ("passed", "seeds match", "SoC program", "Dhrystone", "Board, ", "Video test", "OS ktest", "Lua s")):
                     return "BROKEN", f"'{goal}' did not run (see {work}/{label}.log)"
                 caught.append(label)
                 if a.first:
@@ -181,8 +187,8 @@ def main():
     n = len(mutants)
     print(f"Mutants: {n - len(survivors) - len(broken)} of {n} caught, "
           f"{len(survivors)} survived, {len(broken)} broken")
-    if a.os:
-        print("  (with --os a survivor is information, not a failure)")
+    if a.os or a.lua:
+        print("  (with --os and --lua a survivor is information, not a failure)")
         sys.exit(1 if broken or not mutants else 0)
     sys.exit(1 if survivors or broken or not mutants else 0)
 

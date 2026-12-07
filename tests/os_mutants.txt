@@ -837,12 +837,12 @@
 == l_fmod_positive: fmod loses the sign of its first argument
 @os/libc/math.c
 -    return __make_double(neg, mx, ey - 1075, 0);
-+    return __make_double(0, mx, ey - 1075, 0);
++    return __make_double(neg & 0, mx, ey - 1075, 0);
 
 == l_ties_away: a number half-way between two doubles goes to the larger
 @os/libc/float.c
 -    if (rest > half || (rest == half && (sticky || (kept & 1)))) {
-+    if (rest >= half) {
++    if (rest > half || (rest == half && (sticky || 1))) {
 
 == l_strcoll_backwards: strcoll compares its arguments the wrong way round
 @os/libc/libc.c

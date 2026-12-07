@@ -22,9 +22,10 @@ suite     The Lua team's test suite (third_party/lua/testes), file by file.
           The console must show exactly os/tests/lua/suite/NAME.expected,
           which this script refuses to write unless the run ended with
           "status 0" (--update), and the disk must be consistent
-          afterwards. On the reference model: 29 of the suite's 31 files
-          (NOT_YET below says which two are missing and why), on a machine
-          with 64 MiB of RAM and an 8 MiB disk. On the RTL (--on verilator): the files of
+          afterwards. On the reference model: every file, on a machine
+          with 64 MiB of RAM and an 8 MiB disk (two of them with 256 MiB:
+          SPAN below says which, why, and what that does and does not
+          mean). On the RTL (--on verilator): the files of
           RTL_SUITE, on the SoC as the other OS tests simulate it (4 MiB,
           2 MiB disk, only that file and two modules in /t), against the same expected
           files.
@@ -36,9 +37,10 @@ sessions  os/tests/lua/NAME.txt, sessions at the shell as in
 
 all       testes/all.lua itself, the suite run the way its authors run it,
           in its user mode (lua -e '_U=true' all.lua), on the reference
-          model: it must print "final OK !!!" and end with status 0.
-          **It does not pass yet**: it runs the two files of NOT_YET.
-          `make check` does not run it (`make lua-test-full` does).
+          model, on the 256 MiB machine: it must print "final OK !!!" and
+          end with status 0. `make check` does not run it (`make
+          lua-test-full` does); the files it runs are the same ones the
+          suite part runs one by one.
 
 What the suite does not test here, by its own switches: everything that
 needs the Lua team's instrumented build of the interpreter (ltests.c, the
@@ -69,21 +71,22 @@ BIG_DISK = 8192
 # does not: bwcoercion.lua (a module the others load), heavy.lua (memory
 # limits; its authors run it by hand) and big.lua (which _soft makes
 # all.lua skip, and which skips itself here for the same reason).
-SUITE = ["main", "gc", "db", "calls", "strings", "literals", "tpack", "attrib", "gengc", "constructs",
-         "code", "nextvar", "pm", "utf8", "api", "events", "vararg", "closure", "coroutine", "goto",
+SUITE = ["main", "gc", "db", "calls", "strings", "literals", "tpack", "attrib", "gengc", "locals", "constructs",
+         "code", "cstack", "nextvar", "pm", "utf8", "api", "events", "vararg", "closure", "coroutine", "goto",
          "errors", "math", "sort", "bitwise", "verybig", "files", "bwcoercion", "heavy", "big"]
-# NOT YET: the two files of all.lua's list that do not pass here. Both make
-# Lua's own stack overflow (it grows to 1,000,000 slots, 16 MB, with some
+# Two files get a machine with 256 MiB instead of 64. Both make Lua's own
+# stack overflow on purpose (it grows to 1,000,000 slots, 16 MB, with some
 # 300,000 call records beside it) several times over, in the main thread
-# and in coroutines. The C library's allocator never gives memory back to
-# the kernel, and what these tests leave behind between two overflows adds
-# up: with 64 MiB Lua reports "not enough memory" where the test wants
-# "stack overflow", with 128 MiB the first overflow is reported rightly and
-# the next one has the kernel kill Lua for want of memory. They can be
-# tried with --only locals,cstack (there is no expected file, so they are
-# reported as failing whatever happens). Until they pass, all.lua (--part
-# all), which runs them, cannot either.
-NOT_YET = ["locals", "cstack"]
+# and in coroutines. The kernel cannot manage more than 64 MiB of pages
+# whatever the machine has (MAX_RAM, os/kernel), and these tests do not
+# touch more than that: what they need is a heap that may *span* more than
+# 64 MiB, and the kernel lets a heap span as much as the machine's RAM
+# (sbrk). The C library never gives memory back to the kernel, so the span
+# only grows. With 64 MiB Lua reports "not enough memory" where the tests
+# want "stack overflow". So these two pass on a kernel with 64 MiB of
+# pages that promises 256 MiB of heap, and that is all the extra RAM does.
+SPAN = ["locals", "cstack"]
+SPAN_RAM = 256 << 20
 # On the RTL: files short enough for Verilator whose output does not depend
 # on the size of the machine or on its clock.
 RTL_SUITE = ["goto", "bitwise", "events", "strings", "vararg", "tpack"]
@@ -108,10 +111,11 @@ def make_disk(hexf, elf, blocks, name, files):
     return disk
 
 
-def run_suite_file(name, on, hexf, elf, update, verbose):
+def run_suite_file(name, on, hexf, elf, update, verbose, span=None):
     if on == "ref":
         files = {"/t": None, **{f"/t/{f.name}": f.read_bytes() for f in sorted(TESTES.glob("*.lua"))}}
-        disk, ram = make_disk(hexf, elf, BIG_DISK, name, files), BIG_RAM
+        hexf, ram = (span, SPAN_RAM) if name in SPAN else (hexf, BIG_RAM)
+        disk = make_disk(hexf, elf, BIG_DISK, name, files)
     else:
         # Only that file, and the two modules the suite's files load.
         files = {"/t": None, **{f"/t/{n}.lua": (TESTES / f"{n}.lua").read_bytes()
@@ -128,7 +132,9 @@ def run_suite_file(name, on, hexf, elf, update, verbose):
         name, hexf, disk, on, update, verbose, tests=HERE / "suite", ram=ram, max_cycles=SUITE_MAX,
         text=suite_text(name), any_size=True, timeout=3 * 3600)
     lines = os_session.visible(output).splitlines()
-    if "status 0" not in lines:
+    # testes/tracegc.lua prints a dot when a collection runs as Lua closes:
+    # it can land in front of what the shell's echo prints.
+    if not any(re.fullmatch(r"\.*status 0", l) for l in lines):
         problems.insert(0, "Lua did not end with status 0: " + " / ".join(l for l in lines[-8:] if l.strip())[-300:])
         if update:
             exp.unlink(missing_ok=True)         # never an expected file for a failure
@@ -166,15 +172,17 @@ def main():
     try:
         elf = build_lua.build()
         small, _ = run_os.build("init")
-        big = run_os.build("init", ram=BIG_RAM)[0] if a.on == "ref" and ("suite" in parts or "all" in parts) else None
+        big = run_os.build("init", ram=BIG_RAM)[0] if a.on == "ref" and "suite" in parts else None
     except run_os.BuildError as e:
         sys.exit(f"error: {e}")
 
     if "suite" in parts:
-        names = [n for n in (SUITE + NOT_YET if a.on == "ref" else RTL_SUITE) if (n in only if only else n not in NOT_YET)]
+        names = [n for n in (SUITE if a.on == "ref" else RTL_SUITE) if not only or n in only]
         hexf = big if a.on == "ref" else small
+        span = run_os.build("init", ram=SPAN_RAM)[0] if a.on == "ref" and set(names) & set(SPAN) else None
         with cf.ThreadPoolExecutor(a.j) as ex:
-            for name, problems, cycles in ex.map(lambda n: run_suite_file(n, a.on, hexf, elf, a.update, a.v), names):
+            for name, problems, cycles in ex.map(lambda n: run_suite_file(n, a.on, hexf, elf, a.update, a.v, span),
+                                                 names):
                 report("suite", name + ".lua", problems, cycles)
         if not only and not a.update:
             print(f"Lua's test suite ({WHAT[a.on]}): {len(names) - failed} of {len(names)} files as expected")
@@ -196,10 +204,11 @@ def main():
         if a.on != "ref":
             sys.exit("error: --part all is for the reference model")
         files = {"/t": None, **{f"/t/{f.name}": f.read_bytes() for f in sorted(TESTES.glob("*.lua"))}}
+        big = run_os.build("init", ram=SPAN_RAM)[0]
         disk = make_disk(big, elf, BIG_DISK, "all", files)
         typed = os_session.typed_text(suite_text("all", "_U=true"))
         dout = big.parent / "lua_all_after.img"
-        result, output = run_os.run(big, "ref", typed, SUITE_MAX * 2, BIG_RAM, disk, dout, idle=os_session.IDLE,
+        result, output = run_os.run(big, "ref", typed, SUITE_MAX * 2, SPAN_RAM, disk, dout, idle=os_session.IDLE,
                                     prompts="$", idle_unasked=os_session.IDLE_UNASKED, timeout=4 * 3600)
         shown = os_session.visible(output)
         (big.parent / "lua_all.out").write_text(shown)
@@ -207,7 +216,7 @@ def main():
         problems = []
         if not result.startswith("RESULT EXIT"):
             problems.append(f"the system did not shut down: {result}")
-        if "final OK !!!" not in lines or "status 0" not in lines:
+        if "final OK !!!" not in lines or not any(re.fullmatch(r"\.*status 0", l) for l in lines):
             problems.append("no 'final OK !!!' and 'status 0': " + " / ".join(l for l in lines[-10:] if l.strip())[-500:])
         ran = re.findall(r"^\*\*\*\*\* FILE '(\w+)\.lua'\*\*\*\*\*$", shown, re.M)
         if dout.exists():
