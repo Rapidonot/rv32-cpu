@@ -1,0 +1,5 @@
+## The C library tested from the inside (os/bin/libtest.c).
+cd /tmp
+libtest; S=$?; echo; echo status $S
+ls -a
+exit

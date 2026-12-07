@@ -64,9 +64,11 @@ int  procinfo(int slot, struct procinfo *pi) { return (int)syscall(SYS_procinfo,
 
 /* The kernel can only put a descriptor in the lowest free slot. */
 int dup2(int from, int to) {
-    if (from == to) return to;
-    if (to < 0 || to >= 16) return -1;
     int held[16], n = 0, fd;
+    /* Is from open at all? If not, to must stay as it is. */
+    if (to < 0 || to >= 16 || (fd = dup(from)) < 0) return -1;
+    close(fd);
+    if (from == to) return to;
     close(to);
     while ((fd = dup(from)) >= 0 && fd != to) held[n++] = fd;
     while (n) close(held[--n]);
