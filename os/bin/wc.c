@@ -8,10 +8,10 @@ static int opt_l, opt_w, opt_c;
 static unsigned long tl, tw, tc;
 
 static void show(unsigned long l, unsigned long w, unsigned long c, const char *name) {
-    if (opt_l) printf("%7lu ", l);
-    if (opt_w) printf("%7lu ", w);
-    if (opt_c) printf("%7lu ", c);
-    printf("%s\n", name);
+    if (opt_l) printf("%7lu", l);
+    if (opt_w) printf("%s%7lu", opt_l ? " " : "", w);
+    if (opt_c) printf("%s%7lu", opt_l || opt_w ? " " : "", c);
+    printf("%s%s\n", name[0] ? " " : "", name);
 }
 
 static int count(int fd, const char *name) {

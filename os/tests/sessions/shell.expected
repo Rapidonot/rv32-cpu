@@ -77,6 +77,9 @@ $ echo $(ls /bin | wc -l) programs, $((6 * 7 - 2)) and $((N > 2)) and $((2 + 3 *
 $ for f in /home/*.txt /home/c*; do wc -c $f; done
     144 /home/poem.txt
     181 /home/count.sh
+$ [ 1a -eq 1 ]; echo $? $((0x1f + 010 + 9))
+sh: test: cannot make sense of that
+2 48
 $ i=0; while [ $i -lt 3 ]; do echo round $i; i=$((i + 1)); done
 round 0
 round 1
@@ -90,7 +93,7 @@ false failed
 true worked
 1
 $ echo to the screen | tee copy | wc -w; cat copy; hexdump copy
-      3 
+      3
 to the screen
 00000000  74 6f 20 74 68 65 20 73 63 72 65 65 6e 0a        |to the screen.|
 $ echo a b c | sh -c 'read x y; echo "$y / $x"'

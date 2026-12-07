@@ -21,6 +21,7 @@ N=3; echo "N is $N" 'and $N stays' and \$N too, ${N}rd
 echo /bin/s* /bin/[a-c]* /bin/?? /bin/z*
 echo $(ls /bin | wc -l) programs, $((6 * 7 - 2)) and $((N > 2)) and $((2 + 3 * 4)) and $(((2 + 3) * -4 % 7))
 for f in /home/*.txt /home/c*; do wc -c $f; done
+[ 1a -eq 1 ]; echo $? $((0x1f + 010 + 9))
 i=0; while [ $i -lt 3 ]; do echo round $i; i=$((i + 1)); done
 if [ -f /home/poem.txt ] && [ ! -d /home/poem.txt ]; then echo a file; else echo not a file; fi
 if [ -d /nowhere ]; then echo there; elif [ -d /tmp ]; then echo tmp is there; fi

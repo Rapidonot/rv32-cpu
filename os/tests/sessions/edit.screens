@@ -19,8 +19,15 @@ the end
 ~
 ~
 ~
- notes.txt (changed)  line 2 of 3, column 28  not saved: ^S save
+ notes.txt (changed)  line 1 of 3, column 1  not saved: ^S saves
 ==== screen 3 ====
+xyz
+abc
+
+~
+~
+ swap.txt  line 2 of 3, column 1  saved,
+==== screen 4 ====
 on silent haunches
 and then moves on.
 

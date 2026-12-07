@@ -485,7 +485,7 @@
 == u_wc_words: wc counts characters as words
 @os/bin/wc.c
 -            else if (!in_word) { in_word = 1; w++; }
-+            else { in_word = 1; w++; }
++            else if (!in_word) { in_word = 0; w++; }
 
 == u_tail_one_more: tail prints a line too many
 @os/bin/tail.c
@@ -500,7 +500,7 @@
 == u_cp_first_block: cp copies only the first 4 KiB
 @os/bin/cp.c
 -        while ((n = read(in, buf, sizeof buf)) > 0)
-+        if ((n = read(in, buf, sizeof buf)) > 0)
++        for (int once = 1; once-- && (n = read(in, buf, sizeof buf)) > 0; )
 
 == u_rm_r_leaves: rm -r does not look into directories
 @os/bin/rm.c
