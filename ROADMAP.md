@@ -307,6 +307,20 @@ touched the OS).
   *Done when:* frames dumped from simulation are checked against stored
   references, and a capture is in `docs/` and the README.
 
+- [ ] **G1 - A GPU.** A graphics unit written for this project, beside the
+  CPU in the SoC: triangle rasterisation with a depth buffer, flat and
+  Gouraud shading, texture mapping, plus 2D fills and copies, driven through
+  a command list in memory. A C model of it is the reference, compared
+  pixel for pixel with the RTL. A driver in the OS; the cube demo and the
+  S5 game use it, with the same scenes drawn by the CPU alone for
+  comparison. It need not fit the Tang Nano 9K: report its size and state
+  which FPGA it would fit; include it in the browser demo (S6) through the
+  C model.
+  *Done when:* directed scenes and randomly generated command lists give
+  identical frames from the RTL and the C model on both simulators, injected
+  bugs in the GPU are caught, and the README gives frames per second in
+  simulated time with and without it.
+
 - [ ] **S6 - Try it in the browser.** Build the C reference model, with the
   SoC's devices, into a self-contained web page (WebAssembly, or a
   JavaScript port if the toolchain cannot be installed) that boots the OS
@@ -346,3 +360,16 @@ touched the OS).
 
 - [ ] **X2 - Own C compiler (if time remains).** A C compiler written for
   this project targeting the CPU, good enough to build programs for the OS.
+
+- [ ] **X3 - Chip layout (last).** Take the pipeline SoC through an
+  open-source ASIC flow (OpenROAD/OpenLane or equivalent) on an open
+  process (SkyWater 130 nm, GF180 or IHP 130 nm) to a layout: synthesis,
+  floorplan, placement, clock tree, routing, timing and design-rule
+  checks, with memories as whatever the flow can provide. Nothing is to be
+  submitted or manufactured; the owner decides that later. If the tools
+  cannot be installed in the cloud environment, record what was tried
+  under Blocked and stop there.
+  *Done when:* one make target reproduces the layout and a report of area,
+  cell count, achieved clock frequency and remaining violations (stated
+  honestly, zero or not), and `docs/CHIP.md` explains what a fabrication
+  submission would still need.

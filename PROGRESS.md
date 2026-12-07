@@ -6,6 +6,14 @@ next. Blockers go under **Blocked** at the bottom.
 
 
 
+
+## 2026-12-07 - fourth note from the owner (not a scheduled run)
+
+Two stretch goals added to the roadmap: **G1**, a GPU, between S5 and S6;
+and **X3**, a chip layout through an open-source ASIC flow, as the very last
+item. Only ROADMAP.md and this file changed. The README's milestone counts
+need the two new entries.
+
 ## 2026-12-07 - sixth scheduled run: the gate was red on arrival (fixed); M10 done in simulation (framebuffer, demo, HDMI build); K1 done (the January kit: ladder, fallbacks, prebuilt bitstreams, START_HERE)
 
 **State:** M0 to M10 done by their "Done when" lines. `make check` is green
