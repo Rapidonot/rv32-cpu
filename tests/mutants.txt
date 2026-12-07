@@ -781,8 +781,8 @@
 
 == soc_reads_ram_only: register reads return RAM data
 @soc/rv32_soc.v
--wire [31:0] dbus_rsp_rdata = (d_sel_q == SEL_RAM) ? dbus_ram_rdata : d_reg_q;
-+wire [31:0] dbus_rsp_rdata = dbus_ram_rdata;
+-(d_sel_q == SEL_PIX) ? dbus_pix_rdata : d_reg_q;
++(d_sel_q == SEL_PIX) ? dbus_pix_rdata : dbus_ram_rdata;
 
 == soc_ram_lane1: RAM byte lane 1 stores lane 0's data
 @soc/soc_ram.v
@@ -1388,3 +1388,102 @@
 -wire [3:0] b_we = b_en ? b_wstrb : 4'b0000;
 +wire [3:0] b_we = (b_en && b_wstrb != 4'b0000) ? 4'b1111 : 4'b0000;
 
+
+# ------------------------------------------------------------------ video
+# soc/soc_video.v; caught by 'make video-test' (frames recorded from the
+# video output, and sw/fbtest's own read-backs).
+
+== video_hsync_long: the hsync pulse is one cycle too long
+@soc/soc_video.v
+-hcnt < H_ACTIVE + H_FP + H_SYNC;
++hcnt < H_ACTIVE + H_FP + H_SYNC + 1;
+
+== video_vsync_polarity: vsync is active high
+@soc/soc_video.v
+-vid_vsync <= !vs1;
++vid_vsync <= vs1;
+
+== video_vsync_late: vsync starts a line late
+@soc/soc_video.v
+-else if (hs_next && vcnt == V_ACTIVE + V_FP - 1)
++else if (hs_next && vcnt == V_ACTIVE + V_FP)
+
+== video_hsync_early: hsync is a cycle ahead of the picture
+@soc/soc_video.v
+-vid_hsync <= !hs1;
++vid_hsync <= !hs0;
+
+== video_de_early: data enable is a cycle ahead of the pixels
+@soc/soc_video.v
+-vid_de    <= de1;
++vid_de    <= de0;
+
+== video_scale_x: pixels are one screen pixel too narrow
+@soc/soc_video.v
+-end else if (sub_x == SCALE - 1) begin
++end else if (sub_x == SCALE - 2) begin
+
+== video_row_step: each row starts one pixel too far into the framebuffer
+@soc/soc_video.v
+-row_base <= row_base + FB_W[FB_AW-1:0];
++row_base <= row_base + FB_W[FB_AW-1:0] + 1'b1;
+
+== video_image_offset: the picture is one pixel to the right
+@soc/soc_video.v
+-wire [11:0] img_dx = {1'b0, hcnt} - X0[11:0];
++wire [11:0] img_dx = {1'b0, hcnt} - X0[11:0] - 12'd1;
+
+== video_palette_index: palette writes go to the neighbouring entry
+@soc/soc_video.v
+-if (pal_we) palette[addr[3:0]] <= wdata;
++if (pal_we) palette[addr[3:0] ^ 4'd1] <= wdata;
+
+== video_green_from_red: green shows the red channel
+@soc/soc_video.v
+-vid_g     <= img1 ? {colour[7:4],  colour[7:4]}  : 8'd0;
++vid_g     <= img1 ? {colour[11:8], colour[11:8]} : 8'd0;
+
+== video_border_not_black: blue is not blanked around the picture
+@soc/soc_video.v
+-vid_b     <= img1 ? {colour[3:0],  colour[3:0]}  : 8'd0;
++vid_b     <= {colour[3:0],  colour[3:0]};
+
+== video_frame_never: the frame counter does not count
+@soc/soc_video.v
+-frame <= frame + 32'd1;
++frame <= frame;
+
+== video_vblank_stuck: the blanking flag is always 0
+@soc/soc_video.v
+-wire       vblank = vcnt >= V_ACTIVE;
++wire       vblank = 1'b0;
+
+== video_pixel_3bit: a pixel keeps only three bits
+@soc/soc_video.v
+-if (fb_we) fb[cpu_addr] <= wdata[3:0];
++if (fb_we) fb[cpu_addr] <= {1'b0, wdata[2:0]};
+
+== video_extra_pixel: the word after the last pixel answers without an error
+@soc/soc_video.v
+-wire in_range = addr < PIXELS;
++wire in_range = addr <= PIXELS;
+
+== video_reg_exists: a fourth register answers without an error
+@soc/soc_video.v
+-: addr[14:5] == 10'd0 && (addr[4] || addr[3:0] < 4'd3);
++: addr[14:5] == 10'd0 && (addr[4] || addr[3:0] < 4'd4);
+
+== video_size_swapped: SIZE has width and height the wrong way round
+@soc/soc_video.v
+-5'd2:    rdata_reg = (FB_H << 16) | FB_W;
++5'd2:    rdata_reg = (FB_W << 16) | FB_H;
+
+== soc_video_pix_as_reg: reading a pixel returns register data
+@soc/rv32_soc.v
+-d_sel_q        <= d_in_ram ? SEL_RAM : d_pix ? SEL_PIX : SEL_REG;
++d_sel_q        <= d_in_ram ? SEL_RAM : SEL_REG;
+
+== soc_video_reg_as_gpio: reading a video register returns GPIO data
+@soc/rv32_soc.v
+-d_vreg  ? video_rdata : gpio_rdata;
++gpio_rdata;

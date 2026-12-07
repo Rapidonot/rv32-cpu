@@ -8,6 +8,7 @@ int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     Vtb_board* top = new Vtb_board;
     top->clk = 0;
+    top->hold_finish = 0;
     while (!Verilated::gotFinish()) {
         top->clk = !top->clk;
         top->eval();

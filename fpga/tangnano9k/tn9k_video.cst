@@ -1,0 +1,53 @@
+// Pin constraints for tn9k_video_top.v: everything in tn9k.cst (see there for
+// the sources) and the HDMI connector.
+//
+// The HDMI pins are copied from Sipeed's HDMI example,
+// https://github.com/sipeed/TangNano-9K-example at commit c3b7957,
+// hdmi/src/hdmi.cst: data pairs 0, 1, 2 on pins 71/70, 73/72, 75/74 and the
+// clock pair on 69/68 (positive/negative). They agree with
+// examples/tangnano9k.cst in YosysHQ/apicula (commit b392773), from which
+// the form of the lines below and the I/O type LVDS25E are taken: that file
+// is what the open tools' own DVI example for this board is built with.
+
+IO_LOC  "clk" 52;
+IO_PORT "clk" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+
+IO_LOC  "btn_rst_n" 4;
+IO_PORT "btn_rst_n" IO_TYPE=LVCMOS18 PULL_MODE=UP;
+IO_LOC  "btn_user_n" 3;
+IO_PORT "btn_user_n" IO_TYPE=LVCMOS18 PULL_MODE=UP;
+
+IO_LOC  "uart_tx" 17;
+IO_PORT "uart_tx" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC  "uart_rx" 18;
+IO_PORT "uart_rx" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+
+IO_LOC  "led_n[0]" 10;
+IO_PORT "led_n[0]" IO_TYPE=LVCMOS18 PULL_MODE=NONE;
+IO_LOC  "led_n[1]" 11;
+IO_PORT "led_n[1]" IO_TYPE=LVCMOS18 PULL_MODE=NONE;
+IO_LOC  "led_n[2]" 13;
+IO_PORT "led_n[2]" IO_TYPE=LVCMOS18 PULL_MODE=NONE;
+IO_LOC  "led_n[3]" 14;
+IO_PORT "led_n[3]" IO_TYPE=LVCMOS18 PULL_MODE=NONE;
+IO_LOC  "led_n[4]" 15;
+IO_PORT "led_n[4]" IO_TYPE=LVCMOS18 PULL_MODE=NONE;
+IO_LOC  "led_n[5]" 16;
+IO_PORT "led_n[5]" IO_TYPE=LVCMOS18 PULL_MODE=NONE;
+
+IO_LOC  "tmds_d_p[0]" 71;
+IO_PORT "tmds_d_p[0]" IO_TYPE=LVDS25E PULL_MODE=NONE DRIVE=8;
+IO_LOC  "tmds_d_n[0]" 70;
+IO_PORT "tmds_d_n[0]" IO_TYPE=LVDS25E PULL_MODE=NONE DRIVE=8;
+IO_LOC  "tmds_d_p[1]" 73;
+IO_PORT "tmds_d_p[1]" IO_TYPE=LVDS25E PULL_MODE=NONE DRIVE=8;
+IO_LOC  "tmds_d_n[1]" 72;
+IO_PORT "tmds_d_n[1]" IO_TYPE=LVDS25E PULL_MODE=NONE DRIVE=8;
+IO_LOC  "tmds_d_p[2]" 75;
+IO_PORT "tmds_d_p[2]" IO_TYPE=LVDS25E PULL_MODE=NONE DRIVE=8;
+IO_LOC  "tmds_d_n[2]" 74;
+IO_PORT "tmds_d_n[2]" IO_TYPE=LVDS25E PULL_MODE=NONE DRIVE=8;
+IO_LOC  "tmds_clk_p" 69;
+IO_PORT "tmds_clk_p" IO_TYPE=LVDS25E PULL_MODE=NONE DRIVE=8;
+IO_LOC  "tmds_clk_n" 68;
+IO_PORT "tmds_clk_n" IO_TYPE=LVDS25E PULL_MODE=NONE DRIVE=8;

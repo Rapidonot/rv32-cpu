@@ -24,12 +24,26 @@
 //           down: sw/hello then reports the same buttons as on tb_soc.v)
 //
 // The UART runs at the board's real rate, 234 clock cycles per bit.
+//
+// With parameter VIDEO = 1 the board is the design with the HDMI output
+// (tn9k_video_top.v); tb/tb_vboard.v wraps this module then, supplies the
+// clocks and watches the HDMI pins. `picture` changes level each time the
+// board sends a form feed, a program's way of saying that its picture is
+// complete (tb/tb_soc.v); `hold_finish` keeps the simulation going after the
+// program's exit until the frame being recorded is complete.
 `default_nettype none
 
 module tb_board (
-    input wire clk
+    input  wire       clk,
+    output wire       tmds_clk_p,
+    output wire       tmds_clk_n,
+    output wire [2:0] tmds_d_p,
+    output wire [2:0] tmds_d_n,
+    output reg        picture,
+    input  wire       hold_finish   // 1: do not end the simulation yet
 );
-    parameter [15:0] BIT = 16'd234;
+    parameter [15:0] BIT   = 16'd234;
+    parameter        VIDEO = 0;
 
     wire       uart_tx;             // from the board
     reg        uart_rx;             // to the board
@@ -37,14 +51,35 @@ module tb_board (
     reg        user_btn;
     wire [5:0] led_n;
 
-    tn9k_top board (
-        .clk        (clk),
-        .btn_rst_n  (btn_rst_n),
-        .btn_user_n (user_btn),
-        .uart_tx    (uart_tx),
-        .uart_rx    (uart_rx),
-        .led_n      (led_n)
-    );
+    generate
+        if (VIDEO != 0) begin : g_video
+            tn9k_video_top board (
+                .clk        (clk),
+                .btn_rst_n  (btn_rst_n),
+                .btn_user_n (user_btn),
+                .uart_tx    (uart_tx),
+                .uart_rx    (uart_rx),
+                .led_n      (led_n),
+                .tmds_clk_p (tmds_clk_p),
+                .tmds_clk_n (tmds_clk_n),
+                .tmds_d_p   (tmds_d_p),
+                .tmds_d_n   (tmds_d_n)
+            );
+        end else begin : g_plain
+            tn9k_top board (
+                .clk        (clk),
+                .btn_rst_n  (btn_rst_n),
+                .btn_user_n (user_btn),
+                .uart_tx    (uart_tx),
+                .uart_rx    (uart_rx),
+                .led_n      (led_n)
+            );
+            assign tmds_clk_p = 1'b0;
+            assign tmds_clk_n = 1'b0;
+            assign tmds_d_p   = 3'b000;
+            assign tmds_d_n   = 3'b000;
+        end
+    endgenerate
 
     reg [8191:0] script_file;
     reg [15:0]   script [0:65535];
@@ -71,6 +106,8 @@ module tb_board (
         tx_left       = 4'd0;
         wait_cnt      = 32'd0;
         rx_busy       = 1'b0;
+        picture       = 1'b0;
+        exiting       = 1'b0;
     end
 
     // ------------------------------------------------ sending to the board
@@ -125,8 +162,11 @@ module tb_board (
     reg [15:0] rx_cnt;
     reg [3:0]  rx_bit;
     reg [7:0]  rx_sh;
+    reg        exiting;
 
     always @(posedge clk) begin
+        if (exiting && !hold_finish)
+            $finish;
         if (!done) begin
             cycles <= cycles + 1;
             if (!rx_busy) begin
@@ -150,11 +190,16 @@ module tb_board (
                 end else if (rx_sh == 8'h04) begin
                     done <= 1;
                     $display("RESULT EXIT leds=%02x cycles=%0d", ~led_n, cycles);
-                    $finish;
+                    if (hold_finish)
+                        exiting <= 1'b1;
+                    else
+                        $finish;
                 end else begin
                     $write("%c", rx_sh);
                     if (rx_sh == 8'h0a)
                         newlines = newlines + 1;
+                    if (rx_sh == 8'h0c)
+                        picture <= !picture;
                 end
             end
             if (cycles >= max_cycles) begin

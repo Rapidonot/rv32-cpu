@@ -114,10 +114,14 @@ def line_matches(got, want):
     return re.fullmatch(pattern, got) is not None
 
 
-def run_program(name, sim="verilator", max_cycles=5_000_000, sim_dir=None, march="rv32im"):
-    """Build and run; return (result line, program output, program size, problems)."""
+def run_program(name, sim="verilator", max_cycles=5_000_000, sim_dir=None, march="rv32im",
+                extra_args=(), vvp=None):
+    """Build and run; return (result line, program output, program size, problems).
+    extra_args: more plusargs for the testbench; vvp: another Icarus build
+    than the default one."""
     hexf, size = build(isa.find_prefix(), name, march)
     args = [f"+hex={hexf}", f"+max_cycles={max_cycles}"]
+    args += list(extra_args)
     typed = SW / name.partition(":")[0] / "uart_in.txt"
     if typed.exists():
         # What the testbench types on the UART, see tb/tb_soc.v.
@@ -125,7 +129,7 @@ def run_program(name, sim="verilator", max_cycles=5_000_000, sim_dir=None, march
     if sim == "verilator":
         cmd = [str((sim_dir or isa.BUILD / "sim_soc") / "Vtb_soc")] + args
     else:
-        cmd = ["vvp", "-n", str(isa.BUILD / "sim_soc_iverilog/tb.vvp")] + args
+        cmd = ["vvp", "-n", str(vvp or isa.BUILD / "sim_soc_iverilog/tb.vvp")] + args
     r = subprocess.run(cmd, capture_output=True, timeout=900)
     lines = r.stdout.decode("latin-1").splitlines(keepends=True)
     result = next((l.strip() for l in lines if l.startswith("RESULT ")), "RESULT NONE")

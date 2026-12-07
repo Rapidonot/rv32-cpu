@@ -77,15 +77,17 @@ TB       := tb/tb_top.v
 NPROC    := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 # VEXTRA: extra Verilator options, e.g. -GMUL_FAST=0 to set a testbench parameter.
 VEXTRA   ?=
+# IVEXTRA: the same for Icarus Verilog, e.g. -Ptb_soc_iverilog.VMODE=1.
+IVEXTRA  ?=
 # RVC=0 builds the core without the C extension (see 'make norvc'); the test
 # scripts read it from the environment.
 RVC      ?= 1
 export RVC
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
-check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc soc-test bench board-test formal board-gate
+check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc soc-test video-test demo-quick bench board-test formal board-gate
 	@echo "CHECK PASSED"
 
 lint:
@@ -101,6 +103,10 @@ lint:
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 -GBOOT_ROM=1 --top-module rv32_soc $(RTL) $(SOC)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module tn9k_top $(FPGA_TOP) $(RTL) $(SOC)
 	verilator --lint-only -Wall --top-module tn9k_blinky fpga/tangnano9k/tn9k_blinky.v
+	@# The SoC with the video device, and the board's top level with HDMI
+	@# (its Gowin cells come from this project's simulation models).
+	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 --top-module rv32_soc $(RTL) $(SOC)
+	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 -DVIDEO_LINT --top-module tn9k_video_top $(FPGA_VIDEO) tb/gowin_video_sim.v $(RTL) $(SOC)
 
 sim: $(BUILD)/sim/Vtb_top
 $(BUILD)/sim/Vtb_top: $(RTL) $(TB) tb/sim_main.cpp
@@ -117,16 +123,16 @@ $(BUILD)/sim_iverilog/tb.vvp: $(RTL) $(TB) tb/tb_iverilog.v
 	iverilog -g2005 -Wall -s tb_iverilog -o $@ tb/tb_iverilog.v $(TB) $(RTL)
 
 sim-soc: $(BUILD)/sim_soc/Vtb_soc
-$(BUILD)/sim_soc/Vtb_soc: $(RTL) $(SOC) tb/tb_soc.v tb/sim_soc.cpp
+$(BUILD)/sim_soc/Vtb_soc: $(RTL) $(SOC) tb/tb_soc.v tb/video_capture.v tb/sim_soc.cpp
 	@mkdir -p $(BUILD)/sim_soc
 	verilator --cc --exe -O2 -Wall -Wno-fatal --top-module tb_soc $(VEXTRA) -Mdir $(BUILD)/sim_soc -o Vtb_soc \
-		tb/tb_soc.v $(SOC) $(RTL) $(abspath tb/sim_soc.cpp) > $(BUILD)/sim_soc/verilate.log 2>&1 || (cat $(BUILD)/sim_soc/verilate.log; exit 1)
+		tb/tb_soc.v tb/video_capture.v $(SOC) $(RTL) $(abspath tb/sim_soc.cpp) > $(BUILD)/sim_soc/verilate.log 2>&1 || (cat $(BUILD)/sim_soc/verilate.log; exit 1)
 	$(MAKE) -s -C $(BUILD)/sim_soc -f Vtb_soc.mk -j $(NPROC) > $(BUILD)/sim_soc/compile.log 2>&1 || (cat $(BUILD)/sim_soc/compile.log; exit 1)
 
 sim-soc-iverilog: $(BUILD)/sim_soc_iverilog/tb.vvp
-$(BUILD)/sim_soc_iverilog/tb.vvp: $(RTL) $(SOC) tb/tb_soc.v tb/tb_soc_iverilog.v
+$(BUILD)/sim_soc_iverilog/tb.vvp: $(RTL) $(SOC) tb/tb_soc.v tb/video_capture.v tb/tb_soc_iverilog.v
 	@mkdir -p $(BUILD)/sim_soc_iverilog
-	iverilog -g2005 -Wall -s tb_soc_iverilog -o $@ tb/tb_soc_iverilog.v tb/tb_soc.v $(SOC) $(RTL)
+	iverilog -g2005 -Wall -s tb_soc_iverilog $(IVEXTRA) -o $@ tb/tb_soc_iverilog.v tb/tb_soc.v tb/video_capture.v $(SOC) $(RTL)
 
 soc-test hello: sim-soc sim-soc-iverilog
 	python3 scripts/run_soc.py hello --sim verilator
@@ -142,6 +148,23 @@ soc-test hello: sim-soc sim-soc-iverilog
 	python3 scripts/run_soc.py strtest --sim verilator
 	python3 scripts/run_soc.py strtest --march rv32imac --sim verilator
 	python3 scripts/run_soc.py strtest --sim iverilog
+
+# The video device seen from outside: frames recorded from the simulated
+# video output, checked for timing and picture (scripts/run_video.py).
+video-test: sim-soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/soc_small VEXTRA=-GVMODE=1 IVEXTRA=-Ptb_soc_iverilog.VMODE=1 sim-soc sim-soc-iverilog
+	python3 scripts/run_video.py
+
+# The showpiece (sw/demo) on the simulated SoC: every picture recorded from
+# the video output and compared with the same program compiled for this
+# computer (scripts/demo.py). 'demo' is the whole thing, several minutes, and
+# rewrites docs/demo.gif; 'demo-quick' shows four pictures and is in check.
+demo: sim-soc
+	python3 scripts/demo.py
+
+demo-quick: sim-soc
+	python3 scripts/demo.py --quick
+	python3 scripts/demo.py --quick --march rv32imac
 
 # The SoC as it is built by default (iterative multiplier, no PMP), and with
 # the single-cycle multiplier. Benchmark compiler flags: sw/dhrystone/build.txt.
@@ -246,6 +269,11 @@ synth-stat:
 # ---------------------------------------------------------------- the board
 # The Tang Nano 9K design (fpga/tangnano9k/, docs/FPGA.md).
 FPGA_TOP := fpga/tangnano9k/tn9k_top.v
+# The design with the HDMI output, and what its testbench adds: the DVI
+# receiver, the frame recorder and the models of the Gowin clock and
+# serialiser cells.
+FPGA_VIDEO := fpga/tangnano9k/tn9k_video_top.v fpga/tangnano9k/tmds_encoder.v
+TB_VIDEO   := tb/tb_vboard.v tb/tb_board.v tb/tmds_monitor.v tb/video_capture.v
 # The Gowin cells' simulation models that come with the yosys used for
 # synthesis, for simulating the netlist it wrote.
 GOWIN_SIM = $(shell build/fpga-venv/bin/python3 -c "import yowasp_yosys, os; print(os.path.join(os.path.dirname(yowasp_yosys.__file__), 'share/gowin/cells_sim.v'))" 2>/dev/null)
@@ -257,6 +285,13 @@ $(BUILD)/sim_board/Vtb_board: $(RTL) $(SOC) $(FPGA_TOP) tb/tb_board.v tb/sim_boa
 		tb/tb_board.v $(FPGA_TOP) $(SOC) $(RTL) $(abspath tb/sim_board.cpp) > $(BUILD)/sim_board/verilate.log 2>&1 || (cat $(BUILD)/sim_board/verilate.log; exit 1)
 	$(MAKE) -s -C $(BUILD)/sim_board -f Vtb_board.mk -j $(NPROC) > $(BUILD)/sim_board/compile.log 2>&1 || (cat $(BUILD)/sim_board/compile.log; exit 1)
 
+sim-vboard: $(BUILD)/sim_vboard/Vtb_vboard
+$(BUILD)/sim_vboard/Vtb_vboard: $(RTL) $(SOC) $(FPGA_TOP) $(FPGA_VIDEO) $(TB_VIDEO) tb/gowin_video_sim.v tb/sim_vboard.cpp
+	@mkdir -p $(BUILD)/sim_vboard
+	verilator --cc --exe -O2 -Wall -Wno-fatal --top-module tb_vboard -Mdir $(BUILD)/sim_vboard -o Vtb_vboard \
+		$(TB_VIDEO) tb/gowin_video_sim.v $(FPGA_VIDEO) $(FPGA_TOP) $(SOC) $(RTL) $(abspath tb/sim_vboard.cpp) > $(BUILD)/sim_vboard/verilate.log 2>&1 || (cat $(BUILD)/sim_vboard/verilate.log; exit 1)
+	$(MAKE) -s -C $(BUILD)/sim_vboard -f Vtb_vboard.mk -j $(NPROC) > $(BUILD)/sim_vboard/compile.log 2>&1 || (cat $(BUILD)/sim_vboard/compile.log; exit 1)
+
 sim-board-iverilog: $(BUILD)/sim_board_iverilog/tb.vvp
 $(BUILD)/sim_board_iverilog/tb.vvp: $(RTL) $(SOC) $(FPGA_TOP) tb/tb_board.v tb/tb_board_iverilog.v
 	@mkdir -p $(BUILD)/sim_board_iverilog
@@ -264,10 +299,13 @@ $(BUILD)/sim_board_iverilog/tb.vvp: $(RTL) $(SOC) $(FPGA_TOP) tb/tb_board.v tb/t
 
 # The board design as RTL, with programs loaded through its bootloader over
 # the UART at the real bit rate (scripts/run_board.py says what is tried).
-board-test: sim-board sim-board-iverilog
+board-test: sim-board sim-board-iverilog sim-vboard
 	python3 scripts/run_board.py --sim verilator --test full
 	python3 scripts/run_board.py --sim verilator --test full --prog hello --march rv32im
 	python3 scripts/run_board.py --sim iverilog --test quick
+	@# The design with HDMI: sw/fbtest loaded through the bootloader, its
+	@# pictures decoded from the HDMI pins by a DVI receiver (tb/tb_vboard.v).
+	python3 scripts/run_board.py --sim verilator --video --test load --prog fbtest
 	@# The program that sends to the real board, against a stand-in for it.
 	python3 scripts/test_upload.py
 	@# The diagnostic design without a processor (tn9k_blinky.v), on Icarus.
@@ -279,6 +317,7 @@ board-test: sim-board sim-board-iverilog
 # Bitstream and report: build/fpga/tn9k.fs, build/fpga/summary.txt.
 synth:
 	python3 scripts/synth.py
+	python3 scripts/synth.py --design video
 
 # Not in check: the bitstream of the diagnostic design, for a board that
 # shows no sign of life with the real one (docs/FPGA.md, "If nothing works").
@@ -304,6 +343,13 @@ board-gate: synth
 		tb/tb_board.v build/fpga/tn9k_synth.v tb/gowin_bsram_sim.v $(GOWIN_SIM) $(abspath tb/sim_board.cpp) > $(BUILD)/sim_board_gate/verilate.log 2>&1 || (tail -30 $(BUILD)/sim_board_gate/verilate.log; exit 1)
 	$(MAKE) -s -C $(BUILD)/sim_board_gate -f Vtb_board.mk -j $(NPROC) > $(BUILD)/sim_board_gate/compile.log 2>&1 || (tail -30 $(BUILD)/sim_board_gate/compile.log; exit 1)
 	python3 scripts/run_board.py --sim gate --test full
+	@# And the design with HDMI, the same way: its netlist with this
+	@# project's models of the block RAM, PLL, clock divider and serialisers.
+	@mkdir -p $(BUILD)/sim_vboard_gate
+	verilator --cc --exe -O2 -Wno-fatal -Wno-lint -Wno-style -Wno-TIMESCALEMOD -Wno-MODDUP --top-module tb_vboard -Mdir $(BUILD)/sim_vboard_gate -o Vtb_vboard \
+		$(TB_VIDEO) build/fpga-video/tn9k_synth.v tb/gowin_video_sim.v tb/gowin_bsram_sim.v $(GOWIN_SIM) $(abspath tb/sim_vboard.cpp) > $(BUILD)/sim_vboard_gate/verilate.log 2>&1 || (tail -30 $(BUILD)/sim_vboard_gate/verilate.log; exit 1)
+	$(MAKE) -s -C $(BUILD)/sim_vboard_gate -f Vtb_vboard.mk -j $(NPROC) > $(BUILD)/sim_vboard_gate/compile.log 2>&1 || (tail -30 $(BUILD)/sim_vboard_gate/compile.log; exit 1)
+	python3 scripts/run_board.py --sim gate --video --test load --prog fbtest
 
 mutants:
 	python3 scripts/run_mutants.py

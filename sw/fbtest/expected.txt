@@ -1,0 +1,7 @@
+read back: 0 wrong
+pixel: 7
+faults: 5
+palette reads as 0
+frames passed: ok
+done
+[exit 0]

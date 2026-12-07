@@ -17,9 +17,18 @@
 // show what happens when the program does not keep up. The character after
 // a '~' is sent with a low stop bit, a framing error (the '~' is not sent).
 //
+// And it watches the video output as a monitor would (tb/video_capture.v):
+// with +frames=<prefix>, each time the program sends a form feed (0x0c, "this
+// picture is complete") the next whole frame on the video signals is written
+// to <prefix>NNNN.txt. The SoC here always has the video device; parameter
+// VMODE picks its mode: 0 is the board's (160 x 120 pixels shown four times
+// enlarged in 720x480p), 1 a tiny one (20 x 8 pixels doubled, in 48 x 20)
+// that keeps a frame short for the slower simulator. scripts/video.py knows
+// both.
+//
 // Plusargs: +hex=<file> (32-bit words, loaded at 0x8000_0000),
 //           +max_cycles=<n> (default 5,000,000), +uart_in=<text>,
-//           +profile=<file> (see "Profile" below)
+//           +profile=<file> (see "Profile" below), +frames=<prefix>
 //
 // The UART runs at 4 clock cycles per bit here (UART_DIV = 3) to keep
 // simulations short; the program does not know and must not care.
@@ -37,10 +46,19 @@ module tb_soc (
     parameter        MUL_BITS    = 4;
     parameter        RVC         = 1;
     parameter        BPRED       = 1;
+    parameter        VMODE       = 0;
 
     wire       uart_tx;
     reg        uart_rx;             // the line into the SoC, driven below
     wire [5:0] leds;
+
+    // The video output, and `picture`: set by the UART receiver below for
+    // one cycle when a form feed arrives.
+    wire [7:0] vid_r, vid_g, vid_b;
+    wire       vid_hsync, vid_vsync, vid_de;
+    reg        picture;
+    wire       vid_busy;
+    reg        exiting;         // exit() was seen; a frame is still being recorded
 
     rv32_soc #(
         .RAM_WORDS   (RAM_WORDS),
@@ -50,14 +68,46 @@ module tb_soc (
         .MUL_FAST    (MUL_FAST),
         .MUL_BITS    (MUL_BITS),
         .RVC         (RVC),
-        .BPRED       (BPRED)
+        .BPRED       (BPRED),
+        .VIDEO       (1),
+        .FB_W        (VMODE == 0 ? 160 : 20),
+        .FB_H        (VMODE == 0 ? 120 : 8),
+        .FB_AW       (VMODE == 0 ? 15  : 8),
+        .FB_SCALE    (VMODE == 0 ? 4   : 2),
+        .H_ACTIVE    (VMODE == 0 ? 720 : 48),
+        .H_FP        (VMODE == 0 ? 16  : 3),
+        .H_SYNC      (VMODE == 0 ? 62  : 5),
+        .H_BP        (VMODE == 0 ? 60  : 4),
+        .V_ACTIVE    (VMODE == 0 ? 480 : 20),
+        .V_FP        (VMODE == 0 ? 9   : 2),
+        .V_SYNC      (VMODE == 0 ? 6   : 2),
+        .V_BP        (VMODE == 0 ? 30  : 3)
     ) soc (
-        .clk      (clk),
-        .rst      (rst),
-        .uart_tx  (uart_tx),
-        .uart_rx  (uart_rx),
-        .gpio_out (leds),
-        .gpio_in  (2'b10)
+        .clk       (clk),
+        .rst       (rst),
+        .uart_tx   (uart_tx),
+        .uart_rx   (uart_rx),
+        .gpio_out  (leds),
+        .gpio_in   (2'b10),
+        .vid_r     (vid_r),
+        .vid_g     (vid_g),
+        .vid_b     (vid_b),
+        .vid_hsync (vid_hsync),
+        .vid_vsync (vid_vsync),
+        .vid_de    (vid_de)
+    );
+
+    video_capture monitor (
+        .clk   (clk),
+        .rst   (rst),
+        .arm   (picture),
+        .de    (vid_de),
+        .hsync (vid_hsync),
+        .vsync (vid_vsync),
+        .r     (vid_r),
+        .g     (vid_g),
+        .b     (vid_b),
+        .busy  (vid_busy)
     );
 
     reg [8191:0] hex_file;
@@ -83,6 +133,7 @@ module tb_soc (
         end
         cycles = 0;
         done   = 0;
+        exiting = 0;
         typed  = 0;
         in_len = 0;
         if ($value$plusargs("uart_in=%s", typed)) begin
@@ -184,9 +235,13 @@ module tb_soc (
     end
 
     always @(posedge clk) begin
-        prompt <= 1'b0;
+        prompt  <= 1'b0;
+        picture <= 1'b0;
         if (rst) begin
             rx_busy <= 1'b0;
+        end else if (exiting) begin
+            if (!vid_busy)
+                $finish;
         end else if (!done) begin
             cycles <= cycles + 1;
             if (!rx_busy) begin
@@ -208,13 +263,20 @@ module tb_soc (
                     $display("\nRESULT ERROR UART framing: no stop bit, cycles=%0d", cycles);
                     $finish;
                 end else if (rx_sh == 8'h04) begin
+                    // The end, at this cycle count; but a frame the program
+                    // asked to be recorded is recorded to its end first.
                     done <= 1;
                     $display("RESULT EXIT leds=%02x cycles=%0d", leds, cycles);
-                    $finish;
+                    if (vid_busy)
+                        exiting <= 1'b1;
+                    else
+                        $finish;
                 end else begin
                     $write("%c", rx_sh);
                     if (rx_sh == ">")
                         prompt <= 1'b1;
+                    if (rx_sh == 8'h0c)
+                        picture <= 1'b1;
                 end
             end
             if (cycles >= max_cycles) begin

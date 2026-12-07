@@ -75,7 +75,11 @@ module tn9k_top #(
         .uart_tx  (uart_tx),
         .uart_rx  (uart_rx),
         .gpio_out (gpio_out),
-        .gpio_in  ({btn_rst_n, btn_user_n})
+        .gpio_in  ({btn_rst_n, btn_user_n}),
+        /* verilator lint_off PINCONNECTEMPTY */
+        // No video in this design (tn9k_video_top.v has it).
+        .vid_r    (), .vid_g (), .vid_b (), .vid_hsync (), .vid_vsync (), .vid_de ()
+        /* verilator lint_on PINCONNECTEMPTY */
     );
 endmodule
 

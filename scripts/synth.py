@@ -27,7 +27,10 @@ the run is skipped and the last summary shown, unless --force is given.
 
 Options: --seed N (nextpnr's seed, default 1), --param NAME=VALUE (a
 parameter of tn9k_top, for experiments; such a run goes to
-build/fpga-<params> and never writes the stamp).
+build/fpga-<params> and never writes the stamp), --design video (the
+design with the HDMI output, fpga/tangnano9k/tn9k_video_top.v and
+tn9k_video.cst, into build/fpga-video with the same file names and checks,
+plus the framebuffer's block RAMs and the video cells).
 """
 import argparse
 import hashlib
@@ -58,25 +61,44 @@ SYNTH_OPTS = os.environ.get("SYNTH_OPTS", "-nowidelut")
 CST = ROOT / "fpga/tangnano9k/tn9k.cst"
 RAM_BYTES, BOOT_AW = 8192 * 4, 8        # as in tn9k_top.v and rv32_soc.v
 
-# What the memories must become (docs/FPGA.md, "Block RAM"): cell type ->
-# (how many, the parameters that matter).
-BSRAM_EXPECTED = {
+# What the memories must become (docs/FPGA.md, "Block RAM"): [(cell type,
+# how many, the parameters that matter)]; the first parameter listed tells
+# the groups of one cell type apart.
+BSRAM_EXPECTED = [
     # RAM: 4 lanes x 8192 x 8 bits as 16 true dual-port blocks of 8192 x 2.
     # yosys puts the data port on the block's port A, which writes in "no
     # change" mode (WRITE_MODE0 = 0); port B is the instruction port and
     # never writes. No output registers (READ_MODE 0).
-    "DPB": (16, {"BIT_WIDTH_0": 2, "BIT_WIDTH_1": 2, "READ_MODE0": 0, "READ_MODE1": 0,
+    ("DPB", 16, {"BIT_WIDTH_0": 2, "BIT_WIDTH_1": 2, "READ_MODE0": 0, "READ_MODE1": 0,
                  "WRITE_MODE0": 0}),
     # Boot ROM: two single-port blocks of 256 x 16 (in the 18-bit type),
     # never written.
-    "SPX9": (2, {"BIT_WIDTH": 18, "READ_MODE": 0}),
-}
+    ("SPX9", 2, {"BIT_WIDTH": 18, "READ_MODE": 0}),
+]
 BSRAM_TYPES = {"SP", "SPX9", "SDPB", "SDPX9B", "DPB", "DPX9B", "pROM", "pROMX9"}
 
 
+# --design video: the design with the HDMI output (tn9k_video_top.v), into
+# build/fpga-video. Its memories are the plain design's and the framebuffer.
+VIDEO_TOP = "tn9k_video_top"
+VIDEO_CST = ROOT / "fpga/tangnano9k/tn9k_video.cst"
+VIDEO_SERIAL_MHZ = 135.0        # the serialisers' clock, five times the pixel clock
+VIDEO_BSRAM_EXPECTED = BSRAM_EXPECTED + [
+    # Framebuffer: 19200 x 4 bits as 5 true dual-port blocks of 4096 x 4,
+    # selected by their write enables and a multiplexer on their outputs.
+    # Port A is the processor's ("no change" on a write), port B the
+    # picture's, which never writes.
+    ("DPB", 5, {"BIT_WIDTH_0": 4, "BIT_WIDTH_1": 4, "READ_MODE0": 0, "READ_MODE1": 0,
+                "WRITE_MODE0": 0}),
+]
+
+
 def sources():
-    return (sorted((ROOT / "rtl").glob("*.v")) + sorted((ROOT / "soc").glob("*.v")) +
-            [ROOT / "fpga/tangnano9k/tn9k_top.v"])
+    common = sorted((ROOT / "rtl").glob("*.v")) + sorted((ROOT / "soc").glob("*.v"))
+    if TOP == VIDEO_TOP:
+        return common + [ROOT / "fpga/tangnano9k/tn9k_video_top.v",
+                         ROOT / "fpga/tangnano9k/tmds_encoder.v"]
+    return common + [ROOT / "fpga/tangnano9k/tn9k_top.v"]
 
 
 def version(tool):
@@ -116,11 +138,17 @@ def main():
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--param", action="append", default=[], metavar="NAME=VALUE")
+    ap.add_argument("--design", default="plain", choices=["plain", "video"])
     a = ap.parse_args()
+
+    global TOP, CST, BSRAM_EXPECTED
+    video = a.design == "video"
+    if video:
+        TOP, CST, BSRAM_EXPECTED = VIDEO_TOP, VIDEO_CST, VIDEO_BSRAM_EXPECTED
 
     experiment = bool(a.param) or a.seed != 1
     tag = "-".join(p.replace("=", "") for p in a.param) + (f"-seed{a.seed}" if a.seed != 1 else "")
-    out = ROOT / ("build/fpga" + ("-" + tag.strip("-") if experiment else ""))
+    out = ROOT / ("build/fpga" + ("-video" if video else "") + ("-" + tag.strip("-") if experiment else ""))
     out.mkdir(parents=True, exist_ok=True)
     rel = out.relative_to(ROOT)
 
@@ -176,16 +204,24 @@ def main():
     problems = []
     if lut > (1 - MIN_SPARE) * lut_all:
         problems.append(f"LUTs: {lut} of {lut_all} used, less than {MIN_SPARE:.0%} spare")
+    # One clock for all the logic. (In the video design nextpnr reports only
+    # the pixel clock: the 135 MHz clock goes to the four serialisers and to
+    # nothing in the fabric, so there is no path for it to time.)
     if len(clocks) != 1:
         problems.append(f"expected one clock, nextpnr found {sorted(clocks)}")
     if fmax < CLOCK_MHZ:
         problems.append(f"timing: {fmax:.2f} MHz, the board's clock is {CLOCK_MHZ:g} MHz")
     bsram = {t: n for t, n in kinds.items() if t in BSRAM_TYPES}
     if not a.param:
-        for typ, (n, params) in BSRAM_EXPECTED.items():
-            got = [c for c in cells.values() if c["type"] == typ]
+        claimed = set()
+        for typ, n, params in BSRAM_EXPECTED:
+            key, val = next(iter(params.items()))
+            names = [name for name, c in cells.items() if c["type"] == typ and
+                     param_int(c["parameters"].get(key)) == val]
+            got = [cells[name] for name in names]
+            claimed |= set(names)
             if len(got) != n:
-                problems.append(f"block RAM: expected {n} {typ}, found {len(got)}")
+                problems.append(f"block RAM: expected {n} {typ} with {key} = {val}, found {len(got)}")
             for c in got:
                 for k, v in params.items():
                     if param_int(c["parameters"].get(k)) != v:
@@ -199,14 +235,20 @@ def main():
                 for pin, bits in c["connections"].items():
                     if pin.startswith("CE") and not set(bits) <= vcc | {"1"}:
                         problems.append(f"block RAM: a {c['type']} has {pin} not tied high")
-        if set(bsram) - set(BSRAM_EXPECTED):
-            problems.append(f"block RAM: unexpected cells {sorted(set(bsram) - set(BSRAM_EXPECTED))}")
+        extra = sorted(name for name, c in cells.items() if c["type"] in BSRAM_TYPES and name not in claimed)
+        if extra:
+            problems.append(f"block RAM: unexpected cells {extra[:4]}")
     if not (out / "tn9k.fs").exists() or (out / "tn9k.fs").stat().st_size < 100000:
         problems.append("no bitstream")
 
     def line(name, key):
         u, n = util.get(key, (0, 0))
         return f"  {name:<34}{u:>6} of {n:<6} {100 * u / n if n else 0:5.1f}%\n"
+    if video:
+        # The video cells must be there, once each (four serialisers).
+        for typ, n in (("rPLL", 1), ("CLKDIV", 1), ("OSER10", 4), ("ELVDS_OBUF", 4)):
+            if kinds.get(typ, 0) != n:
+                problems.append(f"video: expected {n} {typ}, found {kinds.get(typ, 0)}")
     text = (f"Tang Nano 9K ({DEVICE}), {TOP}" + (f", {' '.join(a.param)}" if a.param else "") +
             (f", seed {a.seed}" if a.seed != 1 else "") + "\n" +
             line("LUT sites (LUTs, adders, LUT RAM)", "LUT4") +

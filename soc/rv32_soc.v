@@ -1,4 +1,4 @@
-// rv32_soc.v - the system on chip: core, RAM, UART, timer, GPIO.
+// rv32_soc.v - the system on chip: core, RAM, UART, timer, GPIO, video.
 //
 // Memory map (docs/SOC.md has the register details):
 //   0x0001_0000  boot ROM, only with BOOT_ROM = 1; execution then starts
@@ -6,6 +6,8 @@
 //   0x0200_0000  timer and software interrupt (CLINT layout)   soc_timer.v
 //   0x1000_0000  UART (its receive interrupt is the external interrupt) soc_uart.v
 //   0x1001_0000  GPIO: 0x0 outputs (LEDs), 0x4 inputs (buttons)
+//   0x2000_0000  framebuffer, one pixel per word, only with VIDEO = 1
+//   0x2002_0000  video registers and palette                    soc_video.v
 //   0x8000_0000  RAM, RAM_WORDS * 4 bytes; execution starts here unless
 //                there is a boot ROM
 // Anything else answers with a bus error, which the core turns into an
@@ -31,14 +33,38 @@ module rv32_soc #(
     parameter        BOOT_ROM    = 0,
     parameter        BOOT_AW     = 8,       // 2**BOOT_AW words
     parameter        BOOT_LO     = "build/boot/boot_lo.hex",
-    parameter        BOOT_HI     = "build/boot/boot_hi.hex"
+    parameter        BOOT_HI     = "build/boot/boot_hi.hex",
+    // 1: the framebuffer and video timing of soc_video.v, whose header
+    // explains the parameters below. The clock must then be the pixel clock
+    // of the video mode (27 MHz for the default, 720x480p).
+    parameter        VIDEO       = 0,
+    parameter        FB_W        = 160,
+    parameter        FB_H        = 120,
+    parameter        FB_AW       = 15,
+    parameter        FB_SCALE    = 4,
+    parameter        H_ACTIVE    = 720,
+    parameter        H_FP        = 16,
+    parameter        H_SYNC      = 62,
+    parameter        H_BP        = 60,
+    parameter        V_ACTIVE    = 480,
+    parameter        V_FP        = 9,
+    parameter        V_SYNC      = 6,
+    parameter        V_BP        = 30
 ) (
     input  wire       clk,
     input  wire       rst,
     output wire       uart_tx,
     input  wire       uart_rx,
     output wire [5:0] gpio_out,
-    input  wire [1:0] gpio_in
+    input  wire [1:0] gpio_in,
+    // Picture (all zero without VIDEO): 8 bits per colour, sync active low,
+    // vid_de high while the colours are a pixel of the screen.
+    output wire [7:0] vid_r,
+    output wire [7:0] vid_g,
+    output wire [7:0] vid_b,
+    output wire       vid_hsync,
+    output wire       vid_vsync,
+    output wire       vid_de
 );
     localparam [31:0] RAM_BASE  = 32'h8000_0000;
     localparam [31:0] BOOT_BASE = 32'h0001_0000;
@@ -60,11 +86,12 @@ module rv32_soc #(
     reg  [1:0]  d_sel_q;            // which device answers
     reg  [31:0] d_reg_q;            // read data from a register (not RAM)
 
-    localparam [1:0] SEL_RAM = 2'd0, SEL_REG = 2'd1;    // values of d_sel_q
+    localparam [1:0] SEL_RAM = 2'd0, SEL_REG = 2'd1, SEL_PIX = 2'd2;    // values of d_sel_q
 
-    wire [31:0] dbus_ram_rdata;
+    wire [31:0] dbus_ram_rdata, dbus_pix_rdata;
     wire        dbus_rsp_err   = d_err_q;
-    wire [31:0] dbus_rsp_rdata = (d_sel_q == SEL_RAM) ? dbus_ram_rdata : d_reg_q;
+    wire [31:0] dbus_rsp_rdata = (d_sel_q == SEL_RAM) ? dbus_ram_rdata :
+                                 (d_sel_q == SEL_PIX) ? dbus_pix_rdata : d_reg_q;
 
     rv32_core #(
         .RESET_PC    (BOOT_ROM != 0 ? BOOT_BASE : RAM_BASE),
@@ -117,6 +144,10 @@ module rv32_soc #(
     wire        d_timer  = dbus_req_addr[31:16] == 16'h0200;
     wire        d_uart   = dbus_req_addr[31:4]  == 28'h1000_000;
     wire        d_gpio   = dbus_req_addr[31:3]  == 29'h0200_2000;       // 0x1001_0000, 0x1001_0004
+    // Video: pixels at 0x2000_0000 (up to 2**15 words), registers at
+    // 0x2002_0000.
+    wire        d_pix    = VIDEO != 0 && dbus_req_addr[31:17] == 15'h1000;
+    wire        d_vreg   = VIDEO != 0 && dbus_req_addr[31:17] == 15'h1001;
     wire        d_fire   = dbus_req_valid;
 
     // -------------------------------------------------------------- devices
@@ -180,7 +211,48 @@ module rv32_soc #(
     assign gpio_out = gpio_out_q;
     wire [31:0] gpio_rdata = dbus_req_addr[2] ? {30'd0, gpio_in_s2} : {26'd0, gpio_out_q};
 
-    wire d_reg_ok = (d_timer && timer_exists) || d_uart || d_gpio;
+    // Video.
+    wire [31:0] video_rdata;
+    wire        video_exists;
+    generate
+        if (VIDEO != 0) begin : g_video
+            soc_video #(
+                .FB_W(FB_W), .FB_H(FB_H), .FB_AW(FB_AW), .SCALE(FB_SCALE),
+                .H_ACTIVE(H_ACTIVE), .H_FP(H_FP), .H_SYNC(H_SYNC), .H_BP(H_BP),
+                .V_ACTIVE(V_ACTIVE), .V_FP(V_FP), .V_SYNC(V_SYNC), .V_BP(V_BP)
+            ) video (
+                .clk       (clk),
+                .rst       (rst),
+                .sel_pix   (d_fire && d_pix),
+                .sel_reg   (d_fire && d_vreg),
+                .addr      (dbus_req_addr[16:2]),
+                .we        (dbus_req_wstrb[0]),
+                .wdata     (dbus_req_wdata[11:0]),
+                .rdata_pix (dbus_pix_rdata),
+                .rdata_reg (video_rdata),
+                .exists    (video_exists),
+                .vid_r     (vid_r),
+                .vid_g     (vid_g),
+                .vid_b     (vid_b),
+                .vid_hsync (vid_hsync),
+                .vid_vsync (vid_vsync),
+                .vid_de    (vid_de)
+            );
+        end else begin : g_novideo
+            assign dbus_pix_rdata = 32'd0;
+            assign video_rdata    = 32'd0;
+            assign video_exists   = 1'b0;
+            assign vid_r          = 8'd0;
+            assign vid_g          = 8'd0;
+            assign vid_b          = 8'd0;
+            assign vid_hsync      = 1'b1;
+            assign vid_vsync      = 1'b1;
+            assign vid_de         = 1'b0;
+        end
+    endgenerate
+
+    wire d_reg_ok = (d_timer && timer_exists) || d_uart || d_gpio ||
+                    ((d_pix || d_vreg) && video_exists);
 
     always @(posedge clk) begin
         gpio_in_s1 <= gpio_in;
@@ -196,9 +268,10 @@ module rv32_soc #(
 
             dbus_rsp_valid <= d_fire;
             d_err_q        <= !(d_in_ram || d_reg_ok);
-            d_sel_q        <= d_in_ram ? SEL_RAM : SEL_REG;
+            d_sel_q        <= d_in_ram ? SEL_RAM : d_pix ? SEL_PIX : SEL_REG;
             d_reg_q        <= d_timer ? timer_rdata :
-                              d_uart  ? uart_rdata  : gpio_rdata;
+                              d_uart  ? uart_rdata  :
+                              d_vreg  ? video_rdata : gpio_rdata;
 
             if (d_fire && d_gpio && !dbus_req_addr[2] && dbus_req_wstrb[0])
                 gpio_out_q <= dbus_req_wdata[5:0];

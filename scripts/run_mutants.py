@@ -15,8 +15,9 @@ reason, on the benchmarks with their cycle budgets (`make bench`: a bug in
 a performance feature changes no result, only how long things take), and
 then on the C programs that run on the whole SoC (`make
 soc-test`) and on the board design with its bootloader (`make board-test`).
-A mutant of a file under soc/ is tried on those last two only: the other
-checks do not contain the SoC. Prints which caught it. Exits
+A mutant of a file under soc/ is tried on those last two and on the video
+device's test (`make video-test`) only: the other checks do not contain the
+SoC. Prints which caught it. Exits
 non-zero if a mutant survives them all,
 or if a mutant no longer applies (the RTL changed; update tests/mutants.txt).
 rtl/ itself is never modified.
@@ -116,7 +117,7 @@ def main():
     def run_checks(m, work, env, caught):
         checks = CHECKS + EXTRA
         if m["file"].startswith("soc/"):
-            checks = [("soc", "soc-test"), ("board", "board-test")]
+            checks = [("soc", "soc-test"), ("video", "video-test"), ("board", "board-test")]
         for label, goal in checks:
             if (label, goal) in EXTRA and caught and m["name"] != BASELINE:
                 break
@@ -137,7 +138,7 @@ def main():
                     return "BROKEN", f"'{goal}' hit an infrastructure error: {sign} (see {work}/{label}.log)"
             if r.returncode != 0:
                 # A mutant that does not even build proves nothing.
-                if not any(sign in r.stdout for sign in ("passed", "seeds match", "SoC program", "Dhrystone", "Board, ")):
+                if not any(sign in r.stdout for sign in ("passed", "seeds match", "SoC program", "Dhrystone", "Board, ", "Video test")):
                     return "BROKEN", f"'{goal}' did not run (see {work}/{label}.log)"
                 caught.append(label)
                 if a.first:

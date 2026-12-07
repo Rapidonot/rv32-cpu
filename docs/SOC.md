@@ -2,7 +2,8 @@
 
 `soc/rv32_soc.v` puts the core (`rtl/`) together with memory and a few
 devices. The Tang Nano 9K design (`fpga/tangnano9k/`, `docs/FPGA.md`) is
-this SoC with 32 KiB of RAM and the boot ROM, plus pins, clock and reset.
+this SoC with 32 KiB of RAM and the boot ROM, plus pins, clock and reset;
+its second variant adds the framebuffer and an HDMI output.
 
 ## Memory map
 
@@ -12,6 +13,8 @@ this SoC with 32 KiB of RAM and the boot ROM, plus pins, clock and reset.
 | `0x0200_0000` | 64 KiB | timer and software interrupt (CLINT layout) | `soc/soc_timer.v` |
 | `0x1000_0000` | 16 bytes | UART | `soc/soc_uart.v` |
 | `0x1001_0000` | 8 bytes | GPIO | in `soc/rv32_soc.v` |
+| `0x2000_0000` | 4 bytes per pixel | framebuffer, only if `VIDEO` = 1 | `soc/soc_video.v` |
+| `0x2002_0000` | 128 bytes | video registers and palette, only if `VIDEO` = 1 | `soc/soc_video.v` |
 | `0x8000_0000` | `RAM_WORDS` x 4 bytes | RAM; the core starts executing here unless there is a boot ROM | `soc/soc_ram.v` |
 
 An access anywhere else, or to an address in a device's range where there is
@@ -55,6 +58,45 @@ does nothing but read while a program arrives: at 115200 baud a byte takes
 | `0x0` | outputs | bits 5:0, read/write; meant for the six LEDs |
 | `0x4` | inputs | bits 1:0, read only, synchronised; meant for the two buttons |
 
+### Video, `0x2000_0000` and `0x2002_0000`
+
+Only with the parameter `VIDEO` = 1 (the HDMI build for the board, and the
+simulation testbench `tb/tb_soc.v`). A framebuffer of 160 x 120 pixels of
+four bits, shown through a palette of sixteen colours, each pixel four by
+four screen pixels in the middle of a 720 x 480 picture, black to the left
+and right. The mode is CEA-861's 720x480p at 59.94 Hz, whose pixel clock is
+27 MHz: the SoC's clock is the pixel clock, 858 x 525 = 450,450 clock
+cycles per frame.
+
+| Address | | |
+|---|---|---|
+| `0x2000_0000` + 4 x (y x 160 + x) | pixel | bits 3:0, read/write. One pixel per word: a pixel is one store, and the memory needs no byte enables (which the open tools cannot be trusted with on this FPGA, `docs/FPGA.md`). The word after the last pixel is a bus error |
+| `0x2002_0000` | `FRAME` | read only: frames shown so far; counts when the beam leaves the last line of the picture |
+| `0x2002_0004` | `STATUS` | read only: bit 0 = vertical blanking (45 lines, 38,610 clock cycles, in which nothing of the framebuffer is shown) |
+| `0x2002_0008` | `SIZE` | read only: width in bits 15:0, height in bits 31:16 |
+| `0x2002_0040` + 4 x i | `PALETTE` i | write only (reads give 0): the colour of pixel value i = 0..15, red in bits 11:8, green in 7:4, blue in 3:0. **Not reset:** set all sixteen before showing anything |
+
+Nothing between these registers exists (bus error). There is one buffer and
+no page flipping: what a program writes is on the screen the next time the
+beam passes. A program that redraws everything can avoid tearing by drawing
+into its own memory and copying the whole picture when vertical blanking
+starts; the copy stays ahead of the beam (`plat_blit` in
+`sw/demo/plat_soc.c`).
+
+`sw/common/video.h` has the addresses. `sw/fbtest` exercises all of it;
+`make video-test` runs it and checks the frames a monitor would see
+(`scripts/run_video.py`). `sw/demo` is the showpiece; `make demo`
+(`scripts/demo.py`) regenerates its frames from simulation and compares each
+with the same program compiled for the host. A program says "this picture is
+complete" by sending a form feed (0x0c) on the UART; the testbenches then
+record the next frame from the video signals (`tb/video_capture.v`), and a
+terminal ignores it.
+
+The video outputs of the SoC are 8 bits per colour (each 4-bit palette
+channel repeated), `vid_hsync` and `vid_vsync` (active low) and `vid_de`.
+Turning them into a DVI signal is the board's business
+(`fpga/tangnano9k/tn9k_video_top.v`).
+
 ## Buses and timing
 
 The core's two buses (`docs/ARCHITECTURE.md`, "Bus protocol") go straight to
@@ -95,6 +137,9 @@ contents read from two hex files that `scripts/build_boot.py` writes from
 | `BPRED` | 1 | passed to the core: static branch prediction |
 | `BOOT_ROM` | 0 | 1: the boot ROM exists and the core starts in it. 0: the core starts at the beginning of RAM, which a testbench has filled |
 | `BOOT_AW` | 8 | address bits of the boot ROM: 2^8 words, 1 KiB |
+| `VIDEO` | 0 | 1: the framebuffer and video timing exist. The clock must then be the pixel clock of the video mode |
+| `FB_W`, `FB_H`, `FB_AW`, `FB_SCALE` | 160, 120, 15, 4 | framebuffer size, address bits (`FB_W` x `FB_H` <= 2^`FB_AW`, at most 15), and how many screen pixels a pixel is wide and high |
+| `H_ACTIVE`, `H_FP`, `H_SYNC`, `H_BP`, `V_ACTIVE`, `V_FP`, `V_SYNC`, `V_BP` | 720, 16, 62, 60, 480, 9, 6, 30 | the video mode: picture, front porch, sync pulse, back porch, in pixels and lines |
 | `BOOT_LO`, `BOOT_HI` | `build/boot/boot_lo.hex`, `boot_hi.hex` | the ROM's contents, low and high 16 bits of each word; relative to where the simulator or yosys is started, which is the repository root |
 
 The core parameters default to the small configuration, which is the one

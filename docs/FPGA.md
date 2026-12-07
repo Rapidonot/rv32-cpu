@@ -20,7 +20,8 @@ the first thing to do with a board is "First power-on" below.
 | Buttons | one resets the SoC and brings the bootloader back; the other is GPIO input bit 0 (reads 1 when released, 0 when pressed). GPIO input bit 1 is the reset button's pin, so a running program reads it as 1 |
 
 The top level is `fpga/tangnano9k/tn9k_top.v`, the pins are in
-`fpga/tangnano9k/tn9k.cst`.
+`fpga/tangnano9k/tn9k.cst`. A second design adds a picture on the HDMI
+connector: see "Video".
 
 ## Size and speed
 
@@ -91,6 +92,121 @@ What follows from them:
   one that has been simulated most, and M10 needs LUTs and block RAM for
   video first.
 
+## Video
+
+A second design, `fpga/tangnano9k/tn9k_video_top.v` with
+`tn9k_video.cst`, is the one above plus a picture on the HDMI connector:
+the SoC's framebuffer (`docs/SOC.md`, "Video"; 160 x 120 pixels of sixteen
+colours) shown four times enlarged in 720x480p at 59.94 Hz, sent as DVI.
+`make synth` builds both designs; this one goes to `build/fpga-video/`.
+**It has not been on a board either.**
+
+| | Used | Available | |
+|---|---|---|---|
+| LUT sites | @LUT@ | 8,640 | @LUTPCT@; @SPARE@ spare (needed: 15%) |
+| Flip-flops | @FF@ | 6,480 | |
+| Block RAMs | 23 | 26 | 16 RAM, 2 boot ROM, 5 framebuffer |
+| fmax | @FMAX@ MHz | 27 MHz needed | the pixel clock, which is also the processor's |
+
+How it works, and why it is built this way:
+
+- **The mode is chosen for the oscillator.** 720x480p has a pixel clock of
+  exactly 27 MHz, the board's oscillator, so the SoC keeps the clock
+  frequency it was built and timed for, and the UART divider is unchanged.
+  It is a standard mode of CEA-861 (number 2 or 3), which televisions must
+  and monitors usually do accept. The more familiar 640x480 at 60 Hz needs
+  25.175 MHz.
+- **Clocks.** DVI sends ten bits per pixel per wire pair. The PLL (`rPLL`)
+  makes 135 MHz from the 27 MHz; the serialisers (`OSER10`) send a bit on
+  each edge of it; a divider (`CLKDIV`, by 5) makes the pixel clock back
+  from the 135 MHz so that the two are in step, and **the whole SoC runs
+  on that divided clock**, not on the oscillator directly. The reset is
+  held until the PLL reports lock. PLL settings are from Apicula's
+  `gowin_pll` for this device (27 MHz x 5, VCO at 540 MHz).
+- **The signal.** `fpga/tangnano9k/tmds_encoder.v` is the encoder of the
+  DVI 1.0 specification, one per colour; blue's channel carries the sync
+  bits between pixels. A fourth serialiser sends the clock pattern, so that
+  the clock pair leaves the chip the same way as the data. The outputs are
+  `ELVDS_OBUF` on the pins of Sipeed's HDMI example, with the I/O type
+  `LVDS25E` that Apicula's own DVI example for this board uses. It is plain
+  DVI: no audio, no HDMI info frames.
+- **Memory.** The framebuffer is one memory of 19,200 x 4 bits with one
+  pixel per word address, so that it needs a single write enable; yosys
+  builds it from 5 true dual-port blocks of 4,096 x 4, never disabled, the
+  processor's port in "no change" mode: the same rules as the RAM (see
+  "Block RAM"), and `make synth` checks them. The palette is 16 x 12 bits
+  of LUT RAM.
+- **Vendor cells** are only in `tn9k_video_top.v`: `rPLL`, `CLKDIV`, four
+  `OSER10`, four `ELVDS_OBUF`. Nothing under `rtl/` or `soc/` has any.
+
+To see the demo on a monitor (after "First power-on" has worked with the
+plain design, which has fewer things that can go wrong):
+
+```
+make synth                                          # both designs
+openFPGALoader -b tangnano9k -m build/fpga-video/tn9k.fs
+SW_CFLAGS=-DDEMO_FOREVER scripts/upload.py PORT demo
+```
+
+Expected: `boot` on the serial port as before and LED 0 lit; the monitor
+shows a 720x480 signal, with random colours or black until a program sets
+the palette (the framebuffer and palette are not cleared); after the
+upload, a Mandelbrot set drawn line by line, sixteen pictures zooming in
+(about a minute and a half in all: `make demo` counts 1.3 thousand million
+clock cycles for them, 27 million a second on the board), then the
+spinning cube, then the same again. `scripts/upload.py PORT fbtest` shows a
+test pattern with a frame of one colour around the edge of the picture,
+then the same in other colours with a diagonal line. Without
+`-DDEMO_FOREVER` the demo runs once and the bootloader does not come back
+until reset.
+
+What simulation has shown about it (`make check`):
+
+- `make video-test`: `sw/fbtest` on the SoC, with the video signals
+  recorded as a monitor would see them; every sync edge of two frames is
+  where 720x480p puts it and every one of the 345,600 pixels is what a
+  separate model of the test picture says, on Verilator; on both
+  simulators in a tiny mode, with identical recordings.
+- `make demo-quick`, `make demo`: the demo's pictures, recorded the same
+  way, equal the same C source compiled and run on the host.
+- `make board-test`: the board design with HDMI as RTL. The testbench
+  (`tb/tb_vboard.v`) loads `sw/fbtest` through the bootloader and has a DVI
+  receiver on the four wire pairs (`tb/tmds_monitor.v`): it finds the word
+  boundary from the signal, decodes with the specification's decode rule,
+  and the same two frames must come out, with the same timing. It also
+  requires each pair to be differential, the clock pair to be five bits
+  high and five low in a fixed position, the three channels to agree on
+  where the picture is, and each channel to stay DC balanced.
+- `make board-gate`: the same on the netlist after synthesis.
+- Bugs injected into the framebuffer, the timing, the encoder and the top
+  level are each caught (`tests/mutants.txt`, `video_*`; PROGRESS.md,
+  2026-12-07).
+
+What it has not shown, in the order I would suspect them on a board:
+
+1. **The PLL, the divider and the serialisers are simulated with this
+   project's own models** (`tb/gowin_video_sim.v`), which say what the
+   design needs of them, not what the silicon does. Whether the PLL locks
+   with these settings, whether `CLKDIV`'s output is usable as the clock of
+   the whole SoC (it is routed as a clock: nextpnr reports one clock
+   domain and times it), and the serialiser's reset and latency are
+   untested. Apicula's DVI example for this board uses the same cells in
+   the same arrangement, except that its logic is far smaller.
+2. **If the PLL does not lock, nothing runs**: not even the bootloader,
+   because the SoC's clock comes from it. The plain design
+   (`build/fpga/tn9k.fs`) has no PLL and tells the two cases apart.
+3. **nextpnr does not time the 135 MHz clock.** It drives only the four
+   serialisers; the hand-over from the pixel clock to it happens inside
+   them.
+4. **The electrical side**: the board drives HDMI from emulated LVDS
+   outputs through its own resistors, as Sipeed's design intends. Whether
+   a given monitor accepts the levels, or the mode, only a monitor can say.
+   If it shows "no signal" while `boot` appears on the serial port, the
+   digital side is alive and this is where to look; a different monitor or
+   a television is the first experiment.
+5. **4-bit-wide dual-port block RAM**, like the 2-bit-wide RAM, is a width
+   Apicula's hardware tests do not cover for this cell type.
+
 ## Block RAM
 
 The open-source Gowin tools do not handle every block RAM configuration
@@ -146,7 +262,7 @@ Gowin's `DPB` cells directly instead of being inferred.
 
 ```
 scripts/setup.sh      # installs the tools, including yosys, nextpnr and gowin_pack from PyPI into build/fpga-venv
-make synth            # about four minutes; writes build/fpga/tn9k.fs and prints the report
+make synth            # about nine minutes; writes build/fpga/tn9k.fs and build/fpga-video/tn9k.fs and prints the reports
 ```
 
 `make synth` runs `scripts/synth.py`: it assembles the bootloader into the

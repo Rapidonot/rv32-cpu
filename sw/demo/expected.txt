@@ -1,0 +1,4 @@
+demo: Mandelbrot
+demo: cube
+demo: done
+[exit 0]

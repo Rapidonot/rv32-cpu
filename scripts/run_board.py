@@ -50,7 +50,10 @@ def program(name, march):
     return data, (run_soc.SW / name / "expected.txt").read_text(), leds.read_text().strip() if leds.exists() else None
 
 
-def simulator(sim):
+def simulator(sim, video=False):
+    if video:
+        # The design with HDMI: tb/tb_vboard.v, as RTL or as its netlist.
+        return [str(isa.BUILD / ("sim_vboard_gate" if sim == "gate" else "sim_vboard") / "Vtb_vboard")]
     if sim == "verilator":
         return [str(isa.BUILD / "sim_board/Vtb_board")]
     if sim == "iverilog":
@@ -61,7 +64,11 @@ def simulator(sim):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sim", default="verilator", choices=["verilator", "iverilog", "gate"])
-    ap.add_argument("--test", default="full", choices=["quick", "full"])
+    ap.add_argument("--test", default="full", choices=["quick", "full", "load"])
+    ap.add_argument("--video", action="store_true",
+                    help="the design with HDMI (tn9k_video_top.v); with --test load --prog "
+                         "fbtest the frames decoded from its HDMI pins are checked as "
+                         "scripts/run_video.py checks those of the SoC")
     ap.add_argument("--prog", default="hello")
     ap.add_argument("--march", default="rv32imac")
     ap.add_argument("--max-cycles", type=int, default=80_000_000)
@@ -87,18 +94,30 @@ def main():
         data, out, leds = program(a.prog, a.march)
         script += list(frame(data))
         expected += "K\n" + out
+    elif a.test == "load":
+        # Only load the program and let it run.
+        data, out, leds = program(a.prog, a.march)
+        script += list(frame(data))
+        expected += "K\n" + out
     else:
         script += list(frame(tiny)) + WAIT_LINE + WAIT_LINE + [ord("q")]
         expected += "K\n" + tiny_out
 
     out_dir = isa.BUILD / "board"
     out_dir.mkdir(parents=True, exist_ok=True)
-    script_file = out_dir / f"script.{a.sim}.{a.test}.hex"
+    script_file = out_dir / f"script.{a.sim}.{a.test}{'.video' if a.video else ''}.hex"
     # Padded to the size of the testbench's array with its end marker: Icarus
     # warns, on standard output, about a file shorter than the memory.
     script += [0xffff] * (65536 - len(script))
     script_file.write_text("".join(f"{w:04x}\n" for w in script))
-    cmd = simulator(a.sim) + [f"+script={script_file}", f"+max_cycles={a.max_cycles}"]
+    cmd = simulator(a.sim, a.video) + [f"+script={script_file}", f"+max_cycles={a.max_cycles}"]
+    prefix = None
+    if a.video:
+        import video
+        prefix = out_dir / f"hdmi_{a.sim}_{a.prog}_"
+        for old in video.frames(prefix):
+            old.unlink()
+        cmd.append(f"+frames={prefix}")
     r = subprocess.run(cmd, capture_output=True, timeout=3000, cwd=isa.ROOT)
     lines = r.stdout.decode("latin-1").splitlines(keepends=True)
     result = next((l.strip() for l in lines if l.startswith("RESULT ")), "RESULT NONE")
@@ -120,17 +139,23 @@ def main():
     if leds is not None and f"leds={leds} " not in result + " ":
         problems.append(f"LEDs at the end: expected {leds}, got '{result}'")
 
+    seen = ""
+    if a.video and a.prog == "fbtest":
+        problems += video.check_fbtest(prefix, "cea480p")
+        seen = "; 2 frames decoded from the HDMI pins have the mode's timing and the expected pictures"
     what = {"verilator": "RTL, Verilator", "iverilog": "RTL, Icarus",
             "gate": "netlist after synthesis, Verilator"}[a.sim]
-    label = f"Board, {a.test} bootloader test ({what})"
+    label = f"Board{' with HDMI' if a.video else ''}, {a.test} bootloader test ({what})"
     if problems:
         print(f"{label}: FAILED")
         for p in problems:
             print("  " + p)
         sys.exit(1)
     loaded = f"sw/tiny ({len(tiny)} bytes)" + (f" and sw/{a.prog} ({len(data)} bytes, {a.march})" if a.test == "full" else "")
+    if a.test == "load":
+        loaded = f"sw/{a.prog} ({len(data)} bytes, {a.march})"
     print(f"{label}: loaded {loaded} over the UART, {len(expected)} bytes of output as expected, "
-          f"{result.split('cycles=')[-1]} cycles")
+          f"{result.split('cycles=')[-1]} cycles{seen}")
 
 
 if __name__ == "__main__":
