@@ -203,7 +203,9 @@ Apicula: the rules of this project forbid opening issues.
   `build/random/seed0.elf`'s text on the two machines would. The README now
   says which binutils its count is from.
 - The README's "0 of 5 OS" is replaced by counts for the new roadmap, and
-  item 1 of `Needs owner` (try the bitstream) is gone, as asked.
+  item 1 of `Needs owner` (try the bitstream) is gone, as asked. The fourth
+  note (G1 and X3) arrived while this run was finishing; its two entries
+  are in the README's counts.
 
 ### Not done, or weaker than it sounds
 

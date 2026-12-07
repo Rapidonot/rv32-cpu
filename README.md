@@ -12,7 +12,7 @@ the rules it follows and `ROADMAP.md` for the plan.
 |---|---|
 | Last run | 2026-12-07 (sixth scheduled run) |
 | Current milestone | S0 - supervisor mode and virtual memory in the core (not started). In this run: M10 (framebuffer, demo, HDMI build) and K1 (the January kit, `january/`). **Nothing has been on a board; the board arrives in January 2027** |
-| Milestones done | 11 of 11 CPU (M0 to M10); January kit 1 of 1 (K1, to be kept current); operating system 0 of 8 (S0 to S7); beyond 0 of 3 (L1, X1, X2) |
+| Milestones done | 11 of 11 CPU (M0 to M10); January kit 1 of 1 (K1, to be kept current); operating system 0 of 8 (S0 to S7) and the GPU among them 0 of 1 (G1); beyond 0 of 4 (L1, X1, X2, X3) |
 | SoC | RAM, UART, CLINT-style timer, GPIO around the core, optionally a boot ROM with a UART bootloader, and optionally video: a framebuffer of 160 x 120 pixels in sixteen colours from a palette, shown in 720x480p (`docs/SOC.md`); C runtime and small libc in `sw/` |
 | Core | five-stage pipeline, RV32IMAC + Zicsr + Zifencei, machine mode: exceptions, software/timer/external interrupts, vectored `mtvec`, PMP (4 entries), misaligned loads/stores, LR/SC and AMOs, compressed instructions (parameter `RVC`), static branch prediction (parameter `BPRED`); divider with short cuts for small dividends; multiplier single-cycle, or iterative at four bits or one bit per cycle, by parameter |
 | Official ISA tests | 78 passed, 0 failed, 0 skipped: rv32ui (43), rv32mi (16), rv32um (8), rv32ua (10), rv32uc (1) in the official `p` environment (`make isa`) |
