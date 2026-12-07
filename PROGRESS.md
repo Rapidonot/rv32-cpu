@@ -17,7 +17,9 @@ every disk consistent, where finishing or forgetting the log's entry and
 freeing nameless files are the only repairs it may make. All of it is in
 `make os-check`, which `make check` runs, on the reference model and on
 the RTL in Verilator. The gate was green on arrival (`CHECK PASSED`).
-GATE_SENTENCE Next is S3 (userland). **Nothing has been on a board.**
+It is green now with S2 merged: one uninterrupted `make check` on the
+final tree, `CHECK PASSED`, 44 minutes with the builds in place (the
+filesystem tests added about ten). Next is S3 (userland). **Nothing has been on a board.**
 
 Read these first:
 
@@ -102,7 +104,10 @@ The filesystem itself was written in the eighth run on `claude/wip-fs`
 - Three SoC mutants in `tests/mutants.txt` no longer applied, because the
   disk's decoding had changed the lines they name (`soc_reads_ram_only`,
   `soc_video_pix_as_reg`, `soc_video_reg_as_gpio`); ported to the new
-  lines, same bugs. MUTANT3_SENTENCE
+  lines, same bugs. Run again
+  (`scripts/run_mutants.py --match ...`): 3 of 3 caught (the first two by
+  the SoC and video tests, in a run that was then stopped by the session's
+  time limit on background commands; the third in a run of its own).
 
 ### Evidence
 
