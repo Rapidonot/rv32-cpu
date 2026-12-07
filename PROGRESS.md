@@ -271,8 +271,11 @@ OS session hello (RTL, Icarus): as expected, 27 characters typed, 1468022 clock 
     that statement gets through, just; inside the test file, with more
     already allocated, it does not.) So this is the
     test needing more memory than I gave it, not a fault, and the next
-    try should have 64 MiB; I started one and stopped it to leave the
-    processors to the gate. On the way I made `sbrk` refuse a heap larger
+    try should have 64 MiB. I started one with eight files
+    (`sort vararg goto bitwise utf8 tpack locals closure`) and had to stop
+    it after twenty minutes of host time, when this run's time was up:
+    it prints only at its end, so **there is no result from it**, not
+    even for `sort.lua`. On the way I made `sbrk` refuse a heap larger
     than all of RAM, which it could never have kept (the kernel still
     promises more than may be free, as S1's out-of-memory test requires);
     `ktest.c` checks it and a mutant without it is caught. That is on the
