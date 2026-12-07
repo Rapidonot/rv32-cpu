@@ -13,7 +13,7 @@ scripts and jobs, the usual small tools, and a full-screen editor.
 ```
 make os-check        # kernel tests, filesystem tests, sessions: on the reference model and on the RTL
 make os-test         # only the sessions at the shell
-make os-mutants      # 107 deliberate bugs, each must make those tests fail
+make os-mutants      # 123 deliberate bugs, each must make those tests fail
 scripts/run_os.py -v # boot the kernel's test suite on the reference model and show the console
 scripts/os_session.py -v --only shell   # boot the system, type a session at its shell, show the console
 ```
@@ -288,7 +288,7 @@ not comparable (the model counts instructions).
 `make os-mutants` proves the suite can fail: each of the 44 bugs in
 `tests/os_mutants.txt` in the kernel and the firmware must change the
 output (the 27 filesystem ones are judged by the filesystem's tests and
-the 36 userland ones by the sessions, both below). It runs on the
+the 52 userland ones by the sessions, both below). It runs on the
 reference model only.
 
 ### The filesystem's tests
@@ -349,9 +349,10 @@ the script.
 | `shell` | every tool, pipes, redirection, quoting, variables, patterns, arithmetic, `if`, `while`, `for`, exit statuses, a command over three lines, a syntax error, a copy of the shell made with `cp` and run |
 | `jobs` | `&`, `jobs`, `kill %1`, `fg` and control-C, `wait`, control-C at `sleep`, at a pipeline of three, at a loop of the shell's own, and at the prompt; `cat` reading the console to control-D; programs ended by signals 11 and 9 |
 | `script` | scripts run with `sh`, by name and with `.`; arguments, `"$@"`, `shift`, `exit`; `break` and `continue`; a script written at the console with `cat >`; one that loops forever into `head` |
+| `libc` | `os/bin/libtest.c`, the C library tested from the inside: nine groups of checks (strings and memory at every alignment, `ctype`, `strtol` and friends, `qsort`, `malloc`/`realloc`/`free` under churn and that freed memory is used again, 40 `printf` formats and `snprintf`'s limits, `setjmp`/`longjmp`, `stdio` on files with seeking and more open files than there are slots, directories, `rename`, `getcwd`, `dup2`), then the `atexit` functions and the flush at exit |
 | `edit` | four visits to the editor: typing, moving, find (also around the end of the text), go to line, cut and paste, save; leaving without saving; paging through a longer file; then `cat` of what was saved |
 
-All five run on the reference model and on the RTL in Verilator (124
+All six run on the reference model and on the RTL in Verilator (141
 million clock cycles together), `hello` on Icarus too.
 
 **How the typing works** (`tb/tb_soc.v`, `+uart_idle`; the reference model
@@ -367,8 +368,8 @@ three programs from the disk takes the RTL half a million. What this way
 of typing cannot do is type at a moment the system is not waiting, so
 type-ahead and races between keys and programs are not tested.
 
-`make os-mutants` judges the 36 userland bugs in `tests/os_mutants.txt`
-(the `u_` ones: 4 in the console, 12 in the shell, 8 in the tools, 5 in
+`make os-mutants` judges the 52 userland bugs in `tests/os_mutants.txt`
+(the `u_` ones: 4 in the console, 12 in the shell, 8 in the tools, 21 in
 the library, 7 in the editor) by these sessions on the reference model.
 
 ## What is not there

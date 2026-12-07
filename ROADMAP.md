@@ -374,11 +374,13 @@ touched the OS).
     (`&`, `jobs`, `fg`, `wait`, `kill %N`, control-C for the job in front).
   - [x] 22 tools in `os/bin` and the editor `os/bin/edit.c`.
   - [x] `make os-test` (`scripts/os_session.py`), in `make os-check` and so
-    in `make check`: five typed sessions on the reference model and on
+    in `make check`: six typed sessions on the reference model and on
     the RTL (Verilator; Icarus the shortest), console output compared
     byte for byte, the editor's screens too, the disk checked afterwards.
+    One of them runs `os/bin/libtest.c`, which tests the C library
+    function by function.
     For it the testbench and the reference model learnt to type when the
-    system is ready (`+uart_idle`, `tb/tb_soc.v`). 36 userland mutants
+    system is ready (`+uart_idle`, `tb/tb_soc.v`). 52 userland mutants
     (`u_`), each caught.
   - [ ] Not done. The library is not yet "sufficient to compile existing
     software" in the sense S4 will test: no floating point, `scanf`,
