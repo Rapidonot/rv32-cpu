@@ -196,12 +196,18 @@ soc-test hello: sim-soc sim-soc-iverilog
 OS_VEXTRA  = -GSUPERVISOR=1 -GPMP_ENTRIES=4 -GRAM_WORDS=1048576 -GRAM_AW=20
 OS_IVEXTRA = -Ptb_soc_iverilog.SUPERVISOR=1 -Ptb_soc_iverilog.PMP_ENTRIES=4 -Ptb_soc_iverilog.RAM_WORDS=1048576 -Ptb_soc_iverilog.RAM_AW=20
 OS_MAX_CYCLES ?= 400000000
+# The filesystem (scripts/os_fs_test.py): reboot, stress and power loss, on
+# a disk that the model and the testbench provide (-GDISK=1 is not needed:
+# tb_soc always has one, empty without +disk). On the RTL with fewer cuts.
+OS_FS_RTL_CUTS ?= 12
 os-check: ref os-verilator
 	python3 scripts/os_mutants.py --check
 	python3 scripts/run_os.py --on ref
 	python3 scripts/run_os.py --on ref --init smoke
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os IVEXTRA="$(OS_IVEXTRA)" sim-soc-iverilog
 	python3 scripts/run_os.py --on iverilog --init smoke
+	python3 scripts/os_fs_test.py
+	python3 scripts/os_fs_test.py --on verilator --cuts $(OS_FS_RTL_CUTS) --quick-cuts 6
 
 # The part of it that scripts/run_mutants.py --os uses.
 os-verilator:

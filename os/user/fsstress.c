@@ -1,6 +1,7 @@
 /* fsstress.c - a workload for the power-loss test, run as the first
  * process: a fixed pseudo-random sequence of appends, large writes,
- * truncations, removals, links and directories under /s.
+ * truncations, removals, links, directories and files that are open
+ * without a name, under /s.
  *
  * Everything it writes is made of 64-byte records that carry a checksum,
  * and every write() is a whole number of records. Since the filesystem
@@ -64,14 +65,14 @@ static int check_all(int *files, int *records) {
 
 int main(void) {
     static uint8_t out[REC * 300];
-    int files = 0, records = 0, ops = 0;
+    int files = 0, records = 0, ops = 0, nameless = -1;
     mkdir("/s");
     int bad = check_all(&files, &records);
     printf("stress: found %d files with %d records, %d bad\n", files, records, bad);
     if (bad) return 1;
     uint32_t seq = 0;
     for (ops = 0; ops < 400; ops++) {
-        uint32_t f = rnd() % NFILES, what = rnd() % 20;
+        uint32_t f = rnd() % NFILES, what = rnd() % 22;
         char name[12], other[12];
         file_name(name, f);
         memcpy(other, name, sizeof name);
@@ -93,6 +94,16 @@ int main(void) {
             unlink(name);
         } else if (what < 19) {                         /* give it a second name, or take that away */
             if (link(name, other) != 0) unlink(other);
+        } else if (what >= 20) {
+            /* A file with no name, kept open over the operations that
+             * follow: if the power goes meanwhile, its blocks belong to
+             * nobody, and the next start has to give them back. */
+            if (nameless >= 0) close(nameless);
+            nameless = open("/s/n", O_RDWR | O_CREAT);
+            unlink("/s/n");
+            uint32_t n = 1 + rnd() % 40;
+            for (uint32_t i = 0; i < n; i++) make_record(out + i * REC, 8, seq++);
+            if (nameless >= 0) write(nameless, out, (int)(n * REC));
         } else {                                        /* a directory with a file in it, removed again */
             mkdir("/s/d");
             int fd = open("/s/d/t", O_WRONLY | O_CREAT);
@@ -101,6 +112,7 @@ int main(void) {
             unlink("/s/d");
         }
     }
+    if (nameless >= 0) close(nameless);
     files = records = 0;
     bad = check_all(&files, &records);
     printf("stress: %d operations done, %d files with %d records, %d bad\n", ops, files, records, bad);

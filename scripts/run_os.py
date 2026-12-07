@@ -34,7 +34,9 @@ import run_isa_tests as isa  # noqa: E402
 import run_soc  # noqa: E402
 
 # OS_ROOT in the environment: another copy of os/ (one with a deliberate bug).
+# OS_OUT: where to build it and keep its disks (default build/os).
 OS = Path(os.environ.get("OS_ROOT", isa.ROOT / "os")).resolve()
+OUTDIR = Path(os.environ.get("OS_OUT", isa.BUILD / "os")).resolve()
 FW_SIZE = 0x4000
 DEFAULT_RAM = 4 << 20
 CFLAGS = ["-march=rv32imac_zicsr", "-mabi=ilp32", "-O2", "-Wall", "-Wextra", "-Werror",
@@ -57,7 +59,7 @@ def build(init="ktest", ram=DEFAULT_RAM, OS=OS, out=None):
     (scripts/os_mutants.py builds changed copies of it); out: where to build."""
     prefix = isa.find_prefix()
     gcc, objcopy = prefix + "gcc", prefix + "objcopy"
-    out = out or isa.BUILD / "os" / (init if ram == DEFAULT_RAM else f"{init}.ram{ram}")
+    out = out or OUTDIR / (init if ram == DEFAULT_RAM else f"{init}.ram{ram}")
     out.mkdir(parents=True, exist_ok=True)
     CFLAGS = globals()["CFLAGS"] + [f"-I{OS / 'include'}"]
 

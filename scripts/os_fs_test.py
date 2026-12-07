@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The filesystem's tests (roadmap S2): reboot, stress, power loss.
 
-Usage: scripts/os_fs_test.py [--on ref] [--cuts N] [-v]
+Usage: scripts/os_fs_test.py [--on ref|verilator] [--cuts N] [--quick-cuts N] [--fail-fast] [-v]
 
 1. Reboot. The system is started with a new disk and os/user/fstest.c as
    its first process, which tests the file system calls and leaves files
@@ -22,7 +22,14 @@ Usage: scripts/os_fs_test.py [--on ref] [--cuts N] [-v]
    repairs; every file on it must consist of whole valid records (a write
    happened entirely or not at all); and the system must start from it,
    find the same, and run the workload to its end, leaving a disk that is
-   consistent without repairs.
+   consistent without repairs. Then --quick-cuts more cuts at disk writes
+   get the first half of that only: the disk is checked, nothing is
+   started from it.
+4. Crafted logs. Onto the disk the stress run left, a log entry is written
+   by hand that puts known contents into two unused blocks. Complete, the
+   kernel must carry it out at the next start, each block to its place;
+   with the entry's second block not all there (as a disk that writes out
+   of order could leave it), the checksum must make the kernel ignore it.
 """
 import argparse
 import random
@@ -73,12 +80,22 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--on", choices=["ref", "verilator"], default="ref")
     ap.add_argument("--cuts", type=int, default=24)
+    ap.add_argument("--quick-cuts", type=int, default=40,
+                    help="further cuts at disk writes, checked on the host without a restart")
+    ap.add_argument("--fail-fast", action="store_true",
+                    help="stop at the first part that fails (scripts/os_mutants.py)")
     ap.add_argument("-v", action="store_true")
     a = ap.parse_args()
     what = {"ref": "reference model", "verilator": "RTL, Verilator"}[a.on]
-    out = run_os.isa.BUILD / "os" / "fs_test"
+    out = run_os.OUTDIR / "fs_test"
     out.mkdir(parents=True, exist_ok=True)
     fail = []
+
+    def stop_if_failed():
+        if fail and a.fail_fast:
+            for f in fail[:10]:
+                print("  " + f)
+            sys.exit(1)
 
     def expect(output, name):
         p = run_os.compare(output, (run_os.OS / "tests" / name).read_text())
@@ -110,6 +127,8 @@ def main():
     print(f"Filesystem, reboot ({what}): " + ("FAILED" if fail else
           "7 tests on a new disk, restart, the files are there; both disks consistent"), flush=True)
 
+    stop_if_failed()
+
     # 2. Stress to the end.
     n1 = len(fail)
     ds = out / "stress.img"
@@ -126,6 +145,8 @@ def main():
           f"400 operations in {total} {'instructions' if a.on == 'ref' else 'clock cycles'}, "
           f"disk consistent, {files} files with {records} whole records"), flush=True)
 
+    stop_if_failed()
+
     # 3. Power loss at fixed pseudo-random moments of that run.
     n2 = len(fail)
     rnd = random.Random(2026)
@@ -134,7 +155,7 @@ def main():
     # change writes the block once to commit and once to clear it.
     result, _ = boot("fsstress", a.on, "new", None, cut_block=1) if total else ("", "")
     header_writes = int(result.split("disk_writes=")[-1].split()[0]) if "disk_writes=" in result else 0
-    n_time, n_header = a.cuts // 2, (a.cuts - a.cuts // 2) // 3
+    n_time, n_header = a.cuts // 4, a.cuts // 6
     cuts = [(rnd.randrange(total // 20, total), 0, None) for _ in range(n_time)] if total else []
     cuts += [(0, rnd.randrange(1, writes), None) for _ in range(a.cuts - n_time - n_header)] if writes else []
     # Within the first four of a commit's 512 header words: the count is
@@ -168,12 +189,77 @@ def main():
             fail.append(f"cut at {cut}: the system found '{found}', the checker {files} files with {records} records")
         else:
             check_disk(dr, f"cut at {cut}, after the restart", False)
+        if len(fail) > n2 and a.fail_fast:
+            break
         if a.v:
             print(f"  cut at {cut}: {len(repairs)} repairs, {files} files, {records} records", flush=True)
-    print(f"Filesystem, power loss ({what}): " + ("FAILED" if len(fail) > n2 or not cuts else
-          f"{len(cuts)} cuts: every disk consistent ({replayed} with a change to finish from the log, "
+    # More cuts at disk writes, judged on the host only (no restart), which
+    # makes them cheap enough to have many: a change that is not atomic
+    # shows only if the cut falls between particular blocks of it.
+    quick = 0
+    for i in range(a.quick_cuts if writes and not (a.fail_fast and len(fail) > n2) else 0):
+        at_write = rnd.randrange(1, writes)
+        dc = out / "quick_cut.img"
+        result, output = boot("fsstress", a.on, "new", dc, disk_cut=at_write)
+        if not result.startswith("RESULT TIMEOUT"):
+            fail.append(f"cut at disk write {at_write}: expected the run to be cut off, got {result}")
+            continue
+        repairs, fixed = check_disk(dc, f"cut at disk write {at_write}", True)
+        replayed += sum("finished" in r for r in repairs)
+        forgotten += sum("forgot" in r for r in repairs)
+        orphans += sum("no name" in r for r in repairs)
+        files, records, problems = records_ok(fixed)
+        cut_records += records
+        fail += [f"cut at disk write {at_write}: {p}" for p in problems[:1]]
+        quick += 1
+        if len(fail) > n2 and a.fail_fast:
+            break
+    power_failed = len(fail) > n2 or not cuts
+    power_line = (
+          f"{len(cuts) + quick} cuts: every disk consistent ({replayed} with a change to finish from the log, "
           f"{forgotten} with a half-written one to forget, {orphans} nameless files freed), "
-          f"{cut_records} records all whole, every restart ran the workload to its end"),
+          f"{cut_records} records all whole, every restart ran the workload to its end"
+          + (f"; that count includes {quick} more cuts at disk writes whose disks were checked without a restart"
+             if quick else ""))
+    print(f"Filesystem, power loss ({what}): " + ("FAILED" if power_failed else power_line), flush=True)
+    stop_if_failed()
+
+    # 4. Logs written by hand, onto the disk the stress run left.
+    n3 = len(fail)
+    if ds.exists() and not fail:
+        base = osfs.Image(ds.read_bytes())
+        targets = [base.nblocks - 2, base.nblocks - 1]          # two blocks nothing uses
+        new = [bytes([0xa5, i]) * (osfs.BSIZE // 2) for i in range(2)]
+        if any(base.bit(t) for t in targets):
+            fail.append("crafted log: the last blocks of the stress disk are in use")
+            targets = []
+        for damaged in ([False, True] if targets else []):
+            img = osfs.Image(ds.read_bytes())
+            for i, b in enumerate(new):
+                img.put(img.log_start + 1 + i, b)
+            head = struct.pack("<4I", 2, osfs.log_sum(2, targets, new), *targets)
+            img.put(img.log_start, head.ljust(osfs.BSIZE, b"\0"))
+            if damaged:                                         # as if the header had reached the disk first
+                img.put(img.log_start + 2, new[1][:-4] + b"\0\0\0\0")
+            label = "crafted log, " + ("second block incomplete" if damaged else "complete")
+            din, dout = out / f"crafted{int(damaged)}.img", out / f"crafted{int(damaged)}_after.img"
+            din.write_bytes(bytes(img.d))
+            result, output = boot("fsstress", a.on, din, dout)
+            said = "finished an interrupted change of 2 blocks" in output
+            if not result.startswith("RESULT EXIT") or "400 operations done" not in output:
+                fail.append(f"{label}: the start did not go well: {result}: {output.splitlines()[-3:]}")
+                continue
+            after = osfs.Image(dout.read_bytes())
+            got = [after.block(t) for t in targets]
+            want = [base.block(t) for t in targets] if damaged else new
+            if said == damaged:
+                fail.append(f"{label}: the kernel " + ("finished it" if said else "did not finish it"))
+            elif got != want:
+                fail.append(f"{label}: blocks {targets} are not what they should be after the start")
+            else:
+                check_disk(dout, label, False)
+    print(f"Filesystem, crafted logs ({what}): " + ("FAILED" if len(fail) > n3 else
+          "a complete entry is carried out, block for block; one whose second block is not all there is ignored"),
           flush=True)
     for f in fail[:10]:
         print("  " + f)
@@ -181,4 +267,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except run_os.BuildError as e:
+        print(f"error: {e}")
+        sys.exit(2)

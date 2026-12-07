@@ -13,8 +13,10 @@ its second variant adds the framebuffer and an HDMI output.
 | `0x0200_0000` | 64 KiB | timer and software interrupt (CLINT layout) | `soc/soc_timer.v` |
 | `0x1000_0000` | 16 bytes | UART | `soc/soc_uart.v` |
 | `0x1001_0000` | 8 bytes | GPIO | in `soc/rv32_soc.v` |
+| `0x1002_0000` | 4 bytes | size of the disk in bytes, read only; 0 if there is none | in `soc/rv32_soc.v` |
 | `0x2000_0000` | 4 bytes per pixel | framebuffer, only if `VIDEO` = 1 | `soc/soc_video.v` |
 | `0x2002_0000` | 128 bytes | video registers and palette, only if `VIDEO` = 1 | `soc/soc_video.v` |
+| `0x3000_0000` | up to 64 MiB | the disk's contents, only if `DISK` = 1: a memory outside the SoC | ports `disk_*` of `soc/rv32_soc.v` |
 | `0x8000_0000` | `RAM_WORDS` x 4 bytes | RAM; the core starts executing here unless there is a boot ROM | `soc/soc_ram.v` |
 
 An access anywhere else, or to an address in a device's range where there is
@@ -57,6 +59,31 @@ does nothing but read while a program arrives: at 115200 baud a byte takes
 |---|---|---|
 | `0x0` | outputs | bits 5:0, read/write; meant for the six LEDs |
 | `0x4` | inputs | bits 1:0, read only, synchronised; meant for the two buttons |
+
+### Disk, `0x1002_0000` and `0x3000_0000`
+
+The disk is memory that keeps its contents without power: the words at
+`0x3000_0000`, as many bytes as the register at `0x1002_0000` says, read
+and written like RAM (a word a cycle, byte strobes honoured). An access
+beyond its size is a bus error. The memory itself is outside the SoC,
+behind the ports `disk_en`, `disk_addr`, `disk_wstrb`, `disk_wdata`,
+`disk_rdata` (the word asked for, one cycle later) and `disk_bytes`. With
+`DISK` = 0, the default, the size register reads 0 and nothing is at
+`0x3000_0000`; the board designs are built that way and tie the ports off.
+
+So far the disk exists in simulation only. `tb/tb_soc.v` is the memory, and
+the reference model has the same device (`+soc=1`); both take
+
+| | |
+|---|---|
+| `+disk=<file>` | the disk's contents at the start (the testbench: hex words; the model: the raw image) |
+| `+disk_out=<file>` | where to write the contents when the run ends, however it ends |
+| `+disk_cut=<n>` | end the run right after the n-th word written to the disk: a power loss in the middle of a change |
+| `+disk_cut_block=<b>` | with `+disk_cut`: count only words written to 1 KiB block b |
+
+and report `disk_writes=` in their `RESULT` line. A disk for a board (an
+SD card over SPI) is roadmap S7; it would be a device one waits for, not
+memory.
 
 ### Video, `0x2000_0000` and `0x2002_0000`
 
@@ -141,6 +168,7 @@ contents read from two hex files that `scripts/build_boot.py` writes from
 | `RVC` | 1 | passed to the core: the C extension, so programs may be compiled to compressed code (`-march=rv32imac`) |
 | `BPRED` | 1 | passed to the core: static branch prediction |
 | `SUPERVISOR` | 0 | passed to the core: 1 gives it supervisor and user modes and Sv32 paging, for the operating system (`docs/OS.md`). The SoC's own interrupts stay machine interrupts (timer, software, UART); firmware in machine mode hands them to a kernel. Used in simulation only so far, with `PMP_ENTRIES` = 4 and 4 MiB of RAM |
+| `DISK` | 0 | 1: the `disk_*` ports lead to a disk (above). Simulation only |
 | `BOOT_ROM` | 0 | 1: the boot ROM exists and the core starts in it. 0: the core starts at the beginning of RAM, which a testbench has filled |
 | `BOOT_AW` | 8 | address bits of the boot ROM: 2^8 words, 1 KiB |
 | `RAM_KIND` | 0 | how RAM is built: 0 `soc_ram.v` (the design), 1 `soc_ram_banks.v` (blocks of 2,048 x 8), 2 `soc_ram_lut.v` (LUT RAM, at most 128 words). 1 and 2 are for the fallback designs of `docs/FPGA.md` |

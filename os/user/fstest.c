@@ -93,6 +93,8 @@ static int t_files(void) {
     fd = open("/t/a", O_WRONLY);
     CHECK(fd >= 0 && read(fd, &c, 1) == -1 && close(fd) == 0);
     CHECK(open("/t/a", 3) == -1 && open("/t/a", 0x8000) == -1);
+    fd = open("/t/a", O_RDONLY | O_TRUNC);                /* may not write: does not empty it either */
+    CHECK(fd >= 0 && close(fd) == 0 && is("/t/a", "x"));
     /* A hole: bytes never written read as zeros. */
     fd = open("/t/hole", O_RDWR | O_CREAT);
     CHECK(fd >= 0 && lseek(fd, 70000, SEEK_SET) == 70000 && write(fd, "end", 3) == 3);
@@ -150,6 +152,10 @@ static int t_dirs(void) {
     /* Names: 28 characters are the limit. */
     CHECK(put("/abcdefghijklmnopqrstuvwxyz01", "28") == 0 && is("/abcdefghijklmnopqrstuvwxyz01", "28"));
     CHECK(put("/abcdefghijklmnopqrstuvwxyz012", "29") == -1 && !is("/abcdefghijklmnopqrstuvwxyz012", "28"));
+    /* All 28 count: two names that differ in the last one only. */
+    CHECK(!is("/abcdefghijklmnopqrstuvwxyz02", "28") && put("/abcdefghijklmnopqrstuvwxyz02", "other") == 0);
+    CHECK(is("/abcdefghijklmnopqrstuvwxyz01", "28") && is("/abcdefghijklmnopqrstuvwxyz02", "other"));
+    CHECK(unlink("/abcdefghijklmnopqrstuvwxyz02") == 0 && is("/abcdefghijklmnopqrstuvwxyz01", "28"));
     CHECK(unlink("/abcdefghijklmnopqrstuvwxyz01") == 0);
     /* Many files in one directory; the entries of removed ones are reused. */
     CHECK(mkdir("/many") == 0 && chdir("/many") == 0);

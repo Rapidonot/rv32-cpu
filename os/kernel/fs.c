@@ -250,10 +250,11 @@ static void iupdate(struct inode *ip) {
 
 /* A new inode of the given type, or 0 if there is none free. */
 static struct inode *ialloc(uint16_t type) {
-    for (uint32_t inum = 1; inum < sb.ninodes; inum++) {
-        struct buf *b = bread(sb.inode_start + inum / IPB);
-        struct dinode *d = disk_inode(b, inum);
-        if (d->type == T_FREE) {
+    for (uint32_t blk = 0; blk * IPB < sb.ninodes; blk++) {         /* a block of inodes at a time */
+        struct buf *b = bread(sb.inode_start + blk);
+        for (uint32_t inum = blk * IPB; inum < (blk + 1) * IPB && inum < sb.ninodes; inum++) {
+            struct dinode *d = disk_inode(b, inum);
+            if (inum == 0 || d->type != T_FREE) continue;
             memset(d, 0, sizeof *d);
             d->type = type;
             log_write(b);
@@ -398,27 +399,43 @@ static int name_eq(const char *a, const char *b) {
     return 1;
 }
 
+/* Look through directory dp from offset `from`, a block at a time, for
+ * the first entry that is: named `name` (what = DIR_NAMED), free
+ * (DIR_FREE) or in use (DIR_USED). Returns its offset, with the inode
+ * number it holds in *inum; dp->size if there is none. */
+enum { DIR_NAMED, DIR_FREE, DIR_USED };
+static uint32_t dir_scan(struct inode *dp, int what, const char *name, uint32_t from, uint32_t *inum) {
+    uint32_t off = from;
+    while (off < dp->size) {
+        uint32_t addr = bmap(dp, off / BSIZE, 0), end = (off / BSIZE + 1) * BSIZE;
+        struct buf *b = addr ? bread(addr) : 0;         /* a hole would be free entries */
+        if (end > dp->size) end = dp->size;
+        for (; off < end; off += sizeof(struct dirent)) {
+            const struct dirent *de = b ? (const struct dirent *)(const void *)(b->data + off % BSIZE) : 0;
+            uint32_t n = de ? de->inum : 0;
+            if (what == DIR_NAMED ? (n && name_eq(de->name, name)) : what == DIR_FREE ? !n : n != 0) {
+                if (inum) *inum = n;
+                if (b) brelse(b);
+                return off;
+            }
+        }
+        if (b) brelse(b);
+    }
+    return dp->size;
+}
+
 /* The inode that name stands for in directory dp (counted), or 0. */
 struct inode *dirlookup(struct inode *dp, const char *name, uint32_t *poff) {
-    struct dirent de;
-    for (uint32_t off = 0; off < dp->size; off += sizeof de) {
-        if (readi(dp, 0, (uint32_t)&de, off, sizeof de) != sizeof de) panic("dirlookup");
-        if (de.inum && name_eq(de.name, name)) {
-            if (poff) *poff = off;
-            return iget(de.inum);
-        }
-    }
-    return 0;
+    uint32_t inum = 0, off = dir_scan(dp, DIR_NAMED, name, 0, &inum);
+    if (off >= dp->size) return 0;
+    if (poff) *poff = off;
+    return iget(inum);
 }
 
 /* Add an entry (in a transaction). -1 if the disk is full. */
 int dirlink(struct inode *dp, const char *name, uint32_t inum) {
     struct dirent de;
-    uint32_t off;
-    for (off = 0; off < dp->size; off += sizeof de) {
-        if (readi(dp, 0, (uint32_t)&de, off, sizeof de) != sizeof de) panic("dirlink");
-        if (!de.inum) break;
-    }
+    uint32_t off = dir_scan(dp, DIR_FREE, 0, 0, 0);
     memset(&de, 0, sizeof de);
     de.inum = inum;
     for (int i = 0; i < DIRSIZ && name[i]; i++) de.name[i] = name[i];
@@ -426,12 +443,7 @@ int dirlink(struct inode *dp, const char *name, uint32_t inum) {
 }
 
 int dir_empty(struct inode *dp) {
-    struct dirent de;
-    for (uint32_t off = 2 * sizeof de; off < dp->size; off += sizeof de) {
-        if (readi(dp, 0, (uint32_t)&de, off, sizeof de) != sizeof de) panic("dir_empty");
-        if (de.inum) return 0;
-    }
-    return 1;
+    return dir_scan(dp, DIR_USED, 0, 2 * sizeof(struct dirent), 0) >= dp->size;
 }
 
 /* ---- path names ---------------------------------------------------------------------- */
@@ -551,6 +563,26 @@ int fs_link(const char *old, const char *new) {
     return 0;
 }
 
+/* Files that were open but had no name any more when the machine stopped:
+ * nobody can reach them now. Give their blocks and inodes back. */
+static void free_nameless(void) {
+    uint32_t freed = 0;
+    for (uint32_t inum = 1; inum < sb.ninodes; inum++) {
+        struct buf *b = bread(sb.inode_start + inum / IPB);
+        const struct dinode *d = disk_inode(b, inum);
+        int nameless = d->type != T_FREE && d->nlink == 0;
+        brelse(b);
+        if (!nameless) continue;
+        begin_op();
+        struct inode *ip = iget(inum);
+        if (!ip) panic("free_nameless");
+        iput(ip);                                       /* the last reference, no name: freed */
+        end_op();
+        freed++;
+    }
+    if (freed) kprintf("filesystem: freed %u files that had no name\n", freed);
+}
+
 /* ---- mount ------------------------------------------------------------------------------ */
 void fs_init(void) {
     static uint8_t block[BSIZE] __attribute__((aligned(4)));
@@ -569,5 +601,6 @@ void fs_init(void) {
     log_recover();
     alloc_hint = sb.data_start;
     fs_mounted = 1;
+    free_nameless();
     kprintf("disk: %u blocks, %u inodes\n", sb.nblocks, sb.ninodes);
 }

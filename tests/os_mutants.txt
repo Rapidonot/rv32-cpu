@@ -182,3 +182,144 @@
 @os/fw/fw.c
 -            regs[R_A0] = rx_buf[rx_tail++ % RX_SIZE];
 +            regs[R_A0] = rx_buf[rx_tail % RX_SIZE];
+
+# -------------------------------------------------------------- filesystem
+# Mutants named fs_* are judged by the filesystem's tests
+# (scripts/os_fs_test.py: reboot, stress, power loss) instead of ktest.
+
+== fs_commit_without_header: a change is never recorded as complete in the log
+@os/kernel/fs.c
+-    disk_write(sb.log_start, head.raw);                 /* 2: the header: now it has happened */
++    (void)head;
+
+== fs_home_before_log: blocks go to their places before the log has them
+@os/kernel/fs.c
+-        disk_write(sb.log_start + 1 + i, b->data);
++        disk_write(sb.log_start + 1 + i, b->data); disk_write(b->blockno, b->data);
+
+== fs_recover_ignores_checksum: recovery trusts a half-written header
+@os/kernel/fs.c
+-        if (sum == head.h.sum) {
++        if (sum == head.h.sum || 1) {
+
+== fs_recover_forgets: recovery clears the log without finishing its change
+@os/kernel/fs.c
+-                disk_write(head.h.block[i], block);
++                (void)block;
+
+== fs_recover_wrong_block: recovery puts each logged block one place too far
+@os/kernel/fs.c
+-                disk_read(sb.log_start + 1 + i, block);
++                disk_read(sb.log_start + 1 + (i + 1) % head.h.n, block);
+
+== fs_log_never_cleared: the log's header stays after the change is done
+@os/kernel/fs.c
+-    log_clear();                                        /* 4: done */
++    /* not cleared */
+
+== fs_checksum_skips_data: the log's checksum does not cover the logged blocks
+@os/kernel/fs.c
+-            sum = log_sum(0, sum, block, BSIZE / 4);
++            sum = log_sum(0, sum, block, 0);
+-        sum = log_sum(0, sum, (const uint32_t *)(const void *)b->data, BSIZE / 4);
++        sum = log_sum(0, sum, (const uint32_t *)(const void *)b->data, 0);
+
+== fs_nameless_kept: files without a name are not freed at start
+@os/kernel/fs.c
+-    free_nameless();
++    (void)free_nameless;
+
+== fs_bfree_nothing: freeing a block leaves it marked as used
+@os/kernel/fs.c
+-    b->data[bit / 8] &= (uint8_t)~(1u << (bit % 8));
++    b->data[bit / 8] &= 0xff;
+
+== fs_balloc_twice: a block that is in use is given out again
+@os/kernel/fs.c
+-        if (!(b->data[bit / 8] & (1u << (bit % 8)))) {
++        if (!(b->data[bit / 8] & (1u << (bit % 8))) || bn % 97 == 5) {
+
+== fs_new_block_not_zero: a new block keeps what was on the disk
+@os/kernel/fs.c
+-            memset(z->data, 0, BSIZE);
++            (void)z->data;
+
+== fs_unlinked_inode_kept: the last close of a file without a name does not free it
+@os/kernel/fs.c
+-    if (ip->ref == 1 && ip->nlink == 0 && ip->type != T_FREE) {
++    if (ip->ref == 0 && ip->nlink == 0 && ip->type != T_FREE) {
+
+== fs_trunc_leaks_table: truncation does not free the block of block numbers
+@os/kernel/fs.c
+-    free_tree(ip->addrs[NDIRECT], 1);
++    free_tree(ip->addrs[NDIRECT], 0);
+
+== fs_double_indirect_wrong: the second level of block numbers uses the wrong index
+@os/kernel/fs.c
+-        uint32_t index = level == 2 ? bn / NINDIRECT : bn % NINDIRECT;
++        uint32_t index = bn % NINDIRECT;
+
+== fs_size_not_grown: a write past the end does not make the file longer
+@os/kernel/fs.c
+-    if (off + done > ip->size) ip->size = off + done;
++    if (off + done > ip->size + BSIZE) ip->size = off + done;
+
+== fs_read_past_end: a read is not stopped at the end of the file
+@os/kernel/fs.c
+-    if (n > ip->size - off) n = ip->size - off;
++    if (n > ip->size - off + 16) n = ip->size - off + 16;
+
+== fs_link_not_counted: a second name does not count as a link
+@os/kernel/fs.c
+-    ip->nlink++;
++    ip->nlink += 0;
+
+== fs_mkdir_parent_not_counted: a new directory's ".." is not counted in its parent
+@os/kernel/fs.c
+-    if (type == T_DIR) { dp->nlink++; iupdate(dp); }    /* the new directory's ".." */
++    if (type == T_DIR) { iupdate(dp); }
+
+== fs_rmdir_not_empty: a directory with files in it can be removed
+@os/kernel/fs.c
+-    if (ip->type == T_DIR && (!dir_empty(ip) || (cur && ip == cur->cwd) || ip->ref > 1)) {
++    if (ip->type == T_DIR && ((cur && ip == cur->cwd) || ip->ref > 1)) {
+
+== fs_long_name_cut: a name that is too long stands for its first 28 characters
+@os/kernel/fs.c
+-    if (n > DIRSIZ) *toolong = 1;
++    if (n > DIRSIZ) *toolong = 0;
+
+== fs_name_last_character: the 28th character of a name is not compared
+@os/kernel/fs.c
+-    for (int i = 0; i < DIRSIZ; i++) {
++    for (int i = 0; i < DIRSIZ - 1; i++) {
+
+== fs_dir_slot_not_reused: a new entry never takes a removed entry's place
+@os/kernel/fs.c
+-    uint32_t off = dir_scan(dp, DIR_FREE, 0, 0, 0);
++    uint32_t off = dp->size;
+
+== fs_append_ignored: O_APPEND writes at the file position
+@os/kernel/file.c
+-            if (f->append) f->off = f->ip->size;
++            if (f->append) f->off += 0;
+
+== fs_write_one_transaction: a large write is not divided into transactions
+@os/kernel/file.c
+-        const uint32_t piece = (LOG_MAX - 8) * BSIZE;
++        const uint32_t piece = (LOG_MAX + 8) * BSIZE;
+
+== fs_directory_writable: a directory can be opened for writing
+@os/kernel/syscall.c
+-    } else if (ip && !(ip->type == T_DIR && (mode != O_RDONLY || (flags & O_TRUNC)))) {
++    } else if (ip) {
+
+== fs_trunc_readonly: O_TRUNC empties a file opened for reading only
+@os/kernel/syscall.c
+-        if ((flags & O_TRUNC) && ip->type == T_FILE && f->writable) itrunc(ip);
++        if ((flags & O_TRUNC) && ip->type == T_FILE) itrunc(ip);
+
+== fs_chdir_leaks: chdir keeps the old directory's reference
+@os/kernel/syscall.c
+-        if (ip && ip->type == T_DIR) { iput(p->cwd); p->cwd = ip; r = 0; }
++        if (ip && ip->type == T_DIR) { p->cwd = ip; r = 0; }

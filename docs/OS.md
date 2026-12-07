@@ -69,7 +69,8 @@ no locks. What it does:
   explain), SIGILL, SIGTRAP (`ebreak`), SIGBUS, SIGPIPE; and SIGKILL to a
   process that needs a page when none is free.
 - **Files** (`file.c`): file descriptors, 16 per process, shared across
-  `fork` and `dup`. Two kinds of file exist: the console and pipes.
+  `fork` and `dup`. Three kinds of file exist: the console, pipes, and
+  files and directories of the filesystem (below).
 - **Console** (`console.c`): input is collected into lines with echo and
   backspace; control-D ends a line, and on an empty line means end of file.
 - **User pointers are never dereferenced.** A system call reaches user
@@ -81,6 +82,61 @@ Two properties of this core shape the code (they are in
 kernel creates every entry with both set; and its TLB has to be told about
 every change to a page table (`sfence.vma`).
 
+### Filesystem
+
+`os/kernel/fs.c`, with the disk's layout in `os/include/fs.h`; the disk
+itself is the device of `docs/SOC.md`, "Disk": memory that keeps its
+contents. Blocks are 1 KiB:
+
+| block | |
+|---|---|
+| 0 | the superblock: sizes and where the parts start |
+| 1 ... | the log: a header block, then room for the blocks of one change |
+| then | the inodes, 16 to a block (64 bytes each); inode 1 is the root directory |
+| then | the bitmap: a bit per block of the disk, set if it is in use |
+| then | data |
+
+An inode has a type (file, directory, device), a count of the names it
+has, a size, and the numbers of its blocks: 12 directly, 256 more through
+one block of numbers, and 65,536 more through a block of such blocks
+(64 MiB at most). A directory is a file of 32-byte entries, an inode
+number and a name of up to 28 characters; `.` and `..` are entries like
+any other. A file may have several names (`link`), and none: a file that
+is removed while it is open lives until it is closed.
+
+**Every change is all or nothing.** A system call that changes the disk
+collects the blocks it changes in memory (`begin_op` ... `end_op`); then
+`end_op` writes them to the log, then the log's header, which names them
+and carries a checksum over the names and the blocks, then the blocks to
+their own places, then clears the header. If the power goes at any point,
+the next start (`log_recover`) finds either no complete header, in which
+case nothing outside the log was touched and the change never happened,
+or a complete one, in which case it writes the logged blocks to their
+places again and the change has happened. A `write` larger than 32 KiB is
+several such changes, so after a power loss a file ends at one of those
+boundaries. After recovery the kernel frees the files that were open
+without a name when the machine stopped (`free_nameless`): nobody can
+reach them any more.
+
+There is a cache of 64 blocks and a table of 64 inodes in use. Nothing in
+the filesystem ever waits (the disk is memory), so, the kernel not being
+interrupted, it needs no locks; a disk one has to wait for (an SD card,
+S7) will need them.
+
+`exec` loads programs from the disk; if the path names no file there, the
+programs built into the kernel image are tried by the path's last
+component, which is how the first process starts and how a machine
+without a disk works at all. Each process has a current directory.
+
+On the host, `scripts/osfs.py` makes a disk image (`mkfs`), lists and
+reads one (`ls`, `cat`), and checks one (`fsck`): it first does what the
+kernel does at start (finish or forget the log's entry, free nameless
+files) and reports those as repairs, then requires that every block is
+used by exactly one thing and marked so in the bitmap, every free block
+is not, every inode in use has as many names as it says, and every
+directory has its `.` and `..`. Anything else is a problem it does not
+repair.
+
 ### System calls
 
 `ecall` with the number in `a7` and arguments in `a0`-`a2`; the result is in
@@ -91,14 +147,18 @@ every change to a page table (`sfence.vma`).
 | `exit(status)` | ends the process; the low 8 bits of `status` reach the parent |
 | `fork()` | 0 in the child, the child's pid in the parent; fails when the process table is full or fewer than 16 pages are free |
 | `wait(pid, &status, options)` | waits for the child `pid`, or any child if -1; returns its pid. `WNOHANG`: 0 at once if none has ended. `status`: bits 6:0 the signal that killed it, else bits 15:8 its exit status |
-| `exec(path, argv)` | replaces the program; only the last component of `path` is used until there is a filesystem. At most 32 arguments, which must fit in one page with their pointers |
+| `exec(path, argv)` | replaces the program with the file `path`, or with the built-in program of that last component if there is no such file. At most 32 arguments, which must fit in one page with their pointers |
 | `getpid()`, `getppid()` | |
 | `read(fd, buf, n)`, `write(fd, buf, n)`, `close(fd)`, `dup(fd)` | a pipe's `read` waits for data and returns what there is; `write` waits until everything is written |
 | `pipe(fds)` | a pipe of 2,048 bytes; `fds[0]` reads, `fds[1]` writes |
 | `kill(pid, sig)` | `sig` 0 only tests whether the process exists |
 | `sbrk(incr)` | moves the end of the heap, returns the old end |
 | `sleep(ticks)`, `uptime()`, `yield()` | a tick is 100,000 clock cycles |
-| `open(path, flags)` | only `/dev/console` until there is a filesystem |
+| `open(path, flags)` | `O_RDONLY`, `O_WRONLY`, `O_RDWR`, with `O_CREAT`, `O_TRUNC`, `O_APPEND`. A directory can be opened for reading only and reads as its entries. `/dev/console` is the console |
+| `lseek(fd, offset, whence)` | files only; beyond the end is allowed, and a later write leaves a hole that reads as zeros |
+| `stat(path, &st)`, `fstat(fd, &st)` | type, inode number, number of names, size |
+| `mkdir(path)`, `chdir(path)` | |
+| `link(old, new)`, `unlink(path)` | `unlink` also removes an empty directory that nobody is in |
 | `freemem()` | free pages of memory; the tests use it to find leaks |
 
 ## Tests
@@ -123,10 +183,42 @@ not comparable (the model counts instructions).
 `tests/os_mutants.txt`, in the kernel and the firmware, must change the
 output. It runs on the reference model only.
 
+### The filesystem's tests
+
+`scripts/os_fs_test.py` (in `make os-check`, on the reference model and on
+the RTL in Verilator) does three things:
+
+1. **Reboot.** `os/user/fstest.c` runs as the first process on a new disk:
+   seven tests of the file system calls (files, directories and paths,
+   links and nameless files, a large file with both levels of block
+   numbers, programs from the disk and processes sharing files, a full
+   disk and a full inode table), then it leaves files behind. The machine
+   shuts down, the disk the simulator wrote out is checked on the host,
+   and the machine is started again with it and must find the files.
+2. **Stress.** `os/user/fsstress.c`: 400 pseudo-random appends, large
+   writes, truncations, removals, links, directories and nameless open
+   files. Everything it writes is 64-byte records with a checksum, in
+   writes of whole records.
+3. **Power loss.** The same workload is cut off at chosen moments (the
+   simulator stops and writes out the disk as it is): after some number
+   of instructions; right after some number of words written to the disk,
+   which is always in the middle of a change; and within the first four
+   words of a write of the log's header, the one place where a
+   half-written block decides whether a change counts. Each such disk
+   must be consistent once the log is finished or forgotten and nameless
+   files are freed, every file on it must be whole records, and the
+   system, started from it, must find the same files and records as the
+   host checker, run the workload to its end and leave a disk that needs
+   no repair at all.
+
+FS_TESTS_NUMBERS
+
 ## What is not there
 
-No filesystem, no shell, no signal handlers, no job control, no `mmap`, no
+No shell, no signal handlers, no job control, no `mmap`, no
 floating point, one processor. Kernel stacks have no guard page. The
 kernel's own code and data are writable by the kernel (one megapage). The
 console sends each character through the firmware, which waits for the
-UART's transmitter with interrupts off. None of it has run on hardware.
+UART's transmitter with interrupts off. The filesystem has no permissions,
+no times, no symbolic links, no `rename` (`link` then `unlink` does it), and
+its disk is a simulated memory. None of it has run on hardware.

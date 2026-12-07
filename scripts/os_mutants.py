@@ -2,11 +2,13 @@
 """Prove the operating system's tests can fail: inject each bug in
 tests/os_mutants.txt and require the kernel test suite to catch it.
 
-Usage: scripts/os_mutants.py [--only SUBSTR] [--check] [-j N]
+Usage: scripts/os_mutants.py [--only SUBSTR[,SUBSTR...]] [--check] [-j N]
 
 For every mutant: copy os/ to build/os_mutants/<name>/os, apply the change,
 build the image (scripts/run_os.py) and boot it on the reference model with
-os/tests/ktest.input typed. The mutant is caught if the console output
+os/tests/ktest.input typed. A mutant whose name starts with fs_ is judged by the filesystem's tests
+instead (scripts/os_fs_test.py: reboot, stress, power loss), run on the
+copy. The mutant is caught if the console output
 differs from os/tests/ktest.expected or the system does not shut down
 within the instruction limit; one that does not compile is an error in the
 list. Exits non-zero if a
@@ -18,7 +20,9 @@ would make every mutant look caught.
 """
 import argparse
 import concurrent.futures as cf
+import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -30,6 +34,7 @@ import run_os as os_build  # noqa: E402
 ROOT = isa.ROOT
 BASELINE = "baseline_unchanged"
 MAX_INSNS = 150_000_000      # the unchanged suite takes about 25 million
+FS_CUTS = 12                 # power cuts tried on each filesystem mutant
 
 
 def try_mutant(m):
@@ -43,6 +48,18 @@ def try_mutant(m):
         if text.count(old) != 1:
             return m["name"], "error", f"{old!r} occurs {text.count(old)} times in {m['file']}"
         path.write_text(text.replace(old, new))
+    if m["name"].startswith("fs_"):
+        # The filesystem's own tests, on the changed copy, in its own
+        # build directory; fewer power cuts than the gate makes.
+        r = subprocess.run([sys.executable, str(ROOT / "scripts/os_fs_test.py"), "--cuts", str(FS_CUTS),
+                            "--fail-fast"], capture_output=True, text=True,
+                           env=dict(os.environ, OS_ROOT=str(work / "os"), OS_OUT=str(work / "build")))
+        lines = r.stdout.strip().splitlines()
+        shutil.rmtree(work, ignore_errors=True)
+        if r.returncode not in (0, 1):
+            return m["name"], "error", (lines[-1] if lines else r.stderr[-300:])
+        detail = next((l.strip() for l in lines if l.startswith("  ")), "")
+        return m["name"], ("caught" if r.returncode else "survived"), detail
     try:
         hexf, _ = os_build.build("ktest", os_build.DEFAULT_RAM, OS=work / "os", out=work / "build")
     except os_build.BuildError as e:
@@ -73,17 +90,21 @@ def main():
     if a.check:
         print(f"OS mutants: all {len(mutants)} apply")
         return
-    mutants = [m for m in mutants if a.only in m["name"]]
+    mutants = [m for m in mutants if any(o in m["name"] for o in a.only.split(","))]
 
     name, verdict, detail = try_mutant({"name": BASELINE, "file": "os/kernel/vm.c"})
     if verdict != "survived":
         sys.exit(f"error: the unchanged system does not pass in the mutant machinery: {detail}")
+    if any(m["name"].startswith("fs_") for m in mutants):
+        name, verdict, detail = try_mutant({"name": "fs_" + BASELINE, "file": "os/kernel/fs.c"})
+        if verdict != "survived":
+            sys.exit(f"error: the unchanged system does not pass the filesystem tests in the mutant machinery: {detail}")
     bad = 0
     with cf.ThreadPoolExecutor(a.jobs) as ex:
         for name, verdict, detail in ex.map(try_mutant, mutants):
             print(f"  {verdict:8} {name}" + (f": {detail[:150]}" if detail else ""), flush=True)
             bad += verdict != "caught"
-    print(f"OS mutants: {len(mutants) - bad} of {len(mutants)} caught by the kernel tests (on the reference model)")
+    print(f"OS mutants: {len(mutants) - bad} of {len(mutants)} caught by the kernel and filesystem tests (on the reference model)")
     sys.exit(1 if bad else 0)
 
 
