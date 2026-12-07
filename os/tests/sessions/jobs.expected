@@ -1,0 +1,61 @@
+rv32 kernel: 4096 KiB of RAM, <n> pages free
+disk: 2048 blocks, 256 inodes
+$ sleep 100000 &
+[1] 3
+$ sleep 200000 &
+[2] 5
+$ jobs
+[1] Running  sleep 100000
+[2] Running  sleep 200000
+$ ps | grep -c sleep
+2
+$ kill %1
+$ jobs
+[1] Terminated  sleep 100000
+[2] Running  sleep 200000
+$ ps | grep -c sleep
+1
+$ fg %2
+sleep 200000
+^C
+$ echo status $?
+status 130
+$ ps | grep -c sleep
+0
+$ sleep 2 &
+[1] 13
+$ wait
+[1] Done  sleep 2
+$ echo after the wait
+after the wait
+$ sleep 100000
+^C
+$ echo status $?
+status 130
+$ cat
+typed at cat
+typed at cat
+$ cat > /tmp/typed
+line one
+line two
+$ cat /tmp/typed
+line one
+line two
+$ while true; do true; done
+^C
+$ echo an endless loop was stopped: $?
+an endless loop was stopped: 130
+$ echo this line is dropped^C
+$ sh -c 'kill -11 $$'
+Segmentation fault
+$ echo status $?
+status 139
+$ sh -c 'kill -9 $$'; echo status $?
+Killed
+status 137
+$ sleep 100000 | cat | cat
+^C
+$ ps | grep -c -v PID
+4
+$ exit
+init exited, status 0: stopping

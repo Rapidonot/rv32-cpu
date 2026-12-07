@@ -1,0 +1,3 @@
+## The shortest session: for the slow simulator.
+echo it works | wc -c
+exit

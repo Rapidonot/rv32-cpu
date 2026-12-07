@@ -5,6 +5,10 @@
  * terminal driver does: the bytes are echoed, backspace removes the last
  * one, and a reader gets nothing until the line is complete (Enter) or
  * ended with control-D, which on an empty line means end of file.
+ * Control-C drops the line and sends SIGINT to the foreground process
+ * group, if a shell has named one. In raw mode (consctl) none of this
+ * happens: every byte goes to the reader as it is, which is what a
+ * full-screen program wants.
  */
 #include "kernel.h"
 
@@ -25,13 +29,54 @@ static struct {
     char     buf[IN_SIZE];
     uint32_t r, w, e;
     int      eof;                           /* control-D pending at w */
+    uint32_t mode;                          /* CONS_RAW or 0 */
+    int      fg;                            /* the process group control-C goes to, 0: nobody */
+    int      intr;                          /* control-C was typed (for those who ignore the signal) */
 } in;
+
+int console_ctl(uint32_t op, uint32_t arg) {
+    switch (op) {
+    case CONS_GETMODE: return (int)in.mode;
+    case CONS_SETMODE:
+        if (arg & ~(uint32_t)CONS_RAW) return -1;
+        in.mode = arg;
+        in.r = in.w = in.e;                 /* what was typed for the other mode is not for this one */
+        in.eof = 0;
+        return 0;
+    case CONS_SETFG: in.fg = (int)arg; return 0;
+    case CONS_GETFG: return in.fg;
+    case CONS_INTR: {
+        int was = in.intr;
+        in.intr = 0;
+        return was;
+    }
+    }
+    return -1;
+}
 
 void console_intr(void) {
     for (;;) {
         long c = sbi_call(SBI_GETCHAR, 0, 0);
         if (c < 0) break;
+        if (in.mode & CONS_RAW) {
+            if (in.e - in.r < IN_SIZE) in.buf[in.e++ % IN_SIZE] = (char)c;
+            in.w = in.e;
+            wakeup(&in);
+            continue;
+        }
         if (c == '\r') c = '\n';
+        if (c == 3) {                       /* control-C: the line is dropped, the job in front ends */
+            in.e = in.w;
+            console_putc('^'); console_putc('C'); console_putc('\n');
+            in.intr = 1;
+            if (in.fg) proc_killpg(in.fg, SIGINT);
+            /* Whoever reads next and is still there (a shell that
+             * ignores the signal) gets an empty line, and so its turn. */
+            if (in.e - in.r < IN_SIZE) in.buf[in.e++ % IN_SIZE] = '\n';
+            in.w = in.e;
+            wakeup(&in);
+            continue;
+        }
         if (c == 0x7f || c == '\b') {
             if (in.e != in.w) {
                 in.e--;
@@ -64,7 +109,7 @@ int console_read(uint32_t uva, int n) {
         if (copyout(cur, uva + (uint32_t)done, &c, 1) < 0) return done ? done : -1;
         in.r++;
         done++;
-        if (c == '\n') break;
+        if (c == '\n' && !(in.mode & CONS_RAW)) break;
     }
     if (in.r == in.w && done == 0) in.eof = 0;     /* the reader has seen the end of file */
     return done;

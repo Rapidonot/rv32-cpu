@@ -1,0 +1,120 @@
+rv32 kernel: 4096 KiB of RAM, <n> pages free
+disk: 2048 blocks, 256 inodes
+$ echo hello, world
+hello, world
+$ ls /
+bin
+dev
+home
+tmp
+$ ls -l /home
+-  1      181 count.sh
+-  1      144 poem.txt
+-  1       29 vars.sh
+$ cat /home/poem.txt | grep -n on
+2:on little cat feet.
+6:on silent haunches
+7:and then moves on.
+$ grep -c on /home/poem.txt; grep -vi O /home/poem.txt; grep '^o.*s$' /home/poem.txt
+3
+
+
+on silent haunches
+$ wc /home/poem.txt /home/count.sh
+      9      26     144 /home/poem.txt
+     10      36     181 /home/count.sh
+     19      62     325 total
+$ head -2 /home/poem.txt; tail -n 2 /home/poem.txt
+The fog comes
+on little cat feet.
+
+  -- Carl Sandburg, "Fog" (1916)
+$ cd /tmp; pwd
+/tmp
+$ echo one > a; echo two >> a; echo three >> a; cat a
+one
+two
+three
+$ sort < a > b; cat b; sort -r a | head -1
+one
+three
+two
+two
+$ cp a c; mv b d; ls
+a
+c
+d
+$ cmp a c && echo the same
+the same
+$ cp /bin/sh big; cmp /bin/sh big && ./big -c 'echo a copy of the shell runs'; rm big
+a copy of the shell runs
+$ cmp a d || echo not the same
+a d differ: byte 6, line 2
+not the same
+$ ln a e; ls -l; rm a c d e; ls; echo "status $?"
+-  2       14 a
+-  1       14 c
+-  1       14 d
+-  2       14 e
+status 0
+$ mkdir -p x/y/z; touch x/y/z/f; echo x/*/*/*; rmdir x; rm -r x; ls -a
+x/y/z/f
+rmdir: x: not empty, or in use
+.
+..
+$ nosuchcommand; echo status $?
+sh: nosuchcommand: not found
+status 127
+$ cat /nosuchfile 2> err; echo status $?; cat err; rm err
+status 1
+cat: /nosuchfile: cannot open
+$ N=3; echo "N is $N" 'and $N stays' and \$N too, ${N}rd
+N is 3 and $N stays and $N too, 3rd
+$ echo /bin/s* /bin/[a-c]* /bin/?? /bin/z*
+/bin/sh /bin/sleep /bin/sort /bin/cat /bin/cmp /bin/cp /bin/cp /bin/ln /bin/ls /bin/mv /bin/ps /bin/rm /bin/sh /bin/wc /bin/z*
+$ echo $(ls /bin | wc -l) programs, $((6 * 7 - 2)) and $((N > 2)) and $((2 + 3 * 4)) and $(((2 + 3) * -4 % 7))
+24 programs, 40 and 1 and 14 and -6
+$ for f in /home/*.txt /home/c*; do wc -c $f; done
+    144 /home/poem.txt
+    181 /home/count.sh
+$ [ 1a -eq 1 ]; echo $? $((0x1f + 010 + 9))
+sh: test: cannot make sense of that
+2 48
+$ i=0; while [ $i -lt 3 ]; do echo round $i; i=$((i + 1)); done
+round 0
+round 1
+round 2
+$ if [ -f /home/poem.txt ] && [ ! -d /home/poem.txt ]; then echo a file; else echo not a file; fi
+a file
+$ if [ -d /nowhere ]; then echo there; elif [ -d /tmp ]; then echo tmp is there; fi
+tmp is there
+$ false || echo "false failed"; true && echo "true worked"; false; echo $?
+false failed
+true worked
+1
+$ echo to the screen | tee copy | wc -w; cat copy; hexdump copy
+      3
+to the screen
+00000000  74 6f 20 74 68 65 20 73 63 72 65 65 6e 0a        |to the screen.|
+$ echo a b c | sh -c 'read x y; echo "$y / $x"'
+b c / a
+$ ls /bin | sort -r | tail -3 | sort -r 2>&1
+cp
+cmp
+cat
+$ cat < /home/poem.txt | head -1 > first; cat first
+The fog comes
+$ echo 'unfinished
+> quote' and "a second
+> one"
+unfinished
+quote and a second
+one
+$ if true; then echo yes; fi fi
+sh: syntax error: unexpected word
+$ echo still here; cd /nowhere; pwd
+still here
+cd: /nowhere: no such directory
+/tmp
+$ exit
+init exited, status 0: stopping

@@ -357,10 +357,35 @@ touched the OS).
   reads them back; the stress and power-loss tests leave a filesystem the
   checker accepts or repairs.
 
-- [ ] **S3 - Userland.** A C library sufficient to compile existing
+- [x] **S3 - Userland.** A C library sufficient to compile existing
   software. A shell with pipes, redirection, job control basics and
   scripts; the usual tools (`ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `grep`,
   `wc`, `head`, `ps`, `kill`, ...); a full-screen text editor.
+  Steps (added by the agent; the Done-when line is unchanged):
+  - [x] In the kernel: process groups (`setpgid`, `killpg`), SIGINT and
+    SIGTERM refusable (`sigign`), the console as a terminal (`consctl`:
+    raw mode, the group in front, control-C), `procinfo` for `ps`; tested
+    in `os/user/ktest.c` (21 tests now) and by 11 more mutants.
+  - [x] `os/libc`: standard headers and a C library (system calls,
+    strings, `malloc`, buffered `stdio`, `printf` without floating point,
+    `strtol`, `qsort`, `setjmp`, directories). `os/user/init.c`.
+  - [x] `os/bin/sh.c`: pipelines, lists, redirection, quoting, variables,
+    `$(...)`, `$((...))`, patterns, `if`/`while`/`for`, scripts, jobs
+    (`&`, `jobs`, `fg`, `wait`, `kill %N`, control-C for the job in front).
+  - [x] 22 tools in `os/bin` and the editor `os/bin/edit.c`.
+  - [x] `make os-test` (`scripts/os_session.py`), in `make os-check` and so
+    in `make check`: five typed sessions on the reference model and on
+    the RTL (Verilator; Icarus the shortest), console output compared
+    byte for byte, the editor's screens too, the disk checked afterwards.
+    For it the testbench and the reference model learnt to type when the
+    system is ready (`+uart_idle`, `tb/tb_soc.v`). 36 userland mutants
+    (`u_`), each caught.
+  - [ ] Not done. The library is not yet "sufficient to compile existing
+    software" in the sense S4 will test: no floating point, `scanf`,
+    time, `errno` values; S4 has to add what Lua needs. The shell has no
+    control-Z/`bg`, functions, `case`, here-documents or environment.
+    There are no signal handlers. Nobody can sit at the system yet
+    (S6): it has only been typed at from files.
   *Done when:* `make os-test` boots, runs scripted sessions that use pipes,
   redirection and the editor, and checks the output.
 

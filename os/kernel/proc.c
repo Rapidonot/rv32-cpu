@@ -58,6 +58,7 @@ void proc_init(void) {
     static char args[] = "init";
     if (exec(p, "init", args, 1, sizeof args) < 0) panic("cannot start init");
     p->tf->a0 = 1;
+    p->pgid = p->pid;
     p->state = RUNNABLE;
 }
 
@@ -125,6 +126,8 @@ int proc_fork(void) {
         return -1;
     }
     c->parent = p;
+    c->pgid = p->pgid;
+    c->sigign = p->sigign;
     c->brk_start = p->brk_start;
     c->brk = p->brk;
     *c->tf = *p->tf;
@@ -192,18 +195,63 @@ int proc_wait(int pid, uint32_t ustatus, int options) {
     }
 }
 
-/* Send a signal. Every signal ends the process: it is marked, woken if it
- * sleeps, and exits on its way out of the kernel (trap.c). Signal 0 only
- * asks whether the process exists. */
+static void deliver(struct proc *p, int sig) {
+    if (sig && !p->killed && !(p->sigign & (1u << sig))) {
+        p->killed = sig;
+        if (p->state == SLEEPING) p->state = RUNNABLE;
+    }
+}
+
+/* Send a signal. A signal ends the process, unless the process ignores it
+ * (sigign): it is marked, woken if it sleeps, and exits on its way out of
+ * the kernel (trap.c). Signal 0 only asks whether the process exists. */
 int proc_kill(int pid, int sig) {
     if (sig < 0 || sig >= NSIG) return -1;
     for (struct proc *p = procs; p < procs + NPROC; p++) {
         if (p->state == UNUSED || p->state == ZOMBIE || p->pid != pid) continue;
-        if (sig && !p->killed) {
-            p->killed = sig;
-            if (p->state == SLEEPING) p->state = RUNNABLE;
-        }
+        deliver(p, sig);
         return 0;
     }
     return -1;
+}
+
+/* The same to every process of a group; -1 if the group has nobody. */
+int proc_killpg(int pgid, int sig) {
+    int r = -1;
+    if (sig < 0 || sig >= NSIG || pgid <= 0) return -1;
+    for (struct proc *p = procs; p < procs + NPROC; p++) {
+        if (p->state == UNUSED || p->state == ZOMBIE || p->pgid != pgid) continue;
+        deliver(p, sig);
+        r = 0;
+    }
+    return r;
+}
+
+/* Put the caller or one of its children (pid; 0: the caller) into group
+ * pgid (0: a group of its own, named after its pid). */
+int proc_setpgid(int pid, int pgid) {
+    if (pid < 0 || pgid < 0) return -1;
+    for (struct proc *p = procs; p < procs + NPROC; p++) {
+        if (p->state == UNUSED || p->state == ZOMBIE) continue;
+        if (pid ? (p->pid != pid || (p != cur && p->parent != cur)) : p != cur) continue;
+        p->pgid = pgid ? pgid : p->pid;
+        return 0;
+    }
+    return -1;
+}
+
+/* One slot of the table, for ps. */
+int proc_info(uint32_t slot, uint32_t uinfo) {
+    if (slot >= NPROC) return -1;
+    struct proc *p = &procs[slot];
+    if (p->state == UNUSED) return 0;
+    struct procinfo pi;
+    memset(&pi, 0, sizeof pi);
+    pi.pid = p->pid;
+    pi.ppid = p->parent ? p->parent->pid : 0;
+    pi.pgid = p->pgid;
+    pi.state = (int)p->state;
+    pi.pages = p->pagetable ? uvm_pages(p->pagetable) : 0;
+    memcpy(pi.name, p->name, sizeof pi.name);
+    return copyout(cur, uinfo, &pi, sizeof pi) < 0 ? -1 : 1;
 }

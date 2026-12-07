@@ -174,6 +174,17 @@ void syscall(struct proc *p) {
         break;
     case SYS_pipe:    r = sys_pipe(p, a0); break;
     case SYS_kill:    r = proc_kill((int)a0, (int)a1); break;
+    case SYS_killpg:  r = proc_killpg((int)a0, (int)a1); break;
+    case SYS_setpgid: r = proc_setpgid((int)a0, (int)a1); break;
+    case SYS_consctl:
+        if (a0 == CONS_ISATTY) r = (f = fd_file(p, a1)) != 0 && f->type == FD_CONSOLE;
+        else r = console_ctl(a0, a1);
+        break;
+    case SYS_sigign:
+        r = (int)p->sigign;
+        p->sigign = a0 & SIG_IGNORABLE;
+        break;
+    case SYS_procinfo: r = proc_info(a0, a1); break;
     case SYS_sbrk:    r = sys_sbrk(p, (int32_t)a0); break;
     case SYS_sleep:   r = sys_sleep(p, a0); break;
     case SYS_yield:   yield(); r = 0; break;

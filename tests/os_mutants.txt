@@ -91,8 +91,8 @@
 
 == kill_leaves_sleepers: a killed process that sleeps is not woken
 @os/kernel/proc.c
--            if (p->state == SLEEPING) p->state = RUNNABLE;
-+            if (p->state == SLEEPING) p->state = SLEEPING;
+-        if (p->state == SLEEPING) p->state = RUNNABLE;
++        if (p->state == SLEEPING) p->state = SLEEPING;
 
 == illegal_is_skipped: an illegal instruction is stepped over
 @os/kernel/trap.c
@@ -323,3 +323,246 @@
 @os/kernel/syscall.c
 -        if (ip && ip->type == T_DIR) { iput(p->cwd); p->cwd = ip; r = 0; }
 +        if (ip && ip->type == T_DIR) { p->cwd = ip; r = 0; }
+
+# ------------------------------------------- process groups, refused signals
+# (judged, like those above the filesystem's, by os/user/ktest.c)
+
+== pg_fork_not_inherited: a child is not born into its parent's group
+@os/kernel/proc.c
+-    c->pgid = p->pgid;
++    c->pgid = c->pid;
+
+== pg_killpg_everyone: a group signal goes to every process
+@os/kernel/proc.c
+-        if (p->state == UNUSED || p->state == ZOMBIE || p->pgid != pgid) continue;
++        if (p->state == UNUSED || p->state == ZOMBIE) continue;
+
+== pg_setpgid_anyone: setpgid moves processes that are not the caller's
+@os/kernel/proc.c
+-        if (pid ? (p->pid != pid || (p != cur && p->parent != cur)) : p != cur) continue;
++        if (pid ? (p->pid != pid) : p != cur) continue;
+
+== sig_refuse_any: every signal can be refused, SIGKILL and faults too
+@os/kernel/syscall.c
+-        p->sigign = a0 & SIG_IGNORABLE;
++        p->sigign = a0;
+
+== sig_refusal_not_inherited: a child takes the signals its parent refused
+@os/kernel/proc.c
+-    c->sigign = p->sigign;
++    c->sigign = 0;
+
+== sig_refused_delivered: a refused signal ends the process all the same
+@os/kernel/proc.c
+-    if (sig && !p->killed && !(p->sigign & (1u << sig))) {
++    if (sig && !p->killed) {
+
+== procinfo_unchecked_pointer: procinfo writes wherever the caller says
+@os/kernel/proc.c
+-    return copyout(cur, uinfo, &pi, sizeof pi) < 0 ? -1 : 1;
++    memcpy((void *)uinfo, &pi, sizeof pi); return 1;
+
+== procinfo_past_the_table: procinfo accepts the slot after the last
+@os/kernel/proc.c
+-    if (slot >= NPROC) return -1;
++    if (slot > NPROC) return -1;
+
+== procinfo_zombie_pages: a zombie is reported with the memory of a free slot's last owner
+@os/kernel/proc.c
+-    pi.pages = p->pagetable ? uvm_pages(p->pagetable) : 0;
++    pi.pages = p->pagetable ? uvm_pages(p->pagetable) : 7;
+
+== cons_isatty_always: every open file is taken for the console
+@os/kernel/syscall.c
+-        if (a0 == CONS_ISATTY) r = (f = fd_file(p, a1)) != 0 && f->type == FD_CONSOLE;
++        if (a0 == CONS_ISATTY) r = (f = fd_file(p, a1)) != 0;
+
+== cons_mode_unchecked: any number is accepted as the console's mode
+@os/kernel/console.c
+-        if (arg & ~(uint32_t)CONS_RAW) return -1;
++        if (arg & ~(uint32_t)0xff) return -1;
+
+# ------------------------------------------------------------------ userland
+# Names that start with u_ are judged by the sessions at the shell
+# (scripts/os_session.py, os/tests/sessions): the console as a terminal,
+# the shell, the tools, the C library, the editor.
+
+== u_raw_echoes: in raw mode the console still echoes
+@os/kernel/console.c
+-            if (in.e - in.r < IN_SIZE) in.buf[in.e++ % IN_SIZE] = (char)c;
++            if (in.e - in.r < IN_SIZE) { in.buf[in.e++ % IN_SIZE] = (char)c; console_putc((int)c); }
+
+== u_ctrl_c_no_signal: control-C sends nothing
+@os/kernel/console.c
+-            if (in.fg) proc_killpg(in.fg, SIGINT);
++            if (in.fg) proc_killpg(in.fg, 0);
+
+== u_ctrl_c_keeps_line: control-C does not drop what was typed
+@os/kernel/console.c
+-            in.e = in.w;
++            in.e = in.e;
+
+== u_ctrl_c_not_remembered: a shell's own loop cannot learn of control-C
+@os/kernel/console.c
+-            in.intr = 1;
++            in.intr = 0;
+
+== u_sh_pipe_left_open: the shell keeps a pipeline's pipes open
+@os/bin/sh.c
+-        if (fds[1] >= 0) close(fds[1]);
++        if (fds[1] >= 99) close(fds[1]);
+
+== u_sh_append_truncates: >> empties the file like >
+@os/bin/sh.c
+-            fd = open(path, r->in ? O_RDONLY : O_WRONLY | O_CREAT | (r->append ? O_APPEND : O_TRUNC));
++            fd = open(path, r->in ? O_RDONLY : O_WRONLY | O_CREAT | O_TRUNC);
+
+== u_sh_and_as_or: a && b runs b when a failed
+@os/bin/sh.c
+-        if (r == 0 && !loop_break && !loop_continue) r = run(n->b);
++        if (r != 0 && !loop_break && !loop_continue) r = run(n->b);
+
+== u_sh_signal_status: a command ended by a signal has status 0
+@os/bin/sh.c
+-    return WIFSIGNALED(st) ? 128 + WTERMSIG(st) : WEXITSTATUS(st);
++    return WEXITSTATUS(st);
+
+== u_sh_quoted_args_split: "$@" is split at blanks
+@os/bin/sh.c
+-            put_value(f, out, params[i], quoted);
++            put_value(f, out, params[i], 0);
+
+== u_sh_pattern_dot_files: * matches names that start with a dot
+@os/bin/sh.c
+-        if (e->d_name[0] == '.' && p[0] != '.') continue;
++        if (e->d_name[0] == 0) continue;
+
+== u_sh_break_continues: break is taken for continue
+@os/bin/sh.c
+-        if (c[0] == 'b') loop_break = 1; else loop_continue = 1;
++        if (c[0] == 'x') loop_break = 1; else loop_continue = 1;
+
+== u_sh_no_foreground: the shell does not tell the console which job is in front
+@os/bin/sh.c
+-    if (interactive && !subshell) consctl(CONS_SETFG, pgid);
++    if (interactive && !subshell) consctl(CONS_GETFG, pgid);
+
+== u_sh_arith_precedence: + binds as tightly as *
+@os/bin/sh.c
+-            long r = arith_expr(2);
++            long r = arith_atom();
+
+== u_sh_elif_ignored: elif is never tried
+@os/bin/sh.c
+-        else if (n->c) r = run(n->c);
++        else if (n->c && n->c->type != N_IF) r = run(n->c);
+
+== u_sh_job_not_killed: kill %N reaches only the job's first process
+@os/bin/sh.c
+-            if (argv[i][0] == '%') ok = (j = job_arg(argv[i])) >= 0 && killpg(jobs[j].pid, sig) == 0;
++            if (argv[i][0] == '%') ok = (j = job_arg(argv[i])) >= 0 && kill(jobs[j].pid, sig) == 0;
+
+== u_sh_script_args: a script's $1 is its own name
+@os/bin/sh.c
+-        put_value(f, out, i < nparams ? params[i] : "", quoted);
++        put_value(f, out, i < nparams ? params[i ? i - 1 : 0] : "", quoted);
+
+== u_grep_inverted: grep prints the lines that do not match
+@os/bin/grep.c
+-        if (match(re, line) == opt_v) continue;
++        if (match(re, line) != opt_v) continue;
+
+== u_grep_star_once: x* matches no x at all
+@os/bin/grep.c
+-        } while (elem_match(re, len, *text++));
++        } while (0);
+
+== u_sort_r_ignored: sort -r sorts forwards
+@os/bin/sort.c
+-    return opt_r ? -r : r;
++    return r;
+
+== u_wc_words: wc counts characters as words
+@os/bin/wc.c
+-            else if (!in_word) { in_word = 1; w++; }
++            else if (!in_word) { in_word = 0; w++; }
+
+== u_tail_one_more: tail prints a line too many
+@os/bin/tail.c
+-            if (buf[start - 1] == '\n' && --n == 0) break;
++            if (buf[start - 1] == '\n' && n-- == 0) break;
+
+== u_head_everything: head does not stop
+@os/bin/head.c
+-        if (c == '\n') n--;
++        if (c == '\r') n--;
+
+== u_cp_first_block: cp copies only the first 4 KiB
+@os/bin/cp.c
+-        while ((n = read(in, buf, sizeof buf)) > 0)
++        for (int once = 1; once-- && (n = read(in, buf, sizeof buf)) > 0; )
+
+== u_rm_r_leaves: rm -r does not look into directories
+@os/bin/rm.c
+-    if (st.type == T_DIR && opt_r) {
++    if (st.type == T_DIR && opt_r && 0) {
+
+== u_libc_printf_width: printf does not pad numbers on the left
+@os/libc/libc.c
+-            if (!left) pad(s, ' ', width - total);
++            if (left) pad(s, ' ', width - total);
+
+== u_libc_qsort_child: qsort looks at only one child of each node
+@os/libc/libc.c
+-            if (child + 1 < end && cmp(v + child * size, v + (child + 1) * size) < 0) child++;
++            if (child + 1 > end && cmp(v + child * size, v + (child + 1) * size) < 0) child++;
+
+== u_libc_strtol_base: strtol reads hexadecimal digits in base 10
+@os/libc/libc.c
+-        if (d >= base) break;
++        if (d >= 16) break;
+
+== u_libc_rename_keeps_old: rename leaves the old name in place
+@os/libc/libc.c
+-    return unlink(old);
++    return 0;
+
+== u_libc_malloc_overlap: malloc gives out a block that is a word too short
+@os/libc/libc.c
+-    size_t need = ((n + 7) & ~(size_t)7) + sizeof(struct block);
++    size_t need = ((n + 7) & ~(size_t)7) + sizeof(struct block) - 8;
+
+== u_edit_save_no_newlines: the editor saves the lines without their newlines
+@os/bin/edit.c
+-        ok = write(fd, lines[i].s, (size_t)lines[i].len + 1) == lines[i].len + 1;
++        ok = write(fd, lines[i].s, (size_t)lines[i].len) == lines[i].len;
+
+== u_edit_cut_keeps_line: ^K copies the line but leaves it
+@os/bin/edit.c
+-        if (nlines > 1) delete_line(cy);
++        if (nlines > 99) delete_line(cy);
+
+== u_edit_leaves_unsaved: ^Q leaves at once although the text was changed
+@os/bin/edit.c
+-            if (!modified || quit_asked) break;
++            if (!modified || !quit_asked) break;
+
+== u_edit_delete_key: the Delete key is taken for End
+@os/bin/edit.c
+-        case 3: return K_DEL;
++        case 3: return K_END;
+
+== u_edit_stale_screen: a line that changed is not drawn again
+@os/bin/edit.c
+-        if (shown_valid && strcmp(want, shown[r]) == 0) continue;
++        if (shown_valid && strlen(want) == strlen(shown[r])) continue;
+
+== u_edit_find_wraps_wrong: find does not look before the cursor's line
+@os/bin/edit.c
+-        int y = (cy + i) % nlines;
++        int y = cy + i < nlines ? cy + i : cy;
+
+== u_edit_page_down: PgDn moves the cursor but not the text
+@os/bin/edit.c
+-        if (rowoff + text_rows < nlines) rowoff += text_rows;
++        if (rowoff + text_rows < 0) rowoff += text_rows;

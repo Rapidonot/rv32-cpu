@@ -17,6 +17,23 @@
 // show what happens when the program does not keep up. The character after
 // a '~' is sent with a low stop bit, a framing error (the '~' is not sent).
 //
+// +uart_idle=<n> is another way of typing, for sessions with a shell and an
+// editor, where '>' is something a user types and programs print: a line is
+// typed when the last character the program sent was one of the characters
+// of +uart_prompt=<chars> (default ">") or the bell (0x07, which a
+// full-screen program sends for a key it has no use for: a session can
+// end what it types with such a key and so learn that all of it has been
+// dealt with), followed by nothing but spaces,
+// and it has sent nothing for n clock cycles. So a prompt character in the
+// middle of output, or in the echo of what is being typed, starts nothing.
+// In this mode '^' and the character after it are sent as one control
+// character ("^C" is 0x03, "^[" escape; "^?" 0x7f, the delete key; "^^" is a '^' and "^|" a '|'), and a line that ends
+// in "^." gets no newline. A line that starts with "^~" is typed after n
+// silent cycles whether there was a prompt or not: for typing at a program
+// that asks for nothing. Silence is all there is to say that such a program
+// is ready, so +uart_idle_unasked=<m> can ask for more of it before these
+// lines. '!' and '~' are ordinary characters then.
+//
 // And it watches the video output as a monitor would (tb/video_capture.v):
 // with +frames=<prefix>, each time the program sends a form feed (0x0c, "this
 // picture is complete") the next whole frame on the video signals is written
@@ -208,15 +225,19 @@ module tb_soc (
         typed  = 0;
         in_len = 0;
         if ($value$plusargs("uart_in=%s", typed)) begin
-            for (i = 0; i < 256; i = i + 1)
+            for (i = 0; i < 4096; i = i + 1)
                 if (typed[8*i +: 8] != 8'd0)
                     in_len = i + 1;
         end
         in_pos = 0;
+        if (!$value$plusargs("uart_idle=%d", idle_n)) idle_n = 0;
+        if (!$value$plusargs("uart_idle_unasked=%d", idle_unasked)) idle_unasked = idle_n;
+        prompts = ">";
+        if ($value$plusargs("uart_prompt=%s", prompts)) begin end
     end
 
     // ------------------------------------------------- typing to the SoC
-    reg [8*256-1:0] typed;          // +uart_in, right-aligned as Verilog strings are
+    reg [8*4096-1:0] typed;         // +uart_in, right-aligned as Verilog strings are
     integer         in_len, in_pos; // characters in all, characters used
     reg             prompt;         // the monitor below saw '>' in this cycle
     reg             line_open;      // a line is being sent
@@ -226,6 +247,25 @@ module tb_soc (
     reg  [3:0]      tx_left;
     reg  [15:0]     tx_cnt, pause;
     reg  [7:0]      ch;
+    integer         idle_n;         // +uart_idle, 0: lines are typed at once on '>'
+    integer         idle_unasked;   // +uart_idle_unasked
+    reg  [8*8-1:0]  prompts;        // +uart_prompt
+    reg             armed;          // a prompt was the last thing sent
+    reg             sent_other;     // the monitor saw a character that is neither prompt nor space
+    reg             sent_any;       // the monitor saw a character
+    integer         silent;         // cycles since the last character
+    reg             no_newline;     // the line ended in "^."
+    reg             unasked;          // the next line starts with "^~": it needs no prompt
+    integer         k;
+
+    always @(posedge clk) begin
+        if (rst) begin
+            silent <= 0;
+        end else begin
+            if (sent_any) silent <= 0;
+            else silent <= silent + 1;
+        end
+    end
 
     always @(posedge clk) begin
         if (rst) begin
@@ -235,9 +275,19 @@ module tb_soc (
             bad_stop  <= 1'b0;
             tx_left   <= 4'd0;
             pause     <= 16'd0;
+            armed     <= 1'b0;
         end else begin
-            if (prompt && in_pos < in_len)
-                line_open <= 1'b1;
+            if (prompt) armed <= 1'b1;
+            else if (sent_other) armed <= 1'b0;
+            unasked = idle_n != 0 && in_pos + 1 < in_len && typed[8*(in_len-1-in_pos) +: 8] == "^" &&
+                    typed[8*(in_len-2-in_pos) +: 8] == "~";
+            if (idle_n == 0 ? prompt : (!prompt && !sent_any && !line_open &&
+                                           (unasked ? silent >= idle_unasked : (armed && silent >= idle_n))))
+                if (in_pos < in_len) begin
+                    line_open <= 1'b1;
+                    armed     <= 1'b0;              // the next line needs a prompt of its own
+                    if (unasked) in_pos = in_pos + 2;
+                end
             if (tx_left != 4'd0) begin
                 if (tx_cnt == 16'd0) begin
                     tx_cnt  <= BIT - 16'd1;
@@ -256,9 +306,30 @@ module tb_soc (
             end else if (line_open) begin
                 ch = (in_pos < in_len) ? typed[8*(in_len-1-in_pos) +: 8] : "|";
                 in_pos = in_pos + 1;
-                if (ch == "!") begin
+                no_newline = 1'b0;
+                if (idle_n != 0 && ch == "^" && in_pos < in_len) begin
+                    ch = typed[8*(in_len-1-in_pos) +: 8];
+                    in_pos = in_pos + 1;
+                    if (ch == ".") begin            // the line ends here, without a newline
+                        no_newline = 1'b1;
+                        if (in_pos < in_len && typed[8*(in_len-1-in_pos) +: 8] == "|")
+                            in_pos = in_pos + 1;
+                    end else if (ch == "?")
+                        ch = 8'h7f;
+                    else if (ch != "^" && ch != "|")
+                        ch = ch & 8'h1f;
+                    // an escaped character is never taken for '|', '!' or '~'
+                    if (!no_newline) begin
+                        tx_sh    <= {1'b1, ch, 1'b0};
+                        uart_rx  <= 1'b0;
+                        tx_left  <= 4'd10;
+                        tx_cnt   <= BIT - 16'd1;
+                    end else begin
+                        line_open <= 1'b0;
+                    end
+                end else if (idle_n == 0 && ch == "!") begin
                     burst <= 1'b1;                  // not sent; the next cycle sends on
-                end else if (ch == "~") begin
+                end else if (idle_n == 0 && ch == "~") begin
                     bad_stop <= 1'b1;
                 end else begin
                     if (ch == "|") begin            // end of the line
@@ -284,6 +355,7 @@ module tb_soc (
     reg [15:0] rx_cnt;
     reg [3:0]  rx_bit;
     reg [7:0]  rx_sh;
+    reg        is_prompt;
 
     // Profile (+profile=<file>): one line per retired instruction,
     // "pc insn cycles-since-the-previous-one trapped". scripts/profile.py
@@ -308,6 +380,8 @@ module tb_soc (
     always @(posedge clk) begin
         prompt  <= 1'b0;
         picture <= 1'b0;
+        sent_any   <= 1'b0;
+        sent_other <= 1'b0;
         if (rst) begin
             rx_busy <= 1'b0;
         end else if (exiting) begin
@@ -351,8 +425,16 @@ module tb_soc (
                         finish_run;
                 end else begin
                     $write("%c", rx_sh);
-                    if (rx_sh == ">")
+                    sent_any <= 1'b1;
+                    is_prompt = (idle_n == 0) ? (rx_sh == ">") : (rx_sh == 8'h07);
+                    if (idle_n != 0)
+                        for (k = 0; k < 8; k = k + 1)
+                            if (rx_sh != 8'd0 && prompts[8*k +: 8] == rx_sh)
+                                is_prompt = 1'b1;
+                    if (is_prompt)
                         prompt <= 1'b1;
+                    else if (rx_sh != " ")
+                        sent_other <= 1'b1;
                     if (rx_sh == 8'h0c)
                         picture <= 1'b1;
                 end

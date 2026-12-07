@@ -104,6 +104,8 @@ struct proc {
     struct context ctx;
     const void    *chan;                    /* what it sleeps on */
     int            killed;                  /* signal that is to end it, or 0 */
+    int            pgid;                    /* process group: what a shell calls a job */
+    uint32_t       sigign;                  /* signals it has asked not to get (bit per signal) */
     int            xstatus;                 /* wait status, once a zombie */
     uint32_t       brk_start, brk;          /* the heap is [brk_start, brk) */
     struct file   *ofile[NOFILE];
@@ -143,6 +145,7 @@ void console_putc(int c);
 void console_intr(void);
 int  console_read(uint32_t uva, int n);
 int  console_write(uint32_t uva, int n);
+int  console_ctl(uint32_t op, uint32_t arg);
 void kprintf(const char *fmt, ...);
 void panic(const char *msg) __attribute__((noreturn));
 long sbi_call(int fn, uint32_t a0, uint32_t a1);
@@ -161,6 +164,7 @@ void        kvm_switch(void);               /* the kernel's own page table */
 void        uvm_switch(pagetable_t pt);
 pagetable_t uvm_create(void);
 void        uvm_free(pagetable_t pt);
+int         uvm_pages(pagetable_t pt);
 int         uvm_map(pagetable_t pt, uint32_t va, uint32_t pa, uint32_t perm);
 void        uvm_unmap(pagetable_t pt, uint32_t from, uint32_t to);
 int         uvm_fork(pagetable_t parent, pagetable_t child);
@@ -182,6 +186,9 @@ int  proc_fork(void);
 void proc_exit(int xstatus) __attribute__((noreturn));
 int  proc_wait(int pid, uint32_t ustatus, int options);
 int  proc_kill(int pid, int sig);
+int  proc_killpg(int pgid, int sig);
+int  proc_setpgid(int pid, int pgid);
+int  proc_info(uint32_t slot, uint32_t uinfo);
 
 /* exec.c */
 int  exec(struct proc *p, const char *path, char *args, int argc, uint32_t arglen);

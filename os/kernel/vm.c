@@ -92,6 +92,18 @@ void uvm_unmap(pagetable_t pt, uint32_t from, uint32_t to) {
 }
 
 /* Release a whole user address space. It must not be the active one. */
+/* How many pages of memory the user half maps. */
+int uvm_pages(pagetable_t pt) {
+    int n = 0;
+    for (uint32_t i = 0; i < 512; i++) {
+        if (!(pt[i] & PTE_V)) continue;
+        pte_t *t = (pte_t *)PTE2PA(pt[i]);
+        for (uint32_t j = 0; j < 1024; j++)
+            if (t[j] & PTE_V) n++;
+    }
+    return n;
+}
+
 void uvm_free(pagetable_t pt) {
     for (uint32_t i = 0; i < 512; i++) {
         if (!(pt[i] & PTE_V)) continue;

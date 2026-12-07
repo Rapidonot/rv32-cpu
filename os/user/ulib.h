@@ -33,6 +33,11 @@ int  mkdir(const char *path);
 int  unlink(const char *path);
 int  link(const char *old, const char *new);
 int  chdir(const char *path);
+int  setpgid(int pid, int pgid);
+int  killpg(int pgid, int sig);
+int  consctl(int op, int arg);
+int  sigign(unsigned mask);
+int  procinfo(int slot, struct procinfo *pi);
 long syscall(long n, long a0, long a1, long a2);
 
 /* One write() per call, so that lines from different processes do not mix. */

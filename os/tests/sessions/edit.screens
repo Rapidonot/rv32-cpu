@@ -1,0 +1,36 @@
+==== screen 1 ====
+jumps over the very lazy dog.
+The quick brown fox, they say,
+the end
+~
+~
+~
+~
+~
+~
+ notes.txt  line 3 of 3, column 8  saved, 69 bytes
+==== screen 2 ====
+jumps over the very lazy dog.
+>Aick brown fox, they say,<
+the end
+~
+~
+~
+~
+~
+~
+ notes.txt (changed)  line 1 of 3, column 1  not saved: ^S saves
+==== screen 3 ====
+xyz
+abc
+
+~
+~
+ swap.txt  line 2 of 3, column 1  saved,
+==== screen 4 ====
+on silent haunches
+and then moves on.
+
+  -- Carl Sandburg, "Fog" (1916)
+~
+ poem.txt  line 9 of 9, column 1  ^S sav
