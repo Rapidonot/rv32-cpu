@@ -232,8 +232,10 @@ scripts/upload.py PORT --bin january/programs/demo.bin
 ```
 
 **You should see:** a Mandelbrot set drawn line by line, sixteen pictures
-zooming in (about a minute and a half), then a spinning shaded cube, then
-the same again, until reset. `docs/demo.gif` shows what it looks like in
+zooming in, then a spinning shaded cube, then the same again, until reset.
+One round takes about 50 seconds (1.3 thousand million clock cycles in
+simulation, at 27 million a second), most of it the Mandelbrot pictures,
+which get slower as the zoom goes deeper. `docs/demo.gif` shows what it looks like in
 simulation.
 
 | If | Likely cause, and where to look |

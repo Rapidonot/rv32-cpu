@@ -238,7 +238,7 @@ Targets marked "aim" are goals to measure against, not gates.
   - [x] Ladder steps 1 to 3 (`january/src/`: blink, UART echo, block RAM
     test without a processor), simulated as RTL and as netlists; steps 4
     and 5 are the two board designs.
-  - [x] `january/bitstreams/` (8) and `january/programs/` (5) with
+  - [x] `january/bitstreams/` (8) and `january/programs/` (6) with
     manifests; `make january` rebuilds them, `make january-test` in the
     gate, which also fails when the sources have changed since.
   - [x] Fallbacks (`fpga/tangnano9k/tn9k_fallbacks.v`): RAM in blocks of

@@ -4,8 +4,14 @@
 Gowin GW1NR-9, part number GW1NR-LV9QN88PC6/I5. Everything here was built
 and tested with open-source tools and in simulation. **Nobody has loaded it
 onto a board yet**: the agent that wrote it has no hardware. What has and
-has not been shown is spelled out under "What is proven and what is not";
-the first thing to do with a board is "First power-on" below.
+has not been shown is spelled out under "What is proven and what is not".
+
+**With a board in hand, start with `january/START_HERE.md`**, not here: it
+goes up a ladder of prebuilt bitstreams, simplest first, so that a failure
+says where it is, and it needs neither the FPGA tools nor a compiler.
+"First power-on" below is the same thing for the plain design alone, from
+a bitstream you build yourself; this file is the reference for how the
+designs are made and why.
 
 ## What is on the board
 
@@ -152,10 +158,10 @@ SW_CFLAGS=-DDEMO_FOREVER scripts/upload.py PORT demo
 Expected: `boot` on the serial port as before and LED 0 lit; the monitor
 shows a 720x480 signal, with random colours or black until a program sets
 the palette (the framebuffer and palette are not cleared); after the
-upload, a Mandelbrot set drawn line by line, sixteen pictures zooming in
-(about a minute and a half in all: `make demo` counts 1.3 thousand million
-clock cycles for them, 27 million a second on the board), then the
-spinning cube, then the same again. `scripts/upload.py PORT fbtest` shows a
+upload, a Mandelbrot set drawn line by line, sixteen pictures zooming in,
+then the spinning cube, then the same again; one round takes about 50
+seconds (`make demo` counts 1.3 thousand million clock cycles for it, and
+the board does 27 million a second). `scripts/upload.py PORT fbtest` shows a
 test pattern with a frame of one colour around the edge of the picture,
 then the same in other colours with a diagonal line. Without
 `-DDEMO_FOREVER` the demo runs once and the bootloader does not come back
@@ -345,9 +351,9 @@ board on USB.
    board table lists flash as supported for this board; its Gowin page
    does not name the board under `-f`. Not tried.)
 
-If step 1 shows nothing at all, or step 2 prints nothing, please note which
-step failed and what the LEDs showed; `README.md` ("Needs owner") lists
-what would help most.
+If step 1 shows nothing at all, or step 2 prints nothing, go to
+`january/START_HERE.md`: its first three steps are designs without a
+processor that tell a board, pin or tool problem from a design problem.
 
 ## If nothing works
 

@@ -289,7 +289,49 @@ lists, and nothing those files are built from (`rtl/`, `soc/`, `fpga/`,
 `january/src/`, the bootloader, the programs' sources) has changed since
 the commit the manifest names. So a change to the design without `make
 january` turns the gate red: that is how "keep it current" is enforced.
-K1-RESULT
+
+`make january` was run once from start to finish at the end of this run
+(about 13 minutes with the place-and-route results of the five large
+designs still valid; half an hour without): all tests passed, and the
+three small bitstreams, which it built again, came out with the same
+checksums as before. The eight bitstreams and six programs in the
+repository are from that state of the tree; `january/bitstreams/MANIFEST.txt`
+and `january/programs/MANIFEST.txt` name the commit.
+
+**A mutant that survived, and what it showed.** Six mutants for the new
+fallback memories went into `tests/mutants.txt` (307 in all). One survived:
+on the banked RAM, a store that also writes the same byte in every other
+bank. `sw/hello`, the program the fallback was tested with, lives entirely
+in the first bank and its stack in the last, and neither reaches where the
+other would be overwritten. So the fallback that exists because one shape
+of block RAM might not work had no test that its four banks are four
+different memories. New: `sw/memtest` (every word above the program gets a
+value that depends on its address, then the opposite, then is written byte
+by byte, with the whole memory between writing and reading). It runs on
+the SoC (`make soc-test`), on the plain board design and on the banked
+fallback (`make board-test`, and as netlist in `make fallback-gate`), and
+is among the kit's programs for the real board. With it the mutant is
+caught, and so are the other five (`scripts/run_mutants.py --first --match
+'^(banks_|lutram_|bootrom_logic)'`: 5 of 6, then 1 of 1 after the fix), all
+by the fallbacks' tests in `make board-test`.
+
+### The gate at the end
+
+`make check`: CHECK PASSED on the tree as pushed, 16 minutes with the
+formal run and the two place-and-route runs skipped as unchanged (they
+were last run, and passed, in this run: the formal checks at its start,
+place and route after the last change to `soc/`). The gate ran four times
+in this run; the first, on arrival, was the red one.
+
+### Next
+
+S0: user and supervisor modes, Sv32 paging with a TLB, the S-mode CSRs,
+trap delegation, in the core, the reference model and the random program
+generator, behind a parameter so that the board builds stay as they are
+(and `january/` stays valid only if the default build's netlist really
+does not change: any edit under `rtl/` makes `make january-test` fail
+until `make january` has been rerun, so plan one rebuild at the end of
+each run that touches the core). Also still due: a full `make mutants`.
 
 What the kit does not have, or what is weaker than it sounds:
 
@@ -305,7 +347,15 @@ What the kit does not have, or what is weaker than it sounds:
 - `fallback_lut` can only run programs of up to 512 bytes, in practice
   `sw/tiny`.
 - Bitstream checksums depend on the tools' versions; `MANIFEST.txt` names
-  them. I did not check that a second build gives the same checksums.
+  them. On this machine a second build gave the same checksums for steps
+  1 to 3 and the same nextpnr figures for two of the fallbacks; whether
+  another machine with the same tool versions does was not tried.
+- The fallbacks vary the plain design only. If the HDMI design needs the
+  banked RAM, that is a parameter (`RAM_KIND`) and a new bitstream, not
+  something that is built already.
+- `january/START_HERE.md` was written by the same agent that wrote the
+  designs and has been read by nobody. Its tables of likely causes are
+  my guesses at what will go wrong, ordered by what I trust least.
 
 ## 2026-12-07 - third note from the owner (not a scheduled run)
 
