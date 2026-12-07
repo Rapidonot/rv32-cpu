@@ -119,7 +119,7 @@ PSEEDS   ?= 0:200
 IVTOP    ?=
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: lua-test lua-test-full fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: lua-test lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test os-check
 	@echo "CHECK PASSED"
@@ -223,7 +223,7 @@ os-check: ref os-verilator
 # lines are typed at it, and everything the console shows is compared; the
 # editor's screens too. On the reference model and on the RTL (Verilator);
 # Icarus runs the shortest one.
-os-test: ref fp-host
+os-test: ref fp-host malloc-host
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os IVEXTRA="$(OS_IVEXTRA)" sim-soc-iverilog
 	python3 scripts/os_session.py
@@ -267,6 +267,16 @@ fp-host:
 	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -fno-builtin -o $(BUILD)/fphost/mathhost os/tests/mathhost.c \
 		$(BUILD)/fphost/math.o $(BUILD)/fphost/float.o -lm
 	$(BUILD)/fphost/mathhost
+
+# The C library's allocator (os/libc/malloc.c) on the host, against a
+# simulated sbrk: random work with every byte checked, its own rules
+# checked as it goes, out of memory, 400,000 blocks alive at once.
+MALLOC_RENAME = -Dmalloc=rv_malloc -Dfree=rv_free -Dcalloc=rv_calloc -Drealloc=rv_realloc -Dsbrk=fake_sbrk
+malloc-host:
+	@mkdir -p $(BUILD)/fphost
+	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -D_DEFAULT_SOURCE $(MALLOC_RENAME) -c os/libc/malloc.c -o $(BUILD)/fphost/malloc.o
+	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -o $(BUILD)/fphost/mallochost os/tests/mallochost.c $(BUILD)/fphost/malloc.o
+	$(BUILD)/fphost/mallochost
 
 # The part of it that scripts/run_mutants.py --os uses.
 os-verilator:

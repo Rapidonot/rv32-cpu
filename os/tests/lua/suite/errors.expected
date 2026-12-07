@@ -1,0 +1,15 @@
+rv32 kernel: <n> KiB of RAM, <n> pages free
+disk: <n> blocks, 256 inodes
+$ cd /t
+$ lua -e '_port=true _soft=true' errors.lua; echo status $?
+testing errors
+
+ >>> testC not active: skipping tests for messages in C <<<
+
++
+testing tokens in error messages
++
+OK
+status 0
+$ exit
+init exited, status 0: stopping

@@ -398,72 +398,7 @@ void qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const voi
     }
 }
 
-/* ---- malloc ----------------------------------------------------------------- */
-/* Blocks one after another from the first break to the last, each with a
- * header of two words: its size (header included, a multiple of 8) and
- * whether it is free. malloc takes the first free block that is large
- * enough, joining free neighbours as it walks; free only marks. */
-struct block { size_t size, free; };
-static struct block *heap_start, *heap_end;
-
-void *malloc(size_t n) {
-    if (n > 0x7fffff00u) { errno = ENOMEM; return 0; }
-    size_t need = ((n + 7) & ~(size_t)7) + sizeof(struct block);
-    for (struct block *b = heap_start; b && b < heap_end; b = (struct block *)(void *)((char *)b + b->size)) {
-        if (!b->free) continue;
-        for (;;) {
-            struct block *next = (struct block *)(void *)((char *)b + b->size);
-            if (next >= heap_end || !next->free) break;
-            b->size += next->size;
-        }
-        if (b->size < need) continue;
-        if (b->size >= need + 16) {
-            struct block *rest = (struct block *)(void *)((char *)b + need);
-            rest->size = b->size - need;
-            rest->free = 1;
-            b->size = need;
-        }
-        b->free = 0;
-        return b + 1;
-    }
-    size_t grow = need < 4096 ? 4096 : need;
-    struct block *b = sbrk((int)grow);
-    if (b == (void *)-1) { errno = ENOMEM; return 0; }
-    if (!heap_start) heap_start = b;
-    heap_end = (struct block *)(void *)((char *)b + grow);
-    b->size = need;
-    b->free = 0;
-    if (grow - need >= 16) {
-        struct block *rest = (struct block *)(void *)((char *)b + need);
-        rest->size = grow - need;
-        rest->free = 1;
-    } else {
-        b->size = grow;
-    }
-    return b + 1;
-}
-
-void free(void *p) {
-    if (p) ((struct block *)p - 1)->free = 1;
-}
-
-void *calloc(size_t n, size_t size) {
-    if (size && n > 0x7fffffffu / size) return 0;
-    void *p = malloc(n * size);
-    if (p) memset(p, 0, n * size);
-    return p;
-}
-
-void *realloc(void *p, size_t n) {
-    if (!p) return malloc(n);
-    size_t have = ((struct block *)p - 1)->size - sizeof(struct block);
-    if (n <= have) return p;
-    void *q = malloc(n < have * 2 ? have * 2 : n);
-    if (!q) return 0;
-    memcpy(q, p, have);
-    free(p);
-    return q;
-}
+/* malloc, free, calloc and realloc are in malloc.c. */
 
 /* ---- stdio ------------------------------------------------------------------ */
 struct _FILE {

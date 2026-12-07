@@ -151,6 +151,8 @@ static void t_qsort(void) {
 
 /* Blocks of many sizes, each filled with a pattern of its own; none may
  * overlap another, and all must survive the freeing of their neighbours. */
+int __malloc_check(void);        /* malloc.c: 0 if the heap is as the allocator's rules say */
+
 static void t_malloc(void) {
     enum { N = 200 };
     static unsigned char *block[N];
@@ -194,6 +196,33 @@ static void t_malloc(void) {
         for (int i = 0; i < N; i++) free(block[i]);
     }
     CHECK(mid - freemem() < 24 && before - freemem() < 120);
+    CHECK(__malloc_check() == 0);
+    /* 20,000 blocks alive at once, every second one freed and taken
+     * again, then all freed from the end: what a call costs must not
+     * depend on how many blocks there are (the session has a limit of
+     * instructions, and walking every block at every call exceeds it),
+     * and afterwards the heap is one piece that a single large block fits
+     * into without more from the kernel. */
+    enum { M = 20000 };
+    static void **many;
+    many = malloc(M * sizeof *many);
+    CHECK(many);
+    for (int i = 0; i < M; i++) { many[i] = malloc(8 + (size_t)(i % 4) * 8); CHECK(many[i]); *(int *)many[i] = i; }
+    for (int i = 0; i < M; i += 2) { CHECK(*(int *)many[i] == i); free(many[i]); }
+    CHECK(__malloc_check() == 0);
+    for (int i = 0; i < M; i += 2) { many[i] = malloc(8 + (size_t)(i % 4) * 8); CHECK(many[i]); *(int *)many[i] = i; }
+    for (int i = M - 1; i >= 0; i--) { CHECK(*(int *)many[i] == i); free(many[i]); }
+    free(many);
+    CHECK(__malloc_check() == 0);
+    void *top = sbrk(0);
+    char *whole = malloc(M * 20);
+    CHECK(whole && sbrk(0) == top);
+    /* realloc in place: shrinking never moves, and the space given back
+     * is taken again when the block grows. */
+    char *same = realloc(whole, 100);
+    CHECK(same == whole && realloc(same, M * 10) == whole && sbrk(0) == top);
+    free(whole);
+    CHECK(__malloc_check() == 0);
     int *z = calloc(100, sizeof(int));
     CHECK(z);
     for (int i = 0; i < 100; i++) CHECK(z[i] == 0);
@@ -479,6 +508,8 @@ static void at_exit_1(void) {
  * (Python's time.strftime on time.gmtime of the same number). */
 static void t_time(void) {
     static const struct { long t; int wday, yday; const char *text; } dates[] = {
+        { 68256000L, 3, 60, "1972-03-01 00:00:00 Wed Wednesday Mar March 061 09 09 09 1972 72 3 3 AM 12  1 72 19 03/01/72 1972-03-01 00:00 00:00:00 %" },
+        { 920246399L, 0, 58, "1999-02-28 23:59:59 Sun Sunday Feb February 059 09 08 08 1999 99 7 0 PM 11 28 99 19 02/28/99 1999-02-28 23:59 23:59:59 %" },
         { 0L, 4, 0, "1970-01-01 00:00:00 Thu Thursday Jan January 001 00 00 01 1970 70 4 4 AM 12  1 70 19 01/01/70 1970-01-01 00:00 00:00:00 %" },
         { 951782400L, 2, 59, "2000-02-29 00:00:00 Tue Tuesday Feb February 060 09 09 09 2000 00 2 2 AM 12 29 00 20 02/29/00 2000-02-29 00:00 00:00:00 %" },
         { 1104537599L, 5, 365, "2004-12-31 23:59:59 Fri Friday Dec December 366 52 52 53 2004 04 5 5 PM 11 31 04 20 12/31/04 2004-12-31 23:59 23:59:59 %" },

@@ -528,9 +528,9 @@
 +    return 0;
 
 == u_libc_malloc_overlap: malloc gives out a block that is a word too short
-@os/libc/libc.c
--    size_t need = ((n + 7) & ~(size_t)7) + sizeof(struct block);
-+    size_t need = ((n + 7) & ~(size_t)7) + sizeof(struct block) - 8;
+@os/libc/malloc.c
+-    size_t need = ((n + ALIGN - 1) & ~(ALIGN - 1)) + HDR;
++    size_t need = ((n + ALIGN - 1) & ~(ALIGN - 1)) + HDR - 8;
 
 == u_edit_save_no_newlines: the editor saves the lines without their newlines
 @os/bin/edit.c
@@ -595,17 +595,17 @@
 +int isspace(int c) { return c == ' ' || (c >= '\t' && c <= '\n'); }
 
 == u_libc_free_nothing: free does not free
-@os/libc/libc.c
--    if (p) ((struct block *)p - 1)->free = 1;
-+    (void)p;
+@os/libc/malloc.c
+-    b->size &= ~USED;
++    if (b) return;
 
 == u_libc_realloc_half: realloc carries over half the old contents
-@os/libc/libc.c
--    memcpy(q, p, have);
-+    memcpy(q, p, have / 2);
+@os/libc/malloc.c
+-            memcpy(q, p, size - HDR);
++            memcpy(q, p, (size - HDR) / 2);
 
 == u_libc_calloc_dirty: calloc does not clear the memory
-@os/libc/libc.c
+@os/libc/malloc.c
 -    if (p) memset(p, 0, n * size);
 +    if (p) memset(p, 0, 0);
 
@@ -818,7 +818,7 @@
 == u_libc_setlocale_any: every locale is said to exist
 @os/libc/extra.c
 -    return !locale || !*locale || !strcmp(locale, "C") || !strcmp(locale, "POSIX") ? "C" : 0;
-+    return "C";
++    return !locale || !*locale || strcmp(locale, "C") || !strcmp(locale, "POSIX") ? "C" : 0;
 
 == u_libc_setvbuf_ignored: a stream asked to be unbuffered still buffers
 @os/libc/libc.c
@@ -878,3 +878,37 @@
 @os/libc/extra.c
 -    static struct lconv c = { ".", "", "" };
 +    static struct lconv c = { ",", "", "" };
+
+# ------------------------------------------- the allocator (os/libc/malloc.c)
+# os/tests/mallochost.c is its main test (14 bugs tried against it by hand,
+# PROGRESS.md, eleventh run); these are what the system's own libtest sees.
+
+== u_libc_malloc_no_join_before: a freed block is not joined with a free block before it
+@os/libc/malloc.c
+-    if (b->prev && !(PREV(b)->size & USED)) {           /* the one before is free too */
++    if (0 && b->prev && !(PREV(b)->size & USED)) {      /* the one before is free too */
+
+== u_libc_malloc_no_join_after: a freed block is not joined with a free block after it
+@os/libc/malloc.c
+-    if (!(n->size & USED)) { unlink_free(n); b->size += SIZE(n); }
++    if (!(n->size & USED) && 0) { unlink_free(n); b->size += SIZE(n); }
+
+== u_libc_malloc_first_of_list: a list of larger blocks gives its first block whatever its size
+@os/libc/malloc.c
+-            if (SIZE(&f->h) >= need) { unlink_free(&f->h); return &f->h; }
++            if (SIZE(&f->h) >= need / 2) { unlink_free(&f->h); return &f->h; }
+
+== u_libc_malloc_walks_everything: malloc looks through a whole list before asking for more
+@os/libc/malloc.c
+-    i = next_bin(i);
++    for (int k = 0; k < NBINS; k++) for (struct freeblock *f = bins[k]; f; f = f->next) for (struct freeblock *g = bins[k]; g; g = g->next) if (g == f) break; i = next_bin(i);
+
+== u_libc_realloc_never_in_place: realloc always moves a block that grows
+@os/libc/malloc.c
+-        if (!(after->size & USED) && size + SIZE(after) >= need) {
++        if (!(after->size & USED) && size + SIZE(after) >= need && 0) {
+
+== u_libc_realloc_keeps_all: realloc gives nothing back when a block shrinks
+@os/libc/malloc.c
+-    cut(b, need);                                       /* gives back what is too much */
++    b->size = size | USED;                              /* gives back what is too much */

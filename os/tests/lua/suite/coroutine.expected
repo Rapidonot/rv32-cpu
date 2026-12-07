@@ -1,0 +1,21 @@
+rv32 kernel: <n> KiB of RAM, <n> pages free
+disk: <n> blocks, 256 inodes
+$ cd /t
+$ lua -e '_port=true _soft=true' coroutine.lua; echo status $?
+testing coroutines
+to-be-closed variables in coroutines
+testing 'coroutine.close'
+
+ >>> testC not active: skipping coroutine API tests <<<
+
++
+testing yields inside metamethods
++
+testing yields inside 'for' iterators
+
+ >>> testC not active: skipping coroutine API tests <<<
+
+OK
+status 0
+$ exit
+init exited, status 0: stopping

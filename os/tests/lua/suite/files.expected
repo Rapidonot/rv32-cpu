@@ -1,0 +1,17 @@
+rv32 kernel: <n> KiB of RAM, <n> pages free
+disk: <n> blocks, 256 inodes
+$ cd /t
+$ lua -e '_port=true _soft=true' files.lua; echo status $?
+testing i/o
++
++
++
++
++
++
+testing date/time
+test done on 01/01/1970, at 00:00:01
+Lua 5.4
+status 0
+$ exit
+init exited, status 0: stopping
