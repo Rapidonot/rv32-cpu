@@ -1,5 +1,5 @@
 /* stdio.h - buffered files. stdout is flushed at every newline and at
- * exit, stderr at once. There is no floating point in printf yet. */
+ * exit, stderr at once. */
 #ifndef _STDIO_H
 #define _STDIO_H
 #include <stdarg.h>
@@ -11,10 +11,19 @@
 #define SEEK_CUR 1
 #define SEEK_END 2
 #endif
+#define _IOFBF 0
+#define _IOLBF 1
+#define _IONBF 2
+#define L_tmpnam 32
+#define FILENAME_MAX 128
 typedef struct _FILE FILE;
 extern FILE *stdin, *stdout, *stderr;
 FILE  *fopen(const char *path, const char *mode);
 FILE  *fdopen(int fd, const char *mode);
+FILE  *freopen(const char *path, const char *mode, FILE *f);
+FILE  *tmpfile(void);
+char  *tmpnam(char *buf);
+int    setvbuf(FILE *f, char *buf, int mode, size_t size);
 int    fclose(FILE *f);
 int    fflush(FILE *f);
 size_t fread(void *buf, size_t size, size_t n, FILE *f);

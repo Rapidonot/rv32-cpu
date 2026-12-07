@@ -22,5 +22,6 @@ long  labs(long v);
 void  qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));
 int   rand(void);
 void  srand(unsigned seed);
+int   system(const char *command);      /* through /bin/sh -c */
 char *getenv(const char *name);         /* there is no environment: always 0 */
 #endif

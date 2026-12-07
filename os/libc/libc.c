@@ -423,14 +423,15 @@ struct _FILE {
     int  unget;                 /* a character pushed back, or -1 */
     char *buf;
     int  pos, len;              /* reading: buf[pos..len) is unread; writing: buf[0..pos) is unwritten */
+    char can_read, can_write;   /* how it was opened; writing says which of the two it is doing now */
 };
 
 #define NFILE 16
 static char  buf_in[BUFSIZ], buf_out[BUFSIZ];
 static FILE  files[NFILE] = {
-    { 0, 1, 0, 0, 0, 0, 0, 0, -1, buf_in, 0, 0 },
-    { 1, 1, 1, 0, 0, 0, 1, 0, -1, buf_out, 0, 0 },
-    { 2, 1, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0 },
+    { 0, 1, 0, 0, 0, 0, 0, 0, -1, buf_in, 0, 0, 1, 0 },
+    { 1, 1, 1, 0, 0, 0, 1, 0, -1, buf_out, 0, 0, 0, 1 },
+    { 2, 1, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 1 },
 };
 FILE *stdin = &files[0], *stdout = &files[1], *stderr = &files[2];
 
@@ -457,6 +458,20 @@ int fflush(FILE *f) {
     return f->err ? EOF : 0;
 }
 
+/* A mode is r, w or a, with + for the other direction as well; b means
+ * nothing here. */
+static void set_mode(FILE *f, const char *mode) {
+    int plus = strchr(mode, '+') != 0;
+    f->can_read = mode[0] == 'r' || plus;
+    f->can_write = mode[0] != 'r' || plus;
+    f->writing = mode[0] != 'r';
+}
+
+static int open_flags(const char *mode) {
+    int rw = strchr(mode, '+') ? O_RDWR : mode[0] == 'r' ? O_RDONLY : O_WRONLY;
+    return mode[0] == 'r' ? rw : mode[0] == 'w' ? (rw | O_CREAT | O_TRUNC) : (rw | O_CREAT | O_APPEND);
+}
+
 FILE *fdopen(int fd, const char *mode) {
     for (int i = 0; i < NFILE; i++) {
         FILE *f = &files[i];
@@ -468,20 +483,73 @@ FILE *fdopen(int fd, const char *mode) {
         f->used = 1;
         f->fd = fd;
         f->unget = -1;
-        f->writing = mode[0] != 'r';
+        set_mode(f, mode);
         return f;
     }
     return 0;
 }
 
 FILE *fopen(const char *path, const char *mode) {
-    int flags = mode[0] == 'r' ? O_RDONLY : mode[0] == 'w' ? (O_WRONLY | O_CREAT | O_TRUNC)
-                                                           : (O_WRONLY | O_CREAT | O_APPEND);
-    int fd = open(path, flags);
+    int fd = open(path, open_flags(mode));
     if (fd < 0) { errno = ENOENT; return 0; }
     FILE *f = fdopen(fd, mode);
     if (!f) close(fd);
     return f;
+}
+
+/* The same FILE for another file: what luaL_loadfile does to read a file
+ * again from its start in another mode. */
+FILE *freopen(const char *path, const char *mode, FILE *f) {
+    fflush(f);
+    close(f->fd);
+    int fd = open(path, open_flags(mode));
+    if (fd < 0) {
+        errno = ENOENT;
+        if (f->own_buf) free(f->buf);
+        f->used = 0;
+        return 0;
+    }
+    f->fd = fd;
+    f->pos = f->len = 0;
+    f->eof = f->err = 0;
+    f->unget = -1;
+    set_mode(f, mode);
+    return f;
+}
+
+int setvbuf(FILE *f, char *buf, int mode, size_t size) {
+    (void)buf; (void)size;                      /* the stream keeps its own buffer */
+    if (mode != _IOFBF && mode != _IOLBF && mode != _IONBF) return -1;
+    fflush(f);
+    if (!f->buf && mode != _IONBF) {
+        if (!(f->buf = malloc(BUFSIZ))) return -1;
+        f->own_buf = 1;
+    }
+    f->unbuffered = mode == _IONBF;
+    f->line = mode == _IOLBF;
+    return 0;
+}
+
+/* A stream open both ways changes direction when it is used the other
+ * way: what was read ahead is given back to the file, what was not yet
+ * written is written. */
+static int to_reading(FILE *f) {
+    if (!f->can_read) return -1;
+    if (f->writing) { fflush(f); f->writing = 0; f->pos = f->len = 0; }
+    return 0;
+}
+
+static int to_writing(FILE *f) {
+    if (!f->can_write) return -1;
+    if (!f->writing) {
+        int ahead = f->len - f->pos + (f->unget >= 0);
+        if (ahead) lseek(f->fd, -ahead, SEEK_CUR);
+        f->pos = f->len = 0;
+        f->unget = -1;
+        f->eof = 0;
+        f->writing = 1;
+    }
+    return 0;
 }
 
 int fclose(FILE *f) {
@@ -493,7 +561,7 @@ int fclose(FILE *f) {
 }
 
 static int fill(FILE *f) {
-    if (f->eof || f->writing) return EOF;
+    if (to_reading(f) < 0 || f->eof) return EOF;
     /* Whoever is asked a question on the console should see it first. */
     if (f == stdin) fflush(stdout);
     int n = read(f->fd, f->buf, BUFSIZ);
@@ -508,7 +576,7 @@ static int fill(FILE *f) {
 }
 
 int fgetc(FILE *f) {
-    if (f->unget >= 0) { int c = f->unget; f->unget = -1; return c; }
+    if (f->unget >= 0 && !f->writing) { int c = f->unget; f->unget = -1; return c; }
     if (f->pos >= f->len && fill(f) < 0) return EOF;
     return (unsigned char)f->buf[f->pos++];
 }
@@ -530,6 +598,7 @@ char *fgets(char *buf, int size, FILE *f) {
 size_t fread(void *buf, size_t size, size_t n, FILE *f) {
     size_t want = size * n, got = 0;
     char *p = buf;
+    if (to_reading(f) < 0) return 0;
     while (got < want) {
         if (f->unget >= 0) { p[got++] = (char)f->unget; f->unget = -1; continue; }
         if (f->pos >= f->len && fill(f) < 0) break;
@@ -544,7 +613,7 @@ size_t fread(void *buf, size_t size, size_t n, FILE *f) {
 
 int fputc(int c, FILE *f) {
     char ch = (char)c;
-    if (!f->writing) return EOF;
+    if (to_writing(f) < 0) return EOF;
     if (f->unbuffered) {
         if (write_all(f->fd, &ch, 1) < 0) { f->err = 1; return EOF; }
         return (unsigned char)c;
@@ -560,7 +629,7 @@ int putchar(int c) { return fputc(c, stdout); }
 size_t fwrite(const void *buf, size_t size, size_t n, FILE *f) {
     size_t total = size * n;
     const char *p = buf;
-    if (!f->writing) return 0;
+    if (to_writing(f) < 0) return 0;
     if (f->unbuffered || total >= BUFSIZ) {
         fflush(f);
         if (write_all(f->fd, p, (int)total) < 0) { f->err = 1; return 0; }
@@ -584,6 +653,7 @@ int fseek(FILE *f, long off, int whence) {
     f->pos = f->len = 0;
     f->unget = -1;
     f->eof = 0;
+    if (f->can_read) f->writing = 0;            /* either direction may follow; a write will say so */
     return lseek(f->fd, (int)off, whence) < 0 ? -1 : 0;
 }
 
