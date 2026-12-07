@@ -1,5 +1,6 @@
 // EXPECT: PASS
 // REQUIRES: RVC=1
+// REQUIRES: SMODE=0
 // Compressed instructions: each RV32C instruction once with its result
 // checked, link values (pc + 2), jumps and MRET to addresses that are 2 mod
 // 4, 32-bit instructions lying across a word boundary, a trap and an

@@ -1,4 +1,5 @@
 // EXPECT: PASS
+// REQUIRES: SMODE=0
 // Trap entry copies MIE to MPIE and clears MIE; MRET copies MPIE back to MIE
 // and sets MPIE. mip has no sources yet, so MIE=1 cannot cause an interrupt.
 #define CUSTOM_HANDLER

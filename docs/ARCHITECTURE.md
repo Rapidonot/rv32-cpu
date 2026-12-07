@@ -19,8 +19,9 @@ user mode.
 | `rtl/rv32_decode.v` | Combinational decoder: instruction word to control signals and immediate |
 | `rtl/rv32_alu.v` | ALU selected by funct3 |
 | `rtl/rv32_muldiv.v` | M extension: iterative divider, single-cycle or iterative multiplier |
-| `rtl/rv32_csr.v` | Machine-mode CSRs; trap entry and MRET state changes; which interrupt is due |
-| `rtl/rv32_pmp.v` | PMP registers (`pmpcfg`, `pmpaddr`) and the two checks: fetch and data |
+| `rtl/rv32_csr.v` | CSRs and the privilege mode; trap entry, MRET and SRET state changes; which interrupt is due and where a trap goes |
+| `rtl/rv32_mmu.v` | Only with `SUPERVISOR = 1`: the TLB and the page-table walker for Sv32 |
+| `rtl/rv32_pmp.v` | PMP registers (`pmpcfg`, `pmpaddr`) and the checks: fetch, data and the page-table walker's reads |
 | `rtl/rv32_pmp_match.v` | One PMP check: which entry covers a word, and does it deny the access |
 | `ref/rv32_ref.c` | The golden model the RTL is compared against. Shares nothing with the RTL |
 
@@ -518,6 +519,111 @@ was not pending and enabled, was not the highest-priority one, or came more
 than a bounded number of instructions late (`ref/rv32_ref.c`, header
 comment). The testbench itself checks that the request line was high when an
 interrupt retires.
+
+## Privilege modes and paging
+
+Everything in this section exists only when the core is built with
+`SUPERVISOR = 1`. The default is 0: machine mode only, and none of the
+logic below is built (the board designs use the default). `make smode`
+tests the core with it.
+
+**Modes.** Machine, supervisor and user. The mode is a register in
+`rv32_csr.v` next to the CSRs, and changes where they do: when a trap,
+MRET or SRET commits. `mstatus` gains SIE, SPIE, SPP, MPP (which holds
+0, 1 or 3; writing 2 leaves it), MPRV, SUM, MXR, TVM, TW and TSR. The
+supervisor CSRs are `sstatus`, `sie` and `sip` (views of the machine
+registers), `stvec`, `scounteren`, `sscratch`, `sepc`, `scause`, `stval`
+and `satp`; machine mode gains `medeleg`, `mideleg` and `mcounteren`.
+`misa` shows S and U.
+
+**What a mode may not do** is decided in ID, like every illegal
+instruction: a CSR whose address (bits 9:8) asks for a higher mode;
+`cycle` and `instret` below machine mode without the counter-enable bits;
+`satp` and SFENCE.VMA in supervisor mode with TVM; SRET with TSR; WFI in
+supervisor mode with TW and always in user mode; MRET below machine mode.
+ID may use the mode and those bits as they are because of the rule the
+pipeline already had for CSRs: whatever changes them commits in MEM and
+discards everything younger, so no instruction that survives was decoded
+under older state.
+
+**Where a trap goes.** `medeleg` has a bit for every exception the core
+raises except ECALL from machine mode; `mideleg` for the three supervisor
+interrupts. A trap from S or U mode whose bit is set is taken in
+supervisor mode (`sepc`, `scause`, `stval`, to `stvec`; SPP and SPIE in
+place of MPP and MPIE). The decision is made at commit in `rv32_csr.v`
+(`trap_to_s`).
+
+**Interrupts.** The three supervisor interrupts (SEIP, STIP, SSIP) are
+register bits of `mip`, set and cleared by CSR writes: there are no
+inputs for them yet. An interrupt that is not delegated is a machine
+interrupt, enabled by `mstatus.MIE` in machine mode and always below it; a
+delegated one is taken only from S mode (with `mstatus.SIE`) or U mode.
+Priority is the manual's: MEI, MSI, MTI, SEI, SSI, STI.
+
+**PMP below machine mode.** Every entry applies, locked or not, and an
+access that matches no entry is denied (`mmode` in `rv32_pmp_match.v`). A
+data access is made in the mode in `mstatus.MPP` when MPRV is set in
+machine mode (`dpriv` in the core); translation follows the same mode.
+
+**Sv32.** Below machine mode, with `satp.MODE` set, addresses are
+translated through a two-level page table with 4 KiB pages and 4 MiB
+megapages. `rv32_mmu.v` holds a TLB of `TLB_ENTRIES` translations (16;
+fully associative, replaced in turn, no address-space identifiers) and
+the walker that fills it.
+
+- *Data addresses* are translated in EX, where the bus request is made.
+  The lookup is combinational: on a hit the request goes out to the
+  physical address in the same cycle, after the entry's permission bits
+  and PMP (on the physical word) have been checked. On a miss the
+  instruction waits in EX (`d_wait`) while the walker reads the page
+  table. A load or store that spans two words is two requests, each
+  translated on its own; the halves may lie in different pages.
+- *Fetch addresses* are translated between the fetch unit and the
+  instruction bus (`fbus_xlate` in the core). On a miss the fetch unit's
+  request is simply not accepted until the walker has finished. A fetch
+  that faults never reaches the bus: the fetch unit is answered one cycle
+  later as a bus would, with an error, and the kind of error travels in
+  the data of the failed word (bit 0 of each half: page fault or access
+  fault), so that `rv32_fetch.v` is the same module in both
+  configurations. In the cycle in which something commits that changes
+  the mode or `satp`, the fetch request for the new address is held back
+  for a cycle: it has to be translated under the new state.
+- *The walker* reads through the data bus when EX is not using it and no
+  response is outstanding (`mmu_grant`); while it is busy EX does not
+  start a request, except that one already offered stays until it is
+  accepted (bus rule 5) and the walker waits for it. Its reads are checked
+  by PMP as supervisor reads (a third matcher). It serves a data miss
+  before a fetch miss.
+- *A and D bits are never written by the core.* An entry with A clear, or
+  with D clear on a store, is a page fault, and software sets the bit. The
+  privileged manual allows this; it keeps the walker read-only.
+- *Faults.* Page fault: entry not valid or reserved (W without R), a
+  pointer at the second level or with D, A or U set, a megapage with low
+  page-number bits set, the permission bits (R, W, X, with MXR; U against
+  the mode, with SUM; A and D). Access fault: the page table could not be
+  read (bus error, PMP, or an address beyond 4 GiB: physical addresses
+  have 34 bits, the buses 32), or the page itself lies beyond 4 GiB.
+  `mtval`/`stval` is the virtual address, for a spanning access the start
+  of the second word if that half failed (as for access faults before).
+- *Flushing.* SFENCE.VMA (its two operands are ignored) and every write to
+  `satp` empty the TLB. Both commit in MEM and discard the pipeline, and
+  a walk in progress is dropped (`kill`), so nothing found under the old
+  tables survives. Permissions are not cached as decisions: SUM, MXR, MPRV
+  and the mode are looked at on every access.
+- *What software must do*, as on any RISC-V machine: execute SFENCE.VMA
+  after changing a page-table entry before relying on the change. The
+  reference model has no TLB and sees every change at once, so the test
+  programs always do. One consequence is specific to this core: fetches
+  run ahead of execution, so a page fault on a *fetch* can be found before
+  an older store to that page's entry has happened. With the SFENCE.VMA
+  the manual asks for in between, it cannot.
+
+The LR/SC reservation is kept as a virtual word address.
+
+Costs, not measured on an FPGA: one cycle more for every trap, xRET and
+CSR write (the held-back fetch); a lookup in series with both bus
+addresses; a TLB in flip-flops. None of it is meant for the Tang Nano 9K
+as it stands; roadmap stage S7 decides what the board gets.
 
 ## Retire port
 

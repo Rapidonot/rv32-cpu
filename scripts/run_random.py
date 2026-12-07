@@ -28,17 +28,22 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_random  # noqa: E402
+import gen_random_s  # noqa: E402
 import run_isa_tests as isa  # noqa: E402
 
 OUT = isa.BUILD / "random"
+OUT_S = isa.BUILD / "random_s"      # the programs of gen_random_s.py (--paging)
 
 
-def build(prefix, seed, size):
-    src, elf = OUT / f"seed{seed}.S", OUT / f"seed{seed}.elf"
-    binf, hexf = OUT / f"seed{seed}.bin", OUT / f"seed{seed}.hex"
-    src.write_text(gen_random.generate(seed, size, rvc=isa.RVC))
+def build(prefix, seed, size, paging=False):
+    out = OUT_S if paging else OUT
+    src, elf = out / f"seed{seed}.S", out / f"seed{seed}.elf"
+    binf, hexf = out / f"seed{seed}.bin", out / f"seed{seed}.hex"
+    src.write_text(gen_random_s.generate(seed, size) if paging else gen_random.generate(seed, size, rvc=isa.RVC, smode=isa.SMODE))
     cmd = [prefix + "gcc", "-march=rv32imac_zicsr_zifencei" if isa.RVC else "-march=rv32ima_zicsr_zifencei", "-mabi=ilp32", "-static", "-nostdlib",
            "-nostartfiles", f"-T{isa.LINK}", str(src), "-o", str(elf)]
+    if paging:
+        cmd.insert(3, "-mno-relax")     # see gen_random_s.py: tables at fixed offsets
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         # Older toolchains do not know the Zicsr name; CSR instructions are in rv32i there.
@@ -54,6 +59,14 @@ def build(prefix, seed, size):
             f.write(f"{w:08x}\n")
     nm = subprocess.run([prefix + "nm", str(elf)], capture_output=True, text=True, check=True)
     tohost = next(l.split()[0] for l in nm.stdout.splitlines() if l.endswith(" tohost"))
+    if paging:
+        if int(tohost, 16) != 0x80008000:
+            return None, None, f"BUILD_ERROR tohost at {tohost}: the image is not laid out as generated"
+        for h in ("m_handler", "s_handler"):
+            at = next(l.split()[0] for l in nm.stdout.splitlines() if l.endswith(" " + h))
+            if int(at, 16) & 3:
+                return None, None, f"BUILD_ERROR {h} at {at} is not a multiple of four"
+        return hexf, tohost[-8:], None
     # The generator's PMP regions assume the data region starts on a 4 KiB
     # boundary (see gen_random.py, pmp_lock).
     rnd_data = next(l.split()[0] for l in nm.stdout.splitlines() if l.endswith(" rnd_data"))
@@ -66,7 +79,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sim", default="verilator", choices=["verilator", "iverilog"])
     ap.add_argument("--seeds", default="0:200", help="half-open range A:B (default 0:200)")
-    ap.add_argument("--size", type=int, default=400)
+    ap.add_argument("--size", type=int, default=None,
+                    help="blocks per program (default 400, or 250 with --paging)")
+    ap.add_argument("--paging", action="store_true",
+                    help="the programs of scripts/gen_random_s.py: machine, supervisor and user "
+                         "mode under Sv32 paging. Needs a core with SUPERVISOR=1 (SMODE=1)")
     ap.add_argument("--stall", type=int, default=0, metavar="SEED",
                     help="non-zero: random bus wait states; each program uses SEED + its own seed")
     ap.add_argument("--irq", type=int, default=1, metavar="SEED",
@@ -76,10 +93,15 @@ def main():
     a = ap.parse_args()
     lo, hi = (int(v) for v in a.seeds.split(":"))
     prefix = isa.find_prefix()
-    OUT.mkdir(parents=True, exist_ok=True)
+    if a.paging and not (isa.SMODE and isa.RVC):
+        sys.exit("error: --paging needs SMODE=1 (a core with SUPERVISOR=1) and the C extension")
+    if a.size is None:
+        a.size = 250 if a.paging else 400
+    (OUT_S if a.paging else OUT).mkdir(parents=True, exist_ok=True)
+    causes = {}
 
     def one(seed):
-        hexf, tohost, err = build(prefix, seed, a.size)
+        hexf, tohost, err = build(prefix, seed, a.size, a.paging)
         if err:
             return seed, err, 0, 0
         res, diff = isa.run_diff(a.sim, hexf, tohost, a.max_cycles, a.stall + seed if a.stall else 0,
@@ -92,6 +114,8 @@ def main():
             insns += 1
             f = line.split()
             irqs += f[10] == "1" and f[11][0] in "89abcdef"     # trap with mcause bit 31
+            if f[10] == "1":
+                causes[f[11]] = causes.get(f[11], 0) + 1
         if not res.startswith("PASS"):
             return seed, "NOT_PASS " + res, insns, irqs
         return seed, "OK", insns, irqs
@@ -109,8 +133,22 @@ def main():
         print(f"  FAIL seed {s}: {r}")
     stalls = ", random bus stalls" if a.stall else ""
     stalls += "" if isa.RVC else ", core without C"
-    print(f"Random difftest ({a.sim} vs ref{stalls}): {len(results) - len(bad)} of {len(results)} seeds "
+    stalls += ", core with S and U modes" if isa.SMODE else ""
+    what = "Random paging difftest" if a.paging else "Random difftest"
+    print(f"{what} ({a.sim} vs ref{stalls}): {len(results) - len(bad)} of {len(results)} seeds "
           f"match, {total} instructions compared, {irqs} interrupts taken")
+    if a.paging:
+        # What the programs ran into, so that a generator that stopped
+        # producing page faults (say) does not go unnoticed.
+        names = {"0000000c": "fetch page faults", "0000000d": "load page faults", "0000000f": "store page faults",
+                 "00000001": "fetch access faults", "00000005": "load access faults",
+                 "00000007": "store access faults", "00000002": "illegal instructions",
+                 "00000008": "ECALLs from U", "00000009": "from S", "0000000b": "from M",
+                 "80000001": "supervisor software interrupts"}
+        print("  traps: " + ", ".join(f"{causes.get(c, 0)} {n}" for c, n in names.items()))
+        missing = [n for c, n in names.items() if not causes.get(c) and not bad and hi - lo >= 50]
+        if missing:
+            sys.exit("error: none of these happened in any program: " + ", ".join(missing))
     if not results:
         sys.exit("error: empty seed range")
     if a.irq and not bad and irqs == 0:

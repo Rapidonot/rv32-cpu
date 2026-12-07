@@ -27,6 +27,17 @@
 // bus, and commits as a trap with mepc = its own pc. Which interrupt it is
 // (mcause) is chosen when it commits. The three inputs are levels and must
 // be synchronous to clk.
+//
+// With SUPERVISOR = 1 there are supervisor and user modes and Sv32 paging
+// (rv32_csr.v, rv32_mmu.v; docs/ARCHITECTURE.md, "Privilege modes and
+// paging"). The privilege mode, satp and the mstatus bits that govern
+// memory access only change when an instruction commits, and every such
+// commit discards everything younger, so the fetch and execute stages may
+// use them as they are. Addresses are translated where the bus requests are
+// made: the fetch address between the fetch unit and the instruction bus,
+// the data address in EX. A translation that is not in the TLB makes the
+// requester wait while the walker reads the page table through the data
+// bus. Page faults travel with the instruction like the other exceptions.
 `default_nettype none
 
 module rv32_core #(
@@ -49,7 +60,13 @@ module rv32_core #(
     // they cost no cycle when the prediction is right. 0: every taken
     // branch and jump costs one cycle (docs/ARCHITECTURE.md, "Branch
     // prediction").
-    parameter        BPRED = 1
+    parameter        BPRED = 1,
+    // 1: supervisor and user modes, the supervisor CSRs, trap delegation,
+    // SRET, SFENCE.VMA and Sv32 paging. 0: machine mode only, as small as
+    // before; the board builds use this.
+    parameter        SUPERVISOR = 0,
+    // With SUPERVISOR = 1: translations the TLB holds (a power of two).
+    parameter        TLB_ENTRIES = 16
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -73,6 +90,9 @@ module rv32_core #(
     input  wire        dbus_rsp_valid,
     input  wire        dbus_rsp_err,
     input  wire [31:0] dbus_rsp_rdata,
+    // For testbenches: this request is the page-table walker's, not part of
+    // any instruction. (Always 0 without SUPERVISOR.)
+    output wire        dbus_req_ptw,
 
     // Interrupt requests: levels, synchronous to clk, held until the handler
     // removes the cause. They appear in mip as MSIP, MTIP and MEIP.
@@ -101,8 +121,16 @@ module rv32_core #(
     output wire [3:0]  rvfi_mem_rmask,  // byte lanes read
     output wire [3:0]  rvfi_mem_wmask,  // byte lanes written
     output wire [31:0] rvfi_mem_rdata,  // only lanes in rmask, others 0
-    output wire [31:0] rvfi_mem_wdata   // only lanes in wmask, others 0
+    output wire [31:0] rvfi_mem_wdata,  // only lanes in wmask, others 0
+    // The physical word addresses of the bus requests the access was made
+    // as: the first (or only) one, and the second of an access that spans
+    // two words. rvfi_mem_addr is the virtual address. For an instruction
+    // that trapped: of the last request it made, should it have made any.
+    output wire [29:0] rvfi_mem_pword1,
+    output wire [29:0] rvfi_mem_pword2
 );
+    localparam S = SUPERVISOR != 0;
+
     // Trap causes, numbered as in the privileged spec's mcause.
     localparam [3:0] CAUSE_FETCH_MISALIGNED = 4'd0,
                      CAUSE_FETCH_ACCESS     = 4'd1,
@@ -112,7 +140,10 @@ module rv32_core #(
                      CAUSE_LOAD_ACCESS      = 4'd5,
                      CAUSE_STORE_MISALIGNED = 4'd6,
                      CAUSE_STORE_ACCESS     = 4'd7,
-                     CAUSE_ECALL_M          = 4'd11;
+                     CAUSE_ECALL_M          = 4'd11,
+                     CAUSE_FETCH_PAGE       = 4'd12,
+                     CAUSE_LOAD_PAGE        = 4'd13,
+                     CAUSE_STORE_PAGE       = 4'd15;
 
     // =================================================================
     // Pipeline registers
@@ -126,6 +157,10 @@ module rv32_core #(
     reg        ex_is_load, ex_is_store, ex_is_fencei, ex_is_muldiv, ex_alu_imm, ex_alu_alt;
     reg        ex_is_csr, ex_csr_writes, ex_csr_imm, ex_is_mret;
     reg        ex_is_lr, ex_is_sc, ex_is_amo;
+    reg        ex_is_sret, ex_is_sfence;
+    // The page-table walk for this instruction's data address ended in a
+    // page fault / could not read the page table.
+    reg        ex_walk_pf, ex_walk_af;
     reg        ex_uses_rs1, ex_uses_rs2;    // for the retire port only
     reg        ex_pred;             // predicted taken in ID: the fetch already follows its target
     reg        ex_trap;             // already known to trap when it left ID
@@ -142,6 +177,9 @@ module rv32_core #(
     reg        mem_rd_wen, mem_is_load, mem_is_store;
     reg        mem_is_csr, mem_csr_writes, mem_is_mret;
     reg        mem_is_lr, mem_is_sc, mem_is_amo;
+    reg        mem_is_sret, mem_is_sfence;
+    reg [29:0] mem_pword;           // physical word address of the request this half made
+    reg [29:0] first_pword;         // ... and of the first half, kept like first_rdata
     reg        mem_trap;
     reg        mem_irq;             // ... because it was interrupted
     reg [3:0]  mem_cause;
@@ -174,6 +212,7 @@ module rv32_core #(
     reg [31:0] wb_tval;
     reg        wb_csr_wen;
     reg [31:0] wb_csr_wdata;
+    reg [29:0] wb_pword1, wb_pword2;
 
     reg [31:0] regs [0:31];
 
@@ -195,12 +234,16 @@ module rv32_core #(
     wire take_trap    = mem_commit && mem_trap_any;
     wire do_mret      = mem_commit && !mem_trap_any && mem_is_mret;
     wire do_csr       = mem_commit && !mem_trap_any && mem_is_csr;
+    wire do_sret      = mem_commit && !mem_trap_any && mem_is_sret;
+    wire do_sfence    = mem_commit && !mem_trap_any && mem_is_sfence;
     // Traps, MRET and CSR instructions discard everything younger and
     // restart the fetch (at mtvec, mepc, or the next instruction).
-    wire mem_flush    = take_trap || do_mret || do_csr;
+    // So do SRET (to sepc) and SFENCE.VMA (the next instruction).
+    wire mem_flush    = take_trap || do_mret || do_csr || do_sret || do_sfence;
     // The same condition without waiting for the bus response, to keep a
     // younger load or store off the bus in the cycle the flush happens.
-    wire mem_kills_ex = (mem_valid && (mem_trap || mem_is_mret || mem_is_csr)) || mem_bus_err;
+    wire mem_kills_ex = (mem_valid && (mem_trap || mem_is_mret || mem_is_csr)) || mem_bus_err ||
+                        (mem_valid && (mem_is_sret || mem_is_sfence));
 
     wire ex_trap_now;               // the instruction in EX traps
     wire ex_split;                  // its data access crosses a word boundary
@@ -213,17 +256,20 @@ module rv32_core #(
     //  - the write half of an AMO, so that the value it writes is computed
     //    from the registered read data rather than straight off the bus.
     wire a_wait      = ex_valid && mem_valid && (ex_is_sc || (ex_is_amo && ex_second));
+    // With paging, a data access also waits in EX while its translation is
+    // being fetched, and while the page-table walker has the data bus.
+    wire d_wait;
     // The request goes out only in a cycle where MEM can take the
     // instruction, so that it is issued exactly once and at most one
     // response is ever outstanding.
-    wire ex_req      = ex_access && mem_advance && !mem_kills_ex && !a_wait;
+    wire ex_req      = ex_access && mem_advance && !mem_kills_ex && !a_wait && !d_wait;
     wire ex_wait     = ex_req && !dbus_req_ready;
     // ex_step: whatever EX is doing moves on to MEM in this cycle.
     // ex_advance: the instruction itself leaves EX, which for a split access
     // is only after its second half.
     wire ex_first    = ex_access && ex_split && !ex_second;
     wire md_wait;                   // a multiply or divide is still being computed
-    wire ex_step     = mem_advance && !ex_wait && !md_wait && !a_wait;
+    wire ex_step     = mem_advance && !ex_wait && !md_wait && !a_wait && !d_wait;
     wire ex_advance  = ex_step && !ex_first;
     wire ex_kill     = mem_flush;
 
@@ -238,8 +284,39 @@ module rv32_core #(
     wire [31:0] id_pc, id_raw;
     wire        id_fetch_err, id_fetch_err2;
     wire        if_valid;
-    wire [29:0] if_rsp_word;
     wire        pmp_f_deny, pmp_d_deny;
+    // What follows is all there in both configurations, to keep the code
+    // below free of conditions, but SUPERVISOR decides which of it is used
+    // (and no one reads the G, V and reserved bits of a page-table entry).
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [29:0] if_rsp_word;
+    wire        pmp_w_deny;
+
+    // Privilege mode and the CSR fields that govern memory access (all
+    // constant without SUPERVISOR: machine mode, no translation).
+    wire [1:0]  priv, st_mpp;
+    wire        st_mprv, st_sum, st_mxr, st_tvm, st_tw, st_tsr, satp_mode;
+    wire [21:0] satp_ppn;
+    localparam [1:0] PRV_U = 2'b00, PRV_S = 2'b01, PRV_M = 2'b11;
+
+    // The TLB and the page-table walker (rv32_mmu.v).
+    wire        mmu_flush;
+    wire [19:0] f_vpn, d_vpn;
+    wire        f_hit, d_hit, f_walk, d_walk;
+    wire [21:0] f_ppn, d_ppn;
+    wire [7:0]  f_pte, d_pte;
+    wire        mmu_fault, mmu_fault_data, mmu_fault_page, mmu_busy;
+    wire [19:0] mmu_fault_vpn;
+    wire        mmu_req_valid, mmu_grant;
+    wire [31:0] mmu_req_addr;
+    wire [29:0] mmu_pmp_word;
+
+    // The fetch unit's bus: the instruction bus itself without SUPERVISOR,
+    // otherwise translated in between (below).
+    wire        fq_valid, fq_ready, fr_valid, fr_err;
+    wire [31:0] fq_addr, fr_rdata;
+    wire [29:0] f_pmp_word;
+    /* verilator lint_on UNUSEDSIGNAL */
     // Declared here because the fetch instance below uses them; they are
     // assigned in the decode section. Icarus Verilog 13 rejects use before
     // declaration.
@@ -257,12 +334,12 @@ module rv32_core #(
         .flush_pc  (flush_pc),
         .redirect  (id_pred),
         .redirect_pc (id_target),
-        .req_valid (ibus_req_valid),
-        .req_ready (ibus_req_ready),
-        .req_addr  (ibus_req_addr),
-        .rsp_valid (ibus_rsp_valid),
-        .rsp_err   (ibus_rsp_err || pmp_f_deny),
-        .rsp_rdata (ibus_rsp_rdata),
+        .req_valid (fq_valid),
+        .req_ready (fq_ready),
+        .req_addr  (fq_addr),
+        .rsp_valid (fr_valid),
+        .rsp_err   (fr_err),
+        .rsp_rdata (fr_rdata),
         .rsp_word  (if_rsp_word),
         .out_valid (if_valid),
         .out_ready (id_advance),
@@ -271,6 +348,65 @@ module rv32_core #(
         .out_err   (id_fetch_err),
         .out_err2  (id_fetch_err2)
     );
+
+    generate
+        if (!S) begin : fbus_plain
+            assign ibus_req_valid = fq_valid;
+            assign ibus_req_addr  = fq_addr;
+            assign fq_ready       = ibus_req_ready;
+            assign fr_valid       = ibus_rsp_valid;
+            assign fr_err         = ibus_rsp_err || pmp_f_deny;
+            assign fr_rdata       = ibus_rsp_rdata;
+            assign f_pmp_word     = if_rsp_word;
+            assign f_vpn          = 20'd0;
+            assign f_walk         = 1'b0;
+        end else begin : fbus_xlate
+            // Fetch addresses are translated below machine mode when satp
+            // says so. The page must be executable, belong to the mode that
+            // fetches (a user page is never executed in supervisor mode)
+            // and have its A bit set.
+            wire f_xlate   = satp_mode && priv != PRV_M;
+            wire f_perm_ok = f_pte[3] && f_pte[6] && (priv == PRV_U ? f_pte[4] : !f_pte[4]);
+            // In the cycle something commits that changes the mode or the
+            // translation (every such commit flushes), the fetch unit
+            // already asks for the new address; it is translated one cycle
+            // later, when the new state is there.
+            wire f_hold    = mem_flush;
+            wire f_ok      = !f_xlate || (f_hit && f_perm_ok && f_ppn[21:20] == 2'b00);
+            wire f_pf      = f_xlate && f_hit && !f_perm_ok;
+            wire f_af      = f_xlate && f_hit && f_perm_ok && f_ppn[21:20] != 2'b00;    // beyond 4 GiB
+            // The walk for this very page has just failed.
+            wire f_wfault  = f_xlate && !f_hit && mmu_fault && !mmu_fault_data && mmu_fault_vpn == f_vpn;
+            // A fetch that faults never reaches the bus. The fetch unit is
+            // answered as a bus would, one cycle later, with an error; the
+            // kind of fault travels in the data, which nothing else reads
+            // in a failed word: bit 0 of each half is set for a page fault
+            // and clear for an access fault (ID looks at it, id_fetch_pf).
+            wire f_fake    = fq_valid && !f_hold && (f_pf || f_af || f_wfault);
+            reg  fake_rsp, fake_pf;
+            reg  [29:0] if_pword;       // physical word of the request on the bus, for PMP
+            assign f_vpn          = fq_addr[31:12];
+            assign f_walk         = fq_valid && !f_hold && f_xlate && !f_hit;
+            assign ibus_req_valid = fq_valid && !f_hold && f_ok;
+            assign ibus_req_addr  = f_xlate ? {f_ppn[19:0], fq_addr[11:0]} : fq_addr;
+            assign fq_ready       = f_fake || (ibus_req_valid && ibus_req_ready);
+            assign fr_valid       = ibus_rsp_valid || fake_rsp;
+            assign fr_err         = fake_rsp || ibus_rsp_err || pmp_f_deny;
+            assign fr_rdata       = fake_rsp ? (fake_pf ? 32'h0001_0001 : 32'd0) :
+                                    (ibus_rsp_err || pmp_f_deny) ? 32'd0 : ibus_rsp_rdata;
+            assign f_pmp_word     = if_pword;
+            always @(posedge clk) begin
+                if (rst) begin
+                    fake_rsp <= 1'b0;
+                end else begin
+                    fake_rsp <= f_fake;
+                    fake_pf  <= f_pf || (f_wfault && mmu_fault_page);
+                    if (ibus_req_valid && ibus_req_ready)
+                        if_pword <= ibus_req_addr[31:2];
+                end
+            end
+        end
+    endgenerate
 
     // =================================================================
     // ID
@@ -291,7 +427,15 @@ module rv32_core #(
     wire [31:0] id_insn = id_is_c ? {16'd0, id_raw[15:0]} : id_raw;
     wire [31:0] id_dec  = id_is_c ? id_expanded : id_raw;
     wire        id_dec_illegal;
-    wire        id_illegal = id_dec_illegal || (id_is_c && id_c_illegal);
+    // Privileged instructions the current mode may not execute: MRET below
+    // machine mode; SRET, WFI and SFENCE.VMA in user mode, and in supervisor
+    // mode when mstatus.TSR, TW and TVM respectively say so.
+    wire        id_is_sret, id_is_wfi, id_is_sfence;
+    wire        id_priv_illegal = S && ((id_is_mret   && priv != PRV_M) ||
+                                        (id_is_sret   && (priv == PRV_U || (priv == PRV_S && st_tsr))) ||
+                                        (id_is_wfi    && (priv == PRV_U || (priv == PRV_S && st_tw))) ||
+                                        (id_is_sfence && (priv == PRV_U || (priv == PRV_S && st_tvm))));
+    wire        id_illegal = id_dec_illegal || (id_is_c && id_c_illegal) || id_priv_illegal;
 
     wire        id_uses_rs1, id_uses_rs2, id_rd_wen;
     wire [4:0]  id_rs1, id_rs2, id_rd;
@@ -303,7 +447,7 @@ module rv32_core #(
     wire        id_csr_exists;
     wire        id_is_lr, id_is_sc, id_is_amo;
 
-    rv32_decode decode (
+    rv32_decode #(.SUPERVISOR(SUPERVISOR)) decode (
         .insn      (id_dec),
         .csr_exists(id_csr_exists),
         .is_csr    (id_is_csr),
@@ -312,6 +456,9 @@ module rv32_core #(
         .is_ecall  (id_is_ecall),
         .is_ebreak (id_is_ebreak),
         .is_mret   (id_is_mret),
+        .is_sret   (id_is_sret),
+        .is_wfi    (id_is_wfi),
+        .is_sfence (id_is_sfence),
         .illegal   (id_dec_illegal),
         .rs1       (id_rs1),
         .rs2       (id_rs2),
@@ -348,9 +495,13 @@ module rv32_core #(
                             (id_is_jal || (id_is_branch && id_imm[31]));
     assign      id_target = id_pc + id_imm;
 
-    wire [3:0] id_cause = id_no_exec   ? CAUSE_FETCH_ACCESS :
+    // Which kind of failure a failed fetch was (see fbus_xlate): the mark
+    // is in the parcel that failed.
+    wire       id_fetch_pf = S && (id_fetch_err2 ? id_raw[16] : id_raw[0]);
+    // ECALL: cause 8, 9 or 11 from U, S or M mode.
+    wire [3:0] id_cause = id_no_exec   ? (id_fetch_pf ? CAUSE_FETCH_PAGE : CAUSE_FETCH_ACCESS) :
                           id_illegal   ? CAUSE_ILLEGAL :
-                          id_is_ecall  ? CAUSE_ECALL_M : CAUSE_BREAKPOINT;
+                          id_is_ecall  ? (CAUSE_ECALL_M & {2'b11, priv}) : CAUSE_BREAKPOINT;
 
     // Register read. WB writes at the coming clock edge, so the value it is
     // writing is bypassed here; anything still in EX or MEM is forwarded
@@ -466,29 +617,65 @@ module rv32_core #(
     wire [3:0]  irq_code;           // the one to take: 11, 3 or 7 (0 if none)
     wire        ex_irq = ex_valid && irq_pending && !ex_second && !ex_req_held;
 
+    // Translation of the data address (SUPERVISOR only; otherwise d_xlate
+    // is 0 and the word requested is the word addressed). Data accesses are
+    // made in the mode in mstatus.MPP when MPRV is set in machine mode.
+    wire [1:0]  dpriv    = (priv == PRV_M && st_mprv) ? st_mpp : priv;
+    wire        d_xlate  = S && satp_mode && dpriv != PRV_M;
+    // The access the instruction in EX is about to request, if it is not
+    // going to trap for another reason first.
+    wire        d_cand   = ex_valid && ex_mem_op && !ex_sc_fail && !ex_trap && !ex_a_misaligned && !ex_irq;
+    wire        d_write  = ex_is_store || ex_is_amo;
+    // What the page-table entry must allow: W for a store, R for a load (X
+    // will do when mstatus.MXR is set); a user page in user mode, or in
+    // supervisor mode with mstatus.SUM, and only a supervisor page
+    // otherwise; A set, and D for a store (nothing here sets them).
+    wire        d_perm_ok = (d_write ? d_pte[2] : (d_pte[1] || (st_mxr && d_pte[3]))) &&
+                            (d_pte[4] ? (dpriv == PRV_U || st_sum) : dpriv == PRV_S) &&
+                            d_pte[6] && (!d_write || d_pte[7]);
+    wire        d_miss    = d_xlate && d_cand && !d_hit && !ex_walk_pf && !ex_walk_af;
+    // While the walker is busy the data bus is its own, except for a
+    // request that EX has already offered: that one stays (bus rule 5) and
+    // the walker waits for it.
+    wire        d_block   = mmu_busy && !ex_req_held;
+    assign      d_wait    = ex_access && (d_miss || d_block);
+    assign      d_vpn     = ex_word[29:10];
+    assign      d_walk    = d_miss && !mem_kills_ex;
+    wire        ex_page_fault = d_xlate && d_cand && ((d_hit && !d_perm_ok) || ex_walk_pf);
+    // The page table could not be read, or the page lies beyond 4 GiB.
+    wire        ex_xlate_af   = d_xlate && d_cand && (ex_walk_af || (d_hit && d_perm_ok && d_ppn[21:20] != 2'b00));
+    wire [29:0] d_pword   = d_xlate ? {d_ppn[19:0], ex_word[9:0]} : ex_word;
+    // The walker's fault is for this access if it is still waiting for
+    // that page.
+    wire        d_wfault  = mmu_fault && mmu_fault_data && d_miss && mmu_fault_vpn == d_vpn;
+
     // PMP denies this load or store (the word it is about to request): it
     // becomes an access fault here, without ever reaching the bus.
     // A failing SC accesses nothing and cannot fault. An AMO needs write
     // permission from the start, and faults as a store.
-    wire        ex_pmp_fault = ex_mem_op && !ex_sc_fail && !ex_trap && !ex_a_misaligned && pmp_d_deny;
+    // (With paging: the physical word, once the translation is there.)
+    wire        ex_pmp_fault = ex_mem_op && !ex_sc_fail && !ex_trap && !ex_a_misaligned && pmp_d_deny &&
+                               (!d_xlate || (d_hit && d_perm_ok));
     wire [31:0] ex_fault_addr = ex_second ? {ex_word, 2'b00} : ex_rs1_imm;
 
     // An interrupt takes priority over any exception of the same instruction.
     assign ex_trap_now = ex_valid && (ex_irq || ex_trap || ex_jump_misaligned || ex_pmp_fault ||
-                                      ex_a_misaligned);
+                                      ex_a_misaligned || ex_page_fault || ex_xlate_af);
     wire [3:0]  ex_cause_now = ex_irq       ? irq_code :
                                ex_trap      ? ex_cause :
                                ex_a_misaligned ? (ex_is_load ? CAUSE_LOAD_MISALIGNED : CAUSE_STORE_MISALIGNED) :
-                               ex_pmp_fault ? (ex_is_load ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS) :
+                               ex_page_fault ? (ex_is_load ? CAUSE_LOAD_PAGE : CAUSE_STORE_PAGE) :
+                               (ex_pmp_fault || ex_xlate_af) ? (ex_is_load ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS) :
                                               CAUSE_FETCH_MISALIGNED;
     // mtval: the address that could not be fetched or accessed, the
     // instruction word for an illegal instruction, zero for ECALL/EBREAK and
     // for interrupts.
     wire [31:0] ex_tval_now  = ex_irq  ? 32'd0 :
-                               ex_trap ? (ex_cause == CAUSE_FETCH_ACCESS ? ex_pc + {30'd0, ex_fetch_err2, 1'b0} :
+                               ex_trap ? ((ex_cause == CAUSE_FETCH_ACCESS || ex_cause == CAUSE_FETCH_PAGE) ?
+                                                                           ex_pc + {30'd0, ex_fetch_err2, 1'b0} :
                                           ex_cause == CAUSE_ILLEGAL      ? ex_insn : 32'd0) :
                                ex_a_misaligned ? ex_rs1_imm :
-                               ex_pmp_fault ? ex_fault_addr :
+                               (ex_pmp_fault || ex_page_fault || ex_xlate_af) ? ex_fault_addr :
                                ex_target;
 
     // Multiply and divide. The instruction waits in EX until the result is
@@ -521,10 +708,15 @@ module rv32_core #(
                             ex_is_sc                 ? {31'd0, ex_sc_fail} :    // 0: stored
                                                        alu_y;
 
-    assign dbus_req_valid = ex_req;
-    assign dbus_req_addr  = {ex_word, 2'b00};
+    // The page-table walker reads through the data bus when EX is not
+    // using it and no response is outstanding (MEM is not waiting for one).
+    assign mmu_grant      = mmu_req_valid && mem_advance && !ex_req;
+    assign dbus_req_ptw   = mmu_grant;
+    assign dbus_req_valid = ex_req || mmu_grant;
+    assign dbus_req_addr  = mmu_grant ? mmu_req_addr : {d_pword, 2'b00};
     wire   ex_amo_write   = ex_is_amo && ex_second;
-    assign dbus_req_wstrb = ex_amo_write ? 4'b1111 :
+    assign dbus_req_wstrb = mmu_grant    ? 4'b0000 :
+                            ex_amo_write ? 4'b1111 :
                             !ex_is_store ? 4'b0000 :
                             ex_second    ? ex_lanes8[7:4] : ex_lanes8[3:0];
     // A read carries zero as write data. Nothing reads it, but a request
@@ -606,6 +798,58 @@ module rv32_core #(
                              (mem_is_load && !mem_is_amo) ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS;
     wire [31:0] trap_tval  = mem_trap    ? mem_tval : mem_fault_addr;
 
+    // The TLB forgets everything at SFENCE.VMA and when satp is written.
+    assign mmu_flush = do_sfence || (csr_wen && mem_insn[31:20] == 12'h180);
+    generate
+        if (S) begin : paging
+            rv32_mmu #(.ENTRIES(TLB_ENTRIES)) mmu (
+                .clk        (clk),
+                .rst        (rst),
+                .flush      (mmu_flush),
+                .kill       (mem_flush),
+                .satp_ppn   (satp_ppn),
+                .f_vpn      (f_vpn),
+                .f_hit      (f_hit),
+                .f_ppn      (f_ppn),
+                .f_pte      (f_pte),
+                .d_vpn      (d_vpn),
+                .d_hit      (d_hit),
+                .d_ppn      (d_ppn),
+                .d_pte      (d_pte),
+                .f_walk     (f_walk),
+                .d_walk     (d_walk),
+                .fault      (mmu_fault),
+                .fault_data (mmu_fault_data),
+                .fault_page (mmu_fault_page),
+                .fault_vpn  (mmu_fault_vpn),
+                .busy       (mmu_busy),
+                .req_valid  (mmu_req_valid),
+                .req_addr   (mmu_req_addr),
+                .req_ready  (mmu_grant && dbus_req_ready),
+                .rsp_valid  (dbus_rsp_valid),
+                .rsp_err    (dbus_rsp_err),
+                .rsp_rdata  (dbus_rsp_rdata),
+                .pmp_word   (mmu_pmp_word),
+                .pmp_deny   (pmp_w_deny)
+            );
+        end else begin : no_paging
+            assign f_hit = 1'b0;
+            assign f_ppn = 22'd0;
+            assign f_pte = 8'd0;
+            assign d_hit = 1'b0;
+            assign d_ppn = 22'd0;
+            assign d_pte = 8'd0;
+            assign mmu_fault      = 1'b0;
+            assign mmu_fault_data = 1'b0;
+            assign mmu_fault_page = 1'b0;
+            assign mmu_fault_vpn  = 20'd0;
+            assign mmu_busy       = 1'b0;
+            assign mmu_req_valid  = 1'b0;
+            assign mmu_req_addr   = 32'd0;
+            assign mmu_pmp_word   = 30'd0;
+        end
+    endgenerate
+
     rv32_pmp #(.ENTRIES(PMP_ENTRIES)) pmp (
         .clk       (clk),
         .rst       (rst),
@@ -613,14 +857,19 @@ module rv32_core #(
         .csr_rdata (pmp_rdata),
         .csr_wen   (csr_wen),
         .csr_wdata (csr_wdata),
-        .f_word    (if_rsp_word),
+        .f_word    (f_pmp_word),
+        .f_mmode   (priv == PRV_M),
         .f_deny    (pmp_f_deny),
-        .d_word    (ex_word),
+        .d_word    (d_pword),
         .d_write   (ex_is_store || ex_is_amo),
-        .d_deny    (pmp_d_deny)
+        .d_mmode   (dpriv == PRV_M),
+        .d_deny    (pmp_d_deny),
+        .w_word    (mmu_pmp_word),
+        .w_deny    (pmp_w_deny)
     );
 
-    rv32_csr #(.HAS_PMP(PMP_ENTRIES != 0), .RVC(RVC)) csr (
+    wire [31:0] sepc;
+    rv32_csr #(.HAS_PMP(PMP_ENTRIES != 0), .RVC(RVC), .SUPERVISOR(SUPERVISOR)) csr (
         .clk          (clk),
         .rst          (rst),
         .chk_addr     (id_dec[31:20]),
@@ -636,6 +885,7 @@ module rv32_core #(
         .trap_code    ({1'b0, trap_cause}),
         .trap_tval    (trap_tval),
         .mret_take    (do_mret),
+        .sret_take    (do_sret),
         .irq_software (irq_software),
         .irq_timer    (irq_timer),
         .irq_external (irq_external),
@@ -643,10 +893,22 @@ module rv32_core #(
         .irq_any      (irq_any),
         .irq_code     (irq_code),
         .trap_vector  (trap_vector),
-        .mepc_out     (mepc)
+        .mepc_out     (mepc),
+        .sepc_out     (sepc),
+        .priv         (priv),
+        .st_mpp       (st_mpp),
+        .st_mprv      (st_mprv),
+        .st_sum       (st_sum),
+        .st_mxr       (st_mxr),
+        .st_tvm       (st_tvm),
+        .st_tw        (st_tw),
+        .st_tsr       (st_tsr),
+        .satp_mode    (satp_mode),
+        .satp_ppn     (satp_ppn)
     );
 
     assign mem_flush_pc = take_trap ? trap_vector :
+                          do_sret   ? sepc :
                           do_mret   ? mepc : mem_npc;
 
     // =================================================================
@@ -678,6 +940,8 @@ module rv32_core #(
     assign rvfi_mem_wmask = wb_st ? wb_mask : 4'd0;
     assign rvfi_mem_rdata = wb_ld ? wb_rdata : 32'd0;
     assign rvfi_mem_wdata = wb_st ? wb_wdata : 32'd0;
+    assign rvfi_mem_pword1 = wb_pword1;
+    assign rvfi_mem_pword2 = wb_pword2;
 
     // =================================================================
     // Sequential logic
@@ -695,13 +959,17 @@ module rv32_core #(
             ex_second <= 1'b0;
             ex_req_held <= 1'b0;
             resv_valid <= 1'b0;
+            ex_walk_pf <= 1'b0;
+            ex_walk_af <= 1'b0;
         end else begin
             ex_req_held <= ex_wait;
 
             // ---------------- MEM -> WB
             wb_valid <= mem_commit;
-            if (mem_valid && mem_advance && mem_first)
+            if (mem_valid && mem_advance && mem_first) begin
                 first_rdata <= dbus_rsp_rdata;
+                first_pword <= mem_pword;
+            end
             if (mem_commit && !mem_trap_any) begin
                 if (mem_is_lr) begin
                     resv_valid <= 1'b1;
@@ -737,6 +1005,8 @@ module rv32_core #(
                 wb_irq      <= mem_irq;
                 wb_cause    <= trap_cause;
                 wb_tval     <= trap_tval;
+                wb_pword1   <= mem_second ? first_pword : mem_pword;
+                wb_pword2   <= mem_pword;
             end
 
             // ---------------- EX -> MEM
@@ -772,7 +1042,19 @@ module rv32_core #(
                     mem_is_csr     <= ex_is_csr;
                     mem_csr_writes <= ex_csr_writes;
                     mem_is_mret    <= ex_is_mret;
+                    mem_is_sret    <= ex_is_sret;
+                    mem_is_sfence  <= ex_is_sfence;
+                    mem_pword      <= d_pword;
                 end
+            end
+
+            // ---------------- a failed page-table walk for the access in EX
+            if (ex_advance || ex_kill) begin
+                ex_walk_pf <= 1'b0;
+                ex_walk_af <= 1'b0;
+            end else if (d_wfault) begin
+                ex_walk_pf <= mmu_fault_page;
+                ex_walk_af <= !mmu_fault_page;
             end
 
             // ---------------- split accesses
@@ -814,6 +1096,8 @@ module rv32_core #(
                 ex_csr_writes <= id_csr_writes;
                 ex_csr_imm   <= id_csr_imm;
                 ex_is_mret   <= id_is_mret;
+                ex_is_sret   <= id_is_sret;
+                ex_is_sfence <= id_is_sfence;
                 ex_is_lr     <= id_is_lr;
                 ex_is_sc     <= id_is_sc;
                 ex_is_amo    <= id_is_amo;

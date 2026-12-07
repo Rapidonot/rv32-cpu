@@ -1,4 +1,5 @@
 // EXPECT: PASS
+// REQUIRES: SMODE=0
 // MRET that turns interrupts back on with a request pending: the interrupt
 // is taken on the instruction MRET returns to, before it executes.
 #define CUSTOM_HANDLER

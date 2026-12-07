@@ -1,4 +1,5 @@
 // EXPECT: PASS
+// REQUIRES: SMODE=0
 // Software interrupt: setting msip with MSIE and MIE on interrupts the very
 // next instruction. The handler checks mcause, mepc, mtval, mip and the
 // mstatus stacking, removes the request and returns.

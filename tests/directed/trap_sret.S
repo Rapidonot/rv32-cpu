@@ -1,4 +1,5 @@
 // EXPECT: PASS
+// REQUIRES: SMODE=0
 // SRET does not exist without supervisor mode.
 #define EXPECT_CAUSE 2
 

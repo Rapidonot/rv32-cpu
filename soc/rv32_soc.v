@@ -135,7 +135,9 @@ module rv32_soc #(
         .rvfi_pc_rdata  (), .rvfi_pc_wdata  (), .rvfi_rd_addr   (), .rvfi_rd_wdata  (),
         .rvfi_mem_addr  (), .rvfi_mem_rmask (), .rvfi_mem_wmask (), .rvfi_mem_rdata (),
         .rvfi_mem_wdata (), .rvfi_rs1_addr  (), .rvfi_rs2_addr  (), .rvfi_rs1_rdata (),
-        .rvfi_rs2_rdata ()
+        .rvfi_rs2_rdata (),
+        // (Machine mode only here: no page-table walker, no translation.)
+        .dbus_req_ptw   (), .rvfi_mem_pword1 (), .rvfi_mem_pword2 ()
         /* verilator lint_on PINCONNECTEMPTY */
     );
 

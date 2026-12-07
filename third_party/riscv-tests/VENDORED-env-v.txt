@@ -1,0 +1,4 @@
+Added later (2026-12-07, for roadmap stage S0): env/v, the virtual-memory test
+environment, from https://github.com/riscv/riscv-test-env at the same
+riscv-test-env commit as env/p: 6de71edb142be36319e380ce782c3d1830c65d68.
+Copied unchanged. Do not edit these files.

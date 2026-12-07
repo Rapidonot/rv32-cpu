@@ -122,7 +122,10 @@ module rvfi_wrapper (
 		.rvfi_mem_rmask (rvfi_mem_rmask),
 		.rvfi_mem_wmask (rvfi_mem_wmask),
 		.rvfi_mem_rdata (rvfi_mem_rdata),
-		.rvfi_mem_wdata (rvfi_mem_wdata)
+		.rvfi_mem_wdata (rvfi_mem_wdata),
+		.dbus_req_ptw   (),
+		.rvfi_mem_pword1 (),
+		.rvfi_mem_pword2 ()
 	);
 
 	wire interrupted = c_trap && c_cause[31];

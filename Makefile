@@ -38,6 +38,16 @@
 #   make norvc   the ISA, directed and random checks on a core built without
 #                the C extension (RVC=0) and with the one-bit-per-cycle
 #                multiplier (MUL_FAST=0 MUL_BITS=1), on Verilator
+#   make smode   the core built with supervisor and user modes and Sv32
+#                paging (SUPERVISOR=1), on both simulators: every ISA suite
+#                again (rv32ui and the others then run in user mode), plus
+#                rv32si and the official tests in the `v` environment (user
+#                mode under paging, with a kernel that maps pages on
+#                demand); the directed tests, with those for supervisor
+#                mode; the random programs of 'make random'; and the random
+#                paging programs of scripts/gen_random_s.py (machine,
+#                supervisor and user mode, page faults of every kind,
+#                interrupts), with and without bus wait states
 #   make mutants prove the checks catch bugs: inject each RTL bug in
 #                tests/mutants.txt and require a failure (slow; not in check)
 #   make profile PROG=<name>  not a check: cycles by function and lost cycles
@@ -83,11 +93,20 @@ IVEXTRA  ?=
 # scripts read it from the environment.
 RVC      ?= 1
 export RVC
+# SMODE=1 says that the simulators in BUILD have supervisor and user modes
+# (VEXTRA=-GSUPERVISOR=1, see 'make smode'); the test scripts read it from
+# the environment, as they do RVC.
+SMODE    ?= 0
+export SMODE
+# Seeds of the random paging programs (scripts/gen_random_s.py).
+PSEEDS   ?= 0:200
+# IVTOP: options for the Icarus build of tb_top, e.g. -Ptb_iverilog.SUPERVISOR=1.
+IVTOP    ?=
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
-check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc soc-test video-test demo-quick bench board-test formal board-gate january-test
+check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test
 	@echo "CHECK PASSED"
 
 lint:
@@ -96,6 +115,8 @@ lint:
 	verilator --lint-only -Wall -GBPRED=0 --top-module rv32_core $(RTL)
 	verilator --lint-only -Wall -GMUL_FAST=0 --top-module rv32_core $(RTL)
 	verilator --lint-only -Wall -GMUL_FAST=0 -GMUL_BITS=1 --top-module rv32_core $(RTL)
+	verilator --lint-only -Wall -GSUPERVISOR=1 --top-module rv32_core $(RTL)
+	verilator --lint-only -Wall -GSUPERVISOR=1 -GRVC=0 -GMUL_FAST=0 --top-module rv32_core $(RTL)
 	@# The SoC, with the core in its default configuration. (The core is
 	@# not lint-clean yet with PMP_ENTRIES=0 or MUL_FAST=0: unused signals.)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module rv32_soc $(RTL) $(SOC)
@@ -124,7 +145,7 @@ $(BUILD)/sim/Vtb_top: $(RTL) $(TB) tb/sim_main.cpp
 sim-iverilog: $(BUILD)/sim_iverilog/tb.vvp
 $(BUILD)/sim_iverilog/tb.vvp: $(RTL) $(TB) tb/tb_iverilog.v
 	@mkdir -p $(BUILD)/sim_iverilog
-	iverilog -g2005 -Wall -s tb_iverilog -o $@ tb/tb_iverilog.v $(TB) $(RTL)
+	iverilog -g2005 -Wall -s tb_iverilog $(IVTOP) -o $@ tb/tb_iverilog.v $(TB) $(RTL)
 
 sim-soc: $(BUILD)/sim_soc/Vtb_soc
 $(BUILD)/sim_soc/Vtb_soc: $(RTL) $(SOC) tb/tb_soc.v tb/video_capture.v tb/sim_soc.cpp
@@ -261,6 +282,28 @@ mulslow:
 # the default build, four bits per cycle in 'mulslow', one bit here.
 norvc:
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/norvc RVC=0 VEXTRA="-GMUL_FAST=0 -GMUL_BITS=1" isa directed-verilator random-verilator
+
+# The core with supervisor and user modes and paging (SUPERVISOR=1), in its
+# own build directory. With SMODE=1 the scripts add rv32si and the `v`
+# environment to the ISA suites and the supervisor tests to the directed
+# ones, and tell the reference model (+smode=1).
+SMODE_MAKE = $(MAKE) --no-print-directory BUILD=$(BUILD)/smode SMODE=1 VEXTRA=-GSUPERVISOR=1 IVTOP=-Ptb_iverilog.SUPERVISOR=1
+smode: smode-verilator
+	$(SMODE_MAKE) isa-iverilog directed-iverilog random-verilator random-paging-iverilog stall-verilator
+
+# The part of it that 'make mutants' uses: Verilator only.
+smode-verilator:
+	$(SMODE_MAKE) isa directed-verilator random-paging-verilator
+
+# Random programs in machine, supervisor and user mode under paging, against
+# the reference model. Only meaningful with SMODE=1 (use 'make smode').
+random-paging-verilator: sim ref
+	python3 scripts/run_random.py --sim verilator --paging --seeds $(PSEEDS)
+	python3 scripts/run_random.py --sim verilator --paging --seeds $(PSEEDS) --stall 1000
+
+random-paging-iverilog: sim-iverilog ref
+	python3 scripts/run_random.py --sim iverilog --paging --seeds $(PSEEDS)
+	python3 scripts/run_random.py --sim iverilog --paging --seeds $(PSEEDS) --stall 1000
 
 SYNTH_PMP      ?= 4
 SYNTH_MUL_FAST ?= 1

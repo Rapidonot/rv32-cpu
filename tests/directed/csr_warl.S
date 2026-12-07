@@ -1,4 +1,5 @@
 // EXPECT: PASS
+// REQUIRES: SMODE=0
 // Fields that are not writable must read back as specified. The values read
 // are compared with the reference model through the trace; the important
 // ones are also checked here.

@@ -46,6 +46,7 @@ module tb_top (
     parameter        MUL_BITS  = 4;                // passed to the core
     parameter        RVC       = 1;                // passed to the core
     parameter        BPRED     = 1;                // passed to the core
+    parameter        SUPERVISOR = 0;               // passed to the core
 
     reg [31:0] mem [0:RAM_WORDS-1];
 
@@ -62,12 +63,15 @@ module tb_top (
     wire [4:0]  rvfi_rd_addr, rvfi_rs1_addr, rvfi_rs2_addr;
     wire [31:0] rvfi_rs1_rdata, rvfi_rs2_rdata;
     wire [3:0]  rvfi_mem_rmask, rvfi_mem_wmask;
+    wire        dbus_req_ptw;
+    wire [29:0] rvfi_mem_pword1, rvfi_mem_pword2;
 
     reg         msip, extirq;
     reg [63:0]  mtimecmp, mtime;
     wire        mtip = mtime >= mtimecmp;
 
-    rv32_core #(.RESET_PC(RAM_BASE), .MUL_FAST(MUL_FAST), .MUL_BITS(MUL_BITS), .RVC(RVC), .BPRED(BPRED)) dut (
+    rv32_core #(.RESET_PC(RAM_BASE), .MUL_FAST(MUL_FAST), .MUL_BITS(MUL_BITS), .RVC(RVC), .BPRED(BPRED),
+                .SUPERVISOR(SUPERVISOR)) dut (
         .clk            (clk),
         .rst            (rst),
         .ibus_req_valid (ibus_req_valid),
@@ -84,6 +88,9 @@ module tb_top (
         .dbus_rsp_valid (dbus_rsp_valid),
         .dbus_rsp_err   (dbus_rsp_err),
         .dbus_rsp_rdata (dbus_rsp_rdata),
+        .dbus_req_ptw   (dbus_req_ptw),
+        .rvfi_mem_pword1 (rvfi_mem_pword1),
+        .rvfi_mem_pword2 (rvfi_mem_pword2),
         .irq_software   (msip),
         .irq_timer      (mtip),
         .irq_external   (extirq),
@@ -331,9 +338,14 @@ module tb_top (
     // cannot have gone away between the decision and retirement: only a
     // store can remove it, and no store gets past an instruction that traps.
     wire irq_retire  = rvfi_valid && rvfi_trap && rvfi_cause[31];
+    // (The requests of the three supervisor interrupts are bits of the
+    // core's own mip register, set and cleared by CSR writes.)
     wire irq_line_ok = (rvfi_cause[30:0] == 31'd3  && msip) ||
                        (rvfi_cause[30:0] == 31'd7  && mtip) ||
-                       (rvfi_cause[30:0] == 31'd11 && extirq);
+                       (rvfi_cause[30:0] == 31'd11 && extirq) ||
+                       ((SUPERVISOR != 0) && ((rvfi_cause[30:0] == 31'd1 && dut.csr.mip_ssip) ||
+                                              (rvfi_cause[30:0] == 31'd5 && dut.csr.mip_stip) ||
+                                              (rvfi_cause[30:0] == 31'd9 && dut.csr.mip_seip)));
 
     // --------------------------------------- accesses must match retirement
     // Every data-bus request the core makes is remembered here and checked
@@ -353,7 +365,14 @@ module tb_top (
     wire        ret_mem = rvfi_valid && !rvfi_trap && (rvfi_mem_rmask != 4'd0 || ret_wr);
     wire [7:0]  ret_lanes = {4'd0, rvfi_mem_rmask | rvfi_mem_wmask} << rvfi_mem_addr[1:0];
     wire        ret_split = ret_lanes[7:4] != 4'd0;
-    wire [31:0] ret_word  = {rvfi_mem_addr[31:2], 2'b00};
+    // The words the requests were for. Without paging: the word of the
+    // address and the one after it. With paging (SUPERVISOR) the bus sees
+    // physical addresses, the two halves of an access may lie in different
+    // pages, and the core reports the physical words it asked for; the
+    // address they were translated from is checked against the reference
+    // model by the trace, and the data by what the RAM returns.
+    wire [31:0] ret_word  = (SUPERVISOR != 0) ? {rvfi_mem_pword1, 2'b00} : {rvfi_mem_addr[31:2], 2'b00};
+    wire [31:0] ret_word2 = (SUPERVISOR != 0) ? {rvfi_mem_pword2, 2'b00} : ret_word + 32'd4;
     // An AMO (it both reads and writes, always one aligned word) is a read
     // request followed by a write request for the same word.
     wire        ret_amo = rvfi_mem_rmask != 4'd0 && ret_wr;
@@ -365,13 +384,16 @@ module tb_top (
                           (q_count >= (ret_split ? 3'd2 : 3'd1) &&
                            q_head == {ret_wr, ret_wr ? ret_lanes[3:0] : 4'd0, ret_word} &&
                            (!ret_split ||
-                            q_next == {ret_wr, ret_wr ? ret_lanes[7:4] : 4'd0, ret_word + 32'd4}));
+                            q_next == {ret_wr, ret_wr ? ret_lanes[7:4] : 4'd0, ret_word2}));
 
     // When a trap retires nothing may be left in the queue, except that an
     // access fault has exactly its own (refused) request there.
-    wire        trap_acc  = rvfi_cause == 32'd5 || rvfi_cause == 32'd7;
+    // (With paging a page fault in the second half of a split access leaves
+    // the first half's request behind in the same way.)
+    wire        trap_acc  = rvfi_cause == 32'd5 || rvfi_cause == 32'd7 ||
+                            ((SUPERVISOR != 0) && (rvfi_cause == 32'd13 || rvfi_cause == 32'd15));
     wire [2:0]  ret_dev   = (ret_mem && ret_wr && is_dev_word(ret_word) ? 3'd1 : 3'd0) +
-                            (ret_mem && ret_wr && ret_split && is_dev_word(ret_word + 32'd4) ? 3'd1 : 3'd0);
+                            (ret_mem && ret_wr && ret_split && is_dev_word(ret_word2) ? 3'd1 : 3'd0);
     // (q_wr is sampled before a request accepted in this very cycle is added.)
     // (One request, or two if the second half of a split access failed.)
     // (Or the access was refused by PMP inside the core and never requested:
@@ -379,7 +401,17 @@ module tb_top (
     // whose second half was refused, and no request has been answered with
     // an error.)
     wire [31:0] tval_word = {rvfi_tval[31:2], 2'b00};
+    // With paging the queue holds physical addresses and mtval a virtual
+    // one: the request left behind is compared with the physical word the
+    // core says it asked for last (the refused one; or the first half), and
+    // a first half must be followed by a fault at the start of the next
+    // word.
     wire        trap_q_ok = !trap_acc    ? q_empty :
+                            (SUPERVISOR != 0) ? (
+                            (!q_empty && last_refused) ?
+                                           ((q_count == 3'd1 || q_count == 3'd2) && q_last[31:0] == {rvfi_mem_pword2, 2'b00})
+                                         : (q_empty || (q_count == 3'd1 && q_last[31:0] == {rvfi_mem_pword1, 2'b00} &&
+                                                        rvfi_tval[1:0] == 2'b00))) :
                             (!q_empty && last_refused) ?
                                            ((q_count == 3'd1 || q_count == 3'd2) && q_last[31:0] == tval_word)
                                          : (q_empty || (q_count == 3'd1 && q_last[31:0] + 32'd4 == tval_word));
@@ -395,7 +427,8 @@ module tb_top (
                 dev_wr_out <= 3'd0;
             else
                 dev_wr_out <= dev_wr_out + {2'd0, dev_wr} - ret_dev;
-            if (d_fire) begin
+            // (The page-table walker's reads belong to no instruction.)
+            if (d_fire && !dbus_req_ptw) begin
                 q[q_wr] <= {dbus_req_wstrb != 4'd0, dbus_req_wstrb, dbus_req_addr};
                 q_wr    <= q_wr + 3'd1;
                 last_refused <= !d_ok;
@@ -455,7 +488,8 @@ module tb_top (
 
     // An instruction that could not be fetched has no instruction word, and
     // an interrupted one has not executed: neither shows one in the trace.
-    wire [31:0] trace_insn = (rvfi_trap && (rvfi_cause == 32'd1 || rvfi_cause[31])) ? 32'd0 : rvfi_insn;
+    // (Cause 12: the fetch failed with a page fault.)
+    wire [31:0] trace_insn = (rvfi_trap && (rvfi_cause == 32'd1 || rvfi_cause == 32'd12 || rvfi_cause[31])) ? 32'd0 : rvfi_insn;
 
     // ------------------------------------------------------------- results
     wire tohost_w = rvfi_valid && !rvfi_trap && rvfi_mem_wmask != 4'd0 &&

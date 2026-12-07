@@ -106,28 +106,28 @@
 +wire ex_access   = ex_valid && ex_mem_op && !ex_sc_fail;
 
 == trap_not_killing_younger: a store behind a trapping instruction reaches the bus
--wire mem_kills_ex = (mem_valid && (mem_trap || mem_is_mret || mem_is_csr)) || mem_bus_err;
-+wire mem_kills_ex = (mem_valid && (mem_is_mret || mem_is_csr)) || mem_bus_err;
+-wire mem_kills_ex = (mem_valid && (mem_trap || mem_is_mret || mem_is_csr)) || mem_bus_err ||
++wire mem_kills_ex = (mem_valid && (mem_is_mret || mem_is_csr)) || mem_bus_err ||
 
 == buserr_not_killing_younger: a store behind a faulting access reaches the bus
--wire mem_kills_ex = (mem_valid && (mem_trap || mem_is_mret || mem_is_csr)) || mem_bus_err;
-+wire mem_kills_ex = (mem_valid && (mem_trap || mem_is_mret || mem_is_csr));
+-wire mem_kills_ex = (mem_valid && (mem_trap || mem_is_mret || mem_is_csr)) || mem_bus_err ||
++wire mem_kills_ex = (mem_valid && (mem_trap || mem_is_mret || mem_is_csr)) ||
 
 == fetch_error_ignored: an instruction-bus error is executed as an instruction
--.rsp_err   (ibus_rsp_err || pmp_f_deny),
-+.rsp_err   (pmp_f_deny),
+-assign fr_err         = ibus_rsp_err || pmp_f_deny;
++assign fr_err         = pmp_f_deny;
 
 == trap_no_redirect: a trap is recorded but execution just carries on
--wire mem_flush    = take_trap || do_mret || do_csr;
-+wire mem_flush    = do_mret || do_csr;
+-wire mem_flush    = take_trap || do_mret || do_csr || do_sret || do_sfence;
++wire mem_flush    = do_mret || do_csr || do_sret || do_sfence;
 
 == mret_no_redirect: MRET does not jump
--wire mem_flush    = take_trap || do_mret || do_csr;
-+wire mem_flush    = take_trap || do_csr;
+-wire mem_flush    = take_trap || do_mret || do_csr || do_sret || do_sfence;
++wire mem_flush    = take_trap || do_csr || do_sret || do_sfence;
 
 == csr_no_flush: instructions behind a CSR instruction are not refetched
--wire mem_flush    = take_trap || do_mret || do_csr;
-+wire mem_flush    = take_trap || do_mret;
+-wire mem_flush    = take_trap || do_mret || do_csr || do_sret || do_sfence;
++wire mem_flush    = take_trap || do_mret || do_sret || do_sfence;
 
 == ex_flush_beats_trap: a jump in EX overrides the trap committing in MEM
 -assign flush_pc = mem_flush ? mem_flush_pc : ex_npc;
@@ -140,8 +140,8 @@
 +.trap_epc     (mem_npc),
 
 == ecall_ebreak_swapped: ECALL and EBREAK report each other's cause
--id_is_ecall  ? CAUSE_ECALL_M : CAUSE_BREAKPOINT;
-+id_is_ecall  ? CAUSE_BREAKPOINT : CAUSE_ECALL_M;
+-id_is_ecall  ? (CAUSE_ECALL_M & {2'b11, priv}) : CAUSE_BREAKPOINT;
++id_is_ecall  ? CAUSE_BREAKPOINT : (CAUSE_ECALL_M & {2'b11, priv});
 
 == mtval_illegal_pc: mtval of an illegal instruction is its pc
 -ex_cause == CAUSE_ILLEGAL      ? ex_insn : 32'd0) :
@@ -157,8 +157,8 @@
 
 == vectored_exception: exceptions use mtvec without masking the mode bits
 @rtl/rv32_csr.v
--wire [31:0] mtvec_base = {mtvec[31:2], 2'b00};
-+wire [31:0] mtvec_base = mtvec;
+-wire [31:0] mtvec_base = {xtvec[31:2], 2'b00};
++wire [31:0] mtvec_base = xtvec;
 
 == mpie_not_saved: trap entry does not copy MIE to MPIE
 @rtl/rv32_csr.v
@@ -213,8 +213,8 @@
 
 == wfi_illegal: WFI traps
 @rtl/rv32_decode.v
--is_ecall | is_ebreak | is_mret | is_wfi);
-+is_ecall | is_ebreak | is_mret);
+-is_ecall | is_ebreak | is_mret | is_wfi) && !(is_sret | is_sfence);
++is_ecall | is_ebreak | is_mret) && !(is_sret | is_sfence);
 
 == system_funct3_4: SYSTEM funct3=4 is decoded as a CSR instruction
 @rtl/rv32_decode.v
@@ -366,12 +366,12 @@
 +wire mem_wait    = 1'b0 && mem_access && !dbus_rsp_valid;
 
 == ex_wait_ignored: EX does not wait for the data-bus request to be accepted
--wire ex_step     = mem_advance && !ex_wait && !md_wait && !a_wait;
-+wire ex_step     = mem_advance && !md_wait && !a_wait;
+-wire ex_step     = mem_advance && !ex_wait && !md_wait && !a_wait && !d_wait;
++wire ex_step     = mem_advance && !md_wait && !a_wait && !d_wait;
 
 == request_while_mem_waits: EX issues its request while MEM is still waiting
--wire ex_req      = ex_access && mem_advance && !mem_kills_ex && !a_wait;
-+wire ex_req      = ex_access && !mem_kills_ex && !a_wait;
+-wire ex_req      = ex_access && mem_advance && !mem_kills_ex && !a_wait && !d_wait;
++wire ex_req      = ex_access && !mem_kills_ex && !a_wait && !d_wait;
 
 == no_operand_capture: operands forwarded to a stalled EX are lost
 -ex_rs1v <= ex_a;
@@ -406,8 +406,8 @@
 
 == irq_ignores_mstatus_mie: interrupts are taken with mstatus.MIE clear
 @rtl/rv32_csr.v
--assign irq_pending = mstatus_mie && irq_any;
-+assign irq_pending = irq_any;
+-assign irq_pending = (m_enabled && m_any) || s_any;
++assign irq_pending = m_any || s_any;
 
 == irq_ignores_mie_bit: the software interrupt ignores mie.MSIE
 @rtl/rv32_csr.v
@@ -416,7 +416,7 @@
 
 == irq_never_taken: interrupts are never taken
 @rtl/rv32_csr.v
--assign irq_pending = mstatus_mie && irq_any;
+-assign irq_pending = (m_enabled && m_any) || s_any;
 +assign irq_pending = 1'b0;
 
 == irq_timer_before_soft: the timer interrupt outranks the software interrupt
@@ -426,8 +426,8 @@
 
 == irq_soft_before_ext: the software interrupt outranks the external interrupt
 @rtl/rv32_csr.v
--assign irq_code    = take_ext  ? 4'd11 :
-+assign irq_code    = (take_ext && !take_soft) ? 4'd11 :
+-wire [3:0] m_code  = take_ext  ? 4'd11 :
++wire [3:0] m_code  = (take_ext && !take_soft) ? 4'd11 :
 
 == irq_cause_no_bit31: an interrupt is recorded as an exception (mcause bit 31 clear)
 -.trap_interrupt (mem_irq),
@@ -435,18 +435,18 @@
 
 == irq_not_vectored: interrupts enter at the mtvec base in vectored mode
 @rtl/rv32_csr.v
--assign trap_vector = (trap_interrupt && mtvec[0]) ? mtvec_base + {25'd0, trap_code, 2'b00}
-+assign trap_vector = (1'b0 && mtvec[0]) ? mtvec_base + {25'd0, trap_code, 2'b00}
+-assign trap_vector = (trap_interrupt && xtvec[0]) ? mtvec_base + {25'd0, trap_code, 2'b00}
++assign trap_vector = (1'b0 && xtvec[0]) ? mtvec_base + {25'd0, trap_code, 2'b00}
 
 == irq_vectors_exceptions: exceptions are vectored too
 @rtl/rv32_csr.v
--assign trap_vector = (trap_interrupt && mtvec[0]) ? mtvec_base + {25'd0, trap_code, 2'b00}
-+assign trap_vector = mtvec[0] ? mtvec_base + {25'd0, trap_code, 2'b00}
+-assign trap_vector = (trap_interrupt && xtvec[0]) ? mtvec_base + {25'd0, trap_code, 2'b00}
++assign trap_vector = xtvec[0] ? mtvec_base + {25'd0, trap_code, 2'b00}
 
 == irq_vector_times_one: the vector offset is the cause, not four times the cause
 @rtl/rv32_csr.v
--assign trap_vector = (trap_interrupt && mtvec[0]) ? mtvec_base + {25'd0, trap_code, 2'b00}
-+assign trap_vector = (trap_interrupt && mtvec[0]) ? mtvec_base + {27'd0, trap_code}
+-assign trap_vector = (trap_interrupt && xtvec[0]) ? mtvec_base + {25'd0, trap_code, 2'b00}
++assign trap_vector = (trap_interrupt && xtvec[0]) ? mtvec_base + {27'd0, trap_code}
 
 == irq_withdraws_request: an interrupt withdraws a bus request that was not accepted yet
 -wire        ex_irq = ex_valid && irq_pending && !ex_second && !ex_req_held;
@@ -518,8 +518,8 @@
 +.cfg_all(128'd0), .addr_all(addr_all), .deny(d_deny)
 
 == pmp_fetch_not_checked: PMP never refuses an instruction fetch
--.rsp_err   (ibus_rsp_err || pmp_f_deny),
-+.rsp_err   (ibus_rsp_err),
+-assign fr_err         = ibus_rsp_err || pmp_f_deny;
++assign fr_err         = ibus_rsp_err;
 
 == pmp_unlocked_denies: an unlocked entry restricts machine mode
 @rtl/rv32_pmp_match.v
@@ -600,11 +600,11 @@
 +wire [31:0] ex_fault_addr = ex_rs1_imm;
 
 == pmp_store_fault_as_load: a refused store is reported as a load access fault
--ex_pmp_fault ? (ex_is_load ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS) :
-+ex_pmp_fault ? CAUSE_LOAD_ACCESS :
+-(ex_pmp_fault || ex_xlate_af) ? (ex_is_load ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS) :
++(ex_pmp_fault || ex_xlate_af) ? CAUSE_LOAD_ACCESS :
 
 == pmp_checks_first_word: the second half of a split access is checked against the first word
--.d_word    (ex_word),
+-.d_word    (d_pword),
 +.d_word    (ex_rs1_imm[31:2]),
 
 == pmp_csr_reads_zero: the PMP registers read as zero
@@ -919,8 +919,8 @@
 +.d_write   (ex_is_store),
 
 == a_sc_fail_faults: an SC.W without a reservation still takes a PMP fault
--wire        ex_pmp_fault = ex_mem_op && !ex_sc_fail && !ex_trap && !ex_a_misaligned && pmp_d_deny;
-+wire        ex_pmp_fault = ex_mem_op && !ex_trap && !ex_a_misaligned && pmp_d_deny;
+-wire        ex_pmp_fault = ex_mem_op && !ex_sc_fail && !ex_trap && !ex_a_misaligned && pmp_d_deny &&
++wire        ex_pmp_fault = ex_mem_op && !ex_trap && !ex_a_misaligned && pmp_d_deny &&
 
 == a_lr_rs2_ignored: LR.W with a non-zero rs2 field is accepted
 @rtl/rv32_decode.v
@@ -999,8 +999,8 @@
 +wire [31:0] id_insn = id_raw;
 
 == c_illegal_ignored: the expander's verdict that a 16-bit word is illegal is ignored
--wire        id_illegal = id_dec_illegal || (id_is_c && id_c_illegal);
-+wire        id_illegal = id_dec_illegal;
+-wire        id_illegal = id_dec_illegal || (id_is_c && id_c_illegal) || id_priv_illegal;
++wire        id_illegal = id_dec_illegal || id_priv_illegal;
 
 == c_jump_still_traps: a jump to an address that is 2 mod 4 traps although the core has C
 -wire ex_jump_misaligned = (RVC == 0) && ex_jump && ex_target[1];
@@ -1011,7 +1011,7 @@
 +ex_pc :
 
 == c_pmp_fetch_pc: PMP checks the word the instruction in ID starts in, not the word arriving
--.f_word    (if_rsp_word),
+-.f_word    (f_pmp_word),
 +.f_word    (id_pc[31:2]),
 
 == c_mepc_bit1: mepc bit 1 cannot be written although the core has C
@@ -1521,3 +1521,219 @@
 @soc/soc_bootrom_logic.v
 -rdata <= {hi[addr], lo[addr]};
 +rdata <= {lo[addr], hi[addr]};
+
+# ---------------------------------------- supervisor mode and paging (S0)
+# These bugs are in logic that only exists with SUPERVISOR = 1. Their names
+# start with s_: scripts/run_mutants.py tries them on 'make smode-verilator'
+# (the ISA suites with rv32si and the `v` environment, the directed tests,
+# the random paging programs), the other checks being built without it.
+
+== s_sum_ignored: supervisor mode reads and writes user pages without mstatus.SUM
+-(d_pte[4] ? (dpriv == PRV_U || st_sum) : dpriv == PRV_S) &&
++(d_pte[4] ? 1'b1 : dpriv == PRV_S) &&
+
+== s_user_reads_supervisor_page: user mode may access pages without the U bit
+-(d_pte[4] ? (dpriv == PRV_U || st_sum) : dpriv == PRV_S) &&
++(d_pte[4] ? (dpriv == PRV_U || st_sum) : 1'b1) &&
+
+== s_mxr_ignored: mstatus.MXR does not make execute-only pages readable
+-(d_write ? d_pte[2] : (d_pte[1] || (st_mxr && d_pte[3]))) &&
++(d_write ? d_pte[2] : d_pte[1]) &&
+
+== s_store_needs_no_w: a store to a page without W succeeds
+-(d_write ? d_pte[2] : (d_pte[1] || (st_mxr && d_pte[3]))) &&
++(d_write ? 1'b1 : (d_pte[1] || (st_mxr && d_pte[3]))) &&
+
+== s_dirty_not_needed: a store to a page whose D bit is clear succeeds
+-d_pte[6] && (!d_write || d_pte[7]);
++d_pte[6];
+
+== s_accessed_not_needed: a page whose A bit is clear can be loaded from
+-d_pte[6] && (!d_write || d_pte[7]);
++(!d_write || d_pte[7]);
+
+== s_fetch_accessed_not_needed: a page whose A bit is clear can be executed
+-wire f_perm_ok = f_pte[3] && f_pte[6] && (priv == PRV_U ? f_pte[4] : !f_pte[4]);
++wire f_perm_ok = f_pte[3] && (priv == PRV_U ? f_pte[4] : !f_pte[4]);
+
+== s_fetch_needs_no_x: a page without X can be executed
+-wire f_perm_ok = f_pte[3] && f_pte[6] && (priv == PRV_U ? f_pte[4] : !f_pte[4]);
++wire f_perm_ok = f_pte[6] && (priv == PRV_U ? f_pte[4] : !f_pte[4]);
+
+== s_executes_user_page: supervisor mode executes user pages
+-wire f_perm_ok = f_pte[3] && f_pte[6] && (priv == PRV_U ? f_pte[4] : !f_pte[4]);
++wire f_perm_ok = f_pte[3] && f_pte[6] && (priv == PRV_U ? f_pte[4] : 1'b1);
+
+== s_mprv_ignored: mstatus.MPRV does not change the mode of data accesses
+-wire [1:0]  dpriv    = (priv == PRV_M && st_mprv) ? st_mpp : priv;
++wire [1:0]  dpriv    = priv;
+
+== s_walk_fetch_fault_kind: a page fault found by the walker on a fetch is reported as an access fault
+-fake_pf  <= f_pf || (f_wfault && mmu_fault_page);
++fake_pf  <= f_pf;
+
+== s_sfence_no_flush: SFENCE.VMA leaves the TLB as it is
+-assign mmu_flush = do_sfence || (csr_wen && mem_insn[31:20] == 12'h180);
++assign mmu_flush = (csr_wen && mem_insn[31:20] == 12'h180);
+
+== s_satp_no_flush: a write to satp leaves the TLB as it is
+-assign mmu_flush = do_sfence || (csr_wen && mem_insn[31:20] == 12'h180);
++assign mmu_flush = do_sfence;
+
+== s_fetch_not_held: the fetch after a mode change is translated under the old mode
+-wire f_hold    = mem_flush;
++wire f_hold    = 1'b0;
+
+== s_walker_shares_bus: EX starts a request while the walker has the data bus
+-wire        d_block   = mmu_busy && !ex_req_held;
++wire        d_block   = 1'b0;
+
+== s_store_page_fault_as_load: a store page fault is reported as a load page fault
+-ex_page_fault ? (ex_is_load ? CAUSE_LOAD_PAGE : CAUSE_STORE_PAGE) :
++ex_page_fault ? CAUSE_LOAD_PAGE :
+
+== s_pmp_fetch_as_machine: PMP treats fetches below machine mode like machine mode's
+-.f_mmode   (priv == PRV_M),
++.f_mmode   (1'b1),
+
+== s_pmp_data_ignores_mprv: PMP checks data accesses in the current mode, whatever MPRV says
+-.d_mmode   (dpriv == PRV_M),
++.d_mmode   (priv == PRV_M),
+
+== s_sret_to_mepc: SRET returns to mepc
+-do_sret   ? sepc :
++do_sret   ? mepc :
+
+== s_wfi_in_user: WFI executes in user mode
+-(id_is_wfi    && (priv == PRV_U || (priv == PRV_S && st_tw))) ||
++(id_is_wfi    && (priv == PRV_S && st_tw)) ||
+
+== s_tvm_ignored: SFENCE.VMA executes in supervisor mode with mstatus.TVM set
+-(id_is_sfence && (priv == PRV_U || (priv == PRV_S && st_tvm))));
++(id_is_sfence && priv == PRV_U));
+
+== s_tsr_ignored: SRET executes in supervisor mode with mstatus.TSR set
+-(id_is_sret   && (priv == PRV_U || (priv == PRV_S && st_tsr))) ||
++(id_is_sret   && priv == PRV_U) ||
+
+== s_mret_in_supervisor: MRET executes below machine mode
+-wire        id_priv_illegal = S && ((id_is_mret   && priv != PRV_M) ||
++wire        id_priv_illegal = S && ((id_is_mret   && priv == PRV_U) ||
+
+== s_ecall_cause_m: ECALL always reports the machine-mode cause
+-id_is_ecall  ? (CAUSE_ECALL_M & {2'b11, priv}) : CAUSE_BREAKPOINT;
++id_is_ecall  ? CAUSE_ECALL_M : CAUSE_BREAKPOINT;
+
+== s_fetch_fault_tval: a fetch page fault in an instruction's second half reports the first half's address
+-ex_trap ? ((ex_cause == CAUSE_FETCH_ACCESS || ex_cause == CAUSE_FETCH_PAGE) ?
++ex_trap ? ((ex_cause == CAUSE_FETCH_ACCESS) ?
+
+== s_mega_fetch_low_bits: a megapage's fetch address loses its low page-number bits
+@rtl/rv32_mmu.v
+-f_ppn_r = mega[k] ? {ppn[k][21:10], f_vpn[9:0]} : ppn[k];
++f_ppn_r = ppn[k];
+
+== s_mega_data_low_bits: a megapage's data address loses its low page-number bits
+@rtl/rv32_mmu.v
+-d_ppn_r = mega[k] ? {ppn[k][21:10], d_vpn[9:0]} : ppn[k];
++d_ppn_r = ppn[k];
+
+== s_mega_misaligned_ok: a megapage with low page-number bits set is accepted
+@rtl/rv32_mmu.v
+-wire        e_bad_mega = e_leaf && w_level && rsp_rdata[19:10] != 10'd0;
++wire        e_bad_mega = 1'b0;
+
+== s_pointer_bits_ok: a pointer with D, A or U set is followed
+@rtl/rv32_mmu.v
+-wire        e_bad_ptr = !e_leaf && (!w_level || rsp_rdata[4] || rsp_rdata[6] || rsp_rdata[7]);
++wire        e_bad_ptr = !e_leaf && !w_level;
+
+== s_w_only_valid: an entry with W and without R is accepted
+@rtl/rv32_mmu.v
+-wire        e_invalid = !e_v || (!e_r && e_w);
++wire        e_invalid = !e_v;
+
+== s_walk_kill_ignored: a walk in progress survives a flush of the pipeline
+@rtl/rv32_mmu.v
+-wire        dead      = w_dead || kill;
++wire        dead      = w_dead;
+
+== s_walk_second_level_index: the second-level table is indexed with the first-level bits
+@rtl/rv32_mmu.v
+-wire [9:0]  w_index   = w_level ? w_vpn[19:10] : w_vpn[9:0];
++wire [9:0]  w_index   = w_vpn[19:10];
+
+== s_tlb_tag_low_bits: a 4 KiB translation answers for its whole megapage
+@rtl/rv32_mmu.v
+-if (valid[k] && tag[k][19:10] == d_vpn[19:10] && (mega[k] || tag[k][9:0] == d_vpn[9:0])) begin
++if (valid[k] && tag[k][19:10] == d_vpn[19:10]) begin
+
+== s_delegates_from_machine: a delegated exception in machine mode is taken in supervisor mode
+@rtl/rv32_csr.v
+-wire        trap_to_s = S && priv != PRV_M && deleg_bit;
++wire        trap_to_s = S && deleg_bit;
+
+== s_sret_to_supervisor: SRET always returns to supervisor mode
+@rtl/rv32_csr.v
+-priv_r       <= {1'b0, mstatus_spp};
++priv_r       <= PRV_S;
+
+== s_mret_keeps_mprv: MRET to a lower mode leaves mstatus.MPRV set
+@rtl/rv32_csr.v
+-if (mstatus_mpp != PRV_M)
++if (1'b0)
+
+== s_delegated_irq_in_machine: a delegated interrupt is taken in machine mode
+@rtl/rv32_csr.v
+-(priv == PRV_U || (priv == PRV_S && mstatus_sie));
++(priv != PRV_S || mstatus_sie);
+
+== s_machine_irq_needs_mie: machine interrupts wait for mstatus.MIE in supervisor and user mode
+@rtl/rv32_csr.v
+-wire m_enabled = mstatus_mie || priv != PRV_M;
++wire m_enabled = mstatus_mie;
+
+== s_sstatus_shows_all: sstatus shows all of mstatus
+@rtl/rv32_csr.v
+-SSTATUS:    rdata = mstatus_all & SSTATUS_MASK;
++SSTATUS:    rdata = mstatus_all;
+
+== s_sie_ignores_mideleg: sie shows interrupts that are not delegated
+@rtl/rv32_csr.v
+-SIE:        rdata = mie_all & mideleg_all;
++SIE:        rdata = mie_all;
+
+== s_counteren_ignored: cycle and instret are readable in every mode
+@rtl/rv32_csr.v
+-wire chk_ctr_ok  = priv == PRV_M || chk_ctr_bit;
++wire chk_ctr_ok  = 1'b1;
+
+== s_csr_privilege_ignored: every mode may access every CSR
+@rtl/rv32_csr.v
+-wire chk_priv_ok = !S || priv_r >= chk_addr[9:8];
++wire chk_priv_ok = 1'b1;
+
+== s_spp_not_set: a trap into supervisor mode records user mode in SPP
+@rtl/rv32_csr.v
+-mstatus_spp  <= priv_r[0];
++mstatus_spp  <= 1'b0;
+
+== s_mpp_two: mstatus.MPP accepts the reserved value 2
+@rtl/rv32_csr.v
+-if (wdata[12:11] != 2'b10)
++if (1'b1)
+
+== s_medeleg_ecall_m: medeleg has a bit for ECALL from machine mode
+@rtl/rv32_csr.v
+-localparam [15:0] MEDELEG_MASK = 16'hb3ff;
++localparam [15:0] MEDELEG_MASK = 16'hbbff;
+
+== s_pmp_no_match_allowed: below machine mode an address that no PMP entry matches is allowed
+@rtl/rv32_pmp_match.v
+-deny = (ENTRIES != 0) && !mmode;
++deny = 1'b0;
+
+== s_pmp_unlocked_ignored: below machine mode only locked PMP entries apply
+@rtl/rv32_pmp_match.v
+-if (match[k] && !mmode)
++if (1'b0)

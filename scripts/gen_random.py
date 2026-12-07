@@ -125,8 +125,13 @@ C_HINTS = [0x0005, 0x4015, 0x6015, 0x802e, 0x902e, 0x0016, 0x0582, 0x8181, 0x858
 
 
 class Gen:
-    def __init__(self, seed, size, rvc=1):
+    def __init__(self, seed, size, rvc=1, smode=0):
         self.rvc = rvc              # the core has the C extension
+        # The core has supervisor and user modes. The program is the same
+        # and stays in machine mode, but its random writes to mip and mie
+        # can then raise the supervisor interrupts, which the handler has
+        # to remove.
+        self.smode = smode
         self.r = random.Random(seed)
         self.seed = seed
         self.budget = size          # static instructions left to emit
@@ -142,6 +147,13 @@ class Gen:
         self.pq = seed * 7          # the same for pair(), of 256
 
     # ---- helpers
+    def illegal_word(self):
+        """A word that is not an instruction. One of them is SRET, which a
+        core with supervisor mode executes: there, SRET with a non-zero rd
+        field takes its place."""
+        w = self.r.choice(ILLEGAL_WORDS)
+        return 0x102000f3 if self.smode and w == 0x10200073 else w
+
     def emit(self, text):
         self.lines.append("        " + text)
         self.budget -= 1
@@ -272,7 +284,12 @@ class Gen:
         k = self.r.random()
         op = self.r.choice(CSR_OPS)
         if k < 0.70:
-            name = self.r.choice(CSR_RW)
+            # (On a core with S and U modes mstatus is left to irq_ctl():
+            # a random value there turns on MPRV with MPP below M, and
+            # after that this handler cannot read the instruction it has
+            # to skip. scripts/gen_random_s.py is the generator for those
+            # bits.)
+            name = self.r.choice([c for c in CSR_RW if c != "mstatus"] if self.smode else CSR_RW)
         elif k < 0.90:
             name = self.r.choice(CSR_RO)        # traps if the instruction writes
         else:
@@ -312,7 +329,7 @@ class Gen:
         elif k == 1:
             self.emit("ebreak")
         elif k == 2:
-            self.emit(f".word {self.r.choice(ILLEGAL_WORDS):#010x}")
+            self.emit(f".word {self.illegal_word():#010x}")
         elif k in (3, 4):                                   # access fault
             base = self.dst(allow_zero=False)
             op, _ = self.r.choice(LOADS + STORES)
@@ -924,6 +941,12 @@ class Gen:
                 f"        beqz x{HANDLER_REG}, rnd_soft",
                 f"        addi x{HANDLER_REG}, x{HANDLER_REG}, -4",
                 f"        beqz x{HANDLER_REG}, rnd_timer",
+                *([f"        addi x{HANDLER_REG}, x{HANDLER_REG}, -4",
+                   f"        beqz x{HANDLER_REG}, rnd_ext",
+                   f"        li x{HANDLER_REG}, 0x222         # a supervisor interrupt: clear SEIP, STIP, SSIP",
+                   f"        csrc mip, x{HANDLER_REG}",
+                   "        mret",
+                   "rnd_ext:"] if self.smode else []),
                 f"        lui x{HANDLER_REG}, 0x3000        # external: clear extirq",
                 f"        sw x0, 0(x{HANDLER_REG})",
                 "        mret",
@@ -959,8 +982,8 @@ class Gen:
         return "\n".join(out) + "\n"
 
 
-def generate(seed, size=400, rvc=1):
-    return Gen(seed, size, rvc).program()
+def generate(seed, size=400, rvc=1, smode=0):
+    return Gen(seed, size, rvc, smode).program()
 
 
 def main():

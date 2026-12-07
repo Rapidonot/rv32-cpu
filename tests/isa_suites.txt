@@ -1,6 +1,12 @@
 # ISA test suites the core must pass. One per line: <suite> <env> <march>
 #   suite : directory under third_party/riscv-tests/isa
 #   env   : p (third_party/riscv-tests/env/p, the official machine-mode environment)
+#           v (env/v: the test runs in user mode under Sv32 paging, on a small
+#           kernel that maps its pages on demand and checks the A and D bits)
+# rv32si and everything in the v environment need a core with supervisor and
+# user modes: they run in 'make smode' only. (rv32g for v, as in riscv-tests'
+# own Makefile: the kernel's source has an FP instruction in it that is
+# never executed.)
 #   march : -march value used to assemble the suite
 # Add a suite here only once the core passes it. Never remove one.
 rv32ui p rv32i_zicsr_zifencei
@@ -8,3 +14,8 @@ rv32mi p rv32i_zicsr_zifencei
 rv32um p rv32im_zicsr_zifencei
 rv32ua p rv32ia_zicsr_zifencei
 rv32uc p rv32ic_zicsr_zifencei
+rv32si p rv32i_zicsr_zifencei
+rv32ui v rv32g
+rv32um v rv32g
+rv32ua v rv32g
+rv32uc v rv32g

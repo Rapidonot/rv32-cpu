@@ -13,14 +13,25 @@
  *   +irqlog=<file>     interrupt log written by the testbench (see below)
  *   +rvc=<0|1>         model a core without (0) or with (1, the default) the
  *                      C extension, like the core's RVC parameter
+ *   +smode=<0|1>       model a core without (0, the default) or with (1)
+ *                      supervisor and user modes and Sv32 paging, like the
+ *                      core's SUPERVISOR parameter
  *
  * Deliberately written as a direct transcription of the ISA manual, sharing
  * no code or structure with the RTL. Extend it with every new core feature.
  *
- * Current scope: RV32IMAC + Zicsr, machine mode only, exceptions, the three
- * machine interrupts and PMP (PMP_ENTRIES entries, 4-byte granularity). Misaligned loads and stores work. There is no way
- * for a program to stop the model except by writing tohost; a program that
- * traps for ever ends with RESULT TIMEOUT.
+ * Current scope: RV32IMAC + Zicsr, exceptions, the three machine interrupts
+ * and PMP (PMP_ENTRIES entries, 4-byte granularity). Misaligned loads and
+ * stores work. With +smode=1 also supervisor and user modes: the S-mode
+ * CSRs, trap delegation, SRET, the three supervisor interrupts (raised by
+ * writing mip/sip), mstatus.MPRV/SUM/MXR/TVM/TW/TSR, and Sv32 paging with
+ * megapages. The model has no TLB: every access walks the page table, so a
+ * program must execute SFENCE.VMA after changing a page-table entry before
+ * it relies on the change, as the manual requires. The A and D bits are never
+ * set by the model: an access that needs one set is a page fault (the
+ * manual allows either). There is no way for a program to stop the model
+ * except by writing tohost; a program that traps for ever ends with RESULT
+ * TIMEOUT.
  *
  * Interrupts. The model has the testbench's device registers (msip,
  * mtimecmp, mtime, extirq; addresses in tb/tb_top.v) but no notion of time,
@@ -54,13 +65,39 @@
 #define RAM_BYTES (RAM_WORDS * 4u)
 
 static int      rvc = 1;            /* the C extension is there (+rvc=) */
+static int      smode = 0;          /* supervisor and user modes are there (+smode=) */
 static uint8_t  ram[RAM_BYTES];
 static uint32_t x[32];
-static uint32_t pc = RAM_BASE;
 
-/* ---- machine-mode CSR state ------------------------------------------- */
-static uint32_t mstatus_mie, mstatus_mpie;      /* MPP is hardwired to 3 (M) */
+/* ---- privilege and CSR state ------------------------------------------- */
+enum { PRV_U = 0, PRV_S = 1, PRV_M = 3 };
+static uint32_t priv = PRV_M;       /* always M without +smode=1 */
+/* mstatus, in the manual's layout. Without S and U modes only MIE and MPIE
+ * are writable and MPP reads 3. */
+#define ST_SIE  (1u << 1)
+#define ST_MIE  (1u << 3)
+#define ST_SPIE (1u << 5)
+#define ST_MPIE (1u << 7)
+#define ST_SPP  (1u << 8)
+#define ST_MPP  (3u << 11)
+#define ST_MPRV (1u << 17)
+#define ST_SUM  (1u << 18)
+#define ST_MXR  (1u << 19)
+#define ST_TVM  (1u << 20)
+#define ST_TW   (1u << 21)
+#define ST_TSR  (1u << 22)
+#define MSTATUS_MASK (smode ? (ST_SIE | ST_MIE | ST_SPIE | ST_MPIE | ST_SPP | ST_MPP | ST_MPRV | \
+                               ST_SUM | ST_MXR | ST_TVM | ST_TW | ST_TSR) : (ST_MIE | ST_MPIE))
+#define SSTATUS_MASK (ST_SIE | ST_SPIE | ST_SPP | ST_SUM | ST_MXR)
+static uint32_t mstatus;
+#define MPP() ((mstatus >> 11) & 3)
 static uint32_t mie, mtvec, mscratch, mepc, mcause, mtval;
+/* Supervisor: the delegation registers, the three supervisor interrupt
+ * requests (plain register bits: SEIP, STIP, SSIP of mip), and the S CSRs. */
+#define MIDELEG_MASK 0x00000222u    /* SEI, STI, SSI */
+#define MEDELEG_MASK 0x0000b3ffu    /* every exception this core has but ECALL from M */
+static uint32_t medeleg, mideleg, mip_s;
+static uint32_t stvec, sscratch, sepc, scause, stval, satp, scounteren, mcounteren;
 static uint64_t mcycle, minstret;
 static int      minstret_written;   /* a write suppresses that instruction's increment */
 
@@ -82,10 +119,12 @@ enum { PMP_R = 1, PMP_W = 2, PMP_X = 4, PMP_L = 0x80 };
 static uint8_t  pmpcfg[16];
 static uint32_t pmpaddr[16];        /* address bits 33:2 */
 
-/* May machine mode access the byte at addr with permission perm? The
- * lowest-numbered entry whose region contains the byte decides: a locked
- * entry applies its R/W/X bits, an unlocked one (or none at all) allows. */
-static int pmp_ok(uint32_t addr, int perm) {
+/* May privilege mode p access the byte at addr with permission perm? The
+ * lowest-numbered entry whose region contains the byte decides. In machine
+ * mode a locked entry applies its R/W/X bits, an unlocked one (or none at
+ * all) allows. In S and U mode every entry applies its bits, and an address
+ * that no entry matches may not be accessed. */
+static int pmp_ok(uint32_t addr, int perm, uint32_t p) {
     for (int i = 0; i < 16; i++) {
         int      mode = (pmpcfg[i] >> 3) & 3;
         uint64_t lo, hi, pa = pmpaddr[i];
@@ -104,17 +143,19 @@ static int pmp_ok(uint32_t addr, int perm) {
             hi = lo + ((uint64_t)8 << ones);
         }
         if (addr >= lo && addr < hi)
-            return !(pmpcfg[i] & PMP_L) || (pmpcfg[i] & perm);
+            return (p == PRV_M && !(pmpcfg[i] & PMP_L)) || (pmpcfg[i] & perm);
     }
-    return 1;
+    return p == PRV_M;
 }
 
-#define MISA_VALUE (rvc ? 0x40001105u : 0x40001101u)   /* RV32IMAC or RV32IMA */
-#define MIE_MASK   0x00000888u      /* MEIE, MTIE, MSIE */
+#define MISA_VALUE ((rvc ? 0x40001105u : 0x40001101u) |    /* RV32IMAC or RV32IMA */ \
+                    (smode ? 0x00140000u : 0))             /* S and U */
+#define MIE_MASK   (smode ? 0x00000aaau : 0x00000888u)     /* MEIE, MTIE, MSIE [SEIE, STIE, SSIE] */
 
 enum { CAUSE_FETCH_MISALIGNED = 0, CAUSE_FETCH_ACCESS = 1, CAUSE_ILLEGAL = 2,
        CAUSE_BREAKPOINT = 3, CAUSE_LOAD_MISALIGNED = 4, CAUSE_LOAD_ACCESS = 5,
-       CAUSE_STORE_MISALIGNED = 6, CAUSE_STORE_ACCESS = 7, CAUSE_ECALL_M = 11 };
+       CAUSE_STORE_MISALIGNED = 6, CAUSE_STORE_ACCESS = 7, CAUSE_ECALL_U = 8,
+       CAUSE_ECALL_M = 11, CAUSE_FETCH_PAGE = 12, CAUSE_LOAD_PAGE = 13, CAUSE_STORE_PAGE = 15 };
 
 /* ---- A extension: the reservation made by LR.W -------------------------- */
 /* Set by LR, cleared by every SC (successful or not). Nothing else clears
@@ -123,10 +164,43 @@ enum { CAUSE_FETCH_MISALIGNED = 0, CAUSE_FETCH_ACCESS = 1, CAUSE_ILLEGAL = 2,
 static int      resv_valid;
 static uint32_t resv_addr;
 
-/* Read a CSR. Returns 0 if it does not exist. */
+/* mip: the machine bits follow the devices, the supervisor bits are
+ * registers. */
+static uint32_t mip_value(void) {
+    return ((extirq & 1) << 11) | ((uint32_t)timer_known_on() << 7) | ((msip & 1) << 3) | mip_s;
+}
+
+/* Read a CSR. Returns 0 if it does not exist or the current privilege mode
+ * may not access it. */
 static int csr_read(uint32_t addr, uint32_t *v) {
+    if (priv < ((addr >> 8) & 3)) return 0;
+    if (smode) {
+        /* cycle and instret below M need the counter-enable bits. */
+        if (addr == 0xc00 || addr == 0xc02 || addr == 0xc80 || addr == 0xc82) {
+            uint32_t bit = 1u << (addr & 3);
+            if (priv < PRV_M && !(mcounteren & bit)) return 0;
+            if (priv < PRV_S && !(scounteren & bit)) return 0;
+        }
+        switch (addr) {
+        case 0x100: *v = mstatus & SSTATUS_MASK; return 1;
+        case 0x104: *v = mie & mideleg; return 1;
+        case 0x105: *v = stvec; return 1;
+        case 0x106: *v = scounteren; return 1;
+        case 0x140: *v = sscratch; return 1;
+        case 0x141: *v = sepc; return 1;
+        case 0x142: *v = scause; return 1;
+        case 0x143: *v = stval; return 1;
+        case 0x144: *v = mip_value() & mideleg; return 1;
+        case 0x180:
+            if (priv == PRV_S && (mstatus & ST_TVM)) return 0;
+            *v = satp; return 1;
+        case 0x302: *v = medeleg; return 1;
+        case 0x303: *v = mideleg; return 1;
+        case 0x306: *v = mcounteren; return 1;
+        }
+    }
     switch (addr) {
-    case 0x300: *v = (mstatus_mie << 3) | (mstatus_mpie << 7) | (3u << 11); return 1;
+    case 0x300: *v = smode ? mstatus : (mstatus | ST_MPP); return 1;
     case 0x301: *v = MISA_VALUE; return 1;
     case 0x304: *v = mie; return 1;
     case 0x305: *v = mtvec; return 1;
@@ -135,7 +209,7 @@ static int csr_read(uint32_t addr, uint32_t *v) {
     case 0x341: *v = mepc; return 1;
     case 0x342: *v = mcause; return 1;
     case 0x343: *v = mtval; return 1;
-    case 0x344: *v = ((extirq & 1) << 11) | ((uint32_t)timer_known_on() << 7) | ((msip & 1) << 3); return 1;
+    case 0x344: *v = mip_value(); return 1;
     case 0x7a0: case 0x7a1: case 0x7a2: *v = 0; return 1; /* tselect, tdata1/2: no triggers */
     case 0x3a0: case 0x3a1: case 0x3a2: case 0x3a3: {      /* pmpcfg0-3, four entries each */
         const uint8_t *c = &pmpcfg[4 * (addr - 0x3a0)];
@@ -155,8 +229,32 @@ static int csr_read(uint32_t addr, uint32_t *v) {
 
 /* Write a CSR that exists and is not read-only, applying WARL rules. */
 static void csr_write(uint32_t addr, uint32_t v) {
+    if (smode) {
+        switch (addr) {
+        case 0x100: mstatus = (mstatus & ~SSTATUS_MASK) | (v & SSTATUS_MASK); return;
+        case 0x104: mie = (mie & ~mideleg) | (v & mideleg); return;
+        case 0x105: stvec = v & ~2u; return;
+        case 0x106: scounteren = v & 7; return;
+        case 0x140: sscratch = v; return;
+        case 0x141: sepc = v & (rvc ? ~1u : ~3u); return;
+        case 0x142: scause = v & 0x8000001fu; return;
+        case 0x143: stval = v; return;
+        case 0x144: mip_s = (mip_s & ~(mideleg & 2)) | (v & mideleg & 2); return;   /* SSIP only */
+        case 0x180: satp = v & 0x803fffffu; return;         /* MODE and PPN; no ASIDs */
+        case 0x302: medeleg = v & MEDELEG_MASK; return;
+        case 0x303: mideleg = v & MIDELEG_MASK; return;
+        case 0x306: mcounteren = v & 7; return;
+        case 0x344: mip_s = v & MIDELEG_MASK; return;       /* SEIP, STIP, SSIP */
+        }
+    }
     switch (addr) {
-    case 0x300: mstatus_mie = (v >> 3) & 1; mstatus_mpie = (v >> 7) & 1; break;
+    case 0x300: {
+        /* MPP holds U, S or M; a write of the reserved value 2 leaves it. */
+        uint32_t keep = (((v >> 11) & 3) == 2) ? ST_MPP : 0;
+        uint32_t mask = MSTATUS_MASK & ~keep;
+        mstatus = (mstatus & ~mask) | (v & mask);
+        break;
+    }
     case 0x304: mie = v & MIE_MASK; break;
     case 0x305: mtvec = v & ~2u; break;                 /* modes 0 (direct) and 1 (vectored) */
     case 0x340: mscratch = v; break;
@@ -205,10 +303,114 @@ static uint32_t *dev_word(uint32_t addr) {
 /* Is there something at this byte address: RAM or a device register? */
 static int mapped(uint32_t addr) { return in_ram(addr) || dev_word(addr & ~3u) != NULL; }
 
-/* Can this byte be loaded (PMP_R) or stored to (PMP_W)? */
-static int can_access(uint32_t addr, int perm) { return mapped(addr) && pmp_ok(addr, perm); }
+/* ---- address translation (Sv32) ------------------------------------------ */
+enum { ACC_FETCH = 0, ACC_LOAD = 1, ACC_STORE = 2 };
 
-static uint32_t read_byte(uint32_t addr) {          /* addr is mapped */
+static uint32_t read_byte(uint32_t addr);
+
+/* The privilege mode a data access is made in: with mstatus.MPRV set in
+ * machine mode, the one in MPP. */
+static uint32_t data_priv(void) { return (priv == PRV_M && (mstatus & ST_MPRV)) ? MPP() : priv; }
+
+/* Translate and check one access to the byte at virtual address va, made in
+ * privilege mode p. Returns -1 and the physical address, or the cause of the
+ * exception: a page fault from the walk, or an access fault if the page
+ * table or the byte itself is not there or PMP forbids it. */
+static int xlate(uint32_t va, int acc, uint32_t p, uint32_t *pa_out) {
+    static const int af[3] = { CAUSE_FETCH_ACCESS, CAUSE_LOAD_ACCESS, CAUSE_STORE_ACCESS };
+    static const int pf[3] = { CAUSE_FETCH_PAGE, CAUSE_LOAD_PAGE, CAUSE_STORE_PAGE };
+    static const int need[3] = { PMP_X, PMP_R, PMP_W };
+    uint64_t pa = va;
+    if (smode && p != PRV_M && (satp >> 31)) {
+        uint64_t a = (uint64_t)(satp & 0x3fffff) << 12;
+        for (int level = 1; ; level--) {
+            uint64_t pte_addr = a + 4 * ((va >> (12 + 10 * level)) & 0x3ff);
+            uint32_t pte = 0;
+            /* The walk reads the table as supervisor mode would. */
+            if (pte_addr >> 32 || !mapped((uint32_t)pte_addr) || !pmp_ok((uint32_t)pte_addr, PMP_R, PRV_S))
+                return af[acc];
+            for (int i = 0; i < 4; i++) pte |= read_byte((uint32_t)pte_addr + i) << (8 * i);
+            int v = pte & 1, r = (pte >> 1) & 1, w = (pte >> 2) & 1, xb = (pte >> 3) & 1;
+            int u = (pte >> 4) & 1, ab = (pte >> 6) & 1, d = (pte >> 7) & 1;
+            if (!v || (!r && w)) return pf[acc];
+            if (!r && !xb) {                                    /* pointer to the next level */
+                if (level == 0 || u || ab || d) return pf[acc];
+                a = (uint64_t)(pte >> 10) << 12;
+                continue;
+            }
+            if (acc == ACC_FETCH && !xb) return pf[acc];
+            if (acc == ACC_LOAD && !(r || (xb && (mstatus & ST_MXR)))) return pf[acc];
+            if (acc == ACC_STORE && !w) return pf[acc];
+            if (u ? (p == PRV_S && (acc == ACC_FETCH || !(mstatus & ST_SUM))) : p == PRV_U) return pf[acc];
+            if (level == 1 && ((pte >> 10) & 0x3ff)) return pf[acc];    /* misaligned megapage */
+            if (!ab || (acc == ACC_STORE && !d)) return pf[acc];
+            pa = level ? ((uint64_t)(pte >> 20) << 22) | (va & 0x3fffff)
+                       : ((uint64_t)(pte >> 10) << 12) | (va & 0xfff);
+            break;
+        }
+    }
+    /* Physical addresses have 34 bits; nothing is above 4 GiB. Only RAM can
+     * be executed. */
+    if (pa >> 32) return af[acc];
+    if (acc == ACC_FETCH ? !in_ram((uint32_t)pa) : !mapped((uint32_t)pa)) return af[acc];
+    if (!pmp_ok((uint32_t)pa, need[acc], p)) return af[acc];
+    *pa_out = (uint32_t)pa;
+    return -1;
+}
+
+/* A load or store of `size` bytes at addr: translate its first byte and, if
+ * it crosses a word boundary, the first byte of the second word (the core
+ * makes two bus requests, each translated and checked on its own). Returns
+ * -1 and the physical address of each byte in pa[], or the cause, with the
+ * failing address in *bad and whether the first part was fine in *second. */
+static int xlate_span(uint32_t addr, uint32_t size, int acc, uint32_t pa[4], uint32_t *bad, int *second) {
+    uint32_t p = data_priv(), next = (addr & ~3u) + 4, pa1 = 0, pa2 = 0;
+    int cross = (addr & 3) + size > 4;
+    int c = xlate(addr, acc, p, &pa1);
+    *second = 0;
+    if (c >= 0) { *bad = addr; return c; }
+    for (uint32_t i = 0; i < size && addr + i != next; i++) pa[i] = pa1 + i;
+    if (cross) {
+        c = xlate(next, acc, p, &pa2);
+        if (c >= 0) { *bad = next; *second = 1; return c; }
+        for (uint32_t i = next - addr; i < size; i++) pa[i] = pa2 + (addr + i - next);
+    }
+    return -1;
+}
+
+/* Take a trap from the instruction at pc: returns where execution goes on. */
+static uint32_t pc = RAM_BASE;
+static uint32_t take_trap(uint32_t cause, int irq, uint32_t tval) {
+    uint32_t code = cause | (irq ? 0x80000000u : 0);
+    if (smode && priv != PRV_M && (((irq ? mideleg : medeleg) >> cause) & 1)) {
+        sepc = pc; scause = code; stval = tval;
+        mstatus = (mstatus & ~(ST_SPIE | ST_SIE | ST_SPP)) |
+                  ((mstatus & ST_SIE) ? ST_SPIE : 0) | (priv == PRV_S ? ST_SPP : 0);
+        priv = PRV_S;
+        return (stvec & ~3u) + ((irq && (stvec & 1)) ? 4 * cause : 0);
+    }
+    mepc = pc; mcause = code; mtval = tval;
+    mstatus = (mstatus & ~(ST_MPIE | ST_MIE | ST_MPP)) |
+              ((mstatus & ST_MIE) ? ST_MPIE : 0) | (smode ? priv << 11 : 0);
+    priv = PRV_M;
+    return (mtvec & ~3u) + ((irq && (mtvec & 1)) ? 4 * cause : 0);  /* exceptions always go to BASE */
+}
+
+/* The interrupts that would be taken now, as a mask in mip's layout:
+ * pending, enabled in mie, and enabled for the current privilege mode.
+ * Those not delegated go to machine mode and are enabled below it, and in
+ * it when mstatus.MIE is set; delegated ones go to supervisor mode and are
+ * enabled in user mode, and in supervisor mode when mstatus.SIE is set.
+ * `pend` is mip, or what mip might be (see the timer in the header). */
+static uint32_t irq_takeable(uint32_t pend) {
+    uint32_t en = pend & mie;
+    uint32_t m = en & ~mideleg, s = en & mideleg;
+    if (priv == PRV_M && !(mstatus & ST_MIE)) m = 0;
+    if (priv == PRV_M || (priv == PRV_S && !(mstatus & ST_SIE))) s = 0;
+    return m | s;
+}
+
+static uint32_t read_byte(uint32_t addr) {          /* addr is physical and mapped */
     if (in_ram(addr)) return ram[addr - RAM_BASE];
     return (*dev_word(addr & ~3u) >> (8 * (addr & 3))) & 0xff;
 }
@@ -336,7 +538,9 @@ int main(int argc, char **argv) {
     const char *trname = arg_val(argc, argv, "+trace=");
     const char *irqname = arg_val(argc, argv, "+irqlog=");
     const char *rvcarg  = arg_val(argc, argv, "+rvc=");
+    const char *smarg   = arg_val(argc, argv, "+smode=");
     if (rvcarg) rvc = atoi(rvcarg) != 0;
+    if (smarg) smode = atoi(smarg) != 0;
     uint32_t tohost = th ? (uint32_t)strtoul(th, NULL, 16) : 0xffffffffu;
     uint64_t max_insns = mc ? strtoull(mc, NULL, 10) : 2000000ull;
     FILE *tr = NULL;
@@ -387,21 +591,22 @@ int main(int argc, char **argv) {
          * the next word, and fetching it can fail separately. `raw` is the
          * instruction as fetched, `insn` what is executed (the expansion of
          * a compressed instruction). */
-        int      fetch_ok = in_ram(pc) && pmp_ok(pc, PMP_X);
+        uint32_t fpa = 0, fpa2 = 0;
+        int      fetch_cause = xlate(pc, ACC_FETCH, priv, &fpa);    /* -1: fetched */
         uint32_t fetch_bad = pc;        /* the address that could not be fetched */
         uint32_t raw = 0, insn = 0, len = 4;
         int      c_illegal = 0;
-        if (fetch_ok) {
-            raw = read_byte(pc) | read_byte(pc + 1) << 8;
+        if (fetch_cause < 0) {
+            raw = read_byte(fpa) | read_byte(fpa + 1) << 8;
             if (rvc && (raw & 3) != 3) {
                 len = 2;
                 insn = expand_c(raw);
                 c_illegal = insn == 0;
-            } else if (in_ram(pc + 2) && pmp_ok(pc + 2, PMP_X)) {
-                raw |= read_byte(pc + 2) << 16 | read_byte(pc + 3) << 24;
+            } else if ((fetch_cause = xlate(pc + 2, ACC_FETCH, priv, &fpa2)) < 0) {
+                raw |= read_byte(fpa2) << 16 | read_byte(fpa2 + 1) << 24;
                 insn = raw;
             } else {
-                fetch_ok = 0; fetch_bad = pc + 2; raw = 0;
+                fetch_bad = pc + 2; raw = 0;
             }
         }
         uint32_t opcode = insn & 0x7f, rd = (insn >> 7) & 31, f3 = (insn >> 12) & 7;
@@ -444,29 +649,34 @@ int main(int argc, char **argv) {
                     ev_i++;
                 }
             }
-            int ext_due  = (extirq & 1) && (mie & 0x800);
-            int soft_due = (msip & 1)   && (mie & 0x008);
-            int tmr_due  = timer_known_on() && (mie & 0x080);
+            /* What is certainly due, and what may be taken: the same, plus
+             * the timer while the model cannot tell whether it has expired. */
+            uint32_t due = irq_takeable(mip_value());
+            uint32_t may = irq_takeable(mip_value() | (timer_known_off() ? 0 : 0x080));
+            /* Without a log there is no core to follow: an interrupt is
+             * taken as soon as it is due. (Only the supervisor interrupts
+             * can become due then; the others need the testbench.) */
+            if (!irqname && due) take = 1;
             if (!irq_error && take) {
+                /* The manual's order: MEI, MSI, MTI, SEI, SSI, STI. */
+                static const uint32_t order[6] = { 11, 3, 7, 9, 1, 5 };
                 uint32_t cause = 0;
-                if (!mstatus_mie) irq_error = "interrupt taken with mstatus.MIE clear";
-                else if (ext_due)  cause = 11;
-                else if (soft_due) cause = 3;
-                else if ((mie & 0x080) && !timer_known_off()) cause = 7;
-                else irq_error = "interrupt taken but none is pending and enabled";
+                for (int k = 0; k < 6 && !cause; k++)
+                    if ((may >> order[k]) & 1) cause = order[k];
+                if (!cause)
+                    irq_error = irq_takeable(~0u) ? "interrupt taken but none is pending and enabled"
+                                                  : "interrupt taken while interrupts are disabled";
                 if (!irq_error) {
-                    mepc = pc; mcause = 0x80000000u | cause; mtval = 0;
-                    mstatus_mpie = mstatus_mie; mstatus_mie = 0;
-                    npc = (mtvec & ~3u) + ((mtvec & 1) ? 4 * cause : 0);   /* vectored mode */
+                    npc = take_trap(cause, 1, 0);
                     if (tr)
                         fprintf(tr, "%08x 00000000 00 00000000 00000000 0 0 00000000 00000000 %08x 1 %08x 00000000 0 000 00000000\n",
-                                pc, npc, mcause);
+                                pc, npc, 0x80000000u | cause);
                     if (n >= max_insns) { printf("RESULT TIMEOUT cycles=%llu\n", (unsigned long long)n); break; }
                     pc = npc;
                     irq_missed = 0;
                     continue;
                 }
-            } else if (!irq_error && mstatus_mie && (ext_due || soft_due || tmr_due)) {
+            } else if (!irq_error && due) {
                 if (++irq_missed >= IRQ_MAX_LATENCY)
                     irq_error = "an interrupt that is pending and enabled was not taken";
             } else {
@@ -482,7 +692,7 @@ int main(int argc, char **argv) {
 #define TRAP(c, v) do { trap = (c); tval = (v); } while (0)
 #define ILLEGAL()  TRAP(CAUSE_ILLEGAL, raw)
 
-        if (!fetch_ok) { TRAP(CAUSE_FETCH_ACCESS, fetch_bad); goto done; }
+        if (fetch_cause >= 0) { TRAP(fetch_cause, fetch_bad); goto done; }
         if (c_illegal) { ILLEGAL(); goto done; }
 
         switch (opcode) {
@@ -514,15 +724,14 @@ int main(int argc, char **argv) {
          * second half fails has already written its first half. */
         case 0x03: {                                                    /* LOAD */
             uint32_t addr = a + imm_i, size, v = 0;
-            uint32_t second = (addr & ~3u) + 4;
             if (f3 == 0 || f3 == 4) size = 1;
             else if (f3 == 1 || f3 == 5) size = 2;
             else if (f3 == 2) size = 4;
             else { ILLEGAL(); break; }
-            if (!can_access(addr, PMP_R)) { TRAP(CAUSE_LOAD_ACCESS, addr); break; }
-            if ((addr & 3) + size > 4 && !can_access(second, PMP_R)) { TRAP(CAUSE_LOAD_ACCESS, second); break; }
+            uint32_t pa[4], bad; int sec, c;
+            if ((c = xlate_span(addr, size, ACC_LOAD, pa, &bad, &sec)) >= 0) { TRAP(c, bad); break; }
             for (uint32_t i = 0; i < size; i++)
-                v |= read_byte(addr + i) << (8 * i);
+                v |= read_byte(pa[i]) << (8 * i);
             maddr = addr; rmask = (1u << size) - 1; mrdata = v;
             if (size == 1 && f3 == 0) v = sext(v, 8);
             if (size == 2 && f3 == 1) v = sext(v, 16);
@@ -534,12 +743,13 @@ int main(int argc, char **argv) {
             uint32_t second = (addr & ~3u) + 4;
             if (f3 > 2) { ILLEGAL(); break; }
             size = 1u << f3;
-            if (!can_access(addr, PMP_W)) { TRAP(CAUSE_STORE_ACCESS, addr); break; }
-            for (uint32_t i = 0; i < size; i++) {
-                if (addr + i == second && !can_access(second, PMP_W)) { TRAP(CAUSE_STORE_ACCESS, second); break; }
-                write_byte(addr + i, b >> (8 * i));
-            }
-            if (trap >= 0) break;
+            uint32_t pa[4], bad; int sec, c;
+            c = xlate_span(addr, size, ACC_STORE, pa, &bad, &sec);
+            /* A store whose second half fails has written its first half. */
+            if (c < 0 || sec)
+                for (uint32_t i = 0; i < size && (c < 0 || addr + i != second); i++)
+                    write_byte(pa[i], b >> (8 * i));
+            if (c >= 0) { TRAP(c, bad); break; }
             maddr = addr; wmask = (1u << size) - 1;
             mwdata = (size == 4) ? b : (b & ((1u << (8 * size)) - 1));
             break;
@@ -607,9 +817,10 @@ int main(int argc, char **argv) {
             if (is_lr ? rs2 != 0 : !(is_sc || f5 == 0x01 || (f5 & 3) == 0)) { ILLEGAL(); break; }
             /* The address must be aligned; that is checked before anything else. */
             if (addr & 3) { TRAP(is_lr ? CAUSE_LOAD_MISALIGNED : CAUSE_STORE_MISALIGNED, addr); break; }
+            uint32_t pa[4], bad; int sec, c;
             if (is_lr) {
-                if (!can_access(addr, PMP_R)) { TRAP(CAUSE_LOAD_ACCESS, addr); break; }
-                for (int i = 0; i < 4; i++) old |= read_byte(addr + i) << (8 * i);
+                if ((c = xlate_span(addr, 4, ACC_LOAD, pa, &bad, &sec)) >= 0) { TRAP(c, bad); break; }
+                for (int i = 0; i < 4; i++) old |= read_byte(pa[i]) << (8 * i);
                 resv_valid = 1; resv_addr = addr;
                 maddr = addr; rmask = 0xf; mrdata = old;
                 rdv = old; wr_rd = 1;
@@ -619,10 +830,10 @@ int main(int argc, char **argv) {
                 /* Without a reservation for this word SC does nothing but
                  * write 1 to rd; it does not even fault. */
                 int ok = resv_valid && resv_addr == addr;
-                if (ok && !can_access(addr, PMP_W)) { TRAP(CAUSE_STORE_ACCESS, addr); break; }
+                if (ok && (c = xlate_span(addr, 4, ACC_STORE, pa, &bad, &sec)) >= 0) { TRAP(c, bad); break; }
                 resv_valid = 0;
                 if (ok) {
-                    for (int i = 0; i < 4; i++) write_byte(addr + i, b >> (8 * i));
+                    for (int i = 0; i < 4; i++) write_byte(pa[i], b >> (8 * i));
                     maddr = addr; wmask = 0xf; mwdata = b;
                 }
                 rdv = !ok; wr_rd = 1;
@@ -630,8 +841,8 @@ int main(int argc, char **argv) {
             }
             /* AMO: both halves need the word to be writable (PMP never
              * grants W without R), and a failure is a store fault. */
-            if (!can_access(addr, PMP_W)) { TRAP(CAUSE_STORE_ACCESS, addr); break; }
-            for (int i = 0; i < 4; i++) old |= read_byte(addr + i) << (8 * i);
+            if ((c = xlate_span(addr, 4, ACC_STORE, pa, &bad, &sec)) >= 0) { TRAP(c, bad); break; }
+            for (int i = 0; i < 4; i++) old |= read_byte(pa[i]) << (8 * i);
             switch (f5) {
             case 0x01: v = b; break;                                    /* AMOSWAP */
             case 0x00: v = old + b; break;                              /* AMOADD  */
@@ -643,7 +854,7 @@ int main(int argc, char **argv) {
             case 0x18: v = old < b ? old : b; break;                    /* AMOMINU */
             default:   v = old > b ? old : b; break;                    /* AMOMAXU */
             }
-            for (int i = 0; i < 4; i++) write_byte(addr + i, v >> (8 * i));
+            for (int i = 0; i < 4; i++) write_byte(pa[i], v >> (8 * i));
             maddr = addr; rmask = 0xf; wmask = 0xf; mrdata = old; mwdata = v;
             rdv = old; wr_rd = 1;
             break;
@@ -655,14 +866,30 @@ int main(int argc, char **argv) {
             break;
         case 0x73:                                                      /* SYSTEM */
             if (f3 == 0) {
-                if      (insn == 0x00000073) TRAP(CAUSE_ECALL_M, 0);    /* ECALL  */
+                if      (insn == 0x00000073) TRAP(CAUSE_ECALL_U + (int)priv, 0); /* ECALL: 8, 9 or 11 */
                 else if (insn == 0x00100073) TRAP(CAUSE_BREAKPOINT, 0); /* EBREAK */
                 else if (insn == 0x30200073) {                          /* MRET   */
+                    if (priv != PRV_M) { ILLEGAL(); break; }
                     npc = mepc;
-                    mstatus_mie = mstatus_mpie;
-                    mstatus_mpie = 1;
+                    priv = smode ? MPP() : PRV_M;
+                    mstatus = (mstatus & ~(ST_MIE | ST_MPP)) | ((mstatus & ST_MPIE) ? ST_MIE : 0) | ST_MPIE;
+                    if (priv != PRV_M) mstatus &= ~ST_MPRV;
                 }
-                else if (insn == 0x10500073) { /* WFI: a no-op */ }
+                else if (insn == 0x10200073) {                          /* SRET   */
+                    if (!smode || priv == PRV_U || (priv == PRV_S && (mstatus & ST_TSR))) { ILLEGAL(); break; }
+                    npc = sepc;
+                    priv = (mstatus & ST_SPP) ? PRV_S : PRV_U;
+                    mstatus = (mstatus & ~(ST_SIE | ST_SPP)) | ((mstatus & ST_SPIE) ? ST_SIE : 0) | ST_SPIE;
+                    mstatus &= ~ST_MPRV;
+                }
+                else if (insn == 0x10500073) {                          /* WFI: a no-op */
+                    /* ... that user mode may not execute, nor supervisor
+                     * mode when mstatus.TW is set. */
+                    if (priv == PRV_U || (priv == PRV_S && (mstatus & ST_TW))) ILLEGAL();
+                }
+                else if (smode && f7 == 0x09 && rd == 0) {              /* SFENCE.VMA: a no-op here */
+                    if (priv == PRV_U || (priv == PRV_S && (mstatus & ST_TVM))) ILLEGAL();
+                }
                 else ILLEGAL();
             } else if (f3 == 4) {
                 ILLEGAL();
@@ -692,9 +919,7 @@ int main(int argc, char **argv) {
     done:
         if (trap >= 0) {
             /* Take the exception: nothing the instruction did is kept. */
-            mepc = pc; mcause = (uint32_t)trap; mtval = tval;
-            mstatus_mpie = mstatus_mie; mstatus_mie = 0;
-            npc = mtvec & ~3u;          /* exceptions always go to BASE */
+            npc = take_trap((uint32_t)trap, 0, tval);
             if (tr)
                 fprintf(tr, "%08x %08x 00 00000000 00000000 0 0 00000000 00000000 %08x 1 %08x %08x 0 000 00000000\n",
                         pc, raw, npc, (uint32_t)trap, tval);

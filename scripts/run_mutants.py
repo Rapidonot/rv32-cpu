@@ -11,7 +11,9 @@ three again with random bus wait states. A mutant that survives all of
 those is also tried on the build with the multi-cycle multiplier (`make
 mulslow`), since a bug in that multiplier does not exist in the default
 build, on the build without the C extension (`make norvc`) for the same
-reason, on the benchmarks with their cycle budgets (`make bench`: a bug in
+reason, on the build with supervisor and user modes and paging (`make
+smode-verilator`; a mutant whose name starts with s_ is in logic only that
+build has and is tried on it alone), on the benchmarks with their cycle budgets (`make bench`: a bug in
 a performance feature changes no result, only how long things take), and
 then on the C programs that run on the whole SoC (`make
 soc-test`) and on the board design with its bootloader (`make board-test`).
@@ -40,8 +42,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = "baseline_unchanged"
 # Tried only on what the checks above let through (they cost a build each).
-EXTRA = [("mulslow", "mulslow"), ("norvc", "norvc"), ("soc", "soc-test"), ("bench", "bench"),
-         ("board", "board-test")]
+EXTRA = [("mulslow", "mulslow"), ("norvc", "norvc"), ("smode", "smode-verilator"), ("soc", "soc-test"),
+         ("bench", "bench"), ("board", "board-test")]
 CHECKS = [("isa", "isa"), ("directed", "directed-verilator"), ("random", "random-verilator"),
           ("stall", "stall-verilator")]
 
@@ -118,6 +120,9 @@ def main():
         checks = CHECKS + EXTRA
         if m["file"].startswith("soc/"):
             checks = [("soc", "soc-test"), ("video", "video-test"), ("board", "board-test")]
+        if m["name"].startswith("s_"):
+            # Logic that exists only with SUPERVISOR = 1: no other build has it.
+            checks = [("smode", "smode-verilator")]
         for label, goal in checks:
             if (label, goal) in EXTRA and caught and m["name"] != BASELINE:
                 break

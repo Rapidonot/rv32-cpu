@@ -6,7 +6,9 @@
 // in the execute stage instead.
 `default_nettype none
 
-module rv32_decode (
+module rv32_decode #(
+    parameter SUPERVISOR = 0    // SRET and SFENCE.VMA exist
+) (
     input  wire [31:0] insn,
 
     input  wire        csr_exists,  // the CSR in insn[31:20] is implemented
@@ -38,6 +40,11 @@ module rv32_decode (
     output wire        is_ecall,
     output wire        is_ebreak,
     output wire        is_mret,
+    // Privileged instructions that some modes may not execute (the core
+    // decides that; here they are legal).
+    output wire        is_sret,
+    output wire        is_wfi,
+    output wire        is_sfence,   // SFENCE.VMA
     output wire        alu_imm,     // ALU operand b is the immediate
     output wire        alu_alt,     // SUB instead of ADD, SRA instead of SRL
     output wire [2:0]  funct3
@@ -81,7 +88,11 @@ module rv32_decode (
     assign is_ecall  = insn == 32'h0000_0073;
     assign is_ebreak = insn == 32'h0010_0073;
     assign is_mret   = insn == 32'h3020_0073;
-    wire   is_wfi    = insn == 32'h1050_0073;   // executes as a no-op
+    assign is_wfi    = insn == 32'h1050_0073;   // executes as a no-op
+    assign is_sret   = (SUPERVISOR != 0) && insn == 32'h1020_0073;
+    // SFENCE.VMA rs1, rs2: both registers are hints about what to flush and
+    // are not looked at (everything is flushed).
+    assign is_sfence = (SUPERVISOR != 0) && funct7 == 7'b0001001 && insn[14:0] == 15'h0073;
     assign is_csr    = is_system && funct3[1:0] != 2'b00;
     assign csr_imm   = funct3[2];
     // CSRRW[I] always writes. CSRRS/C[I] write unless the rs1 field is zero
@@ -128,7 +139,7 @@ module rv32_decode (
                        (is_op     & op_ok) |
                        (is_misc   & (funct3[2:1] == 2'b00)) |
                        (is_csr    & csr_ok) |
-                       is_ecall | is_ebreak | is_mret | is_wfi);
+                       is_ecall | is_ebreak | is_mret | is_wfi) && !(is_sret | is_sfence);
 
     assign uses_rs1 = is_jalr | is_branch | is_load | is_store | is_opimm | is_op | is_amo |
                       (is_csr & !csr_imm);

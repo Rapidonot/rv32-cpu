@@ -5,10 +5,11 @@
 // granularity is four bytes (G = 0), so TOR, NA4 and NAPOT are all available
 // and every region is a whole number of words.
 //
-// There is only machine mode, where an entry restricts an access only if it
-// is locked (L). The lowest-numbered entry that matches the word decides: if
-// it is locked and lacks the permission, the access is denied; an unlocked
-// entry, or no match at all, allows it.
+// In machine mode an entry restricts an access only if it is locked (L).
+// The lowest-numbered entry that matches the word decides: if it is locked
+// and lacks the permission, the access is denied; an unlocked entry, or no
+// match at all, allows it. In supervisor and user mode (f_mmode, d_mmode = 0)
+// every entry applies and an access that matches none is denied.
 //
 // Both buses access one word per request, and a region never covers part of
 // a word, so a check per request is exact. A load or store that spans two
@@ -31,11 +32,17 @@ module rv32_pmp #(
 
     // Would a fetch of this word be denied?
     input  wire [29:0] f_word,
+    input  wire        f_mmode,
     output wire        f_deny,
     // Would a load (d_write = 0) or store (1) of this word be denied?
     input  wire [29:0] d_word,
     input  wire        d_write,
-    output wire        d_deny
+    input  wire        d_mmode,
+    output wire        d_deny,
+    // Would a read of this word by the page-table walker be denied? (It
+    // reads as supervisor mode does.)
+    input  wire [29:0] w_word,
+    output wire        w_deny
 );
     localparam [1:0] A_TOR = 2'd1;
 
@@ -95,12 +102,16 @@ module rv32_pmp #(
 
     // Permission needed, as in the cfg byte: bit 2 = X, 1 = W, 0 = R.
     rv32_pmp_match #(.ENTRIES(ENTRIES)) match_f (
-        .word(f_word), .need(3'b100),
+        .word(f_word), .need(3'b100), .mmode(f_mmode),
         .cfg_all(cfg_all[8*16-1:0]), .addr_all(addr_all), .deny(f_deny)
     );
     rv32_pmp_match #(.ENTRIES(ENTRIES)) match_d (
-        .word(d_word), .need(d_write ? 3'b010 : 3'b001),
+        .word(d_word), .need(d_write ? 3'b010 : 3'b001), .mmode(d_mmode),
         .cfg_all(cfg_all[8*16-1:0]), .addr_all(addr_all), .deny(d_deny)
+    );
+    rv32_pmp_match #(.ENTRIES(ENTRIES)) match_w (
+        .word(w_word), .need(3'b001), .mmode(1'b0),
+        .cfg_all(cfg_all[8*16-1:0]), .addr_all(addr_all), .deny(w_deny)
     );
 endmodule
 

@@ -19,6 +19,7 @@ selected test does not PASS. Writes build/isa_results_<sim>.json.
 """
 import argparse
 import concurrent.futures as cf
+import hashlib
 import json
 import os
 import shutil
@@ -32,14 +33,24 @@ import difftest  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 ISA = ROOT / "third_party/riscv-tests/isa"
-ENV = {"p": ROOT / "third_party/riscv-tests/env/p"}
+ENV = {"p": ROOT / "third_party/riscv-tests/env/p",
+       "v": ROOT / "third_party/riscv-tests/env/v"}
 LINK = ROOT / "third_party/riscv-tests/env/p/link.ld"
+# The `v` environment (a small kernel that runs the test in user mode under
+# Sv32 paging, env/v/vm.c) is C: it is compiled with every test. Its two
+# standard headers come from tests/env_v, the toolchain having no C library.
+ENV_V_INC = ROOT / "tests/env_v"
 BUILD = Path(os.environ.get("BUILD", ROOT / "build")).resolve()
 # RVC=0 in the environment: the simulator in BUILD was built without the C
 # extension (make norvc). The reference model is told to behave the same,
 # and tests that need C are left out.
 RVC = int(os.environ.get("RVC", "1"))
 NEEDS_C = {"rv32uc"}
+# SMODE=1 in the environment: the simulator in BUILD has supervisor and user
+# modes and paging (make smode). The reference model is told the same, and
+# only then do the supervisor tests and the `v` environment run.
+SMODE = int(os.environ.get("SMODE", "0"))
+NEEDS_S = {"rv32si"}
 PREFIXES = ["riscv64-unknown-elf-", "riscv64-elf-", "riscv32-unknown-elf-",
             "riscv32-elf-", "riscv-none-elf-", "riscv64-linux-gnu-"]
 
@@ -65,13 +76,23 @@ def read_list(path):
 
 def build(prefix, suite, env, march, src):
     name = src.stem
-    out = BUILD / "isa" / suite
+    out = BUILD / "isa" / (suite if env == "p" else f"{suite}-{env}")
     out.mkdir(parents=True, exist_ok=True)
     elf, binf, hexf = out / f"{name}.elf", out / f"{name}.bin", out / f"{name}.hex"
     cmd = [prefix + "gcc", f"-march={march}", "-mabi=ilp32", "-static",
            "-mcmodel=medany", "-fvisibility=hidden", "-nostdlib", "-nostartfiles",
            f"-I{ENV[env]}", f"-I{ROOT / 'third_party/riscv-tests/env'}",
-           f"-I{ISA / 'macros/scalar'}", f"-T{LINK}", str(src), "-o", str(elf)]
+           f"-I{ISA / 'macros/scalar'}"]
+    if env == "v":
+        # As riscv-tests' own Makefile builds them; ENTROPY (which pages the
+        # kernel hands out, in which order) is a hash of the test's name.
+        entropy = hashlib.md5(f"{suite}-v-{name}".encode()).hexdigest()[:7]
+        cmd += [f"-DENTROPY=0x{entropy}", "-std=gnu99", "-O2", "-ffreestanding",
+                f"-I{ENV_V_INC}", f"-T{ENV['v'] / 'link.ld'}",
+                str(ENV["v"] / "entry.S"), str(ENV["v"] / "vm.c"), str(ENV["v"] / "string.c")]
+    else:
+        cmd += [f"-T{LINK}"]
+    cmd += [str(src), "-o", str(elf)]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0 and "_z" in march:
         # Older toolchains do not know the Zicsr/Zifencei names; retry without.
@@ -89,6 +110,11 @@ def build(prefix, suite, env, march, src):
     tohost = next((l.split()[0] for l in nm.stdout.splitlines() if l.endswith(" tohost")), None)
     if tohost is None:
         return None, None, "BUILD_ERROR no tohost symbol"
+    if env == "v":
+        # The kernel writes tohost through its own mapping of RAM, the top
+        # megapage (pa2kva in env/v/vm.c), and the retire trace shows
+        # virtual addresses.
+        tohost = f"{(int(tohost, 16) - 0x80000000 - 0x400000) & 0xffffffff:08x}"
     return hexf, tohost[-8:], None
 
 
@@ -106,6 +132,8 @@ def run(sim, hexf, tohost, max_cycles, trace=None, stall=0, irq=0, irqlog=None):
         args.append(f"+stall={stall}")      # random bus wait states, see tb/tb_top.v
     if sim == "ref" and not RVC:
         args.append("+rvc=0")
+    if sim == "ref" and SMODE:
+        args.append("+smode=1")
     if sim == "verilator":
         cmd = [str(BUILD / "sim/Vtb_top")] + args
     elif sim == "ref":
@@ -156,6 +184,8 @@ def main():
                     help="run this suite (p environment) instead of those in "
                          "tests/isa_suites.txt, to see how far a suite that "
                          "is not in the gate yet gets")
+    ap.add_argument("--try-env", default="p", choices=["p", "v"])
+    ap.add_argument("--try-march", default="rv32i_zicsr_zifencei")
     ap.add_argument("--max-cycles", type=int, default=2_000_000)
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
@@ -165,13 +195,15 @@ def main():
     jobs = []
     suites = read_list(ROOT / "tests/isa_suites.txt")
     if a.try_suite:
-        suites = [(a.try_suite, "p", "rv32i_zicsr_zifencei")]
+        suites = [(a.try_suite, a.try_env, a.try_march)]
     for suite, env, march in suites:
         if suite in NEEDS_C and not RVC:
             print(f"  (suite {suite} needs the C extension: not run on this build)")
             continue
+        if (suite in NEEDS_S or env == "v") and not SMODE:
+            continue    # the summary line says so
         for src in sorted((ISA / suite).glob("*.S")):
-            tid = f"{suite}/{src.stem}"
+            tid = f"{suite}/{src.stem}" if env == "p" else f"{suite}-{env}/{src.stem}"
             if a.only in tid:
                 jobs.append((tid, suite, env, march, src))
 
@@ -205,6 +237,7 @@ def main():
     label = a.sim + (" vs ref, traces compared" if a.diff and a.sim != "ref" else "")
     label += ", random bus stalls" if a.stall else ""
     label += "" if RVC else ", core without C"
+    label += ", core with S and U modes" if SMODE else ""
     print(f"ISA tests ({label}): {counts['PASS']} passed, {counts['FAIL']} failed, "
           f"{counts['SKIP']} skipped, {len(results)} total")
     if not results:
