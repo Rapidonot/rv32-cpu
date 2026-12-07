@@ -8,4 +8,5 @@ timer interrupt: mcause = 80000007, taken 1 time(s)
 software interrupt: mcause = 80000003, taken 1 time(s)
 load from an unmapped address: mcause = 5, taken 1 time(s)
 jump to an unmapped address: mcause = 1, taken 2 time(s)
+jumps around the boot ROM: mcause = 1, taken 6 time(s)
 [exit 0]

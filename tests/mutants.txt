@@ -776,7 +776,7 @@
 
 == soc_no_fetch_error: a fetch from outside RAM answers without an error
 @soc/rv32_soc.v
--i_err_q        <= !i_in_ram;
+-i_err_q        <= !(i_in_ram || i_in_rom);
 +i_err_q        <= 1'b0;
 
 == soc_reads_ram_only: register reads return RAM data
@@ -786,8 +786,8 @@
 
 == soc_ram_lane1: RAM byte lane 1 stores lane 0's data
 @soc/soc_ram.v
--if (b_wstrb[1]) lane1[b_addr] <= b_wdata[15:8];
-+if (b_wstrb[1]) lane1[b_addr] <= b_wdata[7:0];
+-if (b_we[1]) lane1[b_addr] <= b_wdata[15:8];
++if (b_we[1]) lane1[b_addr] <= b_wdata[7:0];
 
 == soc_irq_lines_swapped: the timer and software interrupt lines are swapped
 @soc/rv32_soc.v
@@ -1358,3 +1358,33 @@
 == rvfi_rs2_unused_reported: the retire port names rs2 for instructions that do not read it
 -mem_rs2      <= ex_uses_rs2 ? ex_rs2 : 5'd0;
 +mem_rs2      <= ex_rs2;
+
+# ------------------------------------------------- boot ROM and the board
+# Caught by 'make board-test' (the board design, loading programs through
+# the bootloader); 'make soc-test' has no boot ROM.
+
+== soc_boot_halves_swapped: the boot ROM delivers the two halves of each word swapped
+@soc/soc_bootrom.v
+-rdata <= {hi[addr], lo[addr]};
++rdata <= {lo[addr], hi[addr]};
+
+== soc_boot_rom_not_selected: fetches from the boot ROM get RAM's data
+@soc/rv32_soc.v
+-assign ibus_rsp_rdata = i_rom_q ? ibus_rom_rdata : ibus_ram_rdata;
++assign ibus_rsp_rdata = ibus_ram_rdata;
+
+== soc_boot_fetch_error: a fetch from the boot ROM answers with an error
+@soc/rv32_soc.v
+-i_err_q        <= !(i_in_ram || i_in_rom);
++i_err_q        <= !i_in_ram;
+
+== soc_boot_rom_everywhere: every address below RAM counts as boot ROM for fetches
+@soc/rv32_soc.v
+-ibus_req_addr[31:BOOT_AW+2] == BOOT_BASE[31:BOOT_AW+2];
++!ibus_req_addr[31];
+
+== soc_ram_write_no_strobe: a store writes all four byte lanes
+@soc/soc_ram.v
+-wire [3:0] b_we = b_en ? b_wstrb : 4'b0000;
++wire [3:0] b_we = (b_en && b_wstrb != 4'b0000) ? 4'b1111 : 4'b0000;
+

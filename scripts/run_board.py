@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Run the board design (fpga/tangnano9k/tn9k_top.v) in simulation, loading
+programs through its UART bootloader exactly as scripts/upload.py does on
+the real board, and check everything it sends back.
+
+Usage: scripts/run_board.py [--sim verilator|iverilog|gate] [--test quick|full]
+                            [--prog NAME] [--march M] [-v]
+
+--sim gate runs the netlist that 'make synth' wrote (build/fpga/tn9k_synth.v)
+with yosys' simulation models of the Gowin cells, instead of the RTL.
+
+--test quick  the loader's greeting, then sw/tiny is loaded and run.
+--test full   the loader is first shown every way a frame can be wrong
+              (noise in front, a bad sum, length zero, length too large, a
+              frame that stops in the middle), each of which it must answer
+              and survive; then sw/tiny is loaded and run, the reset button
+              is pressed, the loader must be back, and --prog (default
+              hello) is loaded and must produce its expected.txt and LEDs.
+"""
+import argparse
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import run_isa_tests as isa  # noqa: E402
+import run_soc  # noqa: E402
+import build_boot  # noqa: E402
+
+RAM_BYTES = 8192 * 4        # RAM_WORDS in fpga/tangnano9k/tn9k_top.v
+BOOT_AW = 8                 # BOOT_AW in soc/rv32_soc.v
+WAIT_LINE = [0x4001]
+PRESS_RESET = [0x4000]
+
+
+def frame(payload, length=None, total=None):
+    """The bytes of one frame (sw/boot/boot.S); length and total can lie."""
+    length = len(payload) if length is None else length
+    total = sum(payload) & 0xffffffff if total is None else total
+    return b"RV32" + struct.pack("<I", length) + payload + struct.pack("<I", total)
+
+
+def program(name, march):
+    """(the bytes to load, expected UART output, expected LEDs or None)"""
+    hexf, size = run_soc.build(isa.find_prefix(), name, march, RAM_BYTES)
+    data = hexf.with_suffix(".bin").read_bytes()
+    assert len(data) == size
+    leds = run_soc.SW / name / "expected_leds.txt"
+    return data, (run_soc.SW / name / "expected.txt").read_text(), leds.read_text().strip() if leds.exists() else None
+
+
+def simulator(sim):
+    if sim == "verilator":
+        return [str(isa.BUILD / "sim_board/Vtb_board")]
+    if sim == "iverilog":
+        return ["vvp", "-n", str(isa.BUILD / "sim_board_iverilog/tb.vvp")]
+    return [str(isa.BUILD / "sim_board_gate/Vtb_board")]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--sim", default="verilator", choices=["verilator", "iverilog", "gate"])
+    ap.add_argument("--test", default="full", choices=["quick", "full"])
+    ap.add_argument("--prog", default="hello")
+    ap.add_argument("--march", default="rv32imac")
+    ap.add_argument("--max-cycles", type=int, default=80_000_000)
+    ap.add_argument("-v", "--verbose", action="store_true")
+    a = ap.parse_args()
+
+    if a.sim != "gate":
+        # The RTL reads the ROM's contents when the simulation starts; the
+        # netlist has them built in.
+        build_boot.build(RAM_BYTES, BOOT_AW, isa.ROOT / "build/boot")
+    tiny, tiny_out, tiny_leds = program("tiny", "rv32i")
+    script, expected, leds = [], "boot\n", tiny_leds
+    if a.test == "full":
+        script += list(b"\x00\xffRV3RV31noise")              # nothing answers this
+        script += list(frame(tiny, total=sum(tiny) + 1)) + WAIT_LINE
+        script += list(frame(b"", length=0)[:8]) + WAIT_LINE
+        script += list(frame(b"", length=RAM_BYTES + 1)[:8]) + WAIT_LINE
+        script += list(frame(tiny)[:40]) + WAIT_LINE        # stops in the middle
+        expected += "C\nS\nS\nT\n"
+        script += list(frame(tiny)) + WAIT_LINE + WAIT_LINE
+        script += PRESS_RESET + WAIT_LINE
+        expected += "K\n" + tiny_out + "boot\n"
+        data, out, leds = program(a.prog, a.march)
+        script += list(frame(data))
+        expected += "K\n" + out
+    else:
+        script += list(frame(tiny)) + WAIT_LINE + WAIT_LINE + [ord("q")]
+        expected += "K\n" + tiny_out
+
+    out_dir = isa.BUILD / "board"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    script_file = out_dir / f"script.{a.sim}.{a.test}.hex"
+    # Padded to the size of the testbench's array with its end marker: Icarus
+    # warns, on standard output, about a file shorter than the memory.
+    script += [0xffff] * (65536 - len(script))
+    script_file.write_text("".join(f"{w:04x}\n" for w in script))
+    cmd = simulator(a.sim) + [f"+script={script_file}", f"+max_cycles={a.max_cycles}"]
+    r = subprocess.run(cmd, capture_output=True, timeout=3000, cwd=isa.ROOT)
+    lines = r.stdout.decode("latin-1").splitlines(keepends=True)
+    result = next((l.strip() for l in lines if l.startswith("RESULT ")), "RESULT NONE")
+    cut = next((i for i, l in enumerate(lines) if l.startswith("RESULT ")), len(lines))
+    output = "".join(lines[:cut])
+    if a.verbose:
+        sys.stdout.write(output)
+
+    problems = []
+    if not result.startswith("RESULT EXIT"):
+        problems.append(f"the last program did not finish: {result}")
+    got, want = output.splitlines(), expected.splitlines()
+    n = next((i for i, (g, w) in enumerate(zip(got, want)) if not run_soc.line_matches(g, w)),
+             None if len(got) == len(want) else min(len(got), len(want)))
+    if n is not None:
+        problems.append(f"UART output differs from what is expected at line {n + 1}:\n"
+                        f"      got      {got[n] if n < len(got) else '<nothing>'!r}\n"
+                        f"      expected {want[n] if n < len(want) else '<nothing>'!r}")
+    if leds is not None and f"leds={leds} " not in result + " ":
+        problems.append(f"LEDs at the end: expected {leds}, got '{result}'")
+
+    what = {"verilator": "RTL, Verilator", "iverilog": "RTL, Icarus",
+            "gate": "netlist after synthesis, Verilator"}[a.sim]
+    label = f"Board, {a.test} bootloader test ({what})"
+    if problems:
+        print(f"{label}: FAILED")
+        for p in problems:
+            print("  " + p)
+        sys.exit(1)
+    loaded = f"sw/tiny ({len(tiny)} bytes)" + (f" and sw/{a.prog} ({len(data)} bytes, {a.march})" if a.test == "full" else "")
+    print(f"{label}: loaded {loaded} over the UART, {len(expected)} bytes of output as expected, "
+          f"{result.split('cycles=')[-1]} cycles")
+
+
+if __name__ == "__main__":
+    main()

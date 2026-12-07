@@ -69,9 +69,9 @@ RVC      ?= 1
 export RVC
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
-check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc soc-test bench formal
+check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc soc-test bench board-test formal board-gate
 	@echo "CHECK PASSED"
 
 lint:
@@ -224,6 +224,49 @@ synth-stat:
 	yosys -q -p "read_verilog $(RTL); chparam -set PMP_ENTRIES $(SYNTH_PMP) -set MUL_FAST $(SYNTH_MUL_FAST) -set RVC $(SYNTH_RVC) -set BPRED $(SYNTH_BPRED) -set MUL_BITS $(SYNTH_MUL_BITS) rv32_core; synth_gowin -top rv32_core; tee -o $(BUILD)/synth/stat.txt stat" \
 		> $(BUILD)/synth/yosys.log 2>&1 || (tail -20 $(BUILD)/synth/yosys.log; exit 1)
 	@python3 scripts/synth_summary.py $(BUILD)/synth/stat.txt "PMP_ENTRIES=$(SYNTH_PMP) MUL_FAST=$(SYNTH_MUL_FAST) RVC=$(SYNTH_RVC) BPRED=$(SYNTH_BPRED) MUL_BITS=$(SYNTH_MUL_BITS)"
+
+# ---------------------------------------------------------------- the board
+# The Tang Nano 9K design (fpga/tangnano9k/, docs/FPGA.md).
+FPGA_TOP := fpga/tangnano9k/tn9k_top.v
+# The Gowin cells' simulation models that come with the yosys used for
+# synthesis, for simulating the netlist it wrote.
+GOWIN_SIM = $(shell build/fpga-venv/bin/python3 -c "import yowasp_yosys, os; print(os.path.join(os.path.dirname(yowasp_yosys.__file__), 'share/gowin/cells_sim.v'))" 2>/dev/null)
+
+sim-board: $(BUILD)/sim_board/Vtb_board
+$(BUILD)/sim_board/Vtb_board: $(RTL) $(SOC) $(FPGA_TOP) tb/tb_board.v tb/sim_board.cpp
+	@mkdir -p $(BUILD)/sim_board
+	verilator --cc --exe -O2 -Wall -Wno-fatal --top-module tb_board -Mdir $(BUILD)/sim_board -o Vtb_board \
+		tb/tb_board.v $(FPGA_TOP) $(SOC) $(RTL) $(abspath tb/sim_board.cpp) > $(BUILD)/sim_board/verilate.log 2>&1 || (cat $(BUILD)/sim_board/verilate.log; exit 1)
+	$(MAKE) -s -C $(BUILD)/sim_board -f Vtb_board.mk -j $(NPROC) > $(BUILD)/sim_board/compile.log 2>&1 || (cat $(BUILD)/sim_board/compile.log; exit 1)
+
+sim-board-iverilog: $(BUILD)/sim_board_iverilog/tb.vvp
+$(BUILD)/sim_board_iverilog/tb.vvp: $(RTL) $(SOC) $(FPGA_TOP) tb/tb_board.v tb/tb_board_iverilog.v
+	@mkdir -p $(BUILD)/sim_board_iverilog
+	iverilog -g2005 -Wall -s tb_board_iverilog -o $@ tb/tb_board_iverilog.v tb/tb_board.v $(FPGA_TOP) $(SOC) $(RTL)
+
+# The board design as RTL, with programs loaded through its bootloader over
+# the UART at the real bit rate (scripts/run_board.py says what is tried).
+board-test: sim-board sim-board-iverilog
+	python3 scripts/run_board.py --sim verilator --test full
+	python3 scripts/run_board.py --sim verilator --test full --prog hello --march rv32im
+	python3 scripts/run_board.py --sim iverilog --test quick
+
+# Bitstream and report: build/fpga/tn9k.fs, build/fpga/summary.txt.
+synth:
+	python3 scripts/synth.py
+
+# The same test on the netlist that synthesis wrote (LUTs, flip-flops, block
+# RAMs with their contents), which is what place and route turns into the
+# bitstream.
+board-gate: synth
+	@mkdir -p $(BUILD)/sim_board_gate
+	@test -n "$(GOWIN_SIM)" || (echo "error: the Gowin simulation models were not found (scripts/setup.sh)"; exit 1)
+	@# tb/gowin_bsram_sim.v comes first: its block RAM models take the place
+	@# of the empty ones in yosys' file (hence -Wno-MODDUP).
+	verilator --cc --exe -O2 -Wno-fatal -Wno-lint -Wno-style -Wno-TIMESCALEMOD -Wno-MODDUP --top-module tb_board -Mdir $(BUILD)/sim_board_gate -o Vtb_board \
+		tb/tb_board.v build/fpga/tn9k_synth.v tb/gowin_bsram_sim.v $(GOWIN_SIM) $(abspath tb/sim_board.cpp) > $(BUILD)/sim_board_gate/verilate.log 2>&1 || (tail -30 $(BUILD)/sim_board_gate/verilate.log; exit 1)
+	$(MAKE) -s -C $(BUILD)/sim_board_gate -f Vtb_board.mk -j $(NPROC) > $(BUILD)/sim_board_gate/compile.log 2>&1 || (tail -30 $(BUILD)/sim_board_gate/compile.log; exit 1)
+	python3 scripts/run_board.py --sim gate --test full
 
 mutants:
 	python3 scripts/run_mutants.py

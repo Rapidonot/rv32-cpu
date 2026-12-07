@@ -1,10 +1,13 @@
 // rv32_soc.v - the system on chip: core, RAM, UART, timer, GPIO.
 //
 // Memory map (docs/SOC.md has the register details):
+//   0x0001_0000  boot ROM, only with BOOT_ROM = 1; execution then starts
+//                here (instruction fetches only)                soc_bootrom.v
 //   0x0200_0000  timer and software interrupt (CLINT layout)   soc_timer.v
 //   0x1000_0000  UART (its receive interrupt is the external interrupt) soc_uart.v
 //   0x1001_0000  GPIO: 0x0 outputs (LEDs), 0x4 inputs (buttons)
-//   0x8000_0000  RAM, RAM_WORDS * 4 bytes; execution starts here
+//   0x8000_0000  RAM, RAM_WORDS * 4 bytes; execution starts here unless
+//                there is a boot ROM
 // Anything else answers with a bus error, which the core turns into an
 // access fault.
 //
@@ -20,7 +23,15 @@ module rv32_soc #(
     parameter        MUL_FAST    = 0,
     parameter        MUL_BITS    = 4,
     parameter        RVC         = 1,
-    parameter        BPRED       = 1
+    parameter        BPRED       = 1,
+    // 1: a ROM of BOOT_WORDS words at 0x0001_0000 holds the UART bootloader
+    // (sw/boot) and the core starts there. Its contents come from two files
+    // of 16-bit hex words, the low and the high half of each instruction
+    // (scripts/build_boot.py writes them).
+    parameter        BOOT_ROM    = 0,
+    parameter        BOOT_AW     = 8,       // 2**BOOT_AW words
+    parameter        BOOT_LO     = "build/boot/boot_lo.hex",
+    parameter        BOOT_HI     = "build/boot/boot_hi.hex"
 ) (
     input  wire       clk,
     input  wire       rst,
@@ -29,11 +40,12 @@ module rv32_soc #(
     output wire [5:0] gpio_out,
     input  wire [1:0] gpio_in
 );
-    localparam [31:0] RAM_BASE = 32'h8000_0000;
+    localparam [31:0] RAM_BASE  = 32'h8000_0000;
+    localparam [31:0] BOOT_BASE = 32'h0001_0000;
 
     wire        ibus_req_valid, ibus_rsp_err;
     wire        dbus_req_valid;
-    wire [31:0] ibus_rsp_rdata, dbus_req_wdata;
+    wire [31:0] ibus_rsp_rdata, ibus_ram_rdata, ibus_rom_rdata, dbus_req_wdata;
     // Bus addresses are word-aligned: bits 1:0 are always zero and unused.
     /* verilator lint_off UNUSEDSIGNAL */
     wire [31:0] ibus_req_addr, dbus_req_addr;
@@ -43,6 +55,7 @@ module rv32_soc #(
 
     reg         ibus_rsp_valid, dbus_rsp_valid;
     reg         i_err_q;
+    reg         i_rom_q;            // the boot ROM answers the fetch
     reg         d_err_q;
     reg  [1:0]  d_sel_q;            // which device answers
     reg  [31:0] d_reg_q;            // read data from a register (not RAM)
@@ -52,7 +65,7 @@ module rv32_soc #(
     wire [31:0] dbus_rsp_rdata = (d_sel_q == SEL_RAM) ? dbus_ram_rdata : d_reg_q;
 
     rv32_core #(
-        .RESET_PC    (RAM_BASE),
+        .RESET_PC    (BOOT_ROM != 0 ? BOOT_BASE : RAM_BASE),
         .PMP_ENTRIES (PMP_ENTRIES),
         .MUL_FAST    (MUL_FAST),
         .MUL_BITS    (MUL_BITS),
@@ -97,6 +110,8 @@ module rv32_soc #(
     wire [29:0] i_word   = ibus_req_addr[31:2] - RAM_BASE[31:2];
     wire [29:0] d_word   = dbus_req_addr[31:2] - RAM_BASE[31:2];
     wire        i_in_ram = i_word < RAM_WORDS;
+    wire        i_in_rom = BOOT_ROM != 0 &&
+                           ibus_req_addr[31:BOOT_AW+2] == BOOT_BASE[31:BOOT_AW+2];
     wire        d_in_ram = d_word < RAM_WORDS;
 
     wire        d_timer  = dbus_req_addr[31:16] == 16'h0200;
@@ -107,15 +122,27 @@ module rv32_soc #(
     // -------------------------------------------------------------- devices
     soc_ram #(.WORDS(RAM_WORDS), .AW(RAM_AW)) ram (
         .clk     (clk),
-        .a_en    (ibus_req_valid && i_in_ram),
         .a_addr  (i_word[RAM_AW-1:0]),
-        .a_rdata (ibus_rsp_rdata),
+        .a_rdata (ibus_ram_rdata),
         .b_en    (d_fire && d_in_ram),
         .b_addr  (d_word[RAM_AW-1:0]),
         .b_wstrb (dbus_req_wstrb),
         .b_wdata (dbus_req_wdata),
         .b_rdata (dbus_ram_rdata)
     );
+
+    generate
+        if (BOOT_ROM != 0) begin : g_boot
+            soc_bootrom #(.AW(BOOT_AW), .HEX_LO(BOOT_LO), .HEX_HI(BOOT_HI)) rom (
+                .clk   (clk),
+                .addr  (ibus_req_addr[BOOT_AW+1:2]),
+                .rdata (ibus_rom_rdata)
+            );
+        end else begin : g_noboot
+            assign ibus_rom_rdata = 32'd0;
+        end
+    endgenerate
+    assign ibus_rsp_rdata = i_rom_q ? ibus_rom_rdata : ibus_ram_rdata;
 
     wire [31:0] timer_rdata, uart_rdata;
     wire        timer_exists;
@@ -164,7 +191,8 @@ module rv32_soc #(
             gpio_out_q     <= 6'd0;
         end else begin
             ibus_rsp_valid <= ibus_req_valid;
-            i_err_q        <= !i_in_ram;
+            i_err_q        <= !(i_in_ram || i_in_rom);
+            i_rom_q        <= i_in_rom;
 
             dbus_rsp_valid <= d_fire;
             d_err_q        <= !(d_in_ram || d_reg_ok);

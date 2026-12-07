@@ -68,6 +68,15 @@ int main(void) {
     jump_to(0x80000000u + 0x00100000u);         /* beyond the end of RAM */
     printf("jump to an unmapped address: mcause = %u, taken %u time(s)\n", last_cause, fault_hits);
 
+    /* The addresses around the boot ROM that the board's SoC has at
+     * 0x00010000 (1 KiB): nothing may answer a fetch there, with or without
+     * the ROM. (The ROM itself would run the bootloader.) */
+    jump_to(0x0000fffcu);
+    jump_to(0x00010400u);
+    jump_to(0x00020000u);
+    jump_to(0x00000000u);
+    printf("jumps around the boot ROM: mcause = %u, taken %u time(s)\n", last_cause, fault_hits);
+
     GPIO_OUT = 0x15;
     return 0;
 }

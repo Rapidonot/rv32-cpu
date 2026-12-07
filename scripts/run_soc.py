@@ -22,7 +22,8 @@ something.
 
 sw/<name>/build.txt, if present, adds to the build: lines "src <file>",
 "srcglob <pattern>", "include <dir>" (all relative to the repository) and
-"cflags <flags>" (replacing the default "-O2 -Wall -Wextra -Werror").
+"cflags <flags>" (replacing the default "-O2 -Wall -Wextra -Werror",
+and "bare" (leave out sw/common: the program brings its own _start).
 
 A name of the form "<name>:<variant>" builds sw/<name>/ with "{bench}" in
 its build.txt replaced by <variant>: one recipe for a family of programs
@@ -44,10 +45,14 @@ OUT = isa.BUILD / "sw"
 RAM_BYTES = 16384 * 4       # RAM_WORDS in tb/tb_soc.v
 
 
-def build(prefix, name, march="rv32im"):
+def build(prefix, name, march="rv32im", ram_bytes=RAM_BYTES):
+    """Returns (hex file, size); the binary is next to the hex file as .bin.
+    ram_bytes other than the testbench's builds into its own directory."""
     name, _, variant = name.partition(":")
     tag = f"{name}-{variant}" if variant else name
     out = OUT / (tag if march == "rv32im" else f"{tag}.{march}")
+    if ram_bytes != RAM_BYTES:
+        out = out.with_name(out.name + f".ram{ram_bytes}")
     out.mkdir(parents=True, exist_ok=True)
     elf, binf, hexf = out / f"{tag}.elf", out / f"{tag}.bin", out / f"{tag}.hex"
     srcs = ([SW / "common/crt0.S", SW / "common/libc.c"] + sorted((SW / name).glob("*.c")) +
@@ -69,6 +74,9 @@ def build(prefix, name, march="rv32im"):
                 includes.append(f"-I{isa.ROOT / val.strip()}")
             elif key == "cflags":
                 cflags = val.split()
+            elif key == "bare":
+                # No crt0 and no libc: the program has its own _start.
+                srcs = [x for x in srcs if x.parent != SW / "common"]
     if "c" in march[4:]:
         # Compressed code: keep the places that are jumped to on word
         # boundaries. A 32-bit instruction that starts at 2 mod 4 lies in two
@@ -82,7 +90,7 @@ def build(prefix, name, march="rv32im"):
     cmd = [prefix + "gcc", f"-march={march}_zicsr", "-mabi=ilp32", *cflags,
            "-ffreestanding", "-fno-builtin", "-nostdlib", "-static", "-ffunction-sections",
            *includes, f"-I{SW / 'common'}", f"-T{SW / 'common/link.ld'}",
-           f"-Wl,--defsym=__ram_size={RAM_BYTES}", "-Wl,--gc-sections",
+           f"-Wl,--defsym=__ram_size={ram_bytes}", "-Wl,--gc-sections",
            *map(str, srcs), "-lgcc", "-o", str(elf)]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
@@ -92,7 +100,7 @@ def build(prefix, name, march="rv32im"):
     size = len(data)
     # The image covers the whole RAM: Icarus warns, on standard output, about
     # a file shorter than the memory it is read into.
-    data += b"\0" * (RAM_BYTES - size)
+    data += b"\0" * (ram_bytes - size)
     with hexf.open("w") as f:
         for (w,) in struct.iter_unpack("<I", data):
             f.write(f"{w:08x}\n")
