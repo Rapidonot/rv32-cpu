@@ -1742,3 +1742,7 @@
 @rtl/rv32_mmu.v
 -wire        w_refused = w_beyond || pmp_deny;
 +wire        w_refused = w_beyond;
+
+== s_walker_never_killed: no flush of the pipeline ever stops the page-table walker
+-.kill       (mem_flush),
++.kill       (1'b0),

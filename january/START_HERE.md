@@ -269,6 +269,13 @@ without access to hardware by an unattended agent between 2026-12-05 and
 2026-12-22. `README.md` has the status, `PROGRESS.md` the history, newest
 first.
 
+Since 2026-12-07 the processor's sources also contain supervisor and user
+modes and Sv32 paging, behind the parameter `SUPERVISOR`. It is 0 in every
+design of this kit: the bitstreams here are the machine-mode processor,
+and the logic for the rest is not built into them (the plain design has
+the same number of flip-flops as before the change, 1,487). A board fault
+is not to be looked for there.
+
 | Where | What |
 |---|---|
 | `rtl/` | the processor. `docs/ARCHITECTURE.md` |
