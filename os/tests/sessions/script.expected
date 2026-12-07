@@ -1,0 +1,69 @@
+rv32 kernel: 4096 KiB of RAM, <n> pages free
+disk: 2048 blocks, 256 inodes
+$ cd /home
+$ cat count.sh
+# count.sh FROM TO - count, and spell one number out
+i=$1
+while [ $i -le $2 ]; do
+    if [ $i -eq 3 ]; then
+        echo three
+    else
+        echo $i
+    fi
+    i=$((i + 1))
+done
+$ sh count.sh 1 5
+1
+2
+three
+4
+5
+$ ./count.sh 2 4 | sort -r
+three
+4
+2
+$ sh count.sh 1 60 | tail -2
+59
+60
+$ cat > greet.sh
+# greet.sh - written by hand
+echo "hello, $1; that makes $# arguments"
+for a in "$@"; do echo "- $a"; done
+shift; echo "then $1"
+exit 7
+$ sh greet.sh world 'two words' third; echo "status $?"
+hello, world; that makes 3 arguments
+- world
+- two words
+- third
+then two words
+status 7
+$ . ./vars.sh; echo $COLOUR $SIZE; unset COLOUR; echo "[$COLOUR]"
+green 42
+[]
+$ for n in 1 2 3 4 5; do if [ $n = 2 ]; then continue; fi; if [ $n = 4 ]; then break; fi; echo n=$n; done
+n=1
+n=3
+$ sh -c 'echo $0 and $1' zero one
+zero and one
+$ sh nosuch.sh; echo status $?
+sh: cannot open nosuch.sh
+status 127
+$ echo 'echo $((1 / 0)); echo if fi' > bad.sh; sh bad.sh
+sh: $((1 / 0)): division by zero
+0
+if fi
+$ echo 'while true; do echo again; done' > forever.sh
+$ sh forever.sh | head -3
+again
+again
+again
+$ ls
+bad.sh
+count.sh
+forever.sh
+greet.sh
+poem.txt
+vars.sh
+$ exit 3
+init exited, status 768: stopping

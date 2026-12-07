@@ -1,0 +1,37 @@
+## Jobs: background, jobs, kill, fg, wait, and control-C.
+sleep 100000 &
+sleep 200000 &
+jobs
+ps | grep -c sleep
+kill %1
+jobs
+ps | grep -c sleep
+fg %2
+^~^C^.
+echo status $?
+ps | grep -c sleep
+sleep 2 &
+wait
+echo after the wait
+sleep 100000
+^~^C^.
+echo status $?
+cat
+^~typed at cat
+^~^D^.
+cat > /tmp/typed
+^~line one
+^~line two
+^~^D^.
+cat /tmp/typed
+while true; do true; done
+^~^C^.
+echo an endless loop was stopped: $?
+echo this line is dropped^C^.
+sh -c 'kill -11 $$'
+echo status $?
+sh -c 'kill -9 $$'; echo status $?
+sleep 100000 | cat | cat
+^~^C^.
+ps | grep -c -v PID
+exit

@@ -7,8 +7,8 @@
  * The language is the familiar one, cut down (docs/OS.md, "The shell"):
  *   pipelines a | b, lists with ; && || and &, redirections < > >> 2> 2>&1,
  *   quoting with ' " and \, variables NAME=value $NAME ${NAME} $? $$ $! $#
- *   $0-$9 $* $@, command substitution $(...), patterns * ? [...] in the
- *   last part of a path, comments, and
+ *   $0-$9 $* $@, command substitution $(...), arithmetic $((...)), patterns
+ *   * ? [...] for file names, comments, and
  *   if LIST; then LIST; [elif LIST; then LIST;] [else LIST;] fi
  *   while LIST; do LIST; done        for NAME in WORDS; do LIST; done
  *
@@ -62,6 +62,7 @@ static int   last_status;
 static int   last_bg;
 static int   shell_pgid;
 static int   loop_break, loop_continue, loop_depth;
+static int   stopped;           /* control-C was typed while the shell itself was busy */
 static char **params;           /* $0 $1 ... */
 static int   nparams;
 
@@ -434,31 +435,55 @@ static int by_name(const void *a, const void *b) {
     return strcmp(*(char *const *)a, *(char *const *)b);
 }
 
+/* The names that match a pattern, one part of the path at a time: so far
+ * holds the parts already settled, p[0..n) is the rest of the pattern. */
+static void glob(const char *sofar, const char *p, const char *q, int n, struct fields *out) {
+    int len = 0, wild = 0;
+    while (len < n && p[len] != '/') {
+        if (!q[len] && (p[len] == '*' || p[len] == '?' || p[len] == '[')) wild = 1;
+        len++;
+    }
+    int last = len == n;
+    size_t slen = strlen(sofar);
+    if (!wild) {
+        char *next = alloc(slen + (size_t)len + 2);
+        memcpy(next, sofar, slen);
+        memcpy(next + slen, p, (size_t)len);
+        next[slen + (size_t)len] = 0;
+        if (last) {
+            struct stat st;
+            if (stat(next, &st) == 0) fields_add(out, next);
+            return;
+        }
+        strcat(next, "/");
+        glob(next, p + len + 1, q + len + 1, n - len - 1, out);
+        return;
+    }
+    DIR *d = opendir(slen ? sofar : ".");
+    struct direntry *e;
+    while (d && (e = readdir(d)) != 0) {
+        if (e->d_name[0] == '.' && p[0] != '.') continue;
+        if (!match(p, q, len, e->d_name)) continue;
+        char *next = alloc(slen + strlen(e->d_name) + 2);
+        memcpy(next, sofar, slen);
+        strcpy(next + slen, e->d_name);
+        if (last) { fields_add(out, next); continue; }
+        strcat(next, "/");
+        glob(next, p + len + 1, q + len + 1, n - len - 1, out);
+    }
+    if (d) closedir(d);
+}
+
 /* The field is finished: add it, or the names it matches as a pattern. */
 static void field_done(struct field *f, struct fields *out) {
     if (!f->started) return;
-    int pattern = 0, slash = -1;
-    for (int i = 0; i < f->n; i++) {
+    int pattern = 0;
+    for (int i = 0; i < f->n; i++)
         if (!f->q[i] && (f->s[i] == '*' || f->s[i] == '?' || f->s[i] == '[')) pattern = 1;
-        if (f->s[i] == '/') { if (pattern) { pattern = 0; break; } slash = i; }
-    }
     f->s[f->n] = 0;
     int before = out->n;
     if (pattern) {
-        char *dir = slash < 0 ? "." : slash == 0 ? "/" : save(f->s, (size_t)slash);
-        DIR *d = opendir(dir);
-        struct direntry *e;
-        const char *p = f->s + slash + 1, *q = f->q + slash + 1;
-        int n = f->n - slash - 1;
-        while (d && (e = readdir(d)) != 0) {
-            if (e->d_name[0] == '.' && p[0] != '.') continue;
-            if (!match(p, q, n, e->d_name)) continue;
-            char *full = alloc((size_t)slash + strlen(e->d_name) + 3);
-            memcpy(full, f->s, (size_t)(slash + 1));
-            strcpy(full + slash + 1, e->d_name);
-            fields_add(out, full);
-        }
-        if (d) closedir(d);
+        glob("", f->s, f->q, f->n, out);
         qsort(out->v + before, (size_t)(out->n - before), sizeof(char *), by_name);
     }
     if (out->n == before) fields_add(out, save(f->s, (size_t)f->n));
@@ -511,6 +536,70 @@ static void put_value(struct field *f, struct fields *out, const char *v, int qu
     }
 }
 
+/* $((...)): whole numbers, + - * / %, comparisons, parentheses, variables
+ * by name with or without the $. */
+static const char *ap;          /* where the evaluator is */
+static int arith_error;
+static long arith_expr(int level);
+
+static long arith_atom(void) {
+    while (*ap == ' ') ap++;
+    if (*ap == '(') {
+        ap++;
+        long v = arith_expr(0);
+        while (*ap == ' ') ap++;
+        if (*ap == ')') ap++; else arith_error = 1;
+        return v;
+    }
+    if (*ap == '-') { ap++; return -arith_atom(); }
+    if (*ap == '!') { ap++; return !arith_atom(); }
+    if (isdigit((unsigned char)*ap)) return strtol(ap, (char **)&ap, 0);
+    if (*ap == '$') ap++;
+    char name[64];
+    int n = 0;
+    while ((isalnum((unsigned char)*ap) || *ap == '_') && n < (int)sizeof name - 1) name[n++] = *ap++;
+    name[n] = 0;
+    if (!n) { arith_error = 1; return 0; }
+    const char *v = isdigit((unsigned char)name[0]) ? (atoi(name) < nparams ? params[atoi(name)] : "") : getvar(name);
+    return v ? strtol(v, 0, 0) : 0;
+}
+
+/* level 0: comparisons; 1: + -; 2: * / % */
+static long arith_expr(int level) {
+    long v = level == 2 ? arith_atom() : arith_expr(level + 1);
+    for (;;) {
+        while (*ap == ' ') ap++;
+        char op = *ap, op2 = op ? ap[1] : 0;
+        if (level == 2 && (op == '*' || op == '/' || op == '%')) {
+            ap++;
+            long r = arith_atom();
+            if (op != '*' && r == 0) { arith_error = 2; r = 1; }
+            v = op == '*' ? v * r : op == '/' ? v / r : v % r;
+        } else if (level == 1 && (op == '+' || op == '-')) {
+            ap++;
+            long r = arith_expr(2);
+            v = op == '+' ? v + r : v - r;
+        } else if (level == 0 && (op == '<' || op == '>' || ((op == '=' || op == '!') && op2 == '='))) {
+            ap += op2 == '=' ? 2 : 1;
+            long r = arith_expr(1);
+            v = op == '<' ? (op2 == '=' ? v <= r : v < r) : op == '>' ? (op2 == '=' ? v >= r : v > r)
+                                                          : op == '=' ? v == r : v != r;
+        } else {
+            return v;
+        }
+    }
+}
+
+static long arith(const char *text) {
+    ap = text;
+    arith_error = 0;
+    long v = arith_expr(0);
+    while (*ap == ' ') ap++;
+    if (*ap) arith_error = 1;
+    if (arith_error) fprintf(stderr, "sh: $((%s)): %s\n", text, arith_error == 2 ? "division by zero" : "cannot work that out");
+    return arith_error ? 0 : v;
+}
+
 /* s points after a '$'. Returns the first character after the expansion. */
 static const char *dollar(const char *s, struct field *f, struct fields *out, int quoted) {
     char num[16], name[64];
@@ -522,8 +611,13 @@ static const char *dollar(const char *s, struct field *f, struct fields *out, in
             if (*e == '(') depth++;
             else if (*e == ')' && --depth == 0) break;
         }
-        put_value(f, out, substitute(save(s + 1, (size_t)(e - s - 1))), quoted);
-        if (quoted) f->started = 1;
+        if (s[1] == '(' && e > s + 2 && e[-1] == ')') {
+            snprintf(num, sizeof num, "%ld", arith(save(s + 2, (size_t)(e - s - 3))));
+            put_value(f, out, num, 1);
+        } else {
+            put_value(f, out, substitute(save(s + 1, (size_t)(e - s - 1))), quoted);
+            if (quoted) f->started = 1;
+        }
         return *e ? e + 1 : e;
     }
     if (*s == '?' || *s == '$' || *s == '!' || *s == '#') {
@@ -664,6 +758,14 @@ static int job_arg(const char *arg) {
 
 /* ---- running ------------------------------------------------------------------ */
 static int run(struct node *n);
+
+/* Control-C ends the programs in front, but a loop of the shell's own
+ * (while true; do :; done) has no program in it: so the shell asks the
+ * console, on its way round, whether the key was pressed. */
+static int interrupted(void) {
+    if (!stopped && interactive && !subshell && consctl(CONS_INTR, 0) == 1) stopped = 1;
+    return stopped;
+}
 
 static int redirect(struct redir *r) {
     for (; r; r = r->next) {
@@ -1014,7 +1116,7 @@ static int run(struct node *n) {
     case N_PIPE: r = run_pipeline(n); break;
     case N_SEQ:
         r = run(n->a);
-        if (!loop_break && !loop_continue) r = run(n->b);
+        if (!loop_break && !loop_continue && !stopped) r = run(n->b);
         break;
     case N_AND:
         r = run(n->a);
@@ -1051,7 +1153,7 @@ static int run(struct node *n) {
         break;
     case N_WHILE:
         loop_depth++;
-        while (!loop_break) {
+        while (!loop_break && !interrupted()) {
             struct chunk *mark = arena;
             int c = run(n->a);
             if (c == 0 && !loop_break) r = run(n->b);
@@ -1066,7 +1168,7 @@ static int run(struct node *n) {
         struct fields fs = { 0, 0, 0 };
         for (int i = 0; i < n->nwords; i++) expand(n->words[i], &fs);
         loop_depth++;
-        for (int i = 0; i < fs.n && !loop_break; i++) {
+        for (int i = 0; i < fs.n && !loop_break && !interrupted(); i++) {
             struct chunk *mark = arena;
             setvar(n->var, fs.v[i]);
             r = run(n->b);
@@ -1078,6 +1180,7 @@ static int run(struct node *n) {
         break;
     }
     }
+    if (stopped) r = 130;
     last_status = r;
     return r;
 }
@@ -1097,7 +1200,12 @@ static int run_text(const char *text) {
         if (n && tok.type != T_EOF && !incomplete) fail("unexpected word");
         if (incomplete) r = -1;
         else if (!n || syntax_error) r = last_status = 2;
-        else r = run(n);
+        else {
+            if (interactive && !subshell) consctl(CONS_INTR, 0);    /* an old control-C is not for this command */
+            r = run(n);
+            if (stopped) consctl(CONS_SETMODE, 0);      /* the empty line the console made of the key */
+            stopped = 0;
+        }
     }
     release(mark);
     src = old_src;
@@ -1152,8 +1260,7 @@ int main(int argc, char **argv) {
     nparams = 1;
     shell_pgid = getpid();
     if (argc >= 3 && strcmp(argv[1], "-c") == 0) {
-        params = argv + 2;
-        nparams = argc - 2;
+        if (argc > 3) { params = argv + 3; nparams = argc - 3; }    /* sh -c COMMANDS $0 $1 ... */
         return run_string(argv[2]);
     }
     if (argc >= 2) return run_file(argv[1], argv + 1, argc - 1);

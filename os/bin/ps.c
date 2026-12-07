@@ -3,7 +3,7 @@
 #include <unistd.h>
 
 int main(void) {
-    static const char *state[] = { "?", "ready", "run", "sleep", "zombie" };
+    static const char *state[] = { "?", "ready", "run", "wait", "zombie" };
     struct procinfo pi;
     int r;
     printf("  PID  PPID  PGID STATE  PAGES NAME\n");

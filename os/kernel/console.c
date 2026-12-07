@@ -31,6 +31,7 @@ static struct {
     int      eof;                           /* control-D pending at w */
     uint32_t mode;                          /* CONS_RAW or 0 */
     int      fg;                            /* the process group control-C goes to, 0: nobody */
+    int      intr;                          /* control-C was typed (for those who ignore the signal) */
 } in;
 
 int console_ctl(uint32_t op, uint32_t arg) {
@@ -44,6 +45,11 @@ int console_ctl(uint32_t op, uint32_t arg) {
         return 0;
     case CONS_SETFG: in.fg = (int)arg; return 0;
     case CONS_GETFG: return in.fg;
+    case CONS_INTR: {
+        int was = in.intr;
+        in.intr = 0;
+        return was;
+    }
     }
     return -1;
 }
@@ -62,6 +68,7 @@ void console_intr(void) {
         if (c == 3) {                       /* control-C: the line is dropped, the job in front ends */
             in.e = in.w;
             console_putc('^'); console_putc('C'); console_putc('\n');
+            in.intr = 1;
             if (in.fg) proc_killpg(in.fg, SIGINT);
             /* Whoever reads next and is still there (a shell that
              * ignores the signal) gets an empty line, and so its turn. */

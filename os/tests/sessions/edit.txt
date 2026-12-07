@@ -1,0 +1,21 @@
+## The editor: type, move, find, cut and paste, save; leave without saving.
+cd /home
+edit -s 10x64 notes.txt
+The quick brown fox
+jumps over the lazy dog.
+^[[A^[[A^E, they say,^.
+^Wlazy^M^.
+very ^.
+^K^[[A^U^G3^M^.
+the end^S^Q^.
+cat notes.txt
+edit -s 10x64 notes.txt
+^[[B^[[C^[[C^[[C^[[C^?^?^?^?A^[[3~^[[3~^[[H>^[[F<^.
+^Q^.
+^Q^.
+cat notes.txt
+edit -s 6x40 poem.txt
+^V^[[5~^[[6~^N^N^N^Wzebra^M^.
+^Q^.
+edit /bin
+exit

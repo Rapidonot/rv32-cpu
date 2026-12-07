@@ -275,10 +275,11 @@ static void uart_tick(void) {
                 uart_line_left = 0;
                 break;
             }
-            if (c != '^' && c != '|') c &= 0x1f;
+            if (c == '?') c = 0x7f;                 /* "^?" is the delete key */
+            else if (c != '^' && c != '|') c &= 0x1f;
         } else {
             uart_typed++;
-            if (c == '~' || c == '!') continue;     /* testbench escapes, see the header */
+            if (!uart_idle && (c == '~' || c == '!')) continue;     /* testbench escapes, see the header */
         }
         uart_rx = (unsigned char)c;
         uart_next = mtime64() + UART_GAP;

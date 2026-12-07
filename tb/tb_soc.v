@@ -24,7 +24,7 @@
 // and it has sent nothing for n clock cycles. So a prompt character in the
 // middle of output, or in the echo of what is being typed, starts nothing.
 // In this mode '^' and the character after it are sent as one control
-// character ("^C" is 0x03, "^[" escape; "^^" is a '^' and "^|" a '|'), and a line that ends
+// character ("^C" is 0x03, "^[" escape; "^?" 0x7f, the delete key; "^^" is a '^' and "^|" a '|'), and a line that ends
 // in "^." gets no newline. A line that starts with "^~" is typed after n
 // silent cycles whether there was a prompt or not: for typing at a program
 // that asks for nothing. '!' and '~' are ordinary characters then.
@@ -248,16 +248,13 @@ module tb_soc (
     reg             sent_any;       // the monitor saw a character
     integer         silent;         // cycles since the last character
     reg             no_newline;     // the line ended in "^."
-    reg             force;          // the next line starts with "^~": it needs no prompt
+    reg             unasked;          // the next line starts with "^~": it needs no prompt
     integer         k;
 
     always @(posedge clk) begin
         if (rst) begin
-            armed  <= 1'b0;
             silent <= 0;
         end else begin
-            if (prompt) armed <= 1'b1;
-            else if (sent_other) armed <= 1'b0;
             if (sent_any) silent <= 0;
             else silent <= silent + 1;
         end
@@ -271,13 +268,17 @@ module tb_soc (
             bad_stop  <= 1'b0;
             tx_left   <= 4'd0;
             pause     <= 16'd0;
+            armed     <= 1'b0;
         end else begin
-            force = idle_n != 0 && in_pos + 1 < in_len && typed[8*(in_len-1-in_pos) +: 8] == "^" &&
+            if (prompt) armed <= 1'b1;
+            else if (sent_other) armed <= 1'b0;
+            unasked = idle_n != 0 && in_pos + 1 < in_len && typed[8*(in_len-1-in_pos) +: 8] == "^" &&
                     typed[8*(in_len-2-in_pos) +: 8] == "~";
-            if (idle_n == 0 ? prompt : ((armed || force) && !prompt && !sent_any && silent >= idle_n && !line_open))
+            if (idle_n == 0 ? prompt : ((armed || unasked) && !prompt && !sent_any && silent >= idle_n && !line_open))
                 if (in_pos < in_len) begin
                     line_open <= 1'b1;
-                    if (force) in_pos = in_pos + 2;
+                    armed     <= 1'b0;              // the next line needs a prompt of its own
+                    if (unasked) in_pos = in_pos + 2;
                 end
             if (tx_left != 4'd0) begin
                 if (tx_cnt == 16'd0) begin
@@ -305,7 +306,9 @@ module tb_soc (
                         no_newline = 1'b1;
                         if (in_pos < in_len && typed[8*(in_len-1-in_pos) +: 8] == "|")
                             in_pos = in_pos + 1;
-                    end else if (ch != "^" && ch != "|")
+                    end else if (ch == "?")
+                        ch = 8'h7f;
+                    else if (ch != "^" && ch != "|")
                         ch = ch & 8'h1f;
                     // an escaped character is never taken for '|', '!' or '~'
                     if (!no_newline) begin

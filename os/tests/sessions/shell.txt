@@ -1,0 +1,36 @@
+## The shell and the tools: pipes, redirection, quoting, variables, loops.
+echo hello, world
+ls /
+ls -l /home
+cat /home/poem.txt | grep -n on
+grep -c on /home/poem.txt; grep -vi O /home/poem.txt; grep '^^o.*s$' /home/poem.txt
+wc /home/poem.txt /home/count.sh
+head -2 /home/poem.txt; tail -n 2 /home/poem.txt
+cd /tmp; pwd
+echo one > a; echo two >> a; echo three >> a; cat a
+sort < a > b; cat b; sort -r a | head -1
+cp a c; mv b d; ls
+cmp a c && echo the same
+cmp a d || echo not the same
+ln a e; ls -l; rm a c d e; ls; echo "status $?"
+mkdir -p x/y/z; touch x/y/z/f; echo x/*/*/*; rmdir x; rm -r x; ls -a
+nosuchcommand; echo status $?
+cat /nosuchfile 2> err; echo status $?; cat err; rm err
+N=3; echo "N is $N" 'and $N stays' and \$N too, ${N}rd
+echo /bin/s* /bin/[a-c]* /bin/?? /bin/z*
+echo $(ls /bin | wc -l) programs, $((6 * 7 - 2)) and $((N > 2))
+for f in /home/*.txt /home/c*; do wc -c $f; done
+i=0; while [ $i -lt 3 ]; do echo round $i; i=$((i + 1)); done
+if [ -f /home/poem.txt ] && [ ! -d /home/poem.txt ]; then echo a file; else echo not a file; fi
+if [ -d /nowhere ]; then echo there; elif [ -d /tmp ]; then echo tmp is there; fi
+false || echo "false failed"; true && echo "true worked"; false; echo $?
+echo to the screen | tee copy | wc -w; cat copy; hexdump copy
+echo a b c | sh -c 'read x y; echo "$y / $x"'
+ls /bin | sort -r | tail -3 | sort -r 2>&1
+cat < /home/poem.txt | head -1 > first; cat first
+echo 'unfinished
+^~quote' and "a second
+^~one"
+if true; then echo yes; fi fi
+echo still here; cd /nowhere; pwd
+exit

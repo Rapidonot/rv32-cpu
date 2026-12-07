@@ -68,6 +68,7 @@
 #define CONS_SETMODE 1      /* arg: the mode; input not yet read is thrown away */
 #define CONS_SETFG   2      /* arg: the process group that control-C goes to (0: nobody) */
 #define CONS_GETFG   3
+#define CONS_INTR    5      /* 1 if control-C was typed since this was last asked */
 #define CONS_ISATTY  4      /* arg: a file descriptor; 1 if it is the console */
 #define CONS_RAW     1      /* mode bit: every byte reaches the reader at once, no echo, no editing */
 

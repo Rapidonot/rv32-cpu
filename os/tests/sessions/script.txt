@@ -1,0 +1,23 @@
+## Scripts: from a file, by name, sourced, written at the console.
+cd /home
+cat count.sh
+sh count.sh 1 5
+./count.sh 2 4 | sort -r
+sh count.sh 1 60 | tail -2
+cat > greet.sh
+^~# greet.sh - written by hand
+^~echo "hello, $1; that makes $# arguments"
+^~for a in "$@"; do echo "- $a"; done
+^~shift; echo "then $1"
+^~exit 7
+^~^D^.
+sh greet.sh world 'two words' third; echo "status $?"
+. ./vars.sh; echo $COLOUR $SIZE; unset COLOUR; echo "[$COLOUR]"
+for n in 1 2 3 4 5; do if [ $n = 2 ]; then continue; fi; if [ $n = 4 ]; then break; fi; echo n=$n; done
+sh -c 'echo $0 and $1' zero one
+sh nosuch.sh; echo status $?
+echo 'echo $((1 / 0)); echo if fi' > bad.sh; sh bad.sh
+echo 'while true; do echo again; done' > forever.sh
+sh forever.sh | head -3
+ls
+exit 3
