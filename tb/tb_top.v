@@ -47,6 +47,7 @@ module tb_top (
     parameter        RVC       = 1;                // passed to the core
     parameter        BPRED     = 1;                // passed to the core
     parameter        SUPERVISOR = 0;               // passed to the core
+    parameter        TLB_ENTRIES = 16;             // passed to the core
 
     reg [31:0] mem [0:RAM_WORDS-1];
 
@@ -71,7 +72,7 @@ module tb_top (
     wire        mtip = mtime >= mtimecmp;
 
     rv32_core #(.RESET_PC(RAM_BASE), .MUL_FAST(MUL_FAST), .MUL_BITS(MUL_BITS), .RVC(RVC), .BPRED(BPRED),
-                .SUPERVISOR(SUPERVISOR)) dut (
+                .SUPERVISOR(SUPERVISOR), .TLB_ENTRIES(TLB_ENTRIES)) dut (
         .clk            (clk),
         .rst            (rst),
         .ibus_req_valid (ibus_req_valid),

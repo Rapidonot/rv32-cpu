@@ -47,7 +47,9 @@
 #                mode; the random programs of 'make random'; and the random
 #                paging programs of scripts/gen_random_s.py (machine,
 #                supervisor and user mode, page faults of every kind,
-#                interrupts), with and without bus wait states
+#                interrupts), with and without bus wait states; and the
+#                ISA, directed and paging checks once more with a TLB of
+#                two entries
 #   make mutants prove the checks catch bugs: inject each RTL bug in
 #                tests/mutants.txt and require a failure (slow; not in check)
 #   make profile PROG=<name>  not a check: cycles by function and lost cycles
@@ -291,9 +293,14 @@ SMODE_MAKE = $(MAKE) --no-print-directory BUILD=$(BUILD)/smode SMODE=1 VEXTRA=-G
 smode: smode-verilator
 	$(SMODE_MAKE) isa-iverilog directed-iverilog random-verilator random-paging-iverilog stall-verilator
 
-# The part of it that 'make mutants' uses: Verilator only.
+# The part of it that 'make mutants' uses: Verilator only. Then the same
+# core with a TLB of two entries instead of sixteen: translations are
+# thrown out all the time, so the page-table walker is at work while the
+# pipeline is full, which the larger TLB rarely lets happen.
 smode-verilator:
 	$(SMODE_MAKE) isa directed-verilator random-paging-verilator
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/smode_tlb2 SMODE=1 VEXTRA="-GSUPERVISOR=1 -GTLB_ENTRIES=2" \
+		isa directed-verilator random-paging-verilator
 
 # Random programs in machine, supervisor and user mode under paging, against
 # the reference model. Only meaningful with SMODE=1 (use 'make smode').

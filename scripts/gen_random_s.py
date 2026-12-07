@@ -552,20 +552,25 @@ class Gen:
         e("csrw mtvec, x31")
         e("la x31, s_handler")
         e("csrw stvec, x31")
-        # PMP: entry 0 is part of the data pages (never the page of jr x30)
-        # with random permissions, entry 1 everything, allowed.
-        page = r.randrange(EXEC_PAGE)
-        base = RAM + OFF_DATA + 4096 * page
-        mode = r.randrange(3)
-        if mode == 0:       # NA4: one word, at the end of a page as often as not
-            pmpaddr = (base + r.choice([0, 4092, 2048])) >> 2
-            cfg = 0x10
-        elif mode == 1:     # NAPOT: 8 bytes to 4 KiB
-            k = r.randrange(0, 10)
-            pmpaddr = ((base + r.choice([0, 4096 - (8 << k)])) >> 2) | ((1 << k) - 1)
-            cfg = 0x18
-        else:               # off
+        # PMP: entry 0 is part of the data pages with random permissions
+        # (often whole pages, the page of `jr x30` among them, so that
+        # loads, stores and fetches below machine mode are refused there,
+        # and machine mode's own when MPRV is set); entry 1 is everything,
+        # allowed. Neither is locked.
+        base = RAM + OFF_DATA
+        mode = r.randrange(8)
+        if mode == 0:       # off
             pmpaddr, cfg = base >> 2, 0
+        elif mode == 1:     # NA4: one word, at the end of a page as often as not
+            pmpaddr = (base + 4096 * r.randrange(DATA_PAGES) + r.choice([0, 4092, 2048])) >> 2
+            cfg = 0x10
+        else:               # NAPOT: 8 bytes to 16 KiB, at the start or the end of its slot
+            k = r.choice([0, 3, 6, 9, 9, 9, 10, 10, 11])
+            size = 8 << k
+            slot = max(size, 4096)
+            at = base + slot * r.randrange(DATA_PAGES * 4096 // slot) + r.choice([0, slot - size])
+            pmpaddr = (at >> 2) | ((1 << k) - 1)
+            cfg = 0x18
         cfg |= r.choice([0, 1, 1, 3, 3, 3, 5, 7])
         self.li(31, pmpaddr)
         e("csrw pmpaddr0, x31")

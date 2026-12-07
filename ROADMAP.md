@@ -260,11 +260,34 @@ its tests to `make check` (or to a separate `make os-check` that `make check`
 calls if time allows; otherwise it must run at the end of every run that
 touched the OS).
 
-- [ ] **S0 - Supervisor mode and virtual memory in the core.** User and
+- [x] **S0 - Supervisor mode and virtual memory in the core.** User and
   supervisor modes, Sv32 paging with a TLB, the S-mode CSRs, trap
   delegation, `sret`, `sfence.vma`, in the core, the reference model and
   the random program generator. Selectable by parameter so the small
   board build is unaffected.
+  Steps (added by the agent; the Done-when line is unchanged):
+  - [x] Core parameter `SUPERVISOR` (default 0: machine mode only, as
+    before; the board designs are built that way). With 1: the three
+    modes, `mstatus` SIE/SPIE/SPP/MPP/MPRV/SUM/MXR/TVM/TW/TSR, `medeleg`,
+    `mideleg`, the counter-enable registers, the supervisor CSRs, SRET,
+    SFENCE.VMA, PMP below machine mode; in the reference model too
+    (`+smode=1`).
+  - [x] Sv32: `rtl/rv32_mmu.v`, a TLB of 16 entries (pages and megapages)
+    and a page-table walker that reads through the data bus. The A and D
+    bits are never written by the core: an access that needs one set is a
+    page fault (`docs/ARCHITECTURE.md`, "Privilege modes and paging").
+  - [x] `rv32si`, and `rv32ui`, `rv32um`, `rv32ua`, `rv32uc` in the
+    official `v` environment (vendored unchanged into
+    `third_party/riscv-tests/env/v`), in `tests/isa_suites.txt`.
+  - [x] `scripts/gen_random_s.py`: random programs in machine, supervisor
+    and user mode under paging, with page faults of every kind, PMP,
+    delegation and interrupts; `make smode`, in `make check`, on both
+    simulators, with and without bus wait states.
+  - [ ] Not done, for later stages or if time remains: the SoC does not
+    pass `SUPERVISOR` on yet (S1 needs it); the supervisor timer and
+    external interrupts have no inputs (they are `mip` bits for
+    machine-mode software to set); no address-space identifiers; nothing
+    of this is covered by the formal checks or has been synthesized.
   *Done when:* `rv32si` and the virtual-memory (`v` environment) runs of the
   official tests pass, and random programs running under paging with page
   faults and interrupts match the reference model.

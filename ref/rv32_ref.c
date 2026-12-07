@@ -50,9 +50,10 @@
  *     its execute stage, no more).
  * The timer request is mtime >= mtimecmp and mtime is not comparable (it
  * counts clock cycles in the testbench). The model knows the request is on
- * when mtimecmp is 0 and off when mtimecmp is all ones; in between it accepts
- * a timer interrupt whenever MTIE allows it and reports MTIP as 0, so tests
- * must not read mip or mtime while the timer is armed that way.
+ * when mtimecmp is 0 and off when mtimecmp is all ones, or more than the
+ * run's cycle limit while the program has not written mtime; in between it
+ * accepts a timer interrupt whenever MTIE allows it and reports MTIP as 0,
+ * so tests must not read mip or mtime while the timer is armed that way.
  * A violation ends the run with RESULT ERROR.
  */
 #include <stdint.h>
@@ -110,8 +111,19 @@ static uint32_t msip, extirq, mtimecmp[2] = { 0xffffffffu, 0xffffffffu }, mtime[
 
 #define IRQ_MAX_LATENCY 3           /* see the header comment */
 
+/* mtime counts clock cycles in the testbench, and the run ends after
+ * +max_cycles of them: a compare value above that can never be reached, as
+ * long as the program has not written mtime itself. (This matters when the
+ * handler's two stores that put mtimecmp back to all ones are separated by
+ * a new request from the generator: the value is then neither 0 nor all
+ * ones, yet the timer is certainly off.) */
+static uint64_t mtime_limit = 2000000ull;   /* +max_cycles */
+static int      mtime_written;
 static int timer_known_on(void)  { return mtimecmp[0] == 0 && mtimecmp[1] == 0; }
-static int timer_known_off(void) { return mtimecmp[0] == 0xffffffffu && mtimecmp[1] == 0xffffffffu; }
+static int timer_known_off(void) {
+    uint64_t cmp = (uint64_t)mtimecmp[1] << 32 | mtimecmp[0];
+    return cmp == ~0ull || (!mtime_written && cmp > mtime_limit + 16);
+}
 
 /* ---- physical memory protection ---------------------------------------- */
 #define PMP_ENTRIES 4               /* implemented; the other 12 read as zero */
@@ -419,6 +431,7 @@ static void write_byte(uint32_t addr, uint32_t v) { /* addr is mapped */
     if (in_ram(addr)) { ram[addr - RAM_BASE] = (uint8_t)v; return; }
     uint32_t *w = dev_word(addr & ~3u);
     int sh = 8 * (addr & 3);
+    if (w == &mtime[0] || w == &mtime[1]) mtime_written = 1;
     *w = (*w & ~(0xffu << sh)) | ((v & 0xff) << sh);
     msip &= 1; extirq &= 1;                         /* one-bit registers */
 }
@@ -543,6 +556,7 @@ int main(int argc, char **argv) {
     if (smarg) smode = atoi(smarg) != 0;
     uint32_t tohost = th ? (uint32_t)strtoul(th, NULL, 16) : 0xffffffffu;
     uint64_t max_insns = mc ? strtoull(mc, NULL, 10) : 2000000ull;
+    mtime_limit = max_insns;
     FILE *tr = NULL;
 
     if (!hex) { printf("RESULT ERROR missing +hex=<file>\n"); return 0; }
