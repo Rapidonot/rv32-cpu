@@ -3,7 +3,7 @@
 require the test suites to catch it.
 
 Usage: scripts/run_mutants.py [--check] [--first] [--only SUBSTR] [--match REGEX]
-                              [--seeds A:B] [-j N]
+                              [--seeds A:B] [--os] [-j N]
 
 For every mutant: copy rtl/ and soc/ to build/mutants/<name>/, apply the change, build the Verilator simulator from the copy, and run the ISA suite
 (with trace comparison), the directed tests, the random difftest, and all
@@ -23,6 +23,13 @@ SoC. Prints which caught it. Exits
 non-zero if a mutant survives them all,
 or if a mutant no longer applies (the RTL changed; update tests/mutants.txt).
 rtl/ itself is never modified.
+
+--os asks a different question of the same mutants: does the operating
+system notice? The only check is then `make os-verilator`, which boots the
+kernel's test suite (os/user/ktest.c) on the SoC built from the mutated
+RTL. That is not a substitute for the checks above (a kernel uses a small
+part of what the core can do) and a survivor is not a failure of anything;
+the count says how much of the supervisor logic the OS tests lean on.
 
 Before any mutant, the unchanged RTL goes through exactly the same machinery
 and must pass every check (the "baseline"). Without that, something wrong
@@ -75,6 +82,9 @@ def main():
     ap.add_argument("--check", action="store_true",
                     help="only check that every mutant still applies to the RTL; run nothing")
     ap.add_argument("--seeds", default="0:200")
+    ap.add_argument("--os", action="store_true",
+                    help="the only check is the operating system's test suite on the mutated RTL; "
+                         "survivors are reported, not an error")
     ap.add_argument("-j", "--jobs", type=int, default=2, help="mutants tested in parallel")
     a = ap.parse_args()
     mutants = [m for m in parse(ROOT / "tests/mutants.txt")
@@ -92,7 +102,7 @@ def main():
         sys.exit(1 if stale or not mutants else 0)
     if stale:
         sys.exit("error: update tests/mutants.txt first (the meaning of each mutant must stay the same)")
-    base = ROOT / "build/mutants"
+    base = ROOT / ("build/mutants_os" if a.os else "build/mutants")
     def one(m):
         """Returns (status, message) with status CAUGHT, SURVIVED or BROKEN."""
         work = base / m["name"]
@@ -123,12 +133,14 @@ def main():
         if m["name"].startswith("s_"):
             # Logic that exists only with SUPERVISOR = 1: no other build has it.
             checks = [("smode", "smode-verilator")]
+        if a.os:
+            checks = [("os", "os-verilator")]
         for label, goal in checks:
             if (label, goal) in EXTRA and caught and m["name"] != BASELINE:
                 break
             r = subprocess.run(["make", "-C", str(ROOT), goal, f"RTL_DIR={work / 'rtl'}",
                                 f"SOC_DIR={work / 'soc'}",
-                                f"BUILD={work / 'build'}", f"SEEDS={a.seeds}"],
+                                f"BUILD={work / 'build'}", f"SEEDS={a.seeds}", "OS_MAX_CYCLES=120000000"],
                                env=env, capture_output=True, text=True)
             # Traces are most of what a check leaves behind (hundreds of MB
             # per mutant) and nobody reads them once it has been judged.
@@ -143,7 +155,7 @@ def main():
                     return "BROKEN", f"'{goal}' hit an infrastructure error: {sign} (see {work}/{label}.log)"
             if r.returncode != 0:
                 # A mutant that does not even build proves nothing.
-                if not any(sign in r.stdout for sign in ("passed", "seeds match", "SoC program", "Dhrystone", "Board, ", "Video test")):
+                if not any(sign in r.stdout for sign in ("passed", "seeds match", "SoC program", "Dhrystone", "Board, ", "Video test", "OS ktest")):
                     return "BROKEN", f"'{goal}' did not run (see {work}/{label}.log)"
                 caught.append(label)
                 if a.first:
@@ -169,6 +181,9 @@ def main():
     n = len(mutants)
     print(f"Mutants: {n - len(survivors) - len(broken)} of {n} caught, "
           f"{len(survivors)} survived, {len(broken)} broken")
+    if a.os:
+        print("  (with --os a survivor is information, not a failure)")
+        sys.exit(1 if broken or not mutants else 0)
     sys.exit(1 if survivors or broken or not mutants else 0)
 
 

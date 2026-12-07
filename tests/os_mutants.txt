@@ -1,0 +1,184 @@
+# Deliberate bugs in the operating system (os/), used to prove that its
+# test suite (os/user/ktest.c) can fail. `make os-mutants`
+# (scripts/os_mutants.py) applies each one to a private copy of os/, builds
+# it, boots it on the reference model and requires the run to differ from
+# os/tests/ktest.expected. A mutant nobody catches is a hole in the tests:
+# fix the tests, never delete the mutant.
+#
+# Format as in tests/mutants.txt: "== name: what the bug is", "@file", then
+# pairs of "-fragment that occurs exactly once" and "+its replacement".
+
+# ------------------------------------------------------------ user pointers
+
+== uva2ka_allows_kernel: system calls accept pointers into the kernel's half
+@os/kernel/vm.c
+-    if (va >= RAM_BASE) return 0;
++    if (va >= 0xfffff000u) return 0;
+
+== uva2ka_ignores_write: a system call may write where the caller may only read
+@os/kernel/vm.c
+-        if (e && (*e & PTE_V) && (*e & PTE_U) && (*e & (write ? PTE_W : PTE_R)))
++        if (e && (*e & PTE_V) && (*e & PTE_U) && (*e & PTE_R))
+
+== copyinstr_unbounded: a string from the caller may be longer than its buffer
+@os/kernel/vm.c
+-    for (uint32_t i = 0; i < max; i++) {
++    for (uint32_t i = 0; i < max + 4096; i++) {
+
+# ------------------------------------------------------------------- memory
+
+== fork_shares_memory: fork leaves writable pages writable in both processes
+@os/kernel/vm.c
+-            if (t[j] & PTE_W) t[j] = (t[j] & ~PTE_W) | PTE_COW;
++            if (t[j] & PTE_W) t[j] = t[j] | PTE_COW;
+
+== cow_without_copy: a write to a shared page does not copy it
+@os/kernel/vm.c
+-        if (krefcount(old) > 1) {
++        if (krefcount(old) > 255) {
+
+== fault_maps_anything: a page fault anywhere gets a fresh page
+@os/kernel/vm.c
+-    if (!heap && !stack) return -1;
++    if (!heap && !stack && va >= RAM_BASE) return -1;
+
+== stack_without_limit: the stack may grow without end
+@os/kernel/vm.c
+-    int stack = va >= USTACK_TOP - USTACK_MAX && va < USTACK_TOP;
++    int stack = va >= 0x70000000u && va < USTACK_TOP;
+
+== text_is_writable: exec maps every segment writable
+@os/kernel/exec.c
+-    uint32_t perm = PTE_R | (ph->flags & PF_W ? PTE_W : 0) | (ph->flags & PF_X ? PTE_X : 0);
++    uint32_t perm = PTE_R | PTE_W | (ph->flags & PF_X ? PTE_X : 0);
+
+== data_is_executable: exec maps every segment executable
+@os/kernel/exec.c
+-    uint32_t perm = PTE_R | (ph->flags & PF_W ? PTE_W : 0) | (ph->flags & PF_X ? PTE_X : 0);
++    uint32_t perm = PTE_R | (ph->flags & PF_W ? PTE_W : 0) | PTE_X;
+
+== sbrk_keeps_pages: shrinking the heap does not give the pages back
+@os/kernel/syscall.c
+-    if (PGROUNDUP(new) < PGROUNDUP(old)) uvm_unmap(p->pagetable, PGROUNDUP(new), PGROUNDUP(old));
++    if (PGROUNDUP(new) > PGROUNDUP(old)) uvm_unmap(p->pagetable, PGROUNDUP(new), PGROUNDUP(old));
+
+== exit_leaks_memory: a process's memory is not freed when it exits
+@os/kernel/proc.c
+-    uvm_free(p->pagetable);
++    (void)uvm_free;
+
+== wait_leaks_stack: the kernel stack of a process that was waited for is not freed
+@os/kernel/proc.c
+-            kfree(c->kstack);
++            (void)kfree;
+
+== fork_without_reserve: fork goes ahead when memory is almost gone
+@os/kernel/proc.c
+-    if (kfreepages() < FORK_RESERVE || !(c = proc_alloc())) return -1;
++    if (!(c = proc_alloc())) return -1;
+
+== exec_failure_leaks: a failed exec does not free what it had built
+@os/kernel/exec.c
+-    uvm_free(pt);
++    (void)pt;
+
+# --------------------------------------------------- processes and signals
+
+== no_preemption: the timer interrupt does not take the processor away
+@os/kernel/trap.c
+-    if (tick) {
++    if (tick && 0) {
+
+== kill_leaves_sleepers: a killed process that sleeps is not woken
+@os/kernel/proc.c
+-            if (p->state == SLEEPING) p->state = RUNNABLE;
++            if (p->state == SLEEPING) p->state = SLEEPING;
+
+== illegal_is_skipped: an illegal instruction is stepped over
+@os/kernel/trap.c
+-        proc_kill(p->pid, SIGILL);
++        tf->sepc += 4;
+
+== orphans_keep_parent: the children of a process that exits are not given to init
+@os/kernel/proc.c
+-            c->parent = &procs[0];
++            c->parent = c->parent;
+
+== wait_takes_any: wait returns processes that are not the caller's children
+@os/kernel/proc.c
+-            if (c->state == UNUSED || c->parent != p || (pid > 0 && c->pid != pid)) continue;
++            if (c->state == UNUSED || (pid > 0 && c->pid != pid)) continue;
+
+== wait_status_unchecked: wait frees the child although its status could not be stored
+@os/kernel/proc.c
+-            if (ustatus && copyout(p, ustatus, &c->xstatus, sizeof c->xstatus) < 0) return -1;
++            if (ustatus) copyout(p, ustatus, &c->xstatus, sizeof c->xstatus);
+
+== fork_child_gets_pid: fork returns the child's pid in the child too
+@os/kernel/proc.c
+-    c->tf->a0 = 0;                          /* fork returns 0 in the child */
++    c->tf->a0 = (uint32_t)c->pid;
+
+== exit_status_lost: the exit status is not passed on
+@os/kernel/syscall.c
+-    case SYS_exit:    proc_exit((int)(a0 & 0xff) << 8);
++    case SYS_exit:    proc_exit(0);
+
+# --------------------------------------------------------- files and pipes
+
+== no_sigpipe: writing to a pipe without a reader only fails
+@os/kernel/file.c
+-        if (!pi->readopen) { proc_kill(cur->pid, SIGPIPE); return -1; }
++        if (!pi->readopen) { return -1; }
+
+== pipe_read_does_not_wait: reading an empty pipe returns at once
+@os/kernel/file.c
+-    while (pi->nread == pi->nwrite && pi->writeopen) {
++    while (0) {
+
+== pipe_never_full: a full pipe is overwritten
+@os/kernel/file.c
+-        if (pi->nwrite - pi->nread == PIPE_SIZE) {
++        if (pi->nwrite - pi->nread == 0x7fffffff) {
+
+== pipe_never_closed: closing the last descriptor does not close the pipe's end
+@os/kernel/file.c
+-    if (f->type == FD_PIPE) pipe_close(f->pipe, f->writable);
++    if (f->type == FD_PIPE && 0) pipe_close(f->pipe, f->writable);
+
+== dup_without_reference: dup does not count the new reference
+@os/kernel/syscall.c
+-        if ((f = fd_file(p, a0)) && (r = fd_alloc(p, f)) >= 0) file_dup(f);
++        if ((f = fd_file(p, a0)) && (r = fd_alloc(p, f)) >= 0) (void)f;
+
+== fd_unchecked: a file descriptor is used without a range check
+@os/kernel/syscall.c
+-    return fd < NOFILE ? p->ofile[fd] : 0;
++    return fd < 100 ? p->ofile[fd] : 0;
+
+== write_end_readable: the write end of a pipe can be read
+@os/kernel/file.c
+-    (*wr)->type = FD_PIPE; (*wr)->writable = 1; (*wr)->pipe = pi;
++    (*wr)->type = FD_PIPE; (*wr)->writable = 1; (*wr)->readable = 1; (*wr)->pipe = pi;
+
+== exec_drops_arguments: exec passes the program name only
+@os/kernel/exec.c
+-    for (int i = 0; i < argc; i++) {
++    for (int i = 0; i < 1; i++) {
+
+== console_no_echo: typed characters are not echoed
+@os/kernel/console.c
+-            console_putc((int)c);
++            (void)c;
+
+# ---------------------------------------------------------------- firmware
+
+== fw_timer_not_forwarded: the firmware swallows the timer interrupt
+@os/fw/fw.c
+-        csr_set(mip, MIP_STIP);
++        csr_clear(mip, MIP_STIP);
+
+== fw_getchar_keeps_byte: the firmware returns the same received byte again
+@os/fw/fw.c
+-            regs[R_A0] = rx_buf[rx_tail++ % RX_SIZE];
++            regs[R_A0] = rx_buf[rx_tail % RX_SIZE];

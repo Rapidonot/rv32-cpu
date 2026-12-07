@@ -1,0 +1,9 @@
+rv32 kernel: 4096 KiB of RAM, <n> pages free
+smoke test, pid 1
+child 2 said: through a pipe
+its status: 0
+reading kernel memory: signal 11
+endless loop: signal 9
+name>Tang Nano
+hello, Tang Nano
+init exited, status 0: stopping

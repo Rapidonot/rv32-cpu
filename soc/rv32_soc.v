@@ -26,6 +26,10 @@ module rv32_soc #(
     parameter        MUL_BITS    = 4,
     parameter        RVC         = 1,
     parameter        BPRED       = 1,
+    // 1: the core has supervisor and user modes and paging, which the
+    // operating system (os/, docs/OS.md) needs. The SoC's interrupts stay
+    // machine interrupts; machine-mode firmware passes them on.
+    parameter        SUPERVISOR  = 0,
     // 1: a ROM of BOOT_WORDS words at 0x0001_0000 holds the UART bootloader
     // (sw/boot) and the core starts there. Its contents come from two files
     // of 16-bit hex words, the low and the high half of each instruction
@@ -107,7 +111,8 @@ module rv32_soc #(
         .MUL_FAST    (MUL_FAST),
         .MUL_BITS    (MUL_BITS),
         .RVC         (RVC),
-        .BPRED       (BPRED)
+        .BPRED       (BPRED),
+        .SUPERVISOR  (SUPERVISOR)
     ) core (
         .clk            (clk),
         .rst            (rst),
@@ -136,7 +141,7 @@ module rv32_soc #(
         .rvfi_mem_addr  (), .rvfi_mem_rmask (), .rvfi_mem_wmask (), .rvfi_mem_rdata (),
         .rvfi_mem_wdata (), .rvfi_rs1_addr  (), .rvfi_rs2_addr  (), .rvfi_rs1_rdata (),
         .rvfi_rs2_rdata (),
-        // (Machine mode only here: no page-table walker, no translation.)
+        // (The page-table walker's reads are ordinary reads here.)
         .dbus_req_ptw   (), .rvfi_mem_pword1 (), .rvfi_mem_pword2 ()
         /* verilator lint_on PINCONNECTEMPTY */
     );

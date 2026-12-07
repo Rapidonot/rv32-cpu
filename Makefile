@@ -26,6 +26,12 @@
 #   make soc-test  C programs on the whole SoC (soc/), on both simulators;
 #                their UART output must equal sw/<name>/expected.txt.
 #                hello: output, GPIO, interrupts, faults. echo: UART input
+#   make os-check  the operating system (os/, docs/OS.md): its kernel test
+#                suite booted on the reference model's SoC and on the RTL of
+#                the SoC (Verilator), a short session on Icarus; the console
+#                output must equal os/tests/<name>.expected
+#   make os-mutants  not in check: every deliberate kernel bug in
+#                tests/os_mutants.txt must make the kernel tests fail
 #   make bench   Dhrystone, CoreMark and the small riscv-tests benchmarks on
 #                the simulated SoC, in two core configurations, compiled
 #                with and without compressed instructions; checks their
@@ -106,9 +112,9 @@ PSEEDS   ?= 0:200
 IVTOP    ?=
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
-check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test
+check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test os-check
 	@echo "CHECK PASSED"
 
 lint:
@@ -122,6 +128,8 @@ lint:
 	@# The SoC, with the core in its default configuration. (The core is
 	@# not lint-clean yet with PMP_ENTRIES=0 or MUL_FAST=0: unused signals.)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module rv32_soc $(RTL) $(SOC)
+	@# The SoC the operating system runs on.
+	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 --top-module rv32_soc $(RTL) $(SOC)
 	@# The SoC with the boot ROM, and the board's top level (same remark).
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 -GBOOT_ROM=1 --top-module rv32_soc $(RTL) $(SOC)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module tn9k_top $(FPGA_TOP) $(RTL) $(SOC)
@@ -178,6 +186,31 @@ soc-test hello: sim-soc sim-soc-iverilog
 	@# All of RAM above the program, word by word and byte by byte (sw/memtest).
 	python3 scripts/run_soc.py memtest --sim verilator
 	python3 scripts/run_soc.py memtest --march rv32imac --sim verilator
+
+# The operating system. Its SoC is the testbench's with supervisor mode,
+# PMP (the firmware closes its own memory with it) and 4 MiB of RAM, in a
+# build directory of its own. The whole kernel test suite runs on the
+# reference model and on Verilator; Icarus, about a hundred times slower,
+# runs a short session (os/user/smoke.c) that forks, execs, pipes, kills
+# and reads the console.
+OS_VEXTRA  = -GSUPERVISOR=1 -GPMP_ENTRIES=4 -GRAM_WORDS=1048576 -GRAM_AW=20
+OS_IVEXTRA = -Ptb_soc_iverilog.SUPERVISOR=1 -Ptb_soc_iverilog.PMP_ENTRIES=4 -Ptb_soc_iverilog.RAM_WORDS=1048576 -Ptb_soc_iverilog.RAM_AW=20
+OS_MAX_CYCLES ?= 400000000
+os-check: ref os-verilator
+	python3 scripts/os_mutants.py --check
+	python3 scripts/run_os.py --on ref
+	python3 scripts/run_os.py --on ref --init smoke
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os IVEXTRA="$(OS_IVEXTRA)" sim-soc-iverilog
+	python3 scripts/run_os.py --on iverilog --init smoke
+
+# The part of it that scripts/run_mutants.py --os uses.
+os-verilator:
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
+	python3 scripts/run_os.py --on verilator --max-cycles $(OS_MAX_CYCLES)
+	python3 scripts/run_os.py --on verilator --init smoke
+
+os-mutants: ref
+	python3 scripts/os_mutants.py
 
 # The video device seen from outside: frames recorded from the simulated
 # video output, checked for timing and picture (scripts/run_video.py).

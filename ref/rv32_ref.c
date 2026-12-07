@@ -16,6 +16,10 @@
  *   +smode=<0|1>       model a core without (0, the default) or with (1)
  *                      supervisor and user modes and Sv32 paging, like the
  *                      core's SUPERVISOR parameter
+ *   +soc=1             model the system on chip instead of the core's
+ *                      testbench: see "The SoC" below
+ *   +ram=<bytes>       size of RAM (default 1 MiB)
+ *   +uart_in=<text>    with +soc=1: what is typed on the UART
  *
  * Deliberately written as a direct transcription of the ISA manual, sharing
  * no code or structure with the RTL. Extend it with every new core feature.
@@ -55,6 +59,23 @@
  * accepts a timer interrupt whenever MTIE allows it and reports MTIP as 0,
  * so tests must not read mip or mtime while the timer is armed that way.
  * A violation ends the run with RESULT ERROR.
+ *
+ * The SoC. With +soc=1 the model is a whole machine that runs by itself:
+ * the devices of soc/rv32_soc.v (docs/SOC.md) instead of the testbench's,
+ * that is the timer block, the UART and the GPIO register (not the video
+ * device), and the image is a program for the SoC such as the operating
+ * system in os/. Time exists here: mtime counts executed instructions, the
+ * timer interrupt is mtime >= mtimecmp, and an interrupt is taken as soon
+ * as it is pending and enabled. WFI with nothing pending moves mtime
+ * forward to the next thing that can happen. Bytes sent on the UART go to
+ * standard output; the byte 0x04 ends the run with
+ *     RESULT EXIT leds=<hex> cycles=<instructions>
+ * as it does in tb/tb_soc.v, and +uart_in is the same as there: lines
+ * separated by '|', the next one typed each time the program sends '>'
+ * (a leading '!' and the '~' escape are accepted and ignored; the model's
+ * receiver never loses a byte). The transmitter is never busy. This is a
+ * model of what the machine computes, not of how long it takes: programs
+ * whose output depends on the exact time are not comparable with the RTL.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -67,7 +88,9 @@
 
 static int      rvc = 1;            /* the C extension is there (+rvc=) */
 static int      smode = 0;          /* supervisor and user modes are there (+smode=) */
-static uint8_t  ram[RAM_BYTES];
+static uint32_t ram_bytes = RAM_BYTES;  /* +ram= */
+static uint8_t *ram;
+static int      soc = 0;            /* the SoC's devices (+soc=) */
 static uint32_t x[32];
 
 /* ---- privilege and CSR state ------------------------------------------- */
@@ -119,9 +142,13 @@ static uint32_t msip, extirq, mtimecmp[2] = { 0xffffffffu, 0xffffffffu }, mtime[
  * ones, yet the timer is certainly off.) */
 static uint64_t mtime_limit = 2000000ull;   /* +max_cycles */
 static int      mtime_written;
-static int timer_known_on(void)  { return mtimecmp[0] == 0 && mtimecmp[1] == 0; }
+static int timer_known_on(void)  {
+    if (soc) return ((uint64_t)mtime[1] << 32 | mtime[0]) >= ((uint64_t)mtimecmp[1] << 32 | mtimecmp[0]);
+    return mtimecmp[0] == 0 && mtimecmp[1] == 0;
+}
 static int timer_known_off(void) {
     uint64_t cmp = (uint64_t)mtimecmp[1] << 32 | mtimecmp[0];
+    if (soc) return 1;              /* nothing is unknown: timer_known_on() is the request */
     return cmp == ~0ull || (!mtime_written && cmp > mtime_limit + 16);
 }
 
@@ -178,7 +205,50 @@ static uint32_t resv_addr;
 
 /* mip: the machine bits follow the devices, the supervisor bits are
  * registers. */
+/* ---- the SoC's UART and GPIO (+soc=1) ----------------------------------- */
+#define UART_ADDR 0x10000000u       /* TXDATA, RXDATA, DIV, CTRL */
+#define GPIO_ADDR 0x10010000u       /* outputs, inputs */
+#define UART_GAP  300               /* instructions between typed characters */
+static uint32_t    uart_div = 233, uart_ctrl, gpio_out;
+static int         uart_rx = -1;    /* the byte waiting in the receiver, or -1 */
+static uint32_t    uart_rx_latch;   /* RXDATA as read by the access in progress */
+static const char *uart_typed = ""; /* +uart_in: what has not been typed yet */
+static int         uart_line_left;  /* 1: the rest of the current line is being typed */
+static uint64_t    uart_next;       /* mtime at which the next character arrives */
+static int         soc_exit;        /* the program sent 0x04 */
+
+static uint64_t mtime64(void) { return (uint64_t)mtime[1] << 32 | mtime[0]; }
+
+/* Characters arrive one at a time, when the receiver is empty. */
+static void uart_tick(void) {
+    while (uart_line_left && uart_rx < 0 && mtime64() >= uart_next) {
+        char c = *uart_typed;
+        if (c == 0 || c == '|') {
+            if (c) uart_typed++;
+            uart_line_left = 0;
+            c = '\n';
+        } else {
+            uart_typed++;
+            if (c == '~' || c == '!') continue;     /* testbench escapes, see the header */
+        }
+        uart_rx = (unsigned char)c;
+        uart_next = mtime64() + UART_GAP;
+    }
+}
+
+static void uart_send(uint32_t c) {
+    if (c == 0x04) { soc_exit = 1; return; }
+    putchar((int)c);
+    if (c == '>' && !uart_line_left && *uart_typed) {
+        uart_line_left = 1;
+        uart_next = mtime64() + UART_GAP;
+    }
+}
+
 static uint32_t mip_value(void) {
+    if (soc)
+        return ((uint32_t)((uart_ctrl & 1) && uart_rx >= 0) << 11) | ((uint32_t)timer_known_on() << 7) |
+               ((msip & 1) << 3) | mip_s;
     return ((extirq & 1) << 11) | ((uint32_t)timer_known_on() << 7) | ((msip & 1) << 3) | mip_s;
 }
 
@@ -297,13 +367,16 @@ static void csr_write(uint32_t addr, uint32_t v) {
     }
 }
 
-static int in_ram(uint32_t addr) { return (uint32_t)(addr - RAM_BASE) < RAM_BYTES; }
+static int in_ram(uint32_t addr) { return (uint32_t)(addr - RAM_BASE) < ram_bytes; }
 
 /* The word of a device register, or NULL. addr is word-aligned. */
 static uint32_t *dev_word(uint32_t addr) {
     switch (addr) {
     case MSIP_ADDR:         return &msip;
-    case EXTIRQ_ADDR:       return &extirq;
+    case EXTIRQ_ADDR:       return soc ? NULL : &extirq;
+    case UART_ADDR + 8:     return soc ? &uart_div : NULL;
+    case UART_ADDR + 12:    return soc ? &uart_ctrl : NULL;
+    case GPIO_ADDR:         return soc ? &gpio_out : NULL;
     case MTIMECMP_ADDR:     return &mtimecmp[0];
     case MTIMECMP_ADDR + 4: return &mtimecmp[1];
     case MTIME_ADDR:        return &mtime[0];
@@ -313,7 +386,11 @@ static uint32_t *dev_word(uint32_t addr) {
 }
 
 /* Is there something at this byte address: RAM or a device register? */
-static int mapped(uint32_t addr) { return in_ram(addr) || dev_word(addr & ~3u) != NULL; }
+static int soc_special(uint32_t addr) {     /* registers that are not plain words */
+    addr &= ~3u;
+    return soc && (addr == UART_ADDR || addr == UART_ADDR + 4 || addr == GPIO_ADDR + 4);
+}
+static int mapped(uint32_t addr) { return in_ram(addr) || dev_word(addr & ~3u) != NULL || soc_special(addr); }
 
 /* ---- address translation (Sv32) ------------------------------------------ */
 enum { ACC_FETCH = 0, ACC_LOAD = 1, ACC_STORE = 2 };
@@ -424,16 +501,35 @@ static uint32_t irq_takeable(uint32_t pend) {
 
 static uint32_t read_byte(uint32_t addr) {          /* addr is physical and mapped */
     if (in_ram(addr)) return ram[addr - RAM_BASE];
+    if (soc_special(addr)) {
+        uint32_t w = 0;
+        if ((addr & ~3u) == GPIO_ADDR + 4) w = 2;           /* the buttons, as tb/tb_soc.v holds them */
+        if ((addr & ~3u) == UART_ADDR + 4) {
+            /* RXDATA: reading its low byte takes the received byte; the
+             * other bytes of the same access see the value it had. */
+            if ((addr & 3) == 0) {
+                uart_rx_latch = uart_rx < 0 ? 0x80000000u : (uint32_t)uart_rx;
+                uart_rx = -1;
+            }
+            w = uart_rx_latch;
+        }
+        return (w >> (8 * (addr & 3))) & 0xff;              /* TXDATA: never busy */
+    }
     return (*dev_word(addr & ~3u) >> (8 * (addr & 3))) & 0xff;
 }
 
 static void write_byte(uint32_t addr, uint32_t v) { /* addr is mapped */
     if (in_ram(addr)) { ram[addr - RAM_BASE] = (uint8_t)v; return; }
+    if (soc_special(addr)) {
+        if (addr == UART_ADDR) uart_send(v & 0xff);
+        return;                                     /* RXDATA and the inputs: read only */
+    }
     uint32_t *w = dev_word(addr & ~3u);
     int sh = 8 * (addr & 3);
     if (w == &mtime[0] || w == &mtime[1]) mtime_written = 1;
     *w = (*w & ~(0xffu << sh)) | ((v & 0xff) << sh);
     msip &= 1; extirq &= 1;                         /* one-bit registers */
+    uart_div &= 0xffff; uart_ctrl &= 1; gpio_out &= 0x3f;
 }
 
 static uint32_t sext(uint32_t v, int bits) {
@@ -554,6 +650,15 @@ int main(int argc, char **argv) {
     const char *smarg   = arg_val(argc, argv, "+smode=");
     if (rvcarg) rvc = atoi(rvcarg) != 0;
     if (smarg) smode = atoi(smarg) != 0;
+    const char *socarg = arg_val(argc, argv, "+soc=");
+    const char *ramarg = arg_val(argc, argv, "+ram=");
+    const char *typed  = arg_val(argc, argv, "+uart_in=");
+    if (socarg) soc = atoi(socarg) != 0;
+    if (ramarg) ram_bytes = (uint32_t)strtoul(ramarg, NULL, 0) & ~3u;
+    if (typed) uart_typed = typed;
+    if (ram_bytes == 0 || ram_bytes > (1u << 30) || !(ram = calloc(ram_bytes, 1))) {
+        printf("RESULT ERROR bad +ram\n"); return 0;
+    }
     uint32_t tohost = th ? (uint32_t)strtoul(th, NULL, 16) : 0xffffffffu;
     uint64_t max_insns = mc ? strtoull(mc, NULL, 10) : 2000000ull;
     mtime_limit = max_insns;
@@ -564,7 +669,7 @@ int main(int argc, char **argv) {
     if (!f) { printf("RESULT ERROR cannot open %s\n", hex); return 0; }
     {
         uint32_t w, i = 0;
-        while (i < RAM_WORDS && fscanf(f, "%x", &w) == 1) {
+        while (i < ram_bytes / 4 && fscanf(f, "%x", &w) == 1) {
             ram[4*i] = (uint8_t)w; ram[4*i+1] = (uint8_t)(w >> 8);
             ram[4*i+2] = (uint8_t)(w >> 16); ram[4*i+3] = (uint8_t)(w >> 24);
             i++;
@@ -645,6 +750,13 @@ int main(int argc, char **argv) {
         mcycle++;                       /* not comparable with the RTL: it counts instructions here */
         if (++mtime[0] == 0) mtime[1]++;  /* nor is this */
         minstret_written = 0;
+        if (soc) {
+            uart_tick();
+            if (soc_exit) {
+                printf("RESULT EXIT leds=%02x cycles=%llu\n", gpio_out, (unsigned long long)n);
+                break;
+            }
+        }
 
         /* ---- interrupts: apply the log up to this trace line ---- */
         {
@@ -900,6 +1012,13 @@ int main(int argc, char **argv) {
                     /* ... that user mode may not execute, nor supervisor
                      * mode when mstatus.TW is set. */
                     if (priv == PRV_U || (priv == PRV_S && (mstatus & ST_TW))) ILLEGAL();
+                    else if (soc && !(mip_value() & mie)) {
+                        /* Nothing to wake it: skip the time until the timer
+                         * or the next typed character, whichever is first. */
+                        uint64_t t = (uint64_t)mtimecmp[1] << 32 | mtimecmp[0];
+                        if (uart_line_left && uart_rx < 0 && uart_next < t) t = uart_next;
+                        if (t != ~0ull && t > mtime64()) { mtime[0] = (uint32_t)t; mtime[1] = (uint32_t)(t >> 32); }
+                    }
                 }
                 else if (smode && f7 == 0x09 && rd == 0) {              /* SFENCE.VMA: a no-op here */
                     if (priv == PRV_U || (priv == PRV_S && (mstatus & ST_TVM))) ILLEGAL();

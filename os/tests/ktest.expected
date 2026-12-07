@@ -1,0 +1,27 @@
+rv32 kernel: 4096 KiB of RAM, <n> pages free
+kernel tests, running as pid 1
+ok   orphans go to init
+ok   getpid, getppid
+ok   fork, exit, wait
+ok   wait without waiting
+ok   memory after fork is private
+ok   exec
+ok   pipes
+ok   writing to a pipe without a reader
+ok   file descriptors
+ok   sbrk
+ok   sleep, uptime, yield
+ok   kill
+ok   time slices
+ok   stack growth and its limit
+type a line>hello kernel
+read 13 bytes: hello kernel
+ok   console input
+  30 of 30 forbidden actions ended the process with the right signal
+ok   forbidden actions
+ok   bad pointers in system calls
+ok   running out of memory
+ok   fork until it fails
+ok   fork with little memory
+20 tests, 0 failed
+init exited, status 0: stopping

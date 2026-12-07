@@ -46,6 +46,7 @@ module tb_soc (
     parameter        MUL_BITS    = 4;
     parameter        RVC         = 1;
     parameter        BPRED       = 1;
+    parameter        SUPERVISOR  = 0;       // 1, with more RAM and PMP: the SoC the operating system runs on
     parameter        VMODE       = 0;
 
     wire       uart_tx;
@@ -69,6 +70,7 @@ module tb_soc (
         .MUL_BITS    (MUL_BITS),
         .RVC         (RVC),
         .BPRED       (BPRED),
+        .SUPERVISOR  (SUPERVISOR),
         .VIDEO       (1),
         .FB_W        (VMODE == 0 ? 160 : 20),
         .FB_H        (VMODE == 0 ? 120 : 8),

@@ -140,6 +140,7 @@ contents read from two hex files that `scripts/build_boot.py` writes from
 | `MUL_BITS` | 4 | passed to the core: the iterative multiplier does four bits per cycle |
 | `RVC` | 1 | passed to the core: the C extension, so programs may be compiled to compressed code (`-march=rv32imac`) |
 | `BPRED` | 1 | passed to the core: static branch prediction |
+| `SUPERVISOR` | 0 | passed to the core: 1 gives it supervisor and user modes and Sv32 paging, for the operating system (`docs/OS.md`). The SoC's own interrupts stay machine interrupts (timer, software, UART); firmware in machine mode hands them to a kernel. Used in simulation only so far, with `PMP_ENTRIES` = 4 and 4 MiB of RAM |
 | `BOOT_ROM` | 0 | 1: the boot ROM exists and the core starts in it. 0: the core starts at the beginning of RAM, which a testbench has filled |
 | `BOOT_AW` | 8 | address bits of the boot ROM: 2^8 words, 1 KiB |
 | `RAM_KIND` | 0 | how RAM is built: 0 `soc_ram.v` (the design), 1 `soc_ram_banks.v` (blocks of 2,048 x 8), 2 `soc_ram_lut.v` (LUT RAM, at most 128 words). 1 and 2 are for the fallback designs of `docs/FPGA.md` |
