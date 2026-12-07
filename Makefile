@@ -85,7 +85,7 @@ RVC      ?= 1
 export RVC
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc soc-test video-test demo-quick bench board-test formal board-gate
 	@echo "CHECK PASSED"
@@ -103,6 +103,10 @@ lint:
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 -GBOOT_ROM=1 --top-module rv32_soc $(RTL) $(SOC)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module tn9k_top $(FPGA_TOP) $(RTL) $(SOC)
 	verilator --lint-only -Wall --top-module tn9k_blinky fpga/tangnano9k/tn9k_blinky.v
+	@# The fallback designs.
+	verilator --lint-only -Wall -Wno-DECLFILENAME -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module tn9k_banks fpga/tangnano9k/tn9k_fallbacks.v $(FPGA_TOP) $(RTL) $(SOC)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module tn9k_lut fpga/tangnano9k/tn9k_fallbacks.v $(FPGA_TOP) $(RTL) $(SOC)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module tn9k_slow fpga/tangnano9k/tn9k_fallbacks.v $(FPGA_TOP) $(RTL) $(SOC)
 	@# The SoC with the video device, and the board's top level with HDMI
 	@# (its Gowin cells come from this project's simulation models).
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 --top-module rv32_soc $(RTL) $(SOC)
@@ -292,6 +296,49 @@ $(BUILD)/sim_vboard/Vtb_vboard: $(RTL) $(SOC) $(FPGA_TOP) $(FPGA_VIDEO) $(TB_VID
 		$(TB_VIDEO) tb/gowin_video_sim.v $(FPGA_VIDEO) $(FPGA_TOP) $(SOC) $(RTL) $(abspath tb/sim_vboard.cpp) > $(BUILD)/sim_vboard/verilate.log 2>&1 || (cat $(BUILD)/sim_vboard/verilate.log; exit 1)
 	$(MAKE) -s -C $(BUILD)/sim_vboard -f Vtb_vboard.mk -j $(NPROC) > $(BUILD)/sim_vboard/compile.log 2>&1 || (cat $(BUILD)/sim_vboard/compile.log; exit 1)
 
+# The fallback designs (fpga/tangnano9k/tn9k_fallbacks.v): the same
+# testbench with another board in it. $(1): name, $(2): FALLBACK in tb_board.v.
+FPGA_FB := fpga/tangnano9k/tn9k_fallbacks.v
+define SIM_FALLBACK
+$(BUILD)/sim_board_$(1)/Vtb_board: $(RTL) $(SOC) $(FPGA_TOP) $(FPGA_FB) tb/tb_board.v tb/sim_board.cpp
+	@mkdir -p $(BUILD)/sim_board_$(1)
+	verilator --cc --exe -O2 -Wall -Wno-fatal --top-module tb_board -GFALLBACK=$(2) -Mdir $(BUILD)/sim_board_$(1) -o Vtb_board \
+		tb/tb_board.v $(FPGA_FB) $(FPGA_TOP) $(SOC) $(RTL) $(abspath tb/sim_board.cpp) > $(BUILD)/sim_board_$(1)/verilate.log 2>&1 || (cat $(BUILD)/sim_board_$(1)/verilate.log; exit 1)
+	$(MAKE) -s -C $(BUILD)/sim_board_$(1) -f Vtb_board.mk -j $(NPROC) > $(BUILD)/sim_board_$(1)/compile.log 2>&1 || (cat $(BUILD)/sim_board_$(1)/compile.log; exit 1)
+endef
+$(eval $(call SIM_FALLBACK,banks,1))
+$(eval $(call SIM_FALLBACK,lut,2))
+$(eval $(call SIM_FALLBACK,slow,3))
+sim-board-fallbacks: $(BUILD)/sim_board_banks/Vtb_board $(BUILD)/sim_board_lut/Vtb_board $(BUILD)/sim_board_slow/Vtb_board
+
+# The fallbacks as RTL: the full bootloader test on the two that have the
+# design's memory size, and sw/tiny on the one with 512 bytes of LUT RAM.
+fallback-test: sim-board-fallbacks
+	python3 scripts/run_board.py --sim verilator --fallback banks --test full
+	python3 scripts/run_board.py --sim verilator --fallback slow --test full
+	python3 scripts/run_board.py --sim verilator --fallback lut --test quick
+
+# Their bitstreams (build/fpga-banks, -lut, -slow; each skipped when nothing
+# it depends on has changed since it last passed), and the same tests on
+# the netlists. Not in check: 'make january' runs them.
+fallback-synth:
+	python3 scripts/synth.py --design banks
+	python3 scripts/synth.py --design lut
+	python3 scripts/synth.py --design slow
+
+define GATE_FALLBACK
+	@mkdir -p $(BUILD)/sim_board_$(1)_gate
+	verilator --cc --exe -O2 -Wno-fatal -Wno-lint -Wno-style -Wno-TIMESCALEMOD -Wno-MODDUP --top-module tb_board -GFALLBACK=$(2) -Mdir $(BUILD)/sim_board_$(1)_gate -o Vtb_board \
+		tb/tb_board.v build/fpga-$(1)/tn9k_synth.v tb/gowin_bsram_sim.v $(GOWIN_SIM) $(abspath tb/sim_board.cpp) > $(BUILD)/sim_board_$(1)_gate/verilate.log 2>&1 || (tail -30 $(BUILD)/sim_board_$(1)_gate/verilate.log; exit 1)
+	$(MAKE) -s -C $(BUILD)/sim_board_$(1)_gate -f Vtb_board.mk -j $(NPROC) > $(BUILD)/sim_board_$(1)_gate/compile.log 2>&1 || (tail -30 $(BUILD)/sim_board_$(1)_gate/compile.log; exit 1)
+	python3 scripts/run_board.py --sim gate --fallback $(1) --test $(3)
+endef
+fallback-gate: fallback-synth
+	@test -n "$(GOWIN_SIM)" || (echo "error: the Gowin simulation models were not found (scripts/setup.sh)"; exit 1)
+	$(call GATE_FALLBACK,banks,1,full)
+	$(call GATE_FALLBACK,slow,3,full)
+	$(call GATE_FALLBACK,lut,2,quick)
+
 sim-board-iverilog: $(BUILD)/sim_board_iverilog/tb.vvp
 $(BUILD)/sim_board_iverilog/tb.vvp: $(RTL) $(SOC) $(FPGA_TOP) tb/tb_board.v tb/tb_board_iverilog.v
 	@mkdir -p $(BUILD)/sim_board_iverilog
@@ -299,7 +346,7 @@ $(BUILD)/sim_board_iverilog/tb.vvp: $(RTL) $(SOC) $(FPGA_TOP) tb/tb_board.v tb/t
 
 # The board design as RTL, with programs loaded through its bootloader over
 # the UART at the real bit rate (scripts/run_board.py says what is tried).
-board-test: sim-board sim-board-iverilog sim-vboard
+board-test: sim-board sim-board-iverilog sim-vboard fallback-test
 	python3 scripts/run_board.py --sim verilator --test full
 	python3 scripts/run_board.py --sim verilator --test full --prog hello --march rv32im
 	python3 scripts/run_board.py --sim iverilog --test quick
@@ -362,7 +409,7 @@ january-test:
 	python3 scripts/january.py prove
 	python3 scripts/january.py verify
 
-january: synth
+january: synth fallback-gate
 	python3 scripts/january.py test
 	python3 scripts/january.py build
 	python3 scripts/january.py collect

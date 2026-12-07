@@ -216,8 +216,8 @@ Targets marked "aim" are goals to measure against, not gates.
     pictures) is in the gate.
   - [x] `fpga/tangnano9k/tn9k_video_top.v`: the board design with DVI on
     the HDMI connector (PLL, TMDS encoders, serialisers). `make synth`
-    builds it too: 6,734 of 8,640 LUT sites (22.1% spare), 23 of 26 block
-    RAMs, 35.30 MHz against 27. `make board-test` and `make board-gate`
+    builds it too: 6,781 of 8,640 LUT sites (21.5% spare), 23 of 26 block
+    RAMs, 36.68 MHz against 27. `make board-test` and `make board-gate`
     decode its HDMI pins with a DVI receiver in the testbench, as RTL and
     as netlist. Steps for the board in `docs/FPGA.md`, "Video".
   - [ ] Not done: the whole demo has not been run on the board design in

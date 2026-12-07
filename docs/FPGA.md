@@ -30,10 +30,10 @@ From `make synth` (yosys 0.71 `synth_gowin -nowidelut`, nextpnr-himbaechel
 
 | | Used | Available | |
 |---|---|---|---|
-| LUT sites | 6,162 | 8,640 | 71.3%; 28.7% spare. 4,748 LUTs, 1,158 adder cells, and 32 LUT-RAM cells (the register file) which take 8 sites each |
+| LUT sites | 6,143 | 8,640 | 71.1%; 28.9% spare. 4,729 LUTs, 1,158 adder cells, and 32 LUT-RAM cells (the register file) which take 8 sites each |
 | Flip-flops | 1,487 | 6,480 | 22.9% |
 | Block RAMs | 18 | 26 | 16 RAM, 2 boot ROM |
-| fmax | 39.81 MHz | 27 MHz needed | 47.4% margin, nextpnr seed 1 |
+| fmax | 40.47 MHz | 27 MHz needed | 49.9% margin, nextpnr seed 1 |
 
 `make synth` fails if less than 15% of the LUT sites are spare, if timing
 is not met at 27 MHz, or if the memories are not block RAM in the
@@ -59,7 +59,7 @@ The first row is the build.
 
 | Configuration | LUT sites | Flip-flops | fmax | |
 |---|---|---|---|---|
-| the build (seed 1) | 6,162 (71.3%) | 1,487 | 39.81 MHz | 38.49 MHz before the 2026-12-07 changes to the top level's reset registers and the SoC's ports, which left the size as it was: the same kind of variation as between seeds |
+| the build (seed 1) | 6,143 (71.1%) | 1,487 | 40.47 MHz | the rows below were measured on the version of the fifth run, which had 6,162 sites and 38.49 MHz on seed 1. Changes since then that leave the logic as it was (reset registers, unused video ports, the memory's place in the hierarchy) moved the size by up to 24 sites and fmax between 34.26 and 40.47 MHz: the same kind of variation as between seeds |
 | the same, seed 2 | 6,162 | 1,487 | 36.00 MHz | |
 | the same, seed 3 | 6,162 | 1,487 | 36.42 MHz | an earlier run of the same design with nextpnr's default seed: 33.78 MHz |
 | without C (`RVC=0`) | 5,956 (68.9%) | 1,469 | 35.62 MHz | the C extension costs 206 LUT sites: kept |
@@ -103,10 +103,10 @@ colours) shown four times enlarged in 720x480p at 59.94 Hz, sent as DVI.
 
 | | Used | Available | |
 |---|---|---|---|
-| LUT sites | 6,734 | 8,640 | 77.9%; 22.1% spare (needed: 15%) |
+| LUT sites | 6,781 | 8,640 | 78.5%; 21.5% spare (needed: 15%) |
 | Flip-flops | 1,670 | 6,480 | |
 | Block RAMs | 23 | 26 | 16 RAM, 2 boot ROM, 5 framebuffer |
-| fmax | 35.30 MHz | 27 MHz needed | the pixel clock, which is also the processor's |
+| fmax | 36.68 MHz | 27 MHz needed | the pixel clock, which is also the processor's |
 
 How it works, and why it is built this way:
 
@@ -254,9 +254,34 @@ are therefore open until a board says otherwise:
    allow without a `FENCE.I` in between; the bootloader writes RAM while
    executing from ROM.
 
-If RAM misbehaves on the board, the first experiment is a build with
-8-bit-wide blocks (the tested width); that needs the RAM to be written with
-Gowin's `DPB` cells directly instead of being inferred.
+If RAM misbehaves on the board, the fallback designs below are the next
+thing to try.
+
+## Fallbacks
+
+Three variants of the plain design for a board on which it does not work,
+each built, simulated as RTL and as netlist, and shipped as a bitstream in
+`january/bitstreams/` (`fpga/tangnano9k/tn9k_fallbacks.v`;
+`scripts/synth.py --design banks|lut|slow`; `january/START_HERE.md` says
+when to try which). Same pins, same bootloader, same `scripts/upload.py`.
+
+| Design | What is different | Size and speed | Runs |
+|---|---|---|---|
+| `tn9k_banks` | RAM as blocks of 2,048 x 8 bits instead of 8,192 x 2: each byte lane is split into four banks, each a memory of its own (`soc/soc_ram_banks.v`), which yosys builds as 16 dual-port blocks of the 9-bit-wide type. 8 and 9 bits are the widths Apicula's hardware tests cover for dual-port blocks | 6,372 LUT sites (73.8%), 1,491 flip-flops, 18 block RAMs, fmax 30.07 MHz | everything the plain design runs |
+| `tn9k_lut` | no block RAM at all: 512 bytes of RAM in LUT RAM (`soc/soc_ram_lut.v`; the FPGA has 270 LUT RAM cells, this uses 128 and the processor's registers 32) and the boot ROM in LUTs (`soc/soc_bootrom_logic.v`). Its bootloader is built for 512 bytes | 7,866 LUT sites (91.0%), 2,350 flip-flops, no block RAM, 160 of the 270 LUT RAM cells, fmax 32.41 MHz | programs up to 512 bytes: `sw/tiny` |
+| `tn9k_slow` | the plain design on half the clock: a flip-flop divides the oscillator to 13.5 MHz, the UART divider is halved | 6,182 LUT sites (71.6%), 1,488 flip-flops, 18 block RAMs, fmax 31.32 MHz for a clock of 13.5 MHz | everything, at half speed |
+
+What they are for: `tn9k_banks` if step 3 of the ladder reports RAM
+failures (a different, better tested block RAM shape); `tn9k_lut` if block
+RAM fails in every shape or its initial contents do not arrive (the
+processor then still runs, which separates "the processor is broken" from
+"the memory is broken"); `tn9k_slow` if the plain design behaves erratically
+(timing: nextpnr's report is the only evidence that 27 MHz is met).
+
+The 15% of spare LUT sites that `make synth` demands of the two main
+designs is not demanded of the fallbacks: they only have to fit and meet
+timing. In `tn9k_slow` the divided clock comes from a flip-flop, not from a
+clock primitive; nextpnr reports and times both clocks.
 
 ## Building
 

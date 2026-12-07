@@ -34,6 +34,14 @@ module rv32_soc #(
     parameter        BOOT_AW     = 8,       // 2**BOOT_AW words
     parameter        BOOT_LO     = "build/boot/boot_lo.hex",
     parameter        BOOT_HI     = "build/boot/boot_hi.hex",
+    // How the memories are built: 0 is the design; the others are fallbacks
+    // for a board on which its block RAM does not work (docs/FPGA.md,
+    // "Fallbacks").
+    //   RAM_KIND   0: soc_ram.v   1: soc_ram_banks.v (2048 x 8 blocks)
+    //              2: soc_ram_lut.v (no block RAM; RAM_WORDS at most 128)
+    //   BOOT_LOGIC 1: the boot ROM is built from LUTs
+    parameter        RAM_KIND    = 0,
+    parameter        BOOT_LOGIC  = 0,
     // 1: the framebuffer and video timing of soc_video.v, whose header
     // explains the parameters below. The clock must then be the pixel clock
     // of the video mode (27 MHz for the default, 720x480p).
@@ -151,24 +159,61 @@ module rv32_soc #(
     wire        d_fire   = dbus_req_valid;
 
     // -------------------------------------------------------------- devices
-    soc_ram #(.WORDS(RAM_WORDS), .AW(RAM_AW)) ram (
-        .clk     (clk),
-        .a_addr  (i_word[RAM_AW-1:0]),
-        .a_rdata (ibus_ram_rdata),
-        .b_en    (d_fire && d_in_ram),
-        .b_addr  (d_word[RAM_AW-1:0]),
-        .b_wstrb (dbus_req_wstrb),
-        .b_wdata (dbus_req_wdata),
-        .b_rdata (dbus_ram_rdata)
-    );
+    // One of three memories with the same ports (the block has one name
+    // whichever it is, so that the path to the memory does not depend on
+    // the kind).
+    generate
+        if (RAM_KIND == 0) begin : g_ram
+            soc_ram #(.WORDS(RAM_WORDS), .AW(RAM_AW)) ram (
+                .clk     (clk),
+                .a_addr  (i_word[RAM_AW-1:0]),
+                .a_rdata (ibus_ram_rdata),
+                .b_en    (d_fire && d_in_ram),
+                .b_addr  (d_word[RAM_AW-1:0]),
+                .b_wstrb (dbus_req_wstrb),
+                .b_wdata (dbus_req_wdata),
+                .b_rdata (dbus_ram_rdata)
+            );
+        end else if (RAM_KIND == 1) begin : g_ram
+            soc_ram_banks #(.WORDS(RAM_WORDS), .AW(RAM_AW)) ram (
+                .clk     (clk),
+                .a_addr  (i_word[RAM_AW-1:0]),
+                .a_rdata (ibus_ram_rdata),
+                .b_en    (d_fire && d_in_ram),
+                .b_addr  (d_word[RAM_AW-1:0]),
+                .b_wstrb (dbus_req_wstrb),
+                .b_wdata (dbus_req_wdata),
+                .b_rdata (dbus_ram_rdata)
+            );
+        end else begin : g_ram
+            soc_ram_lut #(.WORDS(RAM_WORDS), .AW(RAM_AW)) ram (
+                .clk     (clk),
+                .a_addr  (i_word[RAM_AW-1:0]),
+                .a_rdata (ibus_ram_rdata),
+                .b_en    (d_fire && d_in_ram),
+                .b_addr  (d_word[RAM_AW-1:0]),
+                .b_wstrb (dbus_req_wstrb),
+                .b_wdata (dbus_req_wdata),
+                .b_rdata (dbus_ram_rdata)
+            );
+        end
+    endgenerate
 
     generate
         if (BOOT_ROM != 0) begin : g_boot
-            soc_bootrom #(.AW(BOOT_AW), .HEX_LO(BOOT_LO), .HEX_HI(BOOT_HI)) rom (
-                .clk   (clk),
-                .addr  (ibus_req_addr[BOOT_AW+1:2]),
-                .rdata (ibus_rom_rdata)
-            );
+            if (BOOT_LOGIC == 0) begin : g_rom
+                soc_bootrom #(.AW(BOOT_AW), .HEX_LO(BOOT_LO), .HEX_HI(BOOT_HI)) rom (
+                    .clk   (clk),
+                    .addr  (ibus_req_addr[BOOT_AW+1:2]),
+                    .rdata (ibus_rom_rdata)
+                );
+            end else begin : g_rom
+                soc_bootrom_logic #(.AW(BOOT_AW), .HEX_LO(BOOT_LO), .HEX_HI(BOOT_HI)) rom (
+                    .clk   (clk),
+                    .addr  (ibus_req_addr[BOOT_AW+1:2]),
+                    .rdata (ibus_rom_rdata)
+                );
+            end
         end else begin : g_noboot
             assign ibus_rom_rdata = 32'd0;
         end

@@ -1,5 +1,5 @@
-// gowin_bsram_sim.v - simulation models of the two Gowin block RAM cells that
-// the board design uses, for simulating the netlist that synthesis writes
+// gowin_bsram_sim.v - simulation models of the Gowin block RAM cells that
+// the board designs use, for simulating the netlist that synthesis writes
 // ('make board-gate'). yosys' own cells_sim.v models LUTs, flip-flops, adders
 // and LUT RAM but has only empty shells for block RAM.
 //
@@ -16,6 +16,8 @@
 //         low log2(W) bits are not used.
 //   SPX9  single port, 18,432 bits, read only here: width 18, READ_MODE 0;
 //         a write stops the simulation. Word n is at address n * 16.
+//   DPX9B true dual port, 18,432 bits, width 9 only (at the end of the
+//         file; for the fallback design with 2048 x 8 blocks).
 //
 // In both, CE gates everything, RESET clears the output synchronously, and
 // BLKSEL must equal BLK_SEL for the block to respond. INIT_RAM_00 holds the
@@ -391,6 +393,206 @@ module SPX9 #(
     end
 
     wire unused = &{1'b0, OCE, DI, AD[3:0]};
+endmodule
+
+// DPX9B: true dual port, 18,432 bits, here 9 bits wide (2048 words; the
+// fallback design 'banks' uses 8 of the 9). Word n is at address n * 8.
+// As DPB otherwise.
+module DPX9B #(
+    parameter        READ_MODE0  = 1'b0,
+    parameter        READ_MODE1  = 1'b0,
+    parameter [1:0]  WRITE_MODE0 = 2'b00,
+    parameter [1:0]  WRITE_MODE1 = 2'b00,
+    parameter        BIT_WIDTH_0 = 18,
+    parameter        BIT_WIDTH_1 = 18,
+    parameter [2:0]  BLK_SEL_0   = 3'b000,
+    parameter [2:0]  BLK_SEL_1   = 3'b000,
+    parameter        RESET_MODE  = "SYNC",
+    parameter [287:0] INIT_RAM_00 = 288'd0,
+    parameter [287:0] INIT_RAM_01 = 288'd0,
+    parameter [287:0] INIT_RAM_02 = 288'd0,
+    parameter [287:0] INIT_RAM_03 = 288'd0,
+    parameter [287:0] INIT_RAM_04 = 288'd0,
+    parameter [287:0] INIT_RAM_05 = 288'd0,
+    parameter [287:0] INIT_RAM_06 = 288'd0,
+    parameter [287:0] INIT_RAM_07 = 288'd0,
+    parameter [287:0] INIT_RAM_08 = 288'd0,
+    parameter [287:0] INIT_RAM_09 = 288'd0,
+    parameter [287:0] INIT_RAM_0A = 288'd0,
+    parameter [287:0] INIT_RAM_0B = 288'd0,
+    parameter [287:0] INIT_RAM_0C = 288'd0,
+    parameter [287:0] INIT_RAM_0D = 288'd0,
+    parameter [287:0] INIT_RAM_0E = 288'd0,
+    parameter [287:0] INIT_RAM_0F = 288'd0,
+    parameter [287:0] INIT_RAM_10 = 288'd0,
+    parameter [287:0] INIT_RAM_11 = 288'd0,
+    parameter [287:0] INIT_RAM_12 = 288'd0,
+    parameter [287:0] INIT_RAM_13 = 288'd0,
+    parameter [287:0] INIT_RAM_14 = 288'd0,
+    parameter [287:0] INIT_RAM_15 = 288'd0,
+    parameter [287:0] INIT_RAM_16 = 288'd0,
+    parameter [287:0] INIT_RAM_17 = 288'd0,
+    parameter [287:0] INIT_RAM_18 = 288'd0,
+    parameter [287:0] INIT_RAM_19 = 288'd0,
+    parameter [287:0] INIT_RAM_1A = 288'd0,
+    parameter [287:0] INIT_RAM_1B = 288'd0,
+    parameter [287:0] INIT_RAM_1C = 288'd0,
+    parameter [287:0] INIT_RAM_1D = 288'd0,
+    parameter [287:0] INIT_RAM_1E = 288'd0,
+    parameter [287:0] INIT_RAM_1F = 288'd0,
+    parameter [287:0] INIT_RAM_20 = 288'd0,
+    parameter [287:0] INIT_RAM_21 = 288'd0,
+    parameter [287:0] INIT_RAM_22 = 288'd0,
+    parameter [287:0] INIT_RAM_23 = 288'd0,
+    parameter [287:0] INIT_RAM_24 = 288'd0,
+    parameter [287:0] INIT_RAM_25 = 288'd0,
+    parameter [287:0] INIT_RAM_26 = 288'd0,
+    parameter [287:0] INIT_RAM_27 = 288'd0,
+    parameter [287:0] INIT_RAM_28 = 288'd0,
+    parameter [287:0] INIT_RAM_29 = 288'd0,
+    parameter [287:0] INIT_RAM_2A = 288'd0,
+    parameter [287:0] INIT_RAM_2B = 288'd0,
+    parameter [287:0] INIT_RAM_2C = 288'd0,
+    parameter [287:0] INIT_RAM_2D = 288'd0,
+    parameter [287:0] INIT_RAM_2E = 288'd0,
+    parameter [287:0] INIT_RAM_2F = 288'd0,
+    parameter [287:0] INIT_RAM_30 = 288'd0,
+    parameter [287:0] INIT_RAM_31 = 288'd0,
+    parameter [287:0] INIT_RAM_32 = 288'd0,
+    parameter [287:0] INIT_RAM_33 = 288'd0,
+    parameter [287:0] INIT_RAM_34 = 288'd0,
+    parameter [287:0] INIT_RAM_35 = 288'd0,
+    parameter [287:0] INIT_RAM_36 = 288'd0,
+    parameter [287:0] INIT_RAM_37 = 288'd0,
+    parameter [287:0] INIT_RAM_38 = 288'd0,
+    parameter [287:0] INIT_RAM_39 = 288'd0,
+    parameter [287:0] INIT_RAM_3A = 288'd0,
+    parameter [287:0] INIT_RAM_3B = 288'd0,
+    parameter [287:0] INIT_RAM_3C = 288'd0,
+    parameter [287:0] INIT_RAM_3D = 288'd0,
+    parameter [287:0] INIT_RAM_3E = 288'd0,
+    parameter [287:0] INIT_RAM_3F = 288'd0
+) (
+    input  wire        CLKA, CEA, CLKB, CEB, OCEA, OCEB, RESETA, RESETB, WREA, WREB,
+    input  wire [13:0] ADA, ADB,
+    input  wire [2:0]  BLKSELA, BLKSELB,
+    input  wire [17:0] DIA, DIB,
+    output reg  [17:0] DOA, DOB
+);
+    reg [18431:0] mem;
+    integer       i;
+
+    initial begin
+        mem[288*0 +: 288] = INIT_RAM_00;
+        mem[288*1 +: 288] = INIT_RAM_01;
+        mem[288*2 +: 288] = INIT_RAM_02;
+        mem[288*3 +: 288] = INIT_RAM_03;
+        mem[288*4 +: 288] = INIT_RAM_04;
+        mem[288*5 +: 288] = INIT_RAM_05;
+        mem[288*6 +: 288] = INIT_RAM_06;
+        mem[288*7 +: 288] = INIT_RAM_07;
+        mem[288*8 +: 288] = INIT_RAM_08;
+        mem[288*9 +: 288] = INIT_RAM_09;
+        mem[288*10 +: 288] = INIT_RAM_0A;
+        mem[288*11 +: 288] = INIT_RAM_0B;
+        mem[288*12 +: 288] = INIT_RAM_0C;
+        mem[288*13 +: 288] = INIT_RAM_0D;
+        mem[288*14 +: 288] = INIT_RAM_0E;
+        mem[288*15 +: 288] = INIT_RAM_0F;
+        mem[288*16 +: 288] = INIT_RAM_10;
+        mem[288*17 +: 288] = INIT_RAM_11;
+        mem[288*18 +: 288] = INIT_RAM_12;
+        mem[288*19 +: 288] = INIT_RAM_13;
+        mem[288*20 +: 288] = INIT_RAM_14;
+        mem[288*21 +: 288] = INIT_RAM_15;
+        mem[288*22 +: 288] = INIT_RAM_16;
+        mem[288*23 +: 288] = INIT_RAM_17;
+        mem[288*24 +: 288] = INIT_RAM_18;
+        mem[288*25 +: 288] = INIT_RAM_19;
+        mem[288*26 +: 288] = INIT_RAM_1A;
+        mem[288*27 +: 288] = INIT_RAM_1B;
+        mem[288*28 +: 288] = INIT_RAM_1C;
+        mem[288*29 +: 288] = INIT_RAM_1D;
+        mem[288*30 +: 288] = INIT_RAM_1E;
+        mem[288*31 +: 288] = INIT_RAM_1F;
+        mem[288*32 +: 288] = INIT_RAM_20;
+        mem[288*33 +: 288] = INIT_RAM_21;
+        mem[288*34 +: 288] = INIT_RAM_22;
+        mem[288*35 +: 288] = INIT_RAM_23;
+        mem[288*36 +: 288] = INIT_RAM_24;
+        mem[288*37 +: 288] = INIT_RAM_25;
+        mem[288*38 +: 288] = INIT_RAM_26;
+        mem[288*39 +: 288] = INIT_RAM_27;
+        mem[288*40 +: 288] = INIT_RAM_28;
+        mem[288*41 +: 288] = INIT_RAM_29;
+        mem[288*42 +: 288] = INIT_RAM_2A;
+        mem[288*43 +: 288] = INIT_RAM_2B;
+        mem[288*44 +: 288] = INIT_RAM_2C;
+        mem[288*45 +: 288] = INIT_RAM_2D;
+        mem[288*46 +: 288] = INIT_RAM_2E;
+        mem[288*47 +: 288] = INIT_RAM_2F;
+        mem[288*48 +: 288] = INIT_RAM_30;
+        mem[288*49 +: 288] = INIT_RAM_31;
+        mem[288*50 +: 288] = INIT_RAM_32;
+        mem[288*51 +: 288] = INIT_RAM_33;
+        mem[288*52 +: 288] = INIT_RAM_34;
+        mem[288*53 +: 288] = INIT_RAM_35;
+        mem[288*54 +: 288] = INIT_RAM_36;
+        mem[288*55 +: 288] = INIT_RAM_37;
+        mem[288*56 +: 288] = INIT_RAM_38;
+        mem[288*57 +: 288] = INIT_RAM_39;
+        mem[288*58 +: 288] = INIT_RAM_3A;
+        mem[288*59 +: 288] = INIT_RAM_3B;
+        mem[288*60 +: 288] = INIT_RAM_3C;
+        mem[288*61 +: 288] = INIT_RAM_3D;
+        mem[288*62 +: 288] = INIT_RAM_3E;
+        mem[288*63 +: 288] = INIT_RAM_3F;
+        DOA = 18'd0;
+        DOB = 18'd0;
+        if (READ_MODE0 != 1'b0 || READ_MODE1 != 1'b0 || BIT_WIDTH_0 != 9 || BIT_WIDTH_1 != 9) begin
+            $display("RESULT ERROR DPX9B model: configuration not supported (%m)");
+            $finish;
+        end
+    end
+
+    wire [14:0] offa = {4'd0, ADA[13:3]} * 15'd9;
+    wire [14:0] offb = {4'd0, ADB[13:3]} * 15'd9;
+
+    always @(posedge CLKA) begin
+        if (CEA && BLKSELA == BLK_SEL_0) begin
+            if (RESETA) begin
+                DOA <= 18'd0;
+            end else if (WREA) begin
+                for (i = 0; i < 9; i = i + 1) begin
+                    if (WRITE_MODE0 == 2'd1) DOA[i] <= DIA[i];
+                    if (WRITE_MODE0 == 2'd2) DOA[i] <= mem[offa + i];
+                    mem[offa + i] <= DIA[i];
+                end
+            end else begin
+                for (i = 0; i < 9; i = i + 1)
+                    DOA[i] <= mem[offa + i];
+            end
+        end
+    end
+
+    always @(posedge CLKB) begin
+        if (CEB && BLKSELB == BLK_SEL_1) begin
+            if (RESETB) begin
+                DOB <= 18'd0;
+            end else if (WREB) begin
+                for (i = 0; i < 9; i = i + 1) begin
+                    if (WRITE_MODE1 == 2'd1) DOB[i] <= DIB[i];
+                    if (WRITE_MODE1 == 2'd2) DOB[i] <= mem[offb + i];
+                    mem[offb + i] <= DIB[i];
+                end
+            end else begin
+                for (i = 0; i < 9; i = i + 1)
+                    DOB[i] <= mem[offb + i];
+            end
+        end
+    end
+
+    wire unused = &{1'b0, OCEA, OCEB, DIA[17:9], DIB[17:9], ADA[2:0], ADB[2:0]};
 endmodule
 
 `default_nettype wire

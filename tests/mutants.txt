@@ -1487,3 +1487,37 @@
 @soc/rv32_soc.v
 -d_vreg  ? video_rdata : gpio_rdata;
 +gpio_rdata;
+
+# ------------------------------------------------------- fallback memories
+# soc/soc_ram_banks.v, soc_ram_lut.v, soc_bootrom_logic.v; caught by the
+# fallback designs' bootloader tests in 'make board-test'.
+
+== banks_fetch_wrong_bank: the fetch port's data comes from the bank the data port addressed
+@soc/soc_ram_banks.v
+-a_bank_q <= a_bank;
++a_bank_q <= b_bank;
+
+== banks_write_every_bank: a store writes the same byte in every bank
+@soc/soc_ram_banks.v
+-wire       we = b_we[l] && b_bank == k;
++wire       we = b_we[l];
+
+== banks_read_bank0: the data port always reads bank 0
+@soc/soc_ram_banks.v
+-assign b_rdata = b_q[32*b_bank_q +: 32];
++assign b_rdata = b_q[31:0];
+
+== lutram_lane1: LUT RAM byte lane 1 stores lane 0's data
+@soc/soc_ram_lut.v
+-if (b_we[1]) lane1[b_addr] <= b_wdata[15:8];
++if (b_we[1]) lane1[b_addr] <= b_wdata[7:0];
+
+== lutram_fetch_data_addr: the LUT RAM's fetch port reads at the data port's address
+@soc/soc_ram_lut.v
+-a_rdata <= {lane3[a_addr], lane2[a_addr], lane1[a_addr], lane0[a_addr]};
++a_rdata <= {lane3[b_addr], lane2[b_addr], lane1[b_addr], lane0[b_addr]};
+
+== bootrom_logic_halves_swapped: the LUT boot ROM delivers the two halves of each word swapped
+@soc/soc_bootrom_logic.v
+-rdata <= {hi[addr], lo[addr]};
++rdata <= {lo[addr], hi[addr]};

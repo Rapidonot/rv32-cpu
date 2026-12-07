@@ -14,8 +14,9 @@ steps, build their bitstreams, and keep january/bitstreams/ and its manifest.
                               the same benches and the counters' real
                               lengths ('gate')
   scripts/january.py gate     only the netlist simulations
-  scripts/january.py collect  copy the bitstreams of steps 1 to 3 and of the
-                              two board designs ('make synth') into
+  scripts/january.py collect  copy the bitstreams of steps 1 to 3, of the
+                              two board designs ('make synth') and of the
+                              three fallbacks ('make fallback-synth') into
                               january/bitstreams/ and write MANIFEST.txt:
                               commit, checksums, size and timing of each;
                               build the programs for the board into
@@ -63,6 +64,10 @@ STEPS = {
 BOARD = {
     "step4_soc": ROOT / "build/fpga",
     "step5_video": ROOT / "build/fpga-video",
+    # The fallbacks of fpga/tangnano9k/tn9k_fallbacks.v ('make fallback-synth').
+    "fallback_banks": ROOT / "build/fpga-banks",
+    "fallback_lut": ROOT / "build/fpga-lut",
+    "fallback_slow": ROOT / "build/fpga-slow",
 }
 STEP3_OK = re.compile(r"step3 [0-9a-f]{4} RAM=ok   p=- a=0000 g=00000000 w=00000000 "
                       r"FB=ok   p=- a=0000 g=0 w=0 ROM=ok   g=([0-9a-f]{8}) w=\1")
@@ -293,7 +298,8 @@ def collect():
                            f"fmax {f['fmax']:.2f} MHz"))
     for name, where in BOARD.items():
         if not (where / "passed.stamp").exists():
-            sys.exit(f"January kit: FAILED: {where.relative_to(ROOT)} has no bitstream that passed ('make synth')")
+            sys.exit(f"January kit: FAILED: {where.relative_to(ROOT)} has no bitstream that passed "
+                     f"('make synth', 'make fallback-synth')")
         shutil.copyfile(where / "tn9k.fs", dest / f"{name}.fs")
         s = (where / "summary.txt").read_text()
         lut = re.search(r"LUT sites.*?(\d+) of", s)[1]

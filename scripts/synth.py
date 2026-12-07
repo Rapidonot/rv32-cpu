@@ -93,8 +93,28 @@ VIDEO_BSRAM_EXPECTED = BSRAM_EXPECTED + [
 ]
 
 
+# --design banks, lut, slow: the fallback designs of
+# fpga/tangnano9k/tn9k_fallbacks.v, into build/fpga-<name>. name: (top
+# module, block RAMs expected, clocks nextpnr should find).
+FALLBACKS = {
+    # RAM as 16 blocks of 2048 x 8 (yosys uses the 9-bit-wide type for
+    # them), the boot ROM as in the design.
+    "banks": ("tn9k_banks", [("DPX9B", 16, {"BIT_WIDTH_0": 9, "BIT_WIDTH_1": 9, "READ_MODE0": 0,
+                                           "READ_MODE1": 0, "WRITE_MODE0": 0}),
+                             BSRAM_EXPECTED[1]], 1),
+    "lut": ("tn9k_lut", [], 1),
+    # One clock for nextpnr: the half-rate clock from the flip-flop (the
+    # oscillator drives nothing but that flip-flop). It is held to the same
+    # 27 MHz as the design although it runs at 13.5.
+    "slow": ("tn9k_slow", BSRAM_EXPECTED, 1),
+}
+LUT_RAM_BYTES = 512         # RAM_WORDS of tn9k_lut
+
+
 def sources():
     common = sorted((ROOT / "rtl").glob("*.v")) + sorted((ROOT / "soc").glob("*.v"))
+    if TOP in [f[0] for f in FALLBACKS.values()]:
+        return common + [ROOT / "fpga/tangnano9k/tn9k_top.v", ROOT / "fpga/tangnano9k/tn9k_fallbacks.v"]
     if TOP == VIDEO_TOP:
         return common + [ROOT / "fpga/tangnano9k/tn9k_video_top.v",
                          ROOT / "fpga/tangnano9k/tmds_encoder.v"]
@@ -138,17 +158,22 @@ def main():
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--param", action="append", default=[], metavar="NAME=VALUE")
-    ap.add_argument("--design", default="plain", choices=["plain", "video"])
+    ap.add_argument("--design", default="plain", choices=["plain", "video"] + sorted(FALLBACKS))
     a = ap.parse_args()
 
     global TOP, CST, BSRAM_EXPECTED
     video = a.design == "video"
+    n_clocks = 1
+    fallback = a.design in FALLBACKS
     if video:
         TOP, CST, BSRAM_EXPECTED = VIDEO_TOP, VIDEO_CST, VIDEO_BSRAM_EXPECTED
+    if fallback:
+        TOP, BSRAM_EXPECTED, n_clocks = FALLBACKS[a.design]
 
     experiment = bool(a.param) or a.seed != 1
     tag = "-".join(p.replace("=", "") for p in a.param) + (f"-seed{a.seed}" if a.seed != 1 else "")
-    out = ROOT / ("build/fpga" + ("-video" if video else "") + ("-" + tag.strip("-") if experiment else ""))
+    out = ROOT / ("build/fpga" + ("-video" if video else "") + ("-" + a.design if fallback else "") +
+                  ("-" + tag.strip("-") if experiment else ""))
     out.mkdir(parents=True, exist_ok=True)
     rel = out.relative_to(ROOT)
 
@@ -169,6 +194,8 @@ def main():
     sys.path.insert(0, str(ROOT / "scripts"))
     import build_boot
     boot_bytes = build_boot.build(RAM_BYTES, BOOT_AW, ROOT / "build/boot")
+    if a.design == "lut":
+        build_boot.build(LUT_RAM_BYTES, BOOT_AW, ROOT / "build/boot-lut")
 
     chparam = "".join(f"chparam -set {p.split('=')[0]} {p.split('=')[1]} {TOP}; " for p in a.param)
     srcs = " ".join(str(s.relative_to(ROOT)) for s in sources())
@@ -202,13 +229,14 @@ def main():
 
     lut, lut_all = util["LUT4"]
     problems = []
-    if lut > (1 - MIN_SPARE) * lut_all:
+    # (A fallback only has to fit: it is not what the roadmap's 15% is about.)
+    if lut > (1 - MIN_SPARE) * lut_all and not fallback:
         problems.append(f"LUTs: {lut} of {lut_all} used, less than {MIN_SPARE:.0%} spare")
     # One clock for all the logic. (In the video design nextpnr reports only
     # the pixel clock: the 135 MHz clock goes to the four serialisers and to
     # nothing in the fabric, so there is no path for it to time.)
-    if len(clocks) != 1:
-        problems.append(f"expected one clock, nextpnr found {sorted(clocks)}")
+    if len(clocks) != n_clocks:
+        problems.append(f"expected {n_clocks} clock(s), nextpnr found {sorted(clocks)}")
     if fmax < CLOCK_MHZ:
         problems.append(f"timing: {fmax:.2f} MHz, the board's clock is {CLOCK_MHZ:g} MHz")
     bsram = {t: n for t, n in kinds.items() if t in BSRAM_TYPES}

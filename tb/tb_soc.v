@@ -126,10 +126,10 @@ module tb_soc (
             image[i] = 32'd0;
         $readmemh(hex_file, image);
         for (i = 0; i < RAM_WORDS; i = i + 1) begin
-            soc.ram.lane0[i] = image[i][7:0];
-            soc.ram.lane1[i] = image[i][15:8];
-            soc.ram.lane2[i] = image[i][23:16];
-            soc.ram.lane3[i] = image[i][31:24];
+            soc.g_ram.ram.lane0[i] = image[i][7:0];
+            soc.g_ram.ram.lane1[i] = image[i][15:8];
+            soc.g_ram.ram.lane2[i] = image[i][23:16];
+            soc.g_ram.ram.lane3[i] = image[i][31:24];
         end
         cycles = 0;
         done   = 0;

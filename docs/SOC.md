@@ -120,6 +120,11 @@ Three rules follow from what is known to work on the board (`docs/FPGA.md`,
 - If the instruction port reads the word the data port is writing in the
   same cycle, the result is undefined (in simulation: deliberately wrong).
 
+Two other memories with the same ports exist for the fallback designs
+(`RAM_KIND`): `soc_ram_banks.v`, which splits each lane into banks of 2,048
+bytes so that every block RAM is 8 bits wide, and `soc_ram_lut.v`, which
+uses no block RAM. For the processor all three behave alike.
+
 The boot ROM is two arrays of 16-bit words, for the same reason, with its
 contents read from two hex files that `scripts/build_boot.py` writes from
 `sw/boot/boot.S`.
@@ -137,6 +142,8 @@ contents read from two hex files that `scripts/build_boot.py` writes from
 | `BPRED` | 1 | passed to the core: static branch prediction |
 | `BOOT_ROM` | 0 | 1: the boot ROM exists and the core starts in it. 0: the core starts at the beginning of RAM, which a testbench has filled |
 | `BOOT_AW` | 8 | address bits of the boot ROM: 2^8 words, 1 KiB |
+| `RAM_KIND` | 0 | how RAM is built: 0 `soc_ram.v` (the design), 1 `soc_ram_banks.v` (blocks of 2,048 x 8), 2 `soc_ram_lut.v` (LUT RAM, at most 128 words). 1 and 2 are for the fallback designs of `docs/FPGA.md` |
+| `BOOT_LOGIC` | 0 | 1: the boot ROM is built from LUTs (`soc_bootrom_logic.v`), for the fallback without block RAM |
 | `VIDEO` | 0 | 1: the framebuffer and video timing exist. The clock must then be the pixel clock of the video mode |
 | `FB_W`, `FB_H`, `FB_AW`, `FB_SCALE` | 160, 120, 15, 4 | framebuffer size, address bits (`FB_W` x `FB_H` <= 2^`FB_AW`, at most 15), and how many screen pixels a pixel is wide and high |
 | `H_ACTIVE`, `H_FP`, `H_SYNC`, `H_BP`, `V_ACTIVE`, `V_FP`, `V_SYNC`, `V_BP` | 720, 16, 62, 60, 480, 9, 6, 30 | the video mode: picture, front porch, sync pulse, back porch, in pixels and lines |

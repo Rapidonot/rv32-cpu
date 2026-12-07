@@ -12,14 +12,13 @@ bitstreams are in `january/bitstreams/` and the programs in
 `january/programs/`, prebuilt; `MANIFEST.txt` in each says what they were
 built from.
 
-Status of the kit (it is still being built; `PROGRESS.md` has the detail):
+What is in the kit (`PROGRESS.md` has the detail):
 
 | Part | State |
 |---|---|
 | Steps 1 to 5 of the ladder, with bitstreams | here |
 | Prebuilt programs for steps 4 and 5 | here |
-| Fallback: SoC without block RAM (RAM and ROM in LUTs) | **not built yet** |
-| Fallback: SoC on a slower clock | **not built yet** |
+| Three fallbacks for step 4: RAM in other block RAMs, no block RAM at all, half the clock | here, see "If step 4 fails" |
 | Steps for the operating system | the OS does not exist yet |
 
 ## What you need
@@ -154,10 +153,9 @@ anything has failed.
 
 `docs/FPGA.md`, "Block RAM", lists what is known to be shaky about block
 RAM with these tools on this chip, and what the design does about each
-point. If only `ROM` fails, steps 4 and 5 cannot work (the processor starts
-in the ROM) but the fix is local: the ROM can be built from LUTs. If `RAM`
-fails, the fallback without block RAM is the next thing to try, once it
-exists (see the status table at the top).
+point. Whatever fails here, go on to "If step 4 fails": the fallbacks there
+exist for exactly these cases (`RAM` fails: `fallback_banks`, then
+`fallback_lut`; `ROM` fails: `fallback_lut`, whose ROM is built from LUTs).
 
 ### Step 4: the processor
 
@@ -190,6 +188,24 @@ it answers; Ctrl-C leaves).
 | `boot` appears, the upload says the bootloader does not answer | The receive direction in the big design, or the port was still open in `screen` |
 | The upload answers `C` (sum does not match) or `T` (timeout) | Bytes are lost or damaged on the way in. Try again; if it persists, it is the receive path at speed or RAM writes. Step 3 passing makes RAM less likely |
 | `K`, then nothing, or garbage, or it stops part way | The program was loaded and started and then went wrong: RAM contents, or the processor. Try `january/programs/tiny.bin` (86 bytes, prints one line, uses no RAM beyond itself). If `tiny` works and `hello` does not, write down exactly where `hello`'s output stops: each of its lines tests one thing (`sw/hello/hello.c`) |
+
+### If step 4 fails: three fallbacks
+
+Each is the step 4 design with one thing changed, loaded and used the same
+way (`boot` on reset, then `scripts/upload.py`). They are built and
+simulated like the design itself; `docs/FPGA.md`, "Fallbacks", describes
+them.
+
+| Try | When | Command | What it tells you |
+|---|---|---|---|
+| `fallback_banks.fs` | step 3 reported `RAM=FAIL`, or step 4 prints `boot` but programs fail | `openFPGALoader -b tangnano9k -m january/bitstreams/fallback_banks.fs`, then `hello.bin` as in step 4 | The RAM is built from blocks 8 bits wide instead of 2, the shape the tools' own hardware tests cover. If this works and step 4 does not, 2-bit-wide dual-port block RAM is broken with these tools, and this design is simply the one to use from now on (the HDMI design would need the same change: parameter `RAM_KIND` of `rv32_soc`) |
+| `fallback_lut.fs` | step 3 reported `ROM=FAIL`, or nothing with block RAM works | `openFPGALoader -b tangnano9k -m january/bitstreams/fallback_lut.fs`, then `scripts/upload.py PORT --bin january/programs/tiny.bin` | No block RAM anywhere: 512 bytes of RAM and the boot ROM are made of LUTs. `boot` on reset means the processor and the ROM contents are fine; `tiny` printing its line means loading and running work. Only `tiny.bin` fits (the others answer `S`: too long). If this works and nothing else does, the processor is sound and the problem is block RAM |
+| `fallback_slow.fs` | step 4 works sometimes, or stops at different places | `openFPGALoader -b tangnano9k -m january/bitstreams/fallback_slow.fs`, then `hello.bin` | The same design at 13.5 MHz. If this is reliable and step 4 is not, the design does not meet timing at 27 MHz on the real chip, whatever nextpnr reports. Everything takes twice as long; the serial port's bit rate is the same |
+
+If `fallback_lut` shows no `boot` either, the fault is not in memory: reset
+(see the first row of step 4's table), or the processor design itself on
+this chip. That is the case to hand to the assistant with everything noted
+so far.
 
 ### Step 5: a picture
 
@@ -253,7 +269,7 @@ first.
 |---|---|
 | `rtl/` | the processor. `docs/ARCHITECTURE.md` |
 | `soc/` | RAM, boot ROM, UART, timer, GPIO, video. `docs/SOC.md` has the memory map |
-| `fpga/tangnano9k/` | the two board designs: `tn9k_top.v` (step 4) and `tn9k_video_top.v` (step 5, with PLL and DVI output), their pin files, `tmds_encoder.v`. `docs/FPGA.md` |
+| `fpga/tangnano9k/` | the two board designs: `tn9k_top.v` (step 4) and `tn9k_video_top.v` (step 5, with PLL and DVI output), their pin files, `tmds_encoder.v`; `tn9k_fallbacks.v`, the three fallbacks, which are `tn9k_top` with other parameters. `docs/FPGA.md` |
 | `january/src/` | the designs of steps 1 to 3 |
 | `january/tb/` | their testbenches |
 | `january/bitstreams/`, `january/programs/` | prebuilt files with `MANIFEST.txt` |
@@ -270,6 +286,7 @@ Gowin, Apicula's `gowin_pack`. Then:
 
 ```
 make synth                        # steps 4 and 5: build/fpga/tn9k.fs, build/fpga-video/tn9k.fs
+make fallback-synth               # the fallbacks: build/fpga-banks, -lut, -slow /tn9k.fs
 python3 scripts/january.py build  # steps 1 to 3: build/january/<step>/<step>.fs
 make january                      # all of it, tests included, and refresh january/bitstreams/
 ```
@@ -292,6 +309,10 @@ their pins from `tn9k.cst` too.
 | 4 | the processor, the bootloader, reset from the button | the large design: timing, synthesis, reset |
 | 5 | PLL, clock divider, serialisers, differential outputs, the video mode | the PLL (nothing runs), or the HDMI side (everything runs, no picture) |
 
+The fallbacks are not steps: each changes one thing about step 4 (the shape
+of the RAM's blocks; block RAM at all; the clock frequency), so that which
+of them works says which of those was the problem.
+
 ### What the simulations cover, and what they do not
 
 Covered, by `make check`:
@@ -306,6 +327,9 @@ Covered, by `make check`:
   bootloader at the real UART rate; for step 5 a DVI receiver in the
   testbench decodes the HDMI pins and the frames are compared pixel by
   pixel (`make board-test`, `make board-gate`).
+- The three fallbacks the same way (`make fallback-test` as RTL, in `make
+  check`; `make fallback-gate` as netlists): the full bootloader test with
+  `sw/hello` on `banks` and `slow`, `sw/tiny` on `lut`.
 
 Not covered by anything:
 
@@ -339,4 +363,7 @@ All of it. In particular:
    stand-in on a pseudo-terminal).
 7. Timing at 27 MHz beyond nextpnr's report (30 to 40 MHz depending on the
    design and the placement seed).
-8. Writing the bitstream to flash (`openFPGALoader -f`).
+8. The fallbacks, including the divided clock of `fallback_slow` (a
+   flip-flop's output used as a clock) and LUT RAM as yosys builds it
+   (which the processor's register file also relies on in every design).
+9. Writing the bitstream to flash (`openFPGALoader -f`).

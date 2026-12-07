@@ -44,6 +44,9 @@ module tb_board (
 );
     parameter [15:0] BIT   = 16'd234;
     parameter        VIDEO = 0;
+    // 1, 2, 3: one of the fallback designs of tn9k_fallbacks.v instead
+    // (banks, lut, slow).
+    parameter        FALLBACK = 0;
 
     wire       uart_tx;             // from the board
     reg        uart_rx;             // to the board
@@ -65,6 +68,33 @@ module tb_board (
                 .tmds_d_p   (tmds_d_p),
                 .tmds_d_n   (tmds_d_n)
             );
+        end else if (FALLBACK == 1) begin : g_banks
+            tn9k_banks board (
+                .clk        (clk),
+                .btn_rst_n  (btn_rst_n),
+                .btn_user_n (user_btn),
+                .uart_tx    (uart_tx),
+                .uart_rx    (uart_rx),
+                .led_n      (led_n)
+            );
+        end else if (FALLBACK == 2) begin : g_lut
+            tn9k_lut board (
+                .clk        (clk),
+                .btn_rst_n  (btn_rst_n),
+                .btn_user_n (user_btn),
+                .uart_tx    (uart_tx),
+                .uart_rx    (uart_rx),
+                .led_n      (led_n)
+            );
+        end else if (FALLBACK == 3) begin : g_slow
+            tn9k_slow board (
+                .clk        (clk),
+                .btn_rst_n  (btn_rst_n),
+                .btn_user_n (user_btn),
+                .uart_tx    (uart_tx),
+                .uart_rx    (uart_rx),
+                .led_n      (led_n)
+            );
         end else begin : g_plain
             tn9k_top board (
                 .clk        (clk),
@@ -74,6 +104,8 @@ module tb_board (
                 .uart_rx    (uart_rx),
                 .led_n      (led_n)
             );
+        end
+        if (VIDEO == 0) begin : g_nohdmi
             assign tmds_clk_p = 1'b0;
             assign tmds_clk_n = 1'b0;
             assign tmds_d_p   = 3'b000;

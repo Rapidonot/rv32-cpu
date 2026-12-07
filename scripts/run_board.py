@@ -50,7 +50,13 @@ def program(name, march):
     return data, (run_soc.SW / name / "expected.txt").read_text(), leds.read_text().strip() if leds.exists() else None
 
 
-def simulator(sim, video=False):
+FALLBACKS = {"banks": 1, "lut": 2, "slow": 3}    # FALLBACK in tb/tb_board.v
+LUT_RAM_BYTES = 512         # RAM_WORDS of tn9k_lut in fpga/tangnano9k/tn9k_fallbacks.v
+
+
+def simulator(sim, video=False, fallback=None):
+    if fallback:
+        return [str(isa.BUILD / f"sim_board_{fallback}{'_gate' if sim == 'gate' else ''}" / "Vtb_board")]
     if video:
         # The design with HDMI: tb/tb_vboard.v, as RTL or as its netlist.
         return [str(isa.BUILD / ("sim_vboard_gate" if sim == "gate" else "sim_vboard") / "Vtb_vboard")]
@@ -71,6 +77,9 @@ def main():
                          "scripts/run_video.py checks those of the SoC")
     ap.add_argument("--prog", default="hello")
     ap.add_argument("--march", default="rv32imac")
+    ap.add_argument("--fallback", choices=sorted(FALLBACKS),
+                    help="one of the fallback designs (tn9k_fallbacks.v). 'lut' has 512 bytes "
+                         "of RAM: use --test quick, which loads only sw/tiny")
     ap.add_argument("--max-cycles", type=int, default=80_000_000)
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
@@ -79,6 +88,8 @@ def main():
         # The RTL reads the ROM's contents when the simulation starts; the
         # netlist has them built in.
         build_boot.build(RAM_BYTES, BOOT_AW, isa.ROOT / "build/boot")
+        if a.fallback == "lut":
+            build_boot.build(LUT_RAM_BYTES, BOOT_AW, isa.ROOT / "build/boot-lut")
     tiny, tiny_out, tiny_leds = program("tiny", "rv32i")
     script, expected, leds = [], "boot\n", tiny_leds
     if a.test == "full":
@@ -105,12 +116,12 @@ def main():
 
     out_dir = isa.BUILD / "board"
     out_dir.mkdir(parents=True, exist_ok=True)
-    script_file = out_dir / f"script.{a.sim}.{a.test}{'.video' if a.video else ''}.hex"
+    script_file = out_dir / f"script.{a.sim}.{a.test}{'.video' if a.video else ''}{'.' + a.fallback if a.fallback else ''}.hex"
     # Padded to the size of the testbench's array with its end marker: Icarus
     # warns, on standard output, about a file shorter than the memory.
     script += [0xffff] * (65536 - len(script))
     script_file.write_text("".join(f"{w:04x}\n" for w in script))
-    cmd = simulator(a.sim, a.video) + [f"+script={script_file}", f"+max_cycles={a.max_cycles}"]
+    cmd = simulator(a.sim, a.video, a.fallback) + [f"+script={script_file}", f"+max_cycles={a.max_cycles}"]
     prefix = None
     if a.video:
         import video
@@ -145,7 +156,8 @@ def main():
         seen = "; 2 frames decoded from the HDMI pins have the mode's timing and the expected pictures"
     what = {"verilator": "RTL, Verilator", "iverilog": "RTL, Icarus",
             "gate": "netlist after synthesis, Verilator"}[a.sim]
-    label = f"Board{' with HDMI' if a.video else ''}, {a.test} bootloader test ({what})"
+    which = " with HDMI" if a.video else f", fallback '{a.fallback}'," if a.fallback else ""
+    label = f"Board{which} {a.test} bootloader test ({what})"
     if problems:
         print(f"{label}: FAILED")
         for p in problems:

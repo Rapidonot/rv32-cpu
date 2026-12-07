@@ -116,16 +116,18 @@ Apicula: the rules of this project forbid opening issues.
 
   | | Plain | With HDMI | Of |
   |---|---|---|---|
-  | LUT sites | 6,162 (71.3%) | 6,734 (77.9%; 22.1% spare, 15% needed) | 8,640 |
+  | LUT sites | 6,143 (71.1%) | 6,781 (78.5%; 21.5% spare, 15% needed) | 8,640 |
   | Flip-flops | 1,487 | 1,670 | 6,480 |
   | Block RAMs | 18 | 23 (5 for the framebuffer, 4,096 x 4 each) | 26 |
-  | fmax | 39.81 MHz | 35.30 MHz | 27 needed |
+  | fmax | 40.47 MHz | 36.68 MHz | 27 needed |
 
-  The plain design's fmax was 38.49 MHz in the last run and 34.26 MHz in
-  the first gate of this one (after the change to the reset registers,
-  6,167 sites) and 39.81 after the SoC got its video ports (6,162 sites
-  again). None of these changes touch the critical path: it is placement
-  noise, and the margin should be read as "30 to 40 MHz".
+  These are the final builds of the run. Earlier in it the same two
+  designs, before the memory was moved one level down in the hierarchy for
+  the fallbacks (no change of logic), gave 6,162 sites and 39.81 MHz, and
+  6,734 sites and 35.30 MHz; the plain design also gave 6,167 sites and
+  34.26 MHz after nothing but the change to its reset registers, and 38.49
+  MHz in the last run. It is placement noise: read the margin as "30 to
+  40 MHz".
 - **`tb/tb_vboard.v`, `tb/tmds_monitor.v`, `tb/gowin_video_sim.v`**: the
   board design with HDMI in simulation. The monitor is a DVI receiver: it
   samples the pairs ten times per pixel, finds the word boundary from
@@ -202,30 +204,89 @@ Apicula: the rules of this project forbid opening issues.
 - A full `make mutants` has still not been rerun since the multiplier
   change of the third run.
 
-### January kit (K1), begun
+### January kit (K1)
 
-In the repository after this run, not yet in the gate: `january/src/`
-(steps 1 to 3 of the ladder), `january/tb/`, `scripts/january.py`,
-`january/START_HERE.md`. What has been shown, by commands anyone can rerun:
+`january/` and `scripts/january.py`; `make january` rebuilds everything in
+it, `make january-test` is in the gate. `january/START_HERE.md` is the
+document for the day the board arrives, with the handoff section for the
+assistant.
 
-- `python3 scripts/january.py test`: step 1 (one LED blinks), step 2 (UART
-  banner and echo) and step 3 (a state machine that tests the SoC's own
-  memories and reports over the UART) pass as RTL on Icarus, from their
-  pins, with the UART at its real rate.
-- `python3 scripts/january.py prove`: seven faults injected into copies of
-  the memories are each reported by step 3. Two were missed at first: a
-  store that writes all four byte lanes (the test wrote the other lanes'
-  old contents, so nothing changed: it now writes their complement), and a
-  word that is never written (unknown in simulation, and the comparison
-  let unknown pass: it is now "equal, else fail").
-- `python3 scripts/january.py build`: bitstreams for the three steps; step
-  3 becomes exactly the SoC's block RAMs (16 of 8,192 x 2, 5 of 4,096 x 4,
-  2 ROM blocks; the script fails otherwise). The first attempt did not:
-  with one address on both ports yosys merged them and built the memories
-  from LUT RAM, which does not fit. The second port now has its own
-  address.
+**The ladder**, each step its own bitstream in `january/bitstreams/`:
 
-Not done: see the last lines of this entry and ROADMAP.md, K1.
+| Step | Design | Size | Simulated |
+|---|---|---|---|
+| 1 | `january/src/step1_blink.v`: one LED blinks | 28 LUT sites, 25 flip-flops | RTL; netlist to the first change of the LED (16.8 million cycles) |
+| 2 | `step2_uart.v`: banner, then echo | 201 LUT sites | RTL and netlist: banner, three bytes echoed |
+| 3 | `step3_bram.v`: a state machine tests the SoC's own memories (`soc_ram.v`, the framebuffer memory, `soc_bootrom.v`) and reports over the UART; no processor | 1,376 LUT sites, 23 block RAMs | RTL, three passes; netlist, one pass |
+| 4 | `tn9k_top.v`, the plain design | see above | `make board-test`, `make board-gate` |
+| 5 | `tn9k_video_top.v`, with HDMI | see above | the same |
+
+Steps 1 to 3 are tested from their pins with the UART at its real rate
+(`january/tb/tb_steps.v`, Icarus), as RTL with short counters and as the
+netlists yosys wrote with the real ones. Things the kit's own tests found:
+
+- **Step 3's test had two holes**, found by injecting faults before trusting
+  it (`scripts/january.py prove`, in the gate: seven faults in copies of the
+  memories, each must be reported). A store that writes all four byte lanes
+  went unnoticed, because the test wrote the other lanes' old contents and
+  nothing changed: it now writes their complement. A word that is never
+  written went unnoticed in simulation, because the comparison let an
+  unknown value pass: it is now "equal, else fail". Seven of seven now.
+- **Step 3 did not contain block RAM at first.** Both ports of each memory
+  had the same address; yosys merged them into one read port and built
+  the memories from LUT RAM (5,296 cells, of 270 available). The second
+  port now has its own address, and the build fails unless the block RAMs
+  are exactly the SoC's (16 of 8,192 x 2, 5 of 4,096 x 4, 2 ROM blocks).
+- **`"\r"` in a Verilog string.** Step 2's banner ended in `"\r\n"`.
+  Icarus and yosys read `\r` differently (it is not standard Verilog), so
+  the RTL simulation and its own testbench agreed with each other and the
+  netlist sent something else. The netlist simulation caught it; the bytes
+  are now written as numbers. Nothing under `rtl/`, `soc/` or `fpga/` has
+  such a string.
+
+**Fallbacks** (`fpga/tangnano9k/tn9k_fallbacks.v`, `docs/FPGA.md`,
+"Fallbacks"), built and simulated now, as CLAUDE.md asks:
+
+| Bitstream | What | nextpnr | Tested |
+|---|---|---|---|
+| `fallback_banks` | RAM as 16 blocks of 2,048 x 8 (`soc/soc_ram_banks.v`), the width Apicula's hardware tests cover | 6,372 LUT sites, 18 block RAMs, 30.07 MHz | full bootloader test with `sw/hello`, RTL and netlist |
+| `fallback_lut` | no block RAM: 512 bytes of LUT RAM (`soc/soc_ram_lut.v`), boot ROM in LUTs (`soc/soc_bootrom_logic.v`) | 7,866 LUT sites (91%), 0 block RAMs, 32.41 MHz | `sw/tiny` loaded and run, RTL and netlist |
+| `fallback_slow` | the plain design at 13.5 MHz from a flip-flop dividing the oscillator | 6,182 LUT sites, 18 block RAMs, 31.32 MHz | full bootloader test, RTL and netlist |
+
+The RTL tests are in `make board-test` (`make fallback-test`); the netlist
+tests are `make fallback-gate`, which `make january` runs, not the gate
+(three more place-and-route runs of five minutes each). `tb/gowin_bsram_sim.v`
+has a third block RAM model for `fallback_banks`, the 9-bit-wide dual-port
+type that yosys chooses for 2,048 x 8.
+
+**Prebuilt programs** in `january/programs/` (`tiny`, `hello`, `echo`,
+`fbtest`, `demo` repeating), so that January needs neither the FPGA tools
+nor a compiler: `openFPGALoader` and Python are enough.
+
+**`make january-test`** (in the gate) runs the RTL tests of steps 1 to 3,
+the fault proof, and `scripts/january.py verify`: every file in
+`january/bitstreams/` and `january/programs/` has the checksum its manifest
+lists, and nothing those files are built from (`rtl/`, `soc/`, `fpga/`,
+`january/src/`, the bootloader, the programs' sources) has changed since
+the commit the manifest names. So a change to the design without `make
+january` turns the gate red: that is how "keep it current" is enforced.
+K1-RESULT
+
+What the kit does not have, or what is weaker than it sounds:
+
+- The netlist simulations of steps 1 to 3 and of the fallbacks are not in
+  the gate, only in `make january`. They ran in this run; the gate checks
+  that the committed files are the ones built from the current sources,
+  not that they still pass.
+- "Demo" and "OS" steps: the demo is part of step 5 (as a program to
+  upload); there is no OS yet.
+- Step 3 tests the memories with one access pattern (a write or a read
+  every other cycle). The processor reads RAM in every cycle and writes
+  back to back; step 4 is where that is tried.
+- `fallback_lut` can only run programs of up to 512 bytes, in practice
+  `sw/tiny`.
+- Bitstream checksums depend on the tools' versions; `MANIFEST.txt` names
+  them. I did not check that a second build gives the same checksums.
 
 ## 2026-12-07 - third note from the owner (not a scheduled run)
 
