@@ -1236,6 +1236,9 @@ static int run_stream(FILE *f) {
         text = realloc(text, len + n + 1);
         memcpy(text + len, line, n + 1);
         len += n;
+        /* A line longer than the buffer (or than the console lets through
+         * at once) comes in pieces: nothing is run before its end. */
+        if (text[len - 1] != '\n' && !feof(f)) continue;
         if (run_text(text) < 0) continue;       /* not complete: read on */
         len = 0;
     }

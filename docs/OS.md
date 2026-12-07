@@ -351,7 +351,7 @@ the script.
 | `script` | scripts run with `sh`, by name and with `.`; arguments, `"$@"`, `shift`, `exit`; `break` and `continue`; a script written at the console with `cat >`; one that loops forever into `head` |
 | `edit` | four visits to the editor: typing, moving, find (also around the end of the text), go to line, cut and paste, save; leaving without saving; paging through a longer file; then `cat` of what was saved |
 
-All five run on the reference model and on the RTL in Verilator (119
+All five run on the reference model and on the RTL in Verilator (124
 million clock cycles together), `hello` on Icarus too.
 
 **How the typing works** (`tb/tb_soc.v`, `+uart_idle`; the reference model
