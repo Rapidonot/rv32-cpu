@@ -23,6 +23,8 @@
  *   +disk=<file>       with +soc=1: the contents of the disk (raw bytes)
  *   +disk_out=<file>   where to write the disk's contents when the run ends,
  *                      however it ends
+ *   +disk_cut=<n>      power loss: end the run (RESULT TIMEOUT) right after
+ *                      the n-th word written to the disk
  *
  * Deliberately written as a direct transcription of the ISA manual, sharing
  * no code or structure with the RTL. Extend it with every new core feature.
@@ -226,6 +228,7 @@ static int         soc_exit;        /* the program sent 0x04 */
 #define DISK_SIZE_REG 0x10020000u
 static uint8_t *disk;
 static uint32_t disk_bytes;
+static uint64_t disk_writes, disk_cut;  /* words written; +disk_cut (0: never) */
 static int in_disk(uint32_t addr) { return soc && (uint32_t)(addr - DISK_ADDR) < disk_bytes; }
 
 static uint64_t mtime64(void) { return (uint64_t)mtime[1] << 32 | mtime[0]; }
@@ -535,7 +538,11 @@ static uint32_t read_byte(uint32_t addr) {          /* addr is physical and mapp
 
 static void write_byte(uint32_t addr, uint32_t v) { /* addr is mapped */
     if (in_ram(addr)) { ram[addr - RAM_BASE] = (uint8_t)v; return; }
-    if (in_disk(addr)) { disk[addr - DISK_ADDR] = (uint8_t)v; return; }
+    if (in_disk(addr)) {
+        disk[addr - DISK_ADDR] = (uint8_t)v;
+        if ((addr & 3) == 0) disk_writes++;
+        return;
+    }
     if (soc_special(addr)) {
         if (addr == UART_ADDR) uart_send(v & 0xff);
         return;                                     /* RXDATA and the inputs: read only */
@@ -674,6 +681,8 @@ int main(int argc, char **argv) {
     if (typed) uart_typed = typed;
     const char *diskname = arg_val(argc, argv, "+disk=");
     const char *diskout  = arg_val(argc, argv, "+disk_out=");
+    const char *cutarg = arg_val(argc, argv, "+disk_cut=");
+    if (cutarg) disk_cut = strtoull(cutarg, NULL, 10);
     if (diskname) {
         FILE *df = fopen(diskname, "rb");
         long len = 0;
@@ -782,7 +791,14 @@ int main(int argc, char **argv) {
         if (soc) {
             uart_tick();
             if (soc_exit) {
-                printf("RESULT EXIT leds=%02x cycles=%llu\n", gpio_out, (unsigned long long)n);
+                if (disk) printf("RESULT EXIT leds=%02x disk_writes=%llu cycles=%llu\n", gpio_out,
+                                 (unsigned long long)disk_writes, (unsigned long long)n);
+                else printf("RESULT EXIT leds=%02x cycles=%llu\n", gpio_out, (unsigned long long)n);
+                break;
+            }
+            if (disk_cut && disk_writes >= disk_cut) {
+                printf("\nRESULT TIMEOUT power cut after %llu disk writes, cycles=%llu\n",
+                       (unsigned long long)disk_writes, (unsigned long long)n);
                 break;
             }
         }

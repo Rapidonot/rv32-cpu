@@ -113,8 +113,10 @@ def build_disk(hexf, blocks=2048):
     return disk
 
 
-def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None):
+def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None, disk_cut=0):
     args = [f"+hex={hexf}", f"+max_cycles={max_cycles}"]
+    if disk_cut:
+        args.append(f"+disk_cut={disk_cut}")
     if disk:
         args.append(f"+disk={disk}")
     if disk_out:
