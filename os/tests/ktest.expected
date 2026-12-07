@@ -12,6 +12,7 @@ ok   file descriptors
 ok   sbrk
 ok   sleep, uptime, yield
 ok   kill
+ok   process groups, refused signals, the process table
 ok   time slices
 ok   stack growth and its limit
 type a line>hello kernel
@@ -23,5 +24,5 @@ ok   bad pointers in system calls
 ok   running out of memory
 ok   fork until it fails
 ok   fork with little memory
-20 tests, 0 failed
+21 tests, 0 failed
 init exited, status 0: stopping

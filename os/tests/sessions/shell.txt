@@ -11,6 +11,7 @@ echo one > a; echo two >> a; echo three >> a; cat a
 sort < a > b; cat b; sort -r a | head -1
 cp a c; mv b d; ls
 cmp a c && echo the same
+cp /bin/sh big; cmp /bin/sh big && ./big -c 'echo a copy of the shell runs'; rm big
 cmp a d || echo not the same
 ln a e; ls -l; rm a c d e; ls; echo "status $?"
 mkdir -p x/y/z; touch x/y/z/f; echo x/*/*/*; rmdir x; rm -r x; ls -a
@@ -18,7 +19,7 @@ nosuchcommand; echo status $?
 cat /nosuchfile 2> err; echo status $?; cat err; rm err
 N=3; echo "N is $N" 'and $N stays' and \$N too, ${N}rd
 echo /bin/s* /bin/[a-c]* /bin/?? /bin/z*
-echo $(ls /bin | wc -l) programs, $((6 * 7 - 2)) and $((N > 2))
+echo $(ls /bin | wc -l) programs, $((6 * 7 - 2)) and $((N > 2)) and $((2 + 3 * 4)) and $(((2 + 3) * -4 % 7))
 for f in /home/*.txt /home/c*; do wc -c $f; done
 i=0; while [ $i -lt 3 ]; do echo round $i; i=$((i + 1)); done
 if [ -f /home/poem.txt ] && [ ! -d /home/poem.txt ]; then echo a file; else echo not a file; fi

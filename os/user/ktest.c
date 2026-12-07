@@ -388,6 +388,91 @@ static int t_kill(void) {
     return 0;
 }
 
+/* The slot of process pid in the table, through procinfo; -1 if none. */
+static int info_of(int pid, struct procinfo *pi) {
+    int r;
+    for (int slot = 0; (r = procinfo(slot, pi)) >= 0; slot++)
+        if (r == 1 && pi->pid == pid) return slot;
+    return -1;
+}
+
+/* Process groups (a shell's jobs), signals a process will not take, the
+ * process table as ps sees it, and the console's control call. */
+static int t_groups(void) {
+    struct procinfo pi;
+    int st, me = getpid(), fds[2];
+    char c;
+    CHECK(info_of(me, &pi) >= 0 && pi.ppid == runner_pid && pi.pgid == runner_pid && pi.state == 2);
+    CHECK(pi.pages > 3 && strcmp(pi.name, "init") == 0);
+    /* The runner waits for us (or is about to again: an orphan's end wakes it). */
+    CHECK(info_of(runner_pid, &pi) >= 0 && pi.ppid == 0 && (pi.state == 3 || pi.state == 1));
+    CHECK(info_of(12345, &pi) == -1);
+    CHECK(procinfo(-1, &pi) == -1 && procinfo(32, &pi) == -1 && procinfo(1000000, &pi) == -1);
+    CHECK(procinfo(0, (struct procinfo *)0x80004000u) == -1 && procinfo(0, (struct procinfo *)8) == -1);
+    CHECK(procinfo(0, (struct procinfo *)(void *)info_of) == -1);     /* its own code: read-only */
+
+    /* A group of its own; children are born into it; killpg reaches all
+     * of the group and nobody else. */
+    CHECK(setpgid(0, 0) == 0 && info_of(me, &pi) >= 0 && pi.pgid == me);
+    CHECK(pipe(fds) == 0);
+    int a = fork();
+    if (a == 0) { write(fds[1], "a", 1); sleep(1000000); exit(0); }
+    int b = fork();
+    if (b == 0) { setpgid(0, 0); write(fds[1], "b", 1); sleep(1000000); exit(0); }
+    int d = fork();
+    if (d == 0) { write(fds[1], "d", 1); sleep(1000000); exit(0); }
+    CHECK(a > 0 && b > 0 && d > 0);
+    CHECK(read(fds[0], &c, 1) == 1 && read(fds[0], &c, 1) == 1 && read(fds[0], &c, 1) == 1);
+    CHECK(info_of(a, &pi) >= 0 && pi.pgid == me && pi.ppid == me);
+    CHECK(info_of(b, &pi) >= 0 && pi.pgid == b);
+    CHECK(setpgid(d, b) == 0 && info_of(d, &pi) >= 0 && pi.pgid == b);      /* a child, into another group */
+    CHECK(setpgid(runner_pid, me) == -1 && setpgid(12345, 0) == -1 && setpgid(-1, 0) == -1 && setpgid(0, -5) == -1);
+    CHECK(killpg(b, 0) == 0 && killpg(12345, SIGTERM) == -1 && killpg(0, SIGTERM) == -1 && killpg(-1, SIGTERM) == -1);
+    CHECK(killpg(b, 99) == -1);
+    CHECK(killpg(b, SIGTERM) == 0);
+    CHECK(wait(b, &st, 0) == b && WTERMSIG(st) == SIGTERM);
+    CHECK(wait(d, &st, 0) == d && WTERMSIG(st) == SIGTERM);
+    CHECK(wait(a, &st, WNOHANG) == 0);                                      /* not in that group */
+    CHECK(killpg(b, 0) == -1);                                              /* nobody is left in it */
+
+    /* SIGINT and SIGTERM can be refused, and the refusal is inherited;
+     * nothing else can. The group signal passes over those who refuse. */
+    CHECK(sigign(1u << SIGTERM) == 0 && sigign(0xffffffffu) == (int)(1u << SIGTERM));
+    CHECK(sigign((1u << SIGINT) | (1u << SIGTERM)) == (int)SIG_IGNORABLE);
+    int e = fork();
+    if (e == 0) { write(fds[1], "e", 1); sleep(1000000); exit(0); }
+    CHECK(e > 0 && read(fds[0], &c, 1) == 1);
+    CHECK(kill(e, SIGTERM) == 0 && kill(e, SIGINT) == 0 && kill(me, SIGINT) == 0);
+    CHECK(sleep(2) == 0 && wait(e, &st, WNOHANG) == 0);                     /* still there, and so are we */
+    CHECK(info_of(e, &pi) >= 0 && pi.pgid == me);
+    CHECK(killpg(me, SIGINT) == 0);                                        /* a takes it; e and we do not */
+    CHECK(wait(a, &st, 0) == a && WTERMSIG(st) == SIGINT);
+    CHECK(wait(e, &st, WNOHANG) == 0);
+    CHECK(kill(e, SIGKILL) == 0 && wait(e, &st, 0) == e && WTERMSIG(st) == SIGKILL);
+    /* A fault is not a signal one can refuse. */
+    e = fork();
+    if (e == 0) { sigign(0xffffffffu); exit(*(volatile int *)0); }
+    CHECK(wait(e, &st, 0) == e && WTERMSIG(st) == SIGSEGV);
+    CHECK(sigign(0) == (int)SIG_IGNORABLE);
+
+    /* A process that waits for a pipe is seen asleep, a dead one as a zombie. */
+    int rd[2];
+    CHECK(pipe(rd) == 0);
+    e = fork();
+    if (e == 0) { read(rd[0], &c, 1); exit(0); }
+    CHECK(e > 0 && sleep(1) == 0 && info_of(e, &pi) >= 0 && pi.state == 3);
+    CHECK(write(rd[1], "x", 1) == 1 && sleep(1) == 0 && info_of(e, &pi) >= 0 && pi.state == 4 && pi.pages == 0);
+    CHECK(wait(e, &st, 0) == e && info_of(e, &pi) == -1);
+
+    /* The console's control call. */
+    CHECK(consctl(CONS_ISATTY, 0) == 1 && consctl(CONS_ISATTY, fds[0]) == 0 && consctl(CONS_ISATTY, 99) == 0);
+    CHECK(consctl(CONS_GETMODE, 0) == 0 && consctl(CONS_SETMODE, 2) == -1 && consctl(CONS_SETMODE, CONS_RAW) == 0);
+    CHECK(consctl(CONS_GETMODE, 0) == CONS_RAW && consctl(CONS_SETMODE, 0) == 0 && consctl(CONS_GETMODE, 0) == 0);
+    CHECK(consctl(CONS_GETFG, 0) == 0 && consctl(CONS_SETFG, me) == 0 && consctl(CONS_GETFG, 0) == me);
+    CHECK(consctl(CONS_SETFG, 0) == 0 && consctl(CONS_INTR, 0) == 0 && consctl(99, 0) == -1);
+    return 0;
+}
+
 /* Three processes that only compute all get the processor and finish. */
 static int t_timeslice(void) {
     int fds[2], st;
@@ -712,6 +797,7 @@ static const struct test { const char *name; int (*fn)(void); } tests[] = {
     { "sbrk", t_sbrk },
     { "sleep, uptime, yield", t_sleep },
     { "kill", t_kill },
+    { "process groups, refused signals, the process table", t_groups },
     { "time slices", t_timeslice },
     { "stack growth and its limit", t_stack },
     { "console input", t_console },

@@ -46,6 +46,8 @@ c
 d
 $ cmp a c && echo the same
 the same
+$ cp /bin/sh big; cmp /bin/sh big && ./big -c 'echo a copy of the shell runs'; rm big
+a copy of the shell runs
 $ cmp a d || echo not the same
 a d differ: byte 6, line 2
 not the same
@@ -70,8 +72,8 @@ $ N=3; echo "N is $N" 'and $N stays' and \$N too, ${N}rd
 N is 3 and $N stays and $N too, 3rd
 $ echo /bin/s* /bin/[a-c]* /bin/?? /bin/z*
 /bin/sh /bin/sleep /bin/sort /bin/cat /bin/cmp /bin/cp /bin/cp /bin/ln /bin/ls /bin/mv /bin/ps /bin/rm /bin/sh /bin/wc /bin/z*
-$ echo $(ls /bin | wc -l) programs, $((6 * 7 - 2)) and $((N > 2))
-24 programs, 40 and 1
+$ echo $(ls /bin | wc -l) programs, $((6 * 7 - 2)) and $((N > 2)) and $((2 + 3 * 4)) and $(((2 + 3) * -4 % 7))
+24 programs, 40 and 1 and 14 and -6
 $ for f in /home/*.txt /home/c*; do wc -c $f; done
     144 /home/poem.txt
     181 /home/count.sh

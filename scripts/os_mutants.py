@@ -8,7 +8,8 @@ For every mutant: copy os/ to build/os_mutants/<name>/os, apply the change,
 build the image (scripts/run_os.py) and boot it on the reference model with
 os/tests/ktest.input typed. A mutant whose name starts with fs_ is judged by the filesystem's tests
 instead (scripts/os_fs_test.py: reboot, stress, power loss), run on the
-copy. The mutant is caught if the console output
+copy, and one whose name starts with u_ by the sessions at the shell
+(scripts/os_session.py). The mutant is caught if the console output
 differs from os/tests/ktest.expected or the system does not shut down
 within the instruction limit; one that does not compile is an error in the
 list. Exits non-zero if a
@@ -60,6 +61,18 @@ def try_mutant(m):
             return m["name"], "error", (lines[-1] if lines else r.stderr[-300:])
         detail = next((l.strip() for l in lines if l.startswith("  ")), "")
         return m["name"], ("caught" if r.returncode else "survived"), detail
+    if m["name"].startswith("u_"):
+        # The userland and what the kernel does for it: judged by the
+        # sessions at the shell (scripts/os_session.py), on the copy.
+        r = subprocess.run([sys.executable, str(ROOT / "scripts/os_session.py"), "--fail-fast"],
+                           capture_output=True, text=True,
+                           env=dict(os.environ, OS_ROOT=str(work / "os"), OS_OUT=str(work / "build")))
+        lines = r.stdout.strip().splitlines()
+        shutil.rmtree(work, ignore_errors=True)
+        if r.returncode not in (0, 1) or "build failed" in r.stderr:
+            return m["name"], "error", (r.stderr.strip()[-400:] or (lines[-1] if lines else ""))
+        detail = next((l.strip()[:160] for l in lines if l.startswith("  ")), "")
+        return m["name"], ("caught" if r.returncode else "survived"), detail
     try:
         hexf, _ = os_build.build("ktest", os_build.DEFAULT_RAM, OS=work / "os", out=work / "build")
     except os_build.BuildError as e:
@@ -99,12 +112,16 @@ def main():
         name, verdict, detail = try_mutant({"name": "fs_" + BASELINE, "file": "os/kernel/fs.c"})
         if verdict != "survived":
             sys.exit(f"error: the unchanged system does not pass the filesystem tests in the mutant machinery: {detail}")
+    if any(m["name"].startswith("u_") for m in mutants):
+        name, verdict, detail = try_mutant({"name": "u_" + BASELINE, "file": "os/bin/sh.c"})
+        if verdict != "survived":
+            sys.exit(f"error: the unchanged system does not pass the sessions in the mutant machinery: {detail}")
     bad = 0
     with cf.ThreadPoolExecutor(a.jobs) as ex:
         for name, verdict, detail in ex.map(try_mutant, mutants):
             print(f"  {verdict:8} {name}" + (f": {detail[:150]}" if detail else ""), flush=True)
             bad += verdict != "caught"
-    print(f"OS mutants: {len(mutants) - bad} of {len(mutants)} caught by the kernel and filesystem tests (on the reference model)")
+    print(f"OS mutants: {len(mutants) - bad} of {len(mutants)} caught by the kernel tests, the filesystem tests and the sessions (on the reference model)")
     sys.exit(1 if bad else 0)
 
 
