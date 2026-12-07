@@ -39,6 +39,29 @@ static int spawn(const char *a1, const char *a2, const char *a3) {
     return pid;
 }
 
+/* Start "helper env" with the environment envp (0: none given) and collect
+ * what it prints in buf; its exit status, or -1 if exec refused. */
+static int run_env(char **envp, char *buf, int size) {
+    int fds[2], st, n = 0, r;
+    char *argv[] = { "helper", "env", 0 };
+    if (pipe(fds) < 0) return -2;
+    int pid = fork();
+    if (pid < 0) return -2;
+    if (pid == 0) {
+        close(1);
+        if (dup(fds[1]) != 1) exit(96);
+        close(fds[0]); close(fds[1]);
+        syscall(SYS_exec, (long)"/bin/helper", (long)argv, (long)envp);
+        exit(97);
+    }
+    close(fds[1]);
+    while ((r = read(fds[0], buf + n, size - 1 - n)) > 0) n += r;
+    buf[n] = 0;
+    close(fds[0]);
+    if (wait(pid, &st, 0) != pid || !WIFEXITED(st)) return -2;
+    return WEXITSTATUS(st) == 97 ? -1 : WEXITSTATUS(st);
+}
+
 /* ---- the system calls ------------------------------------------------------ */
 static int t_getpid(void) {
     CHECK(getpid() > runner_pid);
@@ -169,6 +192,32 @@ static int t_exec(void) {
     huge[4085] = 0;
     CHECK(exec("/bin/helper", argv2) == -1);
     CHECK(global_value == 1234);
+
+    /* The environment: a second vector of strings, in order, after argv;
+     * none given is an empty one. */
+    static char out[256];
+    char *env3[] = { "A=1", "B=two words", "C=", 0 };
+    CHECK(run_env(env3, out, sizeof out) == 3 && strcmp(out, "A=1\nB=two words\nC=\n") == 0);
+    CHECK(run_env(0, out, sizeof out) == 0 && out[0] == 0);
+    char *env0[] = { 0 };
+    CHECK(run_env(env0, out, sizeof out) == 0 && out[0] == 0);
+    /* It is checked like the arguments: their number, their pointers, and
+     * the room both need together. */
+    for (int i = 0; i < 32; i++) many[i] = "E=1";
+    many[32] = 0;
+    CHECK(run_env(many, out, sizeof out) == 32);
+    many[32] = "E=1"; many[33] = 0;
+    CHECK(run_env(many, out, sizeof out) == -1);
+    CHECK(run_env((char **)0x80004000u, out, sizeof out) == -1);
+    CHECK(run_env((char **)8, out, sizeof out) == -1);
+    char *envbad[] = { "A=1", (char *)0x80004000u, 0 };
+    CHECK(run_env(envbad, out, sizeof out) == -1);
+    huge[2100] = 0;                                 /* twice this is more than the page */
+    char *envhuge[] = { huge, 0 }, *arghuge[] = { "helper", huge, 0 };
+    CHECK(syscall(SYS_exec, (long)"/bin/helper", (long)arghuge, (long)envhuge) == -1);
+    huge[1500] = 0;                                 /* twice this fits */
+    CHECK(run_env(envhuge, out, sizeof out) == 1);
+    CHECK(global_value == 1234);
     return 0;
 }
 
@@ -277,13 +326,14 @@ static int t_fds(void) {
     CHECK(read(fds[0], &c, 1) == 1 && c == 'q');
     CHECK(close(d) == 0);
     CHECK(read(fds[0], &c, 1) == 0);                /* now the last writer is gone */
-    /* The table has NOFILE = 16 slots; the lowest free one is used. */
+    /* The table has NOFILE = 32 slots; the lowest free one is used. */
     int n = 0, fd;
     while ((fd = dup(0)) >= 0) n++;
-    CHECK(n == 16 - 4);
+    CHECK(n == 32 - 4);
     CHECK(pipe(fds) == -1);                         /* no room */
     CHECK(close(5) == 0 && dup(0) == 5);
-    for (fd = 3; fd < 16; fd++) CHECK(close(fd) == 0);
+    for (fd = 3; fd < 32; fd++) CHECK(close(fd) == 0);
+    CHECK(close(32) == -1 && dup(32) == -1);
     CHECK(open("/dev/console", O_WRONLY) == 3);
     CHECK(write(3, "", 0) == 0 && read(3, &c, 1) == -1);
     CHECK(open("/no/such/file", O_RDONLY) == -1);

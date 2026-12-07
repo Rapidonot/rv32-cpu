@@ -468,7 +468,7 @@ static const char *next_component(const char *path, char *name, int *toolong) {
 /* The inode path names; or, with parent, the directory its last component
  * is in, with that component in name. Counted; 0 if there is none. */
 static struct inode *namex(const char *path, int parent, char *name) {
-    if (!fs_mounted) return 0;
+    if (!fs_mounted || !*path) return 0;            /* the empty path names nothing, not the current directory */
     struct inode *ip = (*path == '/' || !cur || !cur->cwd) ? iget(ROOT_INUM) : idup(cur->cwd);
     int toolong = 0;
     const char *rest;

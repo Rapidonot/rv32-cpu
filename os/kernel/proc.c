@@ -56,7 +56,7 @@ void proc_init(void) {
     p->ofile[2] = file_dup(f);
     if (fs_mounted) p->cwd = iget(ROOT_INUM);
     static char args[] = "init";
-    if (exec(p, "init", args, 1, sizeof args) < 0) panic("cannot start init");
+    if (exec(p, "init", args, 1, 0, sizeof args) < 0) panic("cannot start init");
     p->tf->a0 = 1;
     p->pgid = p->pid;
     p->state = RUNNABLE;

@@ -70,8 +70,8 @@ typedef pte_t *pagetable_t;                 /* a page of 1024 entries */
 
 /* ---- processes -------------------------------------------------------------- */
 #define NPROC   32
-#define NOFILE  16                          /* open files per process */
-#define NFILE   64                          /* open files in the system */
+#define NOFILE  32                          /* open files per process */
+#define NFILE   128                         /* open files in the system */
 #define MAXARG  32                          /* exec: arguments */
 #define MAXPATH 64
 
@@ -191,7 +191,7 @@ int  proc_setpgid(int pid, int pgid);
 int  proc_info(uint32_t slot, uint32_t uinfo);
 
 /* exec.c */
-int  exec(struct proc *p, const char *path, char *args, int argc, uint32_t arglen);
+int  exec(struct proc *p, const char *path, char *args, int argc, int envc, uint32_t arglen);
 
 /* trap.c */
 extern uint32_t ticks;

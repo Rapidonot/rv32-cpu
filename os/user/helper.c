@@ -3,11 +3,18 @@
  *   helper exit <n>       exit with status n
  *   helper argc ...       exit with the number of arguments
  *   helper spin           loop for ever
- *   helper fds            exit with the number of open file descriptors */
+ *   helper fds            exit with the number of open file descriptors
+ *   helper env            print the environment, a string to a line; exit with their number */
 #include "ulib.h"
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv, char **envp) {
     if (argv[argc] != 0) return 99;
+    if (argc == 2 && strcmp(argv[1], "env") == 0) {
+        int n = 0;
+        if (envp != argv + argc + 1) return 95;        /* where the kernel says it puts it */
+        for (; envp[n]; n++) printf("%s\n", envp[n]);
+        return n;
+    }
     if (argc >= 2 && strcmp(argv[1], "echo") == 0) {
         for (int i = 2; i < argc; i++) printf(i + 1 < argc ? "%s " : "%s\n", argv[i]);
         return 0;

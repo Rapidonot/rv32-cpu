@@ -16,24 +16,33 @@ static int fd_alloc(struct proc *p, struct file *f) {
     return -1;
 }
 
-static int sys_exec(struct proc *p, uint32_t upath, uint32_t uargv) {
+/* The strings of a null-terminated vector in user memory, appended to
+ * args at *len. Their number (at most MAXARG), or -1. */
+static int copy_strings(struct proc *p, uint32_t uvec, char *args, uint32_t *len) {
+    for (int n = 0;; n++) {
+        uint32_t ustr;
+        if (n > MAXARG || copyin(p, &ustr, uvec + 4 * (uint32_t)n, 4) < 0) return -1;
+        if (!ustr) return n;
+        int k = copyinstr(p, args + *len, ustr, PGSIZE - *len);
+        if (k < 0) return -1;
+        *len += (uint32_t)k + 1;
+    }
+}
+
+/* uenvp: the environment, a vector like argv, or 0 for an empty one. */
+static int sys_exec(struct proc *p, uint32_t upath, uint32_t uargv, uint32_t uenvp) {
     char path[MAXPATH];
     if (copyinstr(p, path, upath, sizeof path) < 0) return -1;
-    /* The argument strings, one after another, in a page of their own. */
+    /* The argument strings and then the environment's, one after another,
+     * in a page of their own. */
     char *args = kalloc();
     if (!args) return -1;
-    int argc = 0, r = -1;
+    int r = -1, envc = 0;
     uint32_t len = 0;
-    for (;; argc++) {
-        uint32_t uarg;
-        if (argc > MAXARG || copyin(p, &uarg, uargv + 4 * (uint32_t)argc, 4) < 0) goto out;
-        if (!uarg) break;
-        int n = copyinstr(p, args + len, uarg, PGSIZE - len);
-        if (n < 0) goto out;
-        len += (uint32_t)n + 1;
-    }
-    r = exec(p, path, args, argc, len);
-    if (r >= 0) p->tf->a1 = p->tf->sp;      /* argv, set by exec (a0 is the return value) */
+    int argc = copy_strings(p, uargv, args, &len);
+    if (argc < 0 || (uenvp && (envc = copy_strings(p, uenvp, args, &len)) < 0)) goto out;
+    r = exec(p, path, args, argc, envc, len);
+    if (r >= 0) p->tf->a1 = p->tf->sp;      /* argv, set by exec (a0 is the return value; a2, envp, is set there too) */
 out:
     kfree(args);
     return r;
@@ -166,7 +175,7 @@ void syscall(struct proc *p) {
     case SYS_exit:    proc_exit((int)(a0 & 0xff) << 8);
     case SYS_fork:    r = proc_fork(); break;
     case SYS_wait:    r = proc_wait((int)a0, a1, (int)a2); break;
-    case SYS_exec:    r = sys_exec(p, a0, a1); break;
+    case SYS_exec:    r = sys_exec(p, a0, a1, a2); break;
     case SYS_getpid:  r = p->pid; break;
     case SYS_getppid: r = p->parent ? p->parent->pid : 0; break;
     case SYS_read:    if ((f = fd_file(p, a0))) r = file_read(f, a1, (int)a2); break;

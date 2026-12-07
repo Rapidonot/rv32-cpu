@@ -1,0 +1,38 @@
+## Roadmap S4: a program written in the editor, saved and run, all inside
+## the system; then changed in the editor and run again. Lines typed at the
+## editor end in ^T (scripts/os_session.py); a '^' is written twice.
+cd /home
+edit -s 14x72 primes.lua
+^~-- the primes below a limit^M^T^.
+local limit = tonumber(arg[1]) or 50^M^T^.
+local sieve, found = {}, {}^M^T^.
+for i = 2, limit do^M^T^.
+  if not sieve[i] then^M^T^.
+    found[#found + 1] = i^M^T^.
+    for j = i * i, limit, i do sieve[j] = true end^M^T^.
+  end^M^T^.
+end^M^T^.
+print(#found .. " primes below " .. limit .. ": " .. table.concat(found, " "))^M^T^.
+^S^Q^.
+cat primes.lua
+lua primes.lua
+lua primes.lua 1000 | wc
+edit -s 14x72 primes.lua
+^~^W50^M^[[3~^[[3~30^T^.
+^Wprint^M^[[Hlocal t0 = os.clock()^M^T^.
+^Wprint^Mio.write(string.format("2^^%d = %.0f, sqrt(limit) = %.6f\n", limit, 2^^limit, math.sqrt(limit)))^M^T^.
+^S^Q^.
+lua primes.lua
+lua primes.lua 64; echo status $?
+edit -s 8x60 broken.lua
+^~local t = {1, 2, 3}^Mprint(#t^Mprint("never")^M^S^Q^.
+lua broken.lua; echo status $?
+echo 'print(6 * 7, ...)' | lua - from stdin
+echo 'for line in io.lines() do io.write(line:upper(), "\n") end' > up.lua; cat primes.lua | lua up.lua | head -3
+lua -e 'local f = assert(io.open("made.txt", "w")); for i = 1, 3 do f:write(i, " squared is ", i * i, "\n") end; f:close()'; cat made.txt
+lua
+^~x = 6; print(x * 7, type(x), _VERSION)
+^~= string.rep("ab", 3) .. "!"
+^~os.exit(3)
+echo status $?
+exit

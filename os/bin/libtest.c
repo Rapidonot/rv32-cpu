@@ -10,11 +10,14 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <locale.h>
 #include <setjmp.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static int failed_line;
@@ -330,12 +333,12 @@ static void t_stdio(void) {
     CHECK(f && fputc('!', f) == EOF && fwrite("!", 1, 1, f) == 0 && fclose(f) == 0);
     CHECK(stat(name, &st) == 0 && st.size == 5027);
     /* More files than there are slots for: the rest fail, nothing breaks. */
-    FILE *many[20];
+    FILE *many[40];
     int opened = 0;
-    for (int i = 0; i < 20; i++)
+    for (int i = 0; i < 40; i++)
         if ((many[i] = fopen(name, "r")) != 0) opened++;
-    CHECK(opened >= 8 && opened < 20);
-    for (int i = 0; i < 20; i++)
+    CHECK(opened >= 8 && opened < 40);
+    for (int i = 0; i < 40; i++)
         if (many[i]) CHECK(fclose(many[i]) == 0);
     CHECK((f = fopen(name, "r")) != 0 && fclose(f) == 0);
     CHECK(remove(name) == 0 && stat(name, &st) < 0 && remove(name) < 0);
@@ -391,7 +394,8 @@ static void t_files(void) {
     CHECK(pipe(fds) == 0 && dup2(fds[1], 9) == 9 && write(9, "a", 1) == 1 && read(fds[0], &c, 1) == 1 && c == 'a');
     fd = open("libtest.d/three", O_RDONLY);
     CHECK(fd >= 0 && dup2(fd, 9) == 9 && read(9, &c, 1) == 1 && c == '1');     /* 9 was the pipe: now the file */
-    CHECK(dup2(fd, fd) == fd && dup2(fd, 99) < 0 && dup2(77, 9) < 0 && dup2(12, 12) < 0);
+    CHECK(dup2(fd, fd) == fd && dup2(fd, 99) < 0 && dup2(77, 9) < 0 && dup2(12, 12) < 0 && dup2(fd, 32) < 0);
+    CHECK(dup2(fd, 31) == 31 && read(31, &c, 1) == 1 && c == '1' && close(31) == 0 && lseek(fd, 0, SEEK_SET) == 0);   /* the last slot there is */
     CHECK(lseek(9, 0, SEEK_SET) == 0 && read(9, &c, 1) == 1 && c == '1');      /* a failed dup2 closed nothing */
     int probe = dup(0);                                     /* nothing was left open on the way */
     CHECK(probe >= 0);
@@ -471,6 +475,175 @@ static void at_exit_1(void) {
     printf("%s and after them the buffers are flushed", exits_called == 1 ? "ok  " : "FAIL");
 }
 
+/* Dates: every expected string below was written by the host's strftime
+ * (Python's time.strftime on time.gmtime of the same number). */
+static void t_time(void) {
+    static const struct { long t; int wday, yday; const char *text; } dates[] = {
+        { 0L, 4, 0, "1970-01-01 00:00:00 Thu Thursday Jan January 001 00 00 01 1970 70 4 4 AM 12  1 70 19 01/01/70 1970-01-01 00:00 00:00:00 %" },
+        { 951782400L, 2, 59, "2000-02-29 00:00:00 Tue Tuesday Feb February 060 09 09 09 2000 00 2 2 AM 12 29 00 20 02/29/00 2000-02-29 00:00 00:00:00 %" },
+        { 1104537599L, 5, 365, "2004-12-31 23:59:59 Fri Friday Dec December 366 52 52 53 2004 04 5 5 PM 11 31 04 20 12/31/04 2004-12-31 23:59 23:59:59 %" },
+        { 1230768000L, 4, 0, "2009-01-01 00:00:00 Thu Thursday Jan January 001 00 00 01 2009 09 4 4 AM 12  1 09 20 01/01/09 2009-01-01 00:00 00:00:00 %" },
+        { 1609459199L, 4, 365, "2020-12-31 23:59:59 Thu Thursday Dec December 366 52 52 53 2020 20 4 4 PM 11 31 20 20 12/31/20 2020-12-31 23:59 23:59:59 %" },
+        { 946092345L, 6, 358, "1999-12-25 03:25:45 Sat Saturday Dec December 359 51 51 51 1999 99 6 6 AM 03 25 99 19 12/25/99 1999-12-25 03:25 03:25:45 %" },
+        { 1104580800L, 6, 0, "2005-01-01 12:00:00 Sat Saturday Jan January 001 00 00 53 2004 04 6 6 PM 12  1 05 20 01/01/05 2005-01-01 12:00 12:00:00 %" },
+        { 1230508801L, 1, 363, "2008-12-29 00:00:01 Mon Monday Dec December 364 52 52 01 2009 09 1 1 AM 12 29 08 20 12/29/08 2008-12-29 00:00 00:00:01 %" },
+        { 1262525400L, 0, 2, "2010-01-03 13:30:00 Sun Sunday Jan January 003 01 00 53 2009 09 7 0 PM 01  3 10 20 01/03/10 2010-01-03 13:30 13:30:00 %" },
+        { 2147483647L, 2, 18, "2038-01-19 03:14:07 Tue Tuesday Jan January 019 03 03 03 2038 38 2 2 AM 03 19 38 20 01/19/38 2038-01-19 03:14 03:14:07 %" },
+        { -1L, 3, 364, "1969-12-31 23:59:59 Wed Wednesday Dec December 365 52 52 01 1970 70 3 3 PM 11 31 69 19 12/31/69 1969-12-31 23:59 23:59:59 %" },
+        { -2147483647L, 5, 346, "1901-12-13 20:45:53 Fri Friday Dec December 347 49 49 50 1901 01 5 5 PM 08 13 01 19 12/13/01 1901-12-13 20:45 20:45:53 %" },
+    };
+    static const char fmt[] = "%Y-%m-%d %H:%M:%S %a %A %b %B %j %U %W %V %G %g %u %w %p %I %e %y %C %D %F %R %T %%";
+    char buf[200];
+    for (unsigned i = 0; i < sizeof dates / sizeof dates[0]; i++) {
+        time_t t = dates[i].t;
+        struct tm *tm = gmtime(&t);
+        CHECK(tm->tm_wday == dates[i].wday && tm->tm_yday == dates[i].yday && tm->tm_isdst == 0);
+        CHECK(strftime(buf, sizeof buf, fmt, tm) == strlen(dates[i].text) && strcmp(buf, dates[i].text) == 0);
+        struct tm copy = *tm;
+        CHECK(mktime(&copy) == t && localtime(&t)->tm_hour == copy.tm_hour);
+    }
+    /* mktime carries fields that are out of range and rewrites them:
+     * month 13 of 2000 is February 2001, its day 0 the 31st of January,
+     * and 25:61:61 is 02:02:01 the day after. */
+    struct tm odd = { 61, 61, 25, 0, 13, 100, 0, 0, 0 };
+    CHECK(mktime(&odd) == 980992921L);
+    CHECK(odd.tm_year == 101 && odd.tm_mon == 1 && odd.tm_mday == 1 && odd.tm_hour == 2 && odd.tm_min == 2 &&
+          odd.tm_sec == 1 && odd.tm_wday == 4 && odd.tm_yday == 31);
+    struct tm neg = { 0, 0, 0, 1, -1, 70, 0, 0, 0 };        /* month -1 of 1970: December 1969 */
+    CHECK(mktime(&neg) == -31L * 86400 && neg.tm_year == 69 && neg.tm_mon == 11 && neg.tm_mday == 1);
+    /* strftime: what does not fit gives 0; an unknown conversion is kept. */
+    time_t zero = 0;
+    CHECK(strftime(buf, 10, "%Y-%m-%d", gmtime(&zero)) == 0 && strftime(buf, 11, "%Y-%m-%d", gmtime(&zero)) == 10);
+    CHECK(strftime(buf, sizeof buf, "%c|%x|%X|%r|%h|%n|%t|%z|%Z|%Ey|%Od|%Q|%", gmtime(&zero)) > 0);
+    CHECK(strcmp(buf, "Thu Jan  1 00:00:00 1970|01/01/70|00:00:00|12:00:00 AM|Jan|\n|\t|+0000|UTC|70|01|%Q|") == 0);
+    /* The clock: seconds since the machine was switched on, and it moves. */
+    time_t now, t0 = time(&now);
+    CHECK(t0 == now && t0 >= 0 && t0 < 86400 && clock() >= 0 && difftime(5, 2) == 3.0 && difftime(2, 5) == -3.0);
+    clock_t c0 = clock();
+    sleep(2);
+    CHECK(clock() > c0);
+}
+
+/* The corners existing programs expect (os/libc/extra.c). */
+static void t_extra(void) {
+    struct stat st;
+    char name[L_tmpnam], other[L_tmpnam], buf[32];
+    CHECK(setlocale(LC_ALL, 0) && strcmp(setlocale(LC_ALL, 0), "C") == 0 && setlocale(LC_NUMERIC, "C") &&
+          setlocale(LC_ALL, "") && setlocale(LC_ALL, "POSIX") && setlocale(LC_ALL, "pt_BR") == 0);
+    CHECK(strcmp(localeconv()->decimal_point, ".") == 0);
+
+    /* signal: SIGINT and SIGTERM can be refused and taken again; the old
+     * setting is what comes back; SIGKILL cannot be refused. */
+    sighandler_t was = signal(SIGINT, SIG_IGN);
+    CHECK(was == SIG_DFL || was == SIG_IGN);
+    CHECK(signal(SIGINT, SIG_DFL) == SIG_IGN && signal(SIGINT, SIG_IGN) == SIG_DFL && signal(SIGINT, was) == SIG_IGN);
+    CHECK(signal(0, SIG_IGN) == SIG_ERR && signal(NSIG, SIG_IGN) == SIG_ERR && signal(-1, SIG_IGN) == SIG_ERR);
+    CHECK(signal(SIGKILL, SIG_IGN) == SIG_DFL && signal(SIGKILL, SIG_DFL) == SIG_DFL);
+    sighandler_t term = signal(SIGTERM, SIG_IGN);
+    CHECK(raise(SIGTERM) == 0);                             /* refused: we are still here */
+    signal(SIGTERM, term);
+
+    /* system: the shell's exit status, or 128 and the signal. */
+    CHECK(system(0) != 0 && system("exit 3") == 3 && system("true") == 0 && system("no-such-program") == 127);
+    CHECK(system("echo from system > libtest.sys") == 0 && stat("libtest.sys", &st) == 0 && st.size == 12);
+    CHECK(system("kill -9 $$") == 128 + SIGKILL);
+    CHECK(remove("libtest.sys") == 0);
+
+    /* Temporary names differ and name nothing; a temporary file can be
+     * written and read back and leaves nothing behind (the session lists
+     * /tmp afterwards). */
+    CHECK(tmpnam(name) == name && tmpnam(other) == other && strcmp(name, other) != 0 && stat(name, &st) < 0);
+    char *own = tmpnam(0);
+    CHECK(own && strcmp(own, name) != 0 && strcmp(own, other) != 0);
+    FILE *f = tmpfile();
+    CHECK(f && fputs("kept only while open", f) >= 0 && fseek(f, 5, SEEK_SET) == 0);
+    CHECK(fgets(buf, sizeof buf, f) && strcmp(buf, "only while open") == 0 && fclose(f) == 0);
+
+    /* freopen: the same stream on another file, in another mode. */
+    f = fopen("libtest.a", "w");
+    CHECK(f && fputs("first", f) >= 0);
+    FILE *g = fopen("libtest.b", "w");
+    CHECK(g && fputs("second", g) >= 0 && fclose(g) == 0);
+    CHECK(freopen("libtest.b", "r", f) == f && fgets(buf, sizeof buf, f) && strcmp(buf, "second") == 0);
+    CHECK(fputc('x', f) == EOF);                            /* it is open for reading now */
+    CHECK(freopen("libtest.a", "r", f) == f && fgets(buf, sizeof buf, f) && strcmp(buf, "first") == 0);
+    CHECK(freopen("libtest.none", "r", f) == 0);            /* and the stream is closed */
+    CHECK(remove("libtest.a") == 0 && remove("libtest.b") == 0);
+
+    /* setvbuf: without a buffer every character is in the file at once;
+     * with one, only after the flush. */
+    f = fopen("libtest.v", "w");
+    CHECK(f && setvbuf(f, 0, 99, 0) != 0 && setvbuf(f, 0, _IONBF, 0) == 0);
+    CHECK(fputs("abc", f) >= 0 && stat("libtest.v", &st) == 0 && st.size == 3);
+    CHECK(setvbuf(f, 0, _IOFBF, BUFSIZ) == 0 && fputs("def", f) >= 0 && stat("libtest.v", &st) == 0 && st.size == 3);
+    CHECK(fflush(f) == 0 && stat("libtest.v", &st) == 0 && st.size == 6);
+    CHECK(setvbuf(f, 0, _IOLBF, BUFSIZ) == 0 && fputs("gh", f) >= 0 && stat("libtest.v", &st) == 0 && st.size == 6);
+    CHECK(fputs("i\n", f) >= 0 && stat("libtest.v", &st) == 0 && st.size == 10);
+    CHECK(fclose(f) == 0 && remove("libtest.v") == 0);
+}
+
+/* A stream used the wrong way says so and goes on working the right way. */
+static void t_stream_errors(void) {
+    char buf[16];
+    CHECK(fopen("", "r") == 0 && fopen("", "w") == 0 && fopen("libtest.none", "r") == 0 && errno == ENOENT);
+    FILE *f = fopen("libtest.e", "w");
+    CHECK(f && !ferror(f));
+    errno = 0;
+    CHECK(fgetc(f) == EOF && ferror(f) && errno == EBADF);  /* reading what is open for writing */
+    CHECK(fread(buf, 1, 4, f) == 0 && fgets(buf, sizeof buf, f) == 0);
+    /* The flag stays up; writing works all the same. */
+    CHECK(fputs("still", f) >= 0 && fputc('!', f) == '!' && fwrite("ab", 1, 2, f) == 2 && fflush(f) == 0 && ferror(f));
+    clearerr(f);
+    CHECK(!ferror(f) && fclose(f) == 0);
+    f = fopen("libtest.e", "r");
+    errno = 0;
+    CHECK(f && fputc('x', f) == EOF && ferror(f) && errno == EBADF && fwrite("ab", 1, 2, f) == 0 && fputs("no", f) == EOF);
+    CHECK(fgets(buf, sizeof buf, f) && strcmp(buf, "still!ab") == 0);
+    CHECK(fgetc(f) == EOF && feof(f));
+    clearerr(f);
+    CHECK(!feof(f) && !ferror(f) && fclose(f) == 0 && remove("libtest.e") == 0);
+    /* 28 more streams than the three every program has: each really open. */
+    FILE *many[40];
+    int n = 0;
+    while (n < 40 && (many[n] = fopen("libtest.m", "w")) != 0) n++;
+    CHECK(n == 29);                                         /* 32 descriptors, 0 to 2 taken */
+    for (int i = 0; i < n; i++) CHECK(fclose(many[i]) == 0);
+    CHECK(remove("libtest.m") == 0);
+}
+
+/* The environment: what exec passes on (the kernel's side is in ktest.c). */
+static void t_env(void) {
+    int st = -1;
+    CHECK(getenv("PATH") && getenv("LIBTEST_NONE") == 0 && getenv("PAT") == 0 && getenv("") == 0);
+    CHECK(setenv("LT_A", "one", 1) == 0 && strcmp(getenv("LT_A"), "one") == 0);
+    CHECK(setenv("LT_A", "two", 0) == 0 && strcmp(getenv("LT_A"), "one") == 0);    /* not overwritten */
+    CHECK(setenv("LT_A", "three", 1) == 0 && strcmp(getenv("LT_A"), "three") == 0);
+    CHECK(setenv("LT_B", "", 1) == 0 && getenv("LT_B") && getenv("LT_B")[0] == 0 && getenv("LT_") == 0);
+    CHECK(setenv("", "x", 1) < 0 && setenv("A=B", "x", 1) < 0 && unsetenv("A=B") < 0);
+    int n = 0, seen = 0;
+    for (char **e = environ; *e; e++, n++) seen += strcmp(*e, "LT_A=three") == 0;
+    CHECK(seen == 1 && n >= 3);
+    /* A program started now has it (through the shell, which passes on
+     * what it was given)... */
+    CHECK(system("test \"$LT_A\" = three && test -z \"$LT_B\" && test \"$PATH\" = /bin") == 0);
+    CHECK(system("sh -c 'test \"$LT_A\" = three'") == 0);
+    CHECK(unsetenv("LT_A") == 0 && getenv("LT_A") == 0 && unsetenv("LT_A") == 0 && getenv("LT_B"));
+    CHECK(system("test -z \"$LT_A\"") == 0);
+    CHECK(unsetenv("LT_B") == 0);
+    for (char **e = environ; *e; e++) n--;
+    CHECK(n == 2);
+    /* ... and execve gives exactly the environment it is handed. */
+    int pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        char *argv[] = { "sh", "-c", "test \"$Q\" = 7 && test \"$PATH\" = /elsewhere && test -z \"$LT_B$LT_A\" && exit 42", 0 };
+        char *envp[] = { "Q=7", "PATH=/elsewhere", 0 };
+        execve("/bin/sh", argv, envp);
+        _exit(1);
+    }
+    CHECK(wait(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 42);
+}
+
 int main(void) {
     static const struct { const char *name; void (*fn)(void); } tests[] = {
         { "strings and memory", t_strings }, { "ctype", t_ctype }, { "numbers", t_numbers },
@@ -479,6 +652,10 @@ int main(void) {
         { "directories, rename, getcwd, dup2", t_files },
         { "doubles to text and back", t_float },
         { "math: the exact functions", t_math },
+        { "dates and the clock", t_time },
+        { "locale, signal, system, temporary files, freopen, setvbuf", t_extra },
+        { "streams used the wrong way", t_stream_errors },
+        { "the environment", t_env },
     };
     int failed = 0;
     for (unsigned i = 0; i < sizeof tests / sizeof tests[0]; i++) {

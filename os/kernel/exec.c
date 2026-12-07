@@ -70,7 +70,7 @@ static int load_segment(pagetable_t pt, const struct image *im, const struct elf
 }
 
 static int exec_image(struct proc *p, const struct image *im, const char *name, char *args, int argc,
-                      uint32_t arglen) {
+                      int envc, uint32_t arglen) {
     uint32_t size = im->size;
     struct elf_header header, *eh = &header;
     if (image_read(im, eh, 0, sizeof *eh) < 0 || eh->ident[0] != 0x7f || eh->ident[1] != 'E' ||
@@ -90,9 +90,10 @@ static int exec_image(struct proc *p, const struct image *im, const char *name, 
         if (ph.vaddr + ph.memsz > top) top = ph.vaddr + ph.memsz;
     }
 
-    /* The first page of the stack: the argument strings at the top, below
-     * them argv[] with a null pointer at its end, and sp below that. */
-    uint32_t nptr = (uint32_t)argc + 1;
+    /* The first page of the stack: the strings of the arguments and of
+     * the environment at the top, below them argv[] with a null pointer
+     * at its end and then envp[] with one at its, and sp below that. */
+    uint32_t nptr = (uint32_t)argc + 1 + (uint32_t)envc + 1;
     if (arglen + nptr * 4 + 16 > PGSIZE) goto bad;
     uint8_t *page = kalloc();
     if (!page) goto bad;
@@ -102,11 +103,12 @@ static int exec_image(struct proc *p, const struct image *im, const char *name, 
     uint32_t base = USTACK_TOP - PGSIZE;
     memcpy(page + (str - base), args, arglen);
     uint32_t *vec = (uint32_t *)(void *)(page + (argv - base));
-    for (int i = 0; i < argc; i++) {
+    for (int i = 0; i < argc + 1 + envc; i++) {
+        if (i == argc) { vec[i] = 0; continue; }
         vec[i] = str;
         str += strlen((char *)page + (str - base)) + 1;
     }
-    vec[argc] = 0;
+    vec[argc + 1 + envc] = 0;
 
     /* From here on nothing fails. */
     pagetable_t old = p->pagetable;
@@ -116,6 +118,7 @@ static int exec_image(struct proc *p, const struct image *im, const char *name, 
     p->tf->sepc = eh->entry;
     p->tf->sp = argv;
     p->tf->a1 = argv;
+    p->tf->a2 = argv + 4 * ((uint32_t)argc + 1);        /* envp */
     p->tf->sstatus = SSTATUS_SPIE;          /* to user mode, interrupts on */
     int n = 0;
     for (const char *s = name; *s && n < (int)sizeof p->name - 1; s++) p->name[n++] = *s;
@@ -130,9 +133,10 @@ bad:
     return -1;
 }
 
-/* Give process p the program at path. args holds argc strings one after
- * another, arglen bytes in all. On failure, -1, the process is as it was. */
-int exec(struct proc *p, const char *path, char *args, int argc, uint32_t arglen) {
+/* Give process p the program at path. args holds argc strings and then
+ * envc more (the environment) one after another, arglen bytes in all. On
+ * failure, -1, the process is as it was. */
+int exec(struct proc *p, const char *path, char *args, int argc, int envc, uint32_t arglen) {
     struct image im = { 0, 0, 0 };
     const struct prog *prog;
     int r = -1;
@@ -145,7 +149,7 @@ int exec(struct proc *p, const char *path, char *args, int argc, uint32_t arglen
         im.mem = prog->start;
         im.size = (uint32_t)(prog->end - prog->start);
     }
-    if (im.ip || im.mem) r = exec_image(p, &im, last_component(path), args, argc, arglen);
+    if (im.ip || im.mem) r = exec_image(p, &im, last_component(path), args, argc, envc, arglen);
     if (ip) iput(ip);
     end_op();
     return r;

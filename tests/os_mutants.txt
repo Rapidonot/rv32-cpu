@@ -163,7 +163,7 @@
 
 == exec_drops_arguments: exec passes the program name only
 @os/kernel/exec.c
--    for (int i = 0; i < argc; i++) {
+-    for (int i = 0; i < argc + 1 + envc; i++) {
 +    for (int i = 0; i < 1; i++) {
 
 == console_no_echo: typed characters are not echoed
@@ -646,10 +646,181 @@
 
 == u_libc_dup2_closes_first: dup2 from a descriptor that is not open closes the target
 @os/libc/libc.c
--    if (to < 0 || to >= 16 || (fd = dup(from)) < 0) return -1;
-+    if (to < 0 || to >= 16 || (fd = dup(0)) < 0) return -1;
+-    if (to < 0 || to >= 32 || (fd = dup(from)) < 0) return -1;
++    if (to < 0 || to >= 32 || (fd = dup(0)) < 0) return -1;
 
 == sbrk_promises_anything: sbrk accepts a heap larger than all of RAM
 @os/kernel/syscall.c
 -    if (incr > 0 && new - p->brk_start > (uint32_t)__ram_size) return -1;
 +    if (incr > 0 && new - p->brk_start > 0x70000000u) return -1;
+
+# ----------------------------------------------- the environment (eleventh run)
+
+== exec_env_dropped: exec takes no notice of the environment it is given
+@os/kernel/syscall.c
+-    if (argc < 0 || (uenvp && (envc = copy_strings(p, uenvp, args, &len)) < 0)) goto out;
++    if (argc < 0 || (uenvp && 0 && (envc = copy_strings(p, uenvp, args, &len)) < 0)) goto out;
+
+== exec_envp_one_short: the program is told its environment starts at argv's closing null
+@os/kernel/exec.c
+-    p->tf->a2 = argv + 4 * ((uint32_t)argc + 1);        /* envp */
++    p->tf->a2 = argv + 4 * (uint32_t)argc;              /* envp */
+
+== exec_strings_uncounted: exec accepts any number of arguments and environment strings
+@os/kernel/syscall.c
+-        if (n > MAXARG || copyin(p, &ustr, uvec + 4 * (uint32_t)n, 4) < 0) return -1;
++        if (copyin(p, &ustr, uvec + 4 * (uint32_t)n, 4) < 0) return -1;
+
+== exec_env_last_lost: the last string of the environment is left out
+@os/kernel/exec.c
+-    for (int i = 0; i < argc + 1 + envc; i++) {
++    for (int i = 0; i < argc + envc; i++) {
+
+== fs_empty_path_is_here: the empty path names the current directory
+@os/kernel/fs.c
+-    if (!fs_mounted || !*path) return 0;            /* the empty path names nothing, not the current directory */
++    if (!fs_mounted) return 0;
+
+== u_sh_empty_field_crashes: an empty quoted word is written into a buffer that was never made
+@os/bin/sh.c
+-    if (!f->s) { fields_add(out, save("", 0)); memset(f, 0, sizeof *f); return; }
++    if (!f->s && f->n) { fields_add(out, save("", 0)); memset(f, 0, sizeof *f); return; }
+
+== u_sh_export_only_marks: export does not put the variable into the environment until it changes
+@os/bin/sh.c
+-        if (strcmp(v->name, name) == 0) { v->exported = 1; setenv(name, v->value, 1); }
++        if (strcmp(v->name, name) == 0) { v->exported = 1; }
+
+== u_sh_export_not_followed: an exported variable keeps the value it had when exported
+@os/bin/sh.c
+-    if (v->exported) setenv(name, v->value, 1);
++    if (v->exported) setenv(name, v->value, 0);
+
+== u_sh_import_not_exported: what a shell was given it does not pass on
+@os/bin/sh.c
+-        exportvar(name);
++        (void)exportvar;
+
+== u_sh_unset_stays_in_env: unset leaves the variable in the environment
+@os/bin/sh.c
+-            if (v->exported) unsetenv(name);
++            if (!v->exported) unsetenv(name);
+
+== u_sh_no_default_path: the first shell does not say where programs are
+@os/bin/sh.c
+-    if (!getvar("PATH")) { setvar("PATH", "/bin"); exportvar("PATH"); }
++    if (!getvar("PATH")) { setvar("PATH", "/bin"); }
+
+== u_libc_getenv_prefix: getenv takes a name that only begins another's
+@os/libc/libc.c
+-        if (strncmp(*e, name, n) == 0 && (*e)[n] == '=') return e;
++        if (strncmp(*e, name, n) == 0) return e;
+
+== u_libc_setenv_always_overwrites: setenv replaces a value it was told to keep
+@os/libc/libc.c
+-    if (e && !overwrite) return 0;
++    if (e && !overwrite && 0) return 0;
+
+== u_libc_setenv_loses_others: a new variable takes the place of the last one
+@os/libc/libc.c
+-    v[n] = s;
++    v[n ? n - 1 : 0] = s;
+-    v[n + 1] = 0;
++    v[n ? n : 1] = 0;
+
+== u_libc_unsetenv_only_empties: unsetenv leaves the name with an empty value
+@os/libc/libc.c
+-        for (; *e; e++) e[0] = e[1];
++        { (*e)[strlen(name)] = '-'; }
+
+== u_libc_exec_without_environ: exec starts every program with an empty environment
+@os/libc/libc.c
+-int  exec(const char *path, char *const argv[]) { return execve(path, argv, environ); }
++int  exec(const char *path, char *const argv[]) { return execve(path, argv, 0); }
+
+== u_libc_execve_own_environ: execve passes this process's environment, not the one it is handed
+@os/libc/libc.c
+-    return (int)syscall(SYS_exec, (long)path, (long)argv, (long)envp);
++    return (int)syscall(SYS_exec, (long)path, (long)argv, (long)environ + 0 * (long)envp);
+
+# ------------------------------------ streams, and the corners Lua asked for
+
+== u_libc_read_of_write_only_silent: reading a stream open for writing fails without setting its error
+@os/libc/libc.c
+-    if (!f->can_read) { f->err = 1; errno = EBADF; return -1; }
++    if (!f->can_read) { return -1; }
+
+== u_libc_write_error_sticky: once a stream has had an error every write to it fails
+@os/libc/libc.c
+-    if ((f->pos == BUFSIZ || (f->line && c == '\n')) && fflush(f) < 0) return EOF;
++    if (((f->pos == BUFSIZ || (f->line && c == '\n')) && fflush(f) < 0) || f->err) return EOF;
+
+== u_libc_gmtime_weekday: the weekday is a day late
+@os/libc/extra.c
+-    tm.tm_wday = (int)(((days % 7) + 11) % 7);          /* 1 January 1970 was a Thursday */
++    tm.tm_wday = (int)(((days % 7) + 12) % 7);          /* 1 January 1970 was a Thursday */
+
+== u_libc_gmtime_century: years divisible by 100 are leap years
+@os/libc/extra.c
+-    long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
++    long yoe = (doe - doe / 1460 - doe / 146096) / 365;
+
+== u_libc_mktime_no_carry: mktime does not carry months beyond December into the year
+@os/libc/extra.c
+-    long y = tm->tm_year + 1900L + tm->tm_mon / 12;
++    long y = tm->tm_year + 1900L;
+
+== u_libc_iso_week_53: the last days of December are never week 1 of the next year
+@os/libc/extra.c
+-        if (jan1_next <= 3) { week = 1; (*year)++; }
++        if (jan1_next < 0) { week = 1; (*year)++; }
+
+== u_libc_iso_week_0: the first days of January are week 0, not the old year's last
+@os/libc/extra.c
+-    if (week < 1) {
++    if (week < 0) {
+
+== u_libc_strftime_overruns: strftime fills a buffer one character too small
+@os/libc/extra.c
+-        if (n + (size_t)len >= size) return 0;          /* it does not fit: the standard's answer is 0 */
++        if (n + (size_t)len > size) return 0;           /* it does not fit: the standard's answer is 0 */
+
+== u_libc_hour12_noon: twelve o'clock is hour 0 of the twelve
+@os/libc/extra.c
+-        int len = -1, iso_year, hour12 = tm->tm_hour % 12 ? tm->tm_hour % 12 : 12;
++        int len = -1, iso_year, hour12 = tm->tm_hour % 12;
+
+== u_libc_system_raw_status: system returns wait's status as it is
+@os/libc/extra.c
+-    return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
++    return status;
+
+== u_libc_tmpfile_left: a temporary file keeps its name
+@os/libc/extra.c
+-    unlink(name);
++    (void)name;
+
+== u_libc_tmpnam_repeats: tmpnam gives the same name every time
+@os/libc/extra.c
+-    snprintf(buf, L_tmpnam, "/tmp/t%d_%d", getpid(), count++);
++    snprintf(buf, L_tmpnam, "/tmp/t%d_%d", getpid(), count);
+
+== u_libc_signal_forgets: signal always reports the default as the old setting
+@os/libc/extra.c
+-    return old & bit ? SIG_IGN : SIG_DFL;
++    return old & bit & 0 ? SIG_IGN : SIG_DFL;
+
+== u_libc_signal_never_restores: SIG_DFL does not take a refused signal back
+@os/libc/extra.c
+-    if (bit & SIG_IGNORABLE) sigign(handler == SIG_IGN ? old | bit : old & ~bit);
++    if (bit & SIG_IGNORABLE) sigign(old | (handler == SIG_IGN ? bit : 0));
+
+== u_libc_setlocale_any: every locale is said to exist
+@os/libc/extra.c
+-    return !locale || !*locale || !strcmp(locale, "C") || !strcmp(locale, "POSIX") ? "C" : 0;
++    return "C";
+
+== u_libc_setvbuf_ignored: a stream asked to be unbuffered still buffers
+@os/libc/libc.c
+-    f->unbuffered = mode == _IONBF;
++    f->unbuffered = 0;

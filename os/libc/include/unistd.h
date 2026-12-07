@@ -18,7 +18,9 @@ void _exit(int status) __attribute__((noreturn));
 int  fork(void);
 int  wait(int pid, int *status, int options);       /* this system's own: pid -1 is any child */
 int  waitpid(int pid, int *status, int options);
-int  exec(const char *path, char *const argv[]);
+extern char **environ;
+int  exec(const char *path, char *const argv[]);      /* with this process's environment */
+int  execve(const char *path, char *const argv[], char *const envp[]);
 int  execv(const char *path, char *const argv[]);
 int  execvp(const char *file, char *const argv[]);  /* looks in /bin if file has no '/' */
 int  getpid(void);

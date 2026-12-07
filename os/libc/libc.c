@@ -32,7 +32,11 @@ void _exit(int status) { syscall(SYS_exit, status, 0, 0); for (;;) { } }
 int  fork(void) { return (int)syscall(SYS_fork, 0, 0, 0); }
 int  wait(int pid, int *status, int options) { return (int)syscall(SYS_wait, pid, (long)status, options); }
 int  waitpid(int pid, int *status, int options) { return wait(pid, status, options); }
-int  exec(const char *path, char *const argv[]) { return (int)syscall(SYS_exec, (long)path, (long)argv, 0); }
+char **environ;                 /* set by crt0.S from what exec passed */
+int  execve(const char *path, char *const argv[], char *const envp[]) {
+    return (int)syscall(SYS_exec, (long)path, (long)argv, (long)envp);
+}
+int  exec(const char *path, char *const argv[]) { return execve(path, argv, environ); }
 int  execv(const char *path, char *const argv[]) { return exec(path, argv); }
 int  getpid(void) { return (int)syscall(SYS_getpid, 0, 0, 0); }
 int  getppid(void) { return (int)syscall(SYS_getppid, 0, 0, 0); }
@@ -64,9 +68,9 @@ int  procinfo(int slot, struct procinfo *pi) { return (int)syscall(SYS_procinfo,
 
 /* The kernel can only put a descriptor in the lowest free slot. */
 int dup2(int from, int to) {
-    int held[16], n = 0, fd;
+    int held[32], n = 0, fd;                    /* 32: the kernel's NOFILE */
     /* Is from open at all? If not, to must stay as it is. */
-    if (to < 0 || to >= 16 || (fd = dup(from)) < 0) return -1;
+    if (to < 0 || to >= 32 || (fd = dup(from)) < 0) return -1;
     close(fd);
     if (from == to) return to;
     close(to);
@@ -274,6 +278,8 @@ char *strerror(int e) {
     case EEXIST: return "file exists";
     case EINVAL: return "invalid argument";
     case ERANGE: return "result out of range";
+    case EBADF:  return "file not open for that";
+    case EIO:    return "input or output failed";
     default:     return "failed";
     }
 }
@@ -328,7 +334,50 @@ int  rand(void) {
     return (int)(rand_state >> 1);
 }
 
-char *getenv(const char *name) { (void)name; return 0; }
+/* ---- the environment ---------------------------------------------------------
+ * environ points at the vector exec put on the stack until the first
+ * change; then at a copy on the heap, which is the only one ever freed. */
+static char **env_own;
+
+static char **env_find(const char *name) {
+    size_t n = strlen(name);
+    for (char **e = environ; e && *e; e++)
+        if (strncmp(*e, name, n) == 0 && (*e)[n] == '=') return e;
+    return 0;
+}
+
+char *getenv(const char *name) {
+    char **e = env_find(name);
+    return e ? *e + strlen(name) + 1 : 0;
+}
+
+int setenv(const char *name, const char *value, int overwrite) {
+    if (!*name || strchr(name, '=')) { errno = EINVAL; return -1; }
+    char **e = env_find(name);
+    if (e && !overwrite) return 0;
+    char *s = malloc(strlen(name) + strlen(value) + 2);
+    if (!s) return -1;
+    strcpy(s, name); strcat(s, "="); strcat(s, value);
+    if (e) { *e = s; return 0; }                /* the old string may be the stack's: it is left alone */
+    size_t n = 0;
+    while (environ && environ[n]) n++;
+    char **v = malloc((n + 2) * sizeof *v);
+    if (!v) { free(s); return -1; }
+    for (size_t i = 0; i < n; i++) v[i] = environ[i];
+    v[n] = s;
+    v[n + 1] = 0;
+    free(env_own);
+    environ = env_own = v;
+    return 0;
+}
+
+int unsetenv(const char *name) {
+    if (!*name || strchr(name, '=')) { errno = EINVAL; return -1; }
+    char **e;
+    while ((e = env_find(name)) != 0)
+        for (; *e; e++) e[0] = e[1];
+    return 0;
+}
 
 /* Heapsort: no recursion, no extra memory, n log n whatever the input. */
 static void swap_bytes(char *a, char *b, size_t size) {
@@ -426,7 +475,7 @@ struct _FILE {
     char can_read, can_write;   /* how it was opened; writing says which of the two it is doing now */
 };
 
-#define NFILE 16
+#define NFILE 32
 static char  buf_in[BUFSIZ], buf_out[BUFSIZ];
 static FILE  files[NFILE] = {
     { 0, 1, 0, 0, 0, 0, 0, 0, -1, buf_in, 0, 0, 1, 0 },
@@ -451,11 +500,14 @@ int fflush(FILE *f) {
             if (files[i].used) fflush(&files[i]);
         return 0;
     }
+    /* What is reported is this call's failure: the error flag stays up
+     * until clearerr, but a stream that once failed may work again. */
+    int r = 0;
     if (f->writing && f->pos) {
-        if (write_all(f->fd, f->buf, f->pos) < 0) f->err = 1;
+        if (write_all(f->fd, f->buf, f->pos) < 0) { f->err = 1; errno = EIO; r = EOF; }
         f->pos = 0;
     }
-    return f->err ? EOF : 0;
+    return r;
 }
 
 /* A mode is r, w or a, with + for the other direction as well; b means
@@ -534,13 +586,13 @@ int setvbuf(FILE *f, char *buf, int mode, size_t size) {
  * way: what was read ahead is given back to the file, what was not yet
  * written is written. */
 static int to_reading(FILE *f) {
-    if (!f->can_read) return -1;
+    if (!f->can_read) { f->err = 1; errno = EBADF; return -1; }
     if (f->writing) { fflush(f); f->writing = 0; f->pos = f->len = 0; }
     return 0;
 }
 
 static int to_writing(FILE *f) {
-    if (!f->can_write) return -1;
+    if (!f->can_write) { f->err = 1; errno = EBADF; return -1; }
     if (!f->writing) {
         int ahead = f->len - f->pos + (f->unget >= 0);
         if (ahead) lseek(f->fd, -ahead, SEEK_CUR);
@@ -566,7 +618,7 @@ static int fill(FILE *f) {
     if (f == stdin) fflush(stdout);
     int n = read(f->fd, f->buf, BUFSIZ);
     if (n <= 0) {
-        if (n < 0) f->err = 1;
+        if (n < 0) { f->err = 1; errno = EIO; }
         f->eof = 1;
         return EOF;
     }
@@ -615,12 +667,12 @@ int fputc(int c, FILE *f) {
     char ch = (char)c;
     if (to_writing(f) < 0) return EOF;
     if (f->unbuffered) {
-        if (write_all(f->fd, &ch, 1) < 0) { f->err = 1; return EOF; }
+        if (write_all(f->fd, &ch, 1) < 0) { f->err = 1; errno = EIO; return EOF; }
         return (unsigned char)c;
     }
     f->buf[f->pos++] = ch;
-    if (f->pos == BUFSIZ || (f->line && c == '\n')) fflush(f);
-    return f->err ? EOF : (unsigned char)c;
+    if ((f->pos == BUFSIZ || (f->line && c == '\n')) && fflush(f) < 0) return EOF;
+    return (unsigned char)c;
 }
 
 int putc(int c, FILE *f) { return fputc(c, f); }
@@ -631,8 +683,8 @@ size_t fwrite(const void *buf, size_t size, size_t n, FILE *f) {
     const char *p = buf;
     if (to_writing(f) < 0) return 0;
     if (f->unbuffered || total >= BUFSIZ) {
-        fflush(f);
-        if (write_all(f->fd, p, (int)total) < 0) { f->err = 1; return 0; }
+        if (fflush(f) < 0) return 0;
+        if (write_all(f->fd, p, (int)total) < 0) { f->err = 1; errno = EIO; return 0; }
         return n;
     }
     for (size_t i = 0; i < total; i++)

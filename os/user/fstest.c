@@ -134,6 +134,9 @@ static int t_dirs(void) {
     CHECK(put("here", "1") == 0 && is("/d/e/here", "1"));
     CHECK(chdir("..") == 0 && is("e/here", "1"));
     CHECK(chdir("/d/e/here") == -1 && chdir("/d/zzz") == -1);       /* not directories */
+    /* The empty path names nothing: not the current directory either. */
+    CHECK(open("", O_RDONLY) == -1 && stat("", &st) == -1 && chdir("") == -1 && mkdir("") == -1 &&
+          unlink("") == -1 && open("", O_WRONLY | O_CREAT) == -1);
     CHECK(stat(".", &st) == 0 && stat("/d", &st2) == 0 && st.inum == st2.inum);
     CHECK(chdir("/") == 0 && chdir("..") == 0 && stat(".", &st) == 0 && st.inum == 1);  /* the root's parent is the root */
     CHECK(stat("/d/e/..", &st) == 0 && st.inum == st2.inum);

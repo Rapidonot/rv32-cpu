@@ -25,5 +25,6 @@ int main(void) {
     sigign(SIG_IGNORABLE);
     if (stat("/etc/rc", &s) == 0) run(rc);
     int st = run(sh);
-    return st < 0 ? 1 : WEXITSTATUS(st);
+    /* A shell that was killed did not end well either. */
+    return st < 0 ? 1 : WIFSIGNALED(st) ? 128 + WTERMSIG(st) : WEXITSTATUS(st);
 }

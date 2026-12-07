@@ -66,7 +66,7 @@ static int   stopped;           /* control-C was typed while the shell itself wa
 static char **params;           /* $0 $1 ... */
 static int   nparams;
 
-struct var { struct var *next; char *name, *value; };
+struct var { struct var *next; char *name, *value; int exported; };
 static struct var *vars;
 
 static const char *getvar(const char *name) {
@@ -83,17 +83,29 @@ static void setvar(const char *name, const char *value) {
         v = malloc(sizeof *v);
         v->name = strdup(name);
         v->value = 0;
+        v->exported = 0;
         v->next = vars;
         vars = v;
     }
-    free(v->value);
-    v->value = strdup(value);
+    char *old = v->value;
+    v->value = strdup(value);                   /* before the free: value may be the old one */
+    free(old);
+    if (v->exported) setenv(name, v->value, 1);
+}
+
+/* An exported variable is in the environment of every program started
+ * from now on, and follows the variable's changes. */
+static void exportvar(const char *name) {
+    if (!getvar(name)) setvar(name, "");
+    for (struct var *v = vars; v; v = v->next)
+        if (strcmp(v->name, name) == 0) { v->exported = 1; setenv(name, v->value, 1); }
 }
 
 static void unsetvar(const char *name) {
     for (struct var **p = &vars; *p; p = &(*p)->next)
         if (strcmp((*p)->name, name) == 0) {
             struct var *v = *p;
+            if (v->exported) unsetenv(name);
             *p = v->next;
             free(v->name); free(v->value); free(v);
             return;
@@ -480,6 +492,9 @@ static void field_done(struct field *f, struct fields *out) {
     int pattern = 0;
     for (int i = 0; i < f->n; i++)
         if (!f->q[i] && (f->s[i] == '*' || f->s[i] == '?' || f->s[i] == '[')) pattern = 1;
+    /* A field can be there and empty ("" or "$EMPTY"): then nothing was
+     * ever put into it and it has no buffer yet. */
+    if (!f->s) { fields_add(out, save("", 0)); memset(f, 0, sizeof *f); return; }
     f->s[f->n] = 0;
     int before = out->n;
     if (pattern) {
@@ -844,7 +859,20 @@ static int is_builtin(const char *name) {
 static int builtin(char **argv, int argc) {
     const char *c = argv[0];
     int st, j;
-    if (!strcmp(c, ":") || !strcmp(c, "true") || !strcmp(c, "export")) return 0;
+    if (!strcmp(c, ":") || !strcmp(c, "true")) return 0;
+    if (!strcmp(c, "export")) {
+        /* export NAME or NAME=value; alone, the environment as it stands. */
+        for (int i = 1; i < argc; i++) {
+            char *eq = strchr(argv[i], '=');
+            if (eq == argv[i]) { fprintf(stderr, "export: %s: not a name\n", argv[i]); return 1; }
+            if (eq) { *eq = 0; setvar(argv[i], eq + 1); }
+            exportvar(argv[i]);
+            if (eq) *eq = '=';
+        }
+        if (argc == 1)
+            for (char **e = environ; e && *e; e++) printf("export %s\n", *e);
+        return 0;
+    }
     if (!strcmp(c, "false")) return 1;
     if (!strcmp(c, "test") || !strcmp(c, "[")) return builtin_test(argv, argc);
     if (!strcmp(c, "cd")) {
@@ -1264,6 +1292,18 @@ int main(int argc, char **argv) {
     params = argv;
     nparams = 1;
     shell_pgid = getpid();
+    /* What we were given is ours to pass on. init gives nothing: then
+     * this is the first shell, and it says where programs are. */
+    for (char **e = environ; e && *e; e++) {
+        char *eq = strchr(*e, '=');
+        if (!eq || eq == *e) continue;
+        char *name = strdup(*e);
+        name[eq - *e] = 0;
+        setvar(name, eq + 1);
+        exportvar(name);
+        free(name);
+    }
+    if (!getvar("PATH")) { setvar("PATH", "/bin"); exportvar("PATH"); }
     if (argc >= 3 && strcmp(argv[1], "-c") == 0) {
         if (argc > 3) { params = argv + 3; nparams = argc - 3; }    /* sh -c COMMANDS $0 $1 ... */
         return run_string(argv[2]);

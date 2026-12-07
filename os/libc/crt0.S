@@ -1,8 +1,10 @@
 # crt0.S - where a program linked with the C library starts: the kernel has
-# put argc in a0 and argv in a1. exit() flushes the open files.
+# put argc in a0, argv in a1 and envp in a2. exit() flushes the open files.
         .section .text.start
         .globl _start
 _start:
+        la t0, environ
+        sw a2, 0(t0)
         call main
         call exit
 1:      j 1b

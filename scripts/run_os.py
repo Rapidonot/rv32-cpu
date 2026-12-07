@@ -141,7 +141,7 @@ def build_disk(hexf, blocks=2048, extra=None, tests=True):
 
 
 def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None, disk_cut=0, cut_block=None, idle=0,
-        prompts="$", idle_unasked=0):
+        prompts="$", idle_unasked=0, timeout=3000):
     """idle: type the lines of typed the other way (tb/tb_soc.v, +uart_idle):
     when the last thing printed was one of prompts and nothing for idle
     cycles."""
@@ -175,7 +175,7 @@ def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None, disk_cut=0, 
         cmd = [str(isa.BUILD / "os/sim_soc/Vtb_soc")] + args
     else:
         cmd = ["vvp", "-n", str(isa.BUILD / "os/sim_soc_iverilog/tb.vvp")] + args
-    r = subprocess.run(cmd, capture_output=True, timeout=3000)
+    r = subprocess.run(cmd, capture_output=True, timeout=timeout)
     if raw_out is not None:
         raw_out.unlink(missing_ok=True)
         if disk_out.exists():

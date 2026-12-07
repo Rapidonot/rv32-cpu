@@ -122,13 +122,17 @@ def screens_text(scr):
     return "\n".join(out) + "\n"
 
 
-def run_session(name, hexf, disk, on, update=False, verbose=False):
-    """A list of problems; empty if the session went as expected."""
-    tests = run_os.OS / "tests/sessions"
-    typed = typed_text((tests / f"{name}.txt").read_text())
+def run_session(name, hexf, disk, on, update=False, verbose=False, tests=None, ram=run_os.DEFAULT_RAM,
+                max_cycles=MAX_CYCLES, text=None, any_size=False, timeout=3000):
+    """A list of problems; empty if the session went as expected. tests: the
+    directory of NAME.txt and NAME.expected (scripts/os_lua_test.py has its
+    own); text: the session itself, if it is not in NAME.txt; any_size: the
+    expected file is to do for machines with other amounts of RAM and disk."""
+    tests = tests or run_os.OS / "tests/sessions"
+    typed = typed_text(text if text is not None else (tests / f"{name}.txt").read_text())
     dout = hexf.parent / f"session.{name}.{on}.img"
-    result, output = run_os.run(hexf, on, typed, MAX_CYCLES, run_os.DEFAULT_RAM, disk, dout, idle=IDLE,
-                                prompts="$", idle_unasked=IDLE_UNASKED)
+    result, output = run_os.run(hexf, on, typed, max_cycles, ram, disk, dout, idle=IDLE,
+                                prompts="$", idle_unasked=IDLE_UNASKED, timeout=timeout)
     if verbose:
         sys.stdout.write(visible(output))
     problems = []
@@ -138,7 +142,11 @@ def run_session(name, hexf, disk, on, update=False, verbose=False):
     exp, expscr = tests / f"{name}.expected", tests / f"{name}.screens"
     if update:
         # The number of free pages depends on the size of the kernel image.
-        exp.write_text(re.sub(r"\d+ pages free", "<n> pages free", shown, count=1))
+        shown = re.sub(r"\d+ pages free", "<n> pages free", shown, count=1)
+        if any_size:
+            shown = re.sub(r"\d+ KiB of RAM", "<n> KiB of RAM", shown, count=1)
+            shown = re.sub(r"disk: \d+ blocks", "disk: <n> blocks", shown, count=1)
+        exp.write_text(shown)
         if screens(output):
             expscr.write_text(scr)
     else:
