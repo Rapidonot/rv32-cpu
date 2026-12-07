@@ -1,12 +1,13 @@
 # Programs for the Tang Nano 9K designs of steps 4 and 5: raw binaries linked at
 # 0x80000000 for 32 KiB of RAM, to be sent with scripts/upload.py PORT --bin FILE.
 # Written by scripts/january.py collect.
-# Built from commit 36faa7adf3914536e9506f11262f8705742908d6
+# Built from commit 026d203ecf53a3b8ccca8258cfa2e86c808ac133
 # Compiler: riscv64-unknown-elf-gcc (13.2.0-11ubuntu1+12) 13.2.0
 #
 # sha256  file  bytes  what
 88097489443f514f4fc006dbfb3f5a187510559a6b392fd178550499219b499f  tiny.bin  86  86 bytes of assembly: prints one line and lights LEDs
 2c8e8a843e47bda70f4ee3562e228585ca763d3862428ad6d15abdfe88420435  hello.bin  2386  sw/hello: UART, multiply and divide, LEDs, buttons, interrupts, faults
 be070b2f48493d7c6466b3c3c948b9476ba57bcd42a50ba801d373c541f558ba  echo.bin  1978  sw/echo: answers lines typed on the UART
+dfa7553cca0cf44292de75f5cedb448a593caffcda2d9189c62bffbed5b21438  memtest.bin  1797  sw/memtest: writes and reads back all of RAM above itself
 3605a6229210e1140de883a334e4936b58a8f86530ef7e79e87de920eed05191  fbtest.bin  2209  sw/fbtest: the video test pattern, two pictures (step 5)
 9ee77a09df1f52eea269d563cded9072af36c14097e61220aacf3724362ceb14  demo.bin  3540  sw/demo, repeating until reset (step 5)
