@@ -1,0 +1,11 @@
+Vendored from https://github.com/lua/lua (the Lua team's own repository;
+www.lua.org, where the release tarballs are, cannot be reached from the
+machines this project is built on)
+tag: v5.4.7
+commit: 1ab3208a1fceb12fca8f24ba57d6e13c5bff15e3
+Copied: everything in that commit, unchanged: the interpreter's source
+(l*.c, l*.h, lua.c, onelua.c, makefile), the reference manual (manual/),
+and the Lua team's test suite (testes/).
+Do not edit these files. Roadmap S4 compiles them against this project's
+C library (os/libc); whatever the port needs lives outside this directory.
+Licence: MIT, the notice at the end of lua.h.
