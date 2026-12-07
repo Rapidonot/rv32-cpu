@@ -1,0 +1,14 @@
+# Bitstreams for the Sipeed Tang Nano 9K (GW1NR-LV9QN88PC6/I5). Written by
+# scripts/january.py collect; 'make january' rebuilds everything here.
+# Built from commit 096145ab20c413ee91535fde0b20fc28bb2a1ff5
+# Tools: Yosys 0.71 (git sha1 b4c586fd3, Release, Clang /workspace/YoWASP/yosys/wasi-sdk-33.0-x86_64-linux/share/cmake/../..//bin/clang++ 22.1.0); "yowasp-nextpnr-himbaechel-gowin" -- Next Generation Place and Route (Version nextpnr-0.11.1); gowin_pack: Apycula 0.32
+#
+# sha256  file  what nextpnr reported
+a4666174bae41e5156ee5d663718f40fec5f893d04330a49b7c7372277de4298  step1_blink.fs  28 LUT sites, 25 flip-flops, 0 block RAMs, fmax 238.83 MHz
+0ac388b57ae83c18b6b6361c5c80dce5b502e6dc21df64dd1209a9bc75da48d2  step2_uart.fs  201 LUT sites, 120 flip-flops, 0 block RAMs, fmax 150.65 MHz
+10c6bfd311dc5e093470f2178549ce4e6f76a309fe0c0698a8998f0119ed2b3c  step3_bram.fs  1376 LUT sites, 301 flip-flops, 23 block RAMs, fmax 68.69 MHz
+40fc14d89738d314b69cc35dbc654bee0d75f8048ee2f6fe693ea71755fd1e1e  step4_soc.fs  6143 LUT sites, 1487 flip-flops, 18 block RAMs, fmax 40.47 MHz
+249b6305b3ce6e36fe963e8c37bad35b58fbf1804265d8e3196dd48e72d89cf6  step5_video.fs  6781 LUT sites, 1670 flip-flops, 23 block RAMs, fmax 36.68 MHz
+27069fcf188057493a6c524baa43ef9c58ab1df0b205b863c307655a6f286f1b  fallback_banks.fs  6372 LUT sites, 1491 flip-flops, 18 block RAMs, fmax 30.07 MHz
+b853119b0d7c46a55f71a96378a3d982ae622eb65c41df064a496d6e1b6c25ae  fallback_lut.fs  7866 LUT sites, 2350 flip-flops, 0 block RAMs, fmax 32.41 MHz
+b40270efb928eb6df409b6a40b5a4945eae0e7f19724ae8c26f3ce64bdc92283  fallback_slow.fs  6182 LUT sites, 1488 flip-flops, 18 block RAMs, fmax 31.32 MHz

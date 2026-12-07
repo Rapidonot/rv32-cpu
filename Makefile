@@ -87,7 +87,7 @@ VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
 .PHONY: fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
-check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc soc-test video-test demo-quick bench board-test formal board-gate
+check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc soc-test video-test demo-quick bench board-test formal board-gate january-test
 	@echo "CHECK PASSED"
 
 lint:
