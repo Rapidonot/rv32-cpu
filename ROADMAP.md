@@ -197,13 +197,33 @@ Targets marked "aim" are goals to measure against, not gates.
   LUTs spare, timing is met at the chosen clock, and the README shows the
   numbers.
 
-- [ ] **M10 - Showpiece demo.** A framebuffer peripheral and an original
+- [x] **M10 - Showpiece demo.** A framebuffer peripheral and an original
   graphical demo program written for this project (for example a Mandelbrot
   zoom and a spinning 3D object). In simulation the testbench dumps frames as
   images; put an animated capture in `docs/` and the README. Then make the
   same demo drive the Tang Nano 9K's HDMI connector (DVI/TMDS output generated
   in the FPGA), sized to fit the board's block RAM, with flashing steps added
   to `docs/FPGA.md`.
+  Steps (added by the agent; the Done-when line is unchanged):
+  - [x] `soc/soc_video.v`: framebuffer of 160 x 120 pixels, sixteen colours
+    through a palette, 720x480p timing (pixel clock 27 MHz, the board's
+    oscillator); `sw/fbtest`; the testbenches record frames from the video
+    signals (`tb/video_capture.v`); `make video-test` in the gate.
+  - [x] `sw/demo`: Mandelbrot zoom and a spinning shaded cube, written for
+    this project. `make demo` records its 48 pictures from the simulated
+    video output and requires each to equal, pixel for pixel, the same C
+    source run on the host; `docs/demo.gif`. `make demo-quick` (4
+    pictures) is in the gate.
+  - [x] `fpga/tangnano9k/tn9k_video_top.v`: the board design with DVI on
+    the HDMI connector (PLL, TMDS encoders, serialisers). `make synth`
+    builds it too: 6,734 of 8,640 LUT sites (22.1% spare), 23 of 26 block
+    RAMs, 35.30 MHz against 27. `make board-test` and `make board-gate`
+    decode its HDMI pins with a DVI receiver in the testbench, as RTL and
+    as netlist. Steps for the board in `docs/FPGA.md`, "Video".
+  - [ ] Not done: the whole demo has not been run on the board design in
+    simulation (it would take about an hour and a half there; `sw/fbtest`
+    is what runs on it), only on the SoC. And, as with M9, nothing has
+    been on a board.
   *Done when:* `make demo` regenerates the frames from simulation, and the
   HDMI build passes synthesis, place-and-route and timing. If the HDMI build
   cannot be made to fit or meet timing, document why and keep the simulated
@@ -214,6 +234,15 @@ Targets marked "aim" are goals to measure against, not gates.
 - [ ] **K1 - January kit.** As specified in CLAUDE.md, "The board arrives in
   January 2027": `january/` with prebuilt bitstreams, the ladder of bring-up
   tests, verified fallbacks and `START_HERE.md`. Keep it current afterwards.
+  Steps (added by the agent; the Done-when line is unchanged):
+  - [ ] Ladder steps 1 to 3 (`january/src/`: blink, UART echo, block RAM
+    test without a processor), simulated as RTL and as netlists; steps 4
+    and 5 are the two board designs. In progress: see PROGRESS.md.
+  - [ ] `january/bitstreams/` and `january/programs/` with manifests;
+    `make january` rebuilds them, `make january-test` in the gate.
+  - [ ] Fallbacks: SoC with RAM in 8-bit-wide blocks, SoC without block
+    RAM, SoC on a slower clock; each built and simulated.
+  - [ ] `january/START_HERE.md` complete, with the handoff section.
   *Done when:* every bitstream in `january/` is rebuilt by one make target,
   each ladder step passes in simulation as RTL and as synthesized netlist,
   and the fallbacks pass the same.

@@ -6,6 +6,227 @@ next. Blockers go under **Blocked** at the bottom.
 
 
 
+## 2026-12-07 - sixth scheduled run: the gate was red on arrival (fixed); M10 done in simulation (framebuffer, demo, HDMI build); January kit begun
+
+**State:** M0 to M10 done by their "Done when" lines. `make check` is green
+on `claude/dev` and now also includes `make video-test`, `make demo-quick`,
+the board design with HDMI in `make board-test` and `make board-gate`, and
+its synthesis in `make synth`. K1 (the January kit) is in progress: the end of this entry says how far.
+**Nothing has been on a board.**
+
+Three things to read first:
+
+**Read this first: `make check` was red when the run started.** The owner's
+fix for Icarus Verilog 13 (declaring `id_pred` and `id_target` above the
+fetch unit) changed the text of two lines that mutants `bp_off` and
+`bp_target` match, so `make mutants-apply` failed: "280 of 282 apply". Both
+are ported to the new text with their meaning unchanged. The rest of that
+note is done too: `tn9k_top.v` and `tn9k_blinky.v` set their flip-flops'
+initial values in an `initial` block instead of on the declarations
+(PROCASSINIT on Verilator 5.054; the blinky is now in `make lint`), and a
+scan of `rtl/`, `soc/` and `fpga/` for names used before their declaration
+found five more in `soc_uart.v` and `rv32_soc.v`, now moved. **Not
+verified here:** this machine has Verilator 5.020 and Icarus 12.0, which
+accept both forms, so that 5.054 and 13.0 are satisfied is an inference
+from the warning's description, not a test. The scan was a throwaway
+script, not a check in the gate.
+
+**Read this second: every video cell on the FPGA is simulated with a model
+I wrote.** The HDMI build needs a PLL (`rPLL`), a clock divider (`CLKDIV`),
+four serialisers (`OSER10`) and differential outputs, and yosys ships empty
+shells for the first three. `tb/gowin_video_sim.v` models what the design
+needs of them. The tests on the board design therefore show that the
+encoder, the timing, the framebuffer and the wiring are right under my
+reading of those cells; they cannot show that the PLL locks or that a
+monitor accepts the signal. And in this design **the processor's clock
+comes from the PLL**: if it does not lock, nothing runs. The plain design
+has no PLL, which is why it stays, as its own bitstream and its own step in
+the January ladder.
+
+**Read this third: my DVI encoder disagrees with the one in Apicula's
+example, and I believe mine.** I wrote `fpga/tangnano9k/tmds_encoder.v`
+from the DVI 1.0 encode algorithm as I remember it, without a copy of the
+specification. To check it against something independent I compared it,
+on two million cycles of mixed data, with `examples/DVI/tmds_encoder.v`
+from YosysHQ/apicula (commit b392773), which is written from the same
+figure: 348,763 of the output words differ. Both decode to the same
+pixels; they differ in when a word is sent inverted. Counting ones against
+zeros on the wire within each stretch of data, the largest surplus was 18
+bits for mine and 8,564 for theirs, so theirs does not do the one thing
+the second stage exists for (its running count is updated with the sign of
+one term reversed, as far as I can see). That was a one-off experiment in
+a scratch directory, not something in this repository; what the
+repository has is the receiver in the testbench, which fails if a channel
+drifts by more than 16 bits within a line. I have not reported this to
+Apicula: the rules of this project forbid opening issues.
+
+### What was built
+
+- **`soc/soc_video.v`** (SoC parameter `VIDEO`): framebuffer of 160 x 120
+  pixels, four bits each, one pixel per word at `0x2000_0000` (one write
+  enable, no byte enables: see `docs/FPGA.md`, "Block RAM"); sixteen-entry
+  palette of 12-bit colours in LUT RAM; registers `FRAME`, `STATUS`
+  (vertical blanking), `SIZE` at `0x2002_0000`; video timing for 720x480p
+  at 59.94 Hz, whose pixel clock is 27 MHz, the board's oscillator, so the
+  SoC's clock is the pixel clock. Each pixel is 4 x 4 screen pixels, 40
+  black pixels left and right. The timing figures are from the Linux
+  kernel's table of CEA modes (`drm_edid.c`), fetched in this run, not
+  from memory. `docs/SOC.md`, "Video".
+- **Recording what a monitor would see.** `tb/video_capture.v` watches only
+  `hsync`, `vsync`, data enable and the colours, and writes a frame as
+  text: every sync edge with its clock cycle, and the pixels. A program
+  says "this picture is complete" with a form feed on the UART.
+  `scripts/video.py` checks a recording against the mode (every hsync
+  pulse, the vsync pulse, every line's start and length) and reduces it to
+  framebuffer pixels, requiring every pixel to be a uniform 4 x 4 square
+  and everything around the picture to be black.
+- **`sw/fbtest`, `make video-test`** (`scripts/run_video.py`): a test
+  picture and a second one with the palette reversed; the script computes
+  both pictures itself from the same formula. Also read-back of every
+  pixel, the five addresses that must fault, the frame counter and the
+  blanking flag. On Verilator in the real mode (a frame is 450,450
+  cycles), compiled both ways; on both simulators in a tiny mode (20 x 8
+  pixels, a frame of 660 cycles), where the two recordings must be
+  identical byte for byte.
+- **`sw/demo`**: a zoom into the Mandelbrot set (16 pictures, fixed point
+  with 25 fraction bits, one MULH per product) and a spinning shaded cube
+  (32 pictures; rotation by a sine table, scan-line filled faces, drawn
+  into a buffer and copied to the screen when vertical blanking starts so
+  that it does not tear). 4,612 bytes as rv32im. Integer arithmetic with
+  nothing implementation-defined that matters, so that:
+- **`make demo`** (`scripts/demo.py`) compiles the same `demo.c` for the
+  host with a model of the framebuffer, runs both, and requires each of
+  the 48 frames recorded from the simulated video output to equal the
+  host's picture pixel for pixel, with the mode's timing, and the UART
+  output to equal the host program's. 1,322,033,182 clock cycles, about
+  seven minutes. It writes `docs/demo.gif` (GIF and PNG writers in
+  `scripts/video.py`, standard library only). `make demo-quick` (1 + 3
+  pictures, both compilations) is in the gate.
+- **`fpga/tangnano9k/tn9k_video_top.v`, `tn9k_video.cst`,
+  `tmds_encoder.v`**: the board design with DVI on the HDMI connector. PLL
+  to 135 MHz, divided by five for the pixel clock that runs the whole SoC,
+  three encoders, four `OSER10` (the fourth sends the clock pattern),
+  `ELVDS_OBUF`. Pins from Sipeed's HDMI example and Apicula's constraints
+  file; cells and I/O type as in Apicula's DVI example for this board; PLL
+  settings from Apicula's `gowin_pll`. `docs/FPGA.md`, "Video", has the
+  sources, the steps for the board, and five things simulation cannot
+  show, in the order I would suspect them.
+- **`make synth`** now builds both designs (`scripts/synth.py --design
+  video`, into `build/fpga-video/`):
+
+  | | Plain | With HDMI | Of |
+  |---|---|---|---|
+  | LUT sites | 6,162 (71.3%) | 6,734 (77.9%; 22.1% spare, 15% needed) | 8,640 |
+  | Flip-flops | 1,487 | 1,670 | 6,480 |
+  | Block RAMs | 18 | 23 (5 for the framebuffer, 4,096 x 4 each) | 26 |
+  | fmax | 39.81 MHz | 35.30 MHz | 27 needed |
+
+  The plain design's fmax was 38.49 MHz in the last run and 34.26 MHz in
+  the first gate of this one (after the change to the reset registers,
+  6,167 sites) and 39.81 after the SoC got its video ports (6,162 sites
+  again). None of these changes touch the critical path: it is placement
+  noise, and the margin should be read as "30 to 40 MHz".
+- **`tb/tb_vboard.v`, `tb/tmds_monitor.v`, `tb/gowin_video_sim.v`**: the
+  board design with HDMI in simulation. The monitor is a DVI receiver: it
+  samples the pairs ten times per pixel, finds the word boundary from
+  twelve control codes in a row, decodes with the specification's decode
+  rule, and feeds the same frame recorder as above; so `sw/fbtest`, loaded
+  through the bootloader at the real UART rate, must produce the same two
+  frames out of the HDMI pins. It also fails on a pair that is not
+  differential, a clock pair that is not five bits high and five low at a
+  fixed position, channels that disagree about data enable, a control code
+  other than 00 on channels 1 and 2, a word that is not a legal code, and
+  DC imbalance. In `make board-test` (RTL) and `make board-gate` (netlist
+  after synthesis); 8,170,142 oscillator cycles each, identical.
+
+### Proving the new tests can fail
+
+- `tests/mutants.txt`: 19 new mutants (17 in `soc_video.v`, 2 in the SoC's
+  decoding), 301 in all. `scripts/run_mutants.py` tries SoC mutants on
+  `make video-test` too. Run in this run (`--first --match
+  '^(video_|soc_video|soc_reads_ram_only)'`): 17 of the 20 caught when this was written, none surviving, 3 still running (`video_size_swapped` and the two `soc_video_*`); the end of this entry has the final count if the run got that far.
+- By hand, in `fpga/` (which the mutant machinery does not copy), each
+  restored afterwards, against `make sim-vboard` and `scripts/run_board.py
+  --video --test load --prog fbtest`. Caught: data bits never inverted and
+  no DC balancing at all ("a channel is not DC balanced"); a wrong control
+  code and swapped sync bits (the frame is 858 cycles long instead of
+  450,450); red and blue swapped and a serialiser with two bits exchanged
+  (wrong pixels); the clock pair four bits high; channel 1 sending control
+  code 01; the serialisers' reset inverted (no frames).
+- **One survived at first:** an encoder that chooses xor chaining where the
+  rule says xnor (four ones, bit 0 clear). The result decodes correctly,
+  so no receiver notices; it is merely not the legal code. The monitor now
+  checks that bit 8 of every word is the one choice the rule allows for the
+  decoded byte, and catches this and a second variant of it.
+- The first time the video design was synthesized while the hand-injected
+  bugs were being tried, the two overlapped: the synthesis could have read
+  a file with a bug in it. I stopped it and ran it again on clean files;
+  the figures above and the netlist test are from that run.
+- A bug of my own that the tests found: the testbench ended the simulation
+  at `exit()` while the last frame was still being recorded, so the last
+  recording had no end. The testbenches now finish the frame first (the
+  cycle count they report is still the one at `exit()`).
+
+### Answers to the owner's notes
+
+- **The instruction count of `make random` differs between machines (584,027
+  on the Mac, 588,334 here).** Most likely the assembler. The random
+  programs are assembled as RV32IMAC and the assembler chooses compressed
+  encodings wherever it can, so the layout of the code depends on the
+  binutils version (2.42 here); and the programs use code addresses as data
+  (`auipc`, the link registers of `jal` and `jalr`, `la`), so different
+  addresses give different values, different branches and a different
+  number of instructions. Both the RTL and the reference model run the same
+  binary, so the comparison is as valid on either machine. I could not
+  confirm it without the Mac's toolchain: comparing the size of
+  `build/random/seed0.elf`'s text on the two machines would. The README now
+  says which binutils its count is from.
+- The README's "0 of 5 OS" is replaced by counts for the new roadmap, and
+  item 1 of `Needs owner` (try the bitstream) is gone, as asked.
+
+### Not done, or weaker than it sounds
+
+- The whole demo has run on the simulated SoC only. On the board design
+  (with the bootloader, the PLL model and the DVI path) only `sw/fbtest`
+  has run: the demo there would take roughly an hour and a half of
+  simulation.
+- Frames are compared with a host build of the same C source. That checks
+  the processor, the compiler, the framebuffer and the scan-out against
+  each other; it would not notice a mistake in `demo.c` that both builds
+  share, and a picture being "right" in that sense was judged by me
+  looking at a contact sheet.
+- The 720x480p timing is checked against the figures in `scripts/video.py`,
+  which I copied from the kernel's table; a monitor has not seen it.
+- `make demo` itself is not in the gate (seven minutes); its short version
+  is.
+- A full `make mutants` has still not been rerun since the multiplier
+  change of the third run.
+
+### January kit (K1), begun
+
+In the repository after this run, not yet in the gate: `january/src/`
+(steps 1 to 3 of the ladder), `january/tb/`, `scripts/january.py`,
+`january/START_HERE.md`. What has been shown, by commands anyone can rerun:
+
+- `python3 scripts/january.py test`: step 1 (one LED blinks), step 2 (UART
+  banner and echo) and step 3 (a state machine that tests the SoC's own
+  memories and reports over the UART) pass as RTL on Icarus, from their
+  pins, with the UART at its real rate.
+- `python3 scripts/january.py prove`: seven faults injected into copies of
+  the memories are each reported by step 3. Two were missed at first: a
+  store that writes all four byte lanes (the test wrote the other lanes'
+  old contents, so nothing changed: it now writes their complement), and a
+  word that is never written (unknown in simulation, and the comparison
+  let unknown pass: it is now "equal, else fail").
+- `python3 scripts/january.py build`: bitstreams for the three steps; step
+  3 becomes exactly the SoC's block RAMs (16 of 8,192 x 2, 5 of 4,096 x 4,
+  2 ROM blocks; the script fails otherwise). The first attempt did not:
+  with one address on both ports yosys merged them and built the memories
+  from LUT RAM, which does not fit. The second port now has its own
+  address.
+
+Not done: see the last lines of this entry and ROADMAP.md, K1.
+
 ## 2026-12-07 - third note from the owner (not a scheduled run)
 
 The roadmap after M10 has been rewritten, because the work is going much

@@ -33,7 +33,7 @@ From `make synth` (yosys 0.71 `synth_gowin -nowidelut`, nextpnr-himbaechel
 | LUT sites | 6,162 | 8,640 | 71.3%; 28.7% spare. 4,748 LUTs, 1,158 adder cells, and 32 LUT-RAM cells (the register file) which take 8 sites each |
 | Flip-flops | 1,487 | 6,480 | 22.9% |
 | Block RAMs | 18 | 26 | 16 RAM, 2 boot ROM |
-| fmax | 38.49 MHz | 27 MHz needed | 42.6% margin, nextpnr seed 1 |
+| fmax | 39.81 MHz | 27 MHz needed | 47.4% margin, nextpnr seed 1 |
 
 `make synth` fails if less than 15% of the LUT sites are spare, if timing
 is not met at 27 MHz, or if the memories are not block RAM in the
@@ -59,7 +59,7 @@ The first row is the build.
 
 | Configuration | LUT sites | Flip-flops | fmax | |
 |---|---|---|---|---|
-| the build (seed 1) | 6,162 (71.3%) | 1,487 | 38.49 MHz | |
+| the build (seed 1) | 6,162 (71.3%) | 1,487 | 39.81 MHz | 38.49 MHz before the 2026-12-07 changes to the top level's reset registers and the SoC's ports, which left the size as it was: the same kind of variation as between seeds |
 | the same, seed 2 | 6,162 | 1,487 | 36.00 MHz | |
 | the same, seed 3 | 6,162 | 1,487 | 36.42 MHz | an earlier run of the same design with nextpnr's default seed: 33.78 MHz |
 | without C (`RVC=0`) | 5,956 (68.9%) | 1,469 | 35.62 MHz | the C extension costs 206 LUT sites: kept |
@@ -103,19 +103,20 @@ colours) shown four times enlarged in 720x480p at 59.94 Hz, sent as DVI.
 
 | | Used | Available | |
 |---|---|---|---|
-| LUT sites | @LUT@ | 8,640 | @LUTPCT@; @SPARE@ spare (needed: 15%) |
-| Flip-flops | @FF@ | 6,480 | |
+| LUT sites | 6,734 | 8,640 | 77.9%; 22.1% spare (needed: 15%) |
+| Flip-flops | 1,670 | 6,480 | |
 | Block RAMs | 23 | 26 | 16 RAM, 2 boot ROM, 5 framebuffer |
-| fmax | @FMAX@ MHz | 27 MHz needed | the pixel clock, which is also the processor's |
+| fmax | 35.30 MHz | 27 MHz needed | the pixel clock, which is also the processor's |
 
 How it works, and why it is built this way:
 
 - **The mode is chosen for the oscillator.** 720x480p has a pixel clock of
   exactly 27 MHz, the board's oscillator, so the SoC keeps the clock
   frequency it was built and timed for, and the UART divider is unchanged.
-  It is a standard mode of CEA-861 (number 2 or 3), which televisions must
-  and monitors usually do accept. The more familiar 640x480 at 60 Hz needs
-  25.175 MHz.
+  It is a standard mode of CEA-861 (number 2 or 3, "480p"); the timing is
+  the one in the Linux kernel's table of those modes. The more familiar
+  640x480 at 60 Hz needs 25.175 MHz, which the oscillator cannot give
+  without a PLL in the processor's clock.
 - **Clocks.** DVI sends ten bits per pixel per wire pair. The PLL (`rPLL`)
   makes 135 MHz from the 27 MHz; the serialisers (`OSER10`) send a bit on
   each edge of it; a divider (`CLKDIV`, by 5) makes the pixel clock back
@@ -188,9 +189,8 @@ What it has not shown, in the order I would suspect them on a board:
    project's own models** (`tb/gowin_video_sim.v`), which say what the
    design needs of them, not what the silicon does. Whether the PLL locks
    with these settings, whether `CLKDIV`'s output is usable as the clock of
-   the whole SoC (it is routed as a clock: nextpnr reports one clock
-   domain and times it), and the serialiser's reset and latency are
-   untested. Apicula's DVI example for this board uses the same cells in
+   the whole SoC (nextpnr reports one clock, `clk_pix`, and times the
+   design on it), and the serialiser's reset and latency are untested. Apicula's DVI example for this board uses the same cells in
    the same arrangement, except that its logic is far smaller.
 2. **If the PLL does not lock, nothing runs**: not even the bootloader,
    because the SoC's clock comes from it. The plain design
@@ -198,9 +198,9 @@ What it has not shown, in the order I would suspect them on a board:
 3. **nextpnr does not time the 135 MHz clock.** It drives only the four
    serialisers; the hand-over from the pixel clock to it happens inside
    them.
-4. **The electrical side**: the board drives HDMI from emulated LVDS
-   outputs through its own resistors, as Sipeed's design intends. Whether
-   a given monitor accepts the levels, or the mode, only a monitor can say.
+4. **The electrical side**: the outputs are the FPGA's emulated LVDS
+   (`LVDS25E`), as in Apicula's example for this board. Whether a given
+   monitor accepts the levels, or the mode, only a monitor can say.
    If it shows "no signal" while `boot` appears on the serial port, the
    digital side is alive and this is where to look; a different monitor or
    a television is the first experiment.
@@ -421,6 +421,11 @@ Nothing here is from memory. Sources: Sipeed's example projects,
 | Buttons read low when pressed | inferred from the names `sys_rst_n`, `rst_n` and the pull-ups |
 | UART: FPGA transmits on pin 17, receives on 18 | Sipeed `uart/src/top.cst` (`uart_tx` 17, `uart_rx` 18); Apicula (`TXD` 17, `RXD` 18) |
 | I/O standards: LEDs and buttons 1.8 V, clock and UART 3.3 V | Apicula `examples/tangnano9k.cst` |
+| HDMI data pairs on pins 71/70, 73/72, 75/74, clock pair on 69/68 (positive/negative) | Sipeed `hdmi/src/hdmi.cst`; Apicula `examples/tangnano9k.cst` (section "DVI") |
+| HDMI outputs as `ELVDS_OBUF` with I/O type `LVDS25E`, `OSER10` serialisers, `rPLL` and `CLKDIV` by 5 | Apicula `examples/DVI/dvi-example.v`, `dvi_top.v` and `examples/tangnano9k.cst`, the open tools' own DVI example, which its Makefile builds for this board |
+| PLL settings for 135 MHz from 27 MHz (`IDIV_SEL` 0, `FBDIV_SEL` 4, `ODIV_SEL` 4) | Apicula's `gowin_pll -d "GW1NR-9 C6/I5" -i 27 -o 135` (version 0.32), which lists that device as tested on this board |
+| 720x480p: 27 MHz, 858 x 525 total, sync 736 to 798 and 489 to 495, both negative | Linux `drivers/gpu/drm/drm_edid.c` (master, 2026-12-07), `edid_cea_modes_1`, modes 2 and 3 |
+| DVI encoding (control codes, encode and decode rules) | written from the DVI 1.0 specification as remembered, not from a copy of it. What checks it: the testbench's receiver (`tb/tmds_monitor.v`) is written separately from the encoder, recovers every pixel of the test pictures, rejects words that are not legal codes, and fails if a channel's surplus of ones or zeros within a line exceeds 16 bits. Apicula's `examples/DVI/tmds_encoder.v` has the same control codes and the same first stage; its second stage chooses differently, and in a one-off comparison (PROGRESS.md, 2026-12-07) its output was not DC balanced, so it could not serve as a reference |
 | 8,640 LUTs, 6,480 flip-flops, 26 block RAMs | nextpnr's device database for GW1N-9C, as printed in its report |
 | openFPGALoader's board name `tangnano9k`, `-m` for loading into the FPGA | openFPGALoader at commit ea44bb1: `src/board.hpp`, `doc/boards.yml` ("Sipeed Tang Nano 9K", memory OK, flash IF/EF), `doc/vendors/gowin.rst` |
 | The USB bridge looks like an FT2232 (two interfaces: JTAG, then UART) | openFPGALoader `src/board.hpp` gives the cable as `ft2232`; that the UART is the second interface is an inference, and the device names in step 2 are the usual ones for such a bridge, not checked |

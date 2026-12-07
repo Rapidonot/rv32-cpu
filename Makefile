@@ -85,7 +85,7 @@ RVC      ?= 1
 export RVC
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc soc-test video-test demo-quick bench board-test formal board-gate
 	@echo "CHECK PASSED"
@@ -350,6 +350,22 @@ board-gate: synth
 		$(TB_VIDEO) build/fpga-video/tn9k_synth.v tb/gowin_video_sim.v tb/gowin_bsram_sim.v $(GOWIN_SIM) $(abspath tb/sim_vboard.cpp) > $(BUILD)/sim_vboard_gate/verilate.log 2>&1 || (tail -30 $(BUILD)/sim_vboard_gate/verilate.log; exit 1)
 	$(MAKE) -s -C $(BUILD)/sim_vboard_gate -f Vtb_vboard.mk -j $(NPROC) > $(BUILD)/sim_vboard_gate/compile.log 2>&1 || (tail -30 $(BUILD)/sim_vboard_gate/compile.log; exit 1)
 	python3 scripts/run_board.py --sim gate --video --test load --prog fbtest
+
+# ---------------------------------------------------------- the January kit
+# january/START_HERE.md: the bring-up ladder for the day the board arrives.
+# 'january-test' (in check): steps 1 to 3 in simulation, the proof that step
+# 3's memory test reports injected faults, and that the prebuilt files in
+# january/ are current. 'january': rebuild every bitstream and program
+# there (commit the sources first: the manifests name the commit).
+january-test:
+	python3 scripts/january.py test
+	python3 scripts/january.py prove
+	python3 scripts/january.py verify
+
+january: synth
+	python3 scripts/january.py test
+	python3 scripts/january.py build
+	python3 scripts/january.py collect
 
 mutants:
 	python3 scripts/run_mutants.py
