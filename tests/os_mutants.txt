@@ -566,3 +566,85 @@
 @os/bin/edit.c
 -        if (rowoff + text_rows < nlines) rowoff += text_rows;
 +        if (rowoff + text_rows < 0) rowoff += text_rows;
+
+# The library from the inside: os/bin/libtest.c, run by the session libc.
+
+== u_libc_strncpy_no_padding: strncpy does not fill the rest with zeros
+@os/libc/libc.c
+-    for (; i < n; i++) dst[i] = 0;
++    (void)i;
+
+== u_libc_memmove_forwards: memmove always copies from the front
+@os/libc/libc.c
+-    if (d <= s || d >= s + n) return memcpy(dst, src, n);
++    if (d <= s || d >= s) return memcpy(dst, src, n);
+
+== u_libc_strrchr_first: strrchr finds the first occurrence
+@os/libc/libc.c
+-        if (*s == (char)c) last = s;
++        if (*s == (char)c && !last) last = s;
+
+== u_libc_strtol_sign: strtol forgets the minus sign
+@os/libc/libc.c
+-    return neg ? -v : v;
++    return neg ? v : v;
+
+== u_libc_isspace_short: isspace knows only blank, tab and newline
+@os/libc/libc.c
+-int isspace(int c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
++int isspace(int c) { return c == ' ' || (c >= '\t' && c <= '\n'); }
+
+== u_libc_free_nothing: free does not free
+@os/libc/libc.c
+-    if (p) ((struct block *)p - 1)->free = 1;
++    (void)p;
+
+== u_libc_realloc_half: realloc carries over half the old contents
+@os/libc/libc.c
+-    memcpy(q, p, have);
++    memcpy(q, p, have / 2);
+
+== u_libc_calloc_dirty: calloc does not clear the memory
+@os/libc/libc.c
+-    if (p) memset(p, 0, n * size);
++    if (p) memset(p, 0, 0);
+
+== u_libc_printf_zero_pad: %05d pads with zeros and then with blanks as well
+@os/libc/libc.c
+-            if (prec < 0 && zero && !left && width > total) { zeros = width - total; total = width; }
++            if (prec < 0 && zero && !left && width > total) { zeros = width - total; }
+
+== u_libc_snprintf_overrun: snprintf ends the string where the whole text would end
+@os/libc/libc.c
+-    if (size) buf[s.n < size ? s.n : size - 1] = 0;
++    if (size) buf[s.n] = 0;
+
+== u_libc_longjmp_zero: longjmp(env, 0) makes setjmp return 0
+@os/libc/crt0.S
+-        add a0, a0, a1
++        mv a0, a1
+
+== u_libc_fseek_cur_buffer: fseek from the current position forgets what is in the buffer
+@os/libc/libc.c
+-    if (!f->writing && whence == SEEK_CUR) off -= f->len - f->pos + (f->unget >= 0);
++    if (!f->writing && whence == SEEK_SET) off -= f->len - f->pos + (f->unget >= 0);
+
+== u_libc_ftell_writing: ftell does not count what is still in the buffer
+@os/libc/libc.c
+-    return f->writing ? at + f->pos : at - (f->len - f->pos) - (f->unget >= 0);
++    return f->writing ? at : at - (f->len - f->pos) - (f->unget >= 0);
+
+== u_libc_getcwd_overrun: getcwd writes a path longer than the buffer
+@os/libc/libc.c
+-    if (strlen(tmp + pos) + 1 > size) return 0;
++    if (strlen(tmp + pos) + 1 > size + 64) return 0;
+
+== u_libc_rename_onto_directory: rename removes an empty directory that is in the way
+@os/libc/libc.c
+-        if (b.type != T_FILE || unlink(new_) < 0) return -1;
++        if (unlink(new_) < 0) return -1;
+
+== u_libc_dup2_closes_first: dup2 from a descriptor that is not open closes the target
+@os/libc/libc.c
+-    if (to < 0 || to >= 16 || (fd = dup(from)) < 0) return -1;
++    if (to < 0 || to >= 16 || (fd = dup(0)) < 0) return -1;
