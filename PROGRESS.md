@@ -3,6 +3,27 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+
+## 2026-12-07 - note from the owner's Mac (not a scheduled run)
+
+Rerunning the gate with newer tools (Icarus Verilog 13.0, Verilator 5.054)
+found two things the cloud machine's versions do not show:
+
+- **Fixed in this commit:** Icarus 13 refused to elaborate `rtl/rv32_core.v`
+  because `id_pred` and `id_target` were used by the fetch instance before
+  their declaration. They are now declared above it and assigned where they
+  were. With the fix, on the Mac: `isa-iverilog` 78 of 78, `directed` 66 of
+  66 on both simulators, `random` and `stall` 200 of 200 seeds on both.
+- **For the next run to fix:** `make lint` fails on Verilator 5.054 with
+  three PROCASSINIT warnings in `fpga/tangnano9k/tn9k_top.v` lines 36-37
+  (`btn_s1`, `btn_s2`, `rst_cnt`: declared with an initial value and also
+  assigned procedurally). Make it clean on both Verilator versions without
+  changing the synthesized behaviour, and check the rest of the RTL for
+  use-before-declaration, since the cloud Icarus does not catch it.
+- Not explained: `make random` on the Mac compares 584,027 instructions
+  where the README says 588,334. Worth finding out whether the programs
+  depend on the toolchain version.
+
 ## 2026-12-07 - fifth scheduled run: M9 done in simulation (Tang Nano 9K bitstream, UART bootloader, tests on the RTL and on the synthesized netlist); the board itself is untested
 
 **State:** M0 to M9 done by their "Done when" lines. `make check` is green

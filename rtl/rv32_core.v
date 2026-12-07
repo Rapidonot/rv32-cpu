@@ -240,6 +240,11 @@ module rv32_core #(
     wire        if_valid;
     wire [29:0] if_rsp_word;
     wire        pmp_f_deny, pmp_d_deny;
+    // Declared here because the fetch instance below uses them; they are
+    // assigned in the decode section. Icarus Verilog 13 rejects use before
+    // declaration.
+    wire        id_pred;
+    wire [31:0] id_target;
 
     // PMP is applied to every word as it arrives from the instruction bus:
     // a word that may not be executed is treated like one that could not be
@@ -339,9 +344,9 @@ module rv32_core #(
     // branch probably is if it goes backwards (the bottom of a loop). The
     // target of both is pc + immediate. EX checks the outcome and corrects
     // the fetch if the branch went the other way (see ex_flush).
-    wire        id_pred   = (BPRED != 0) && id_valid && !id_trap &&
+    assign      id_pred   = (BPRED != 0) && id_valid && !id_trap &&
                             (id_is_jal || (id_is_branch && id_imm[31]));
-    wire [31:0] id_target = id_pc + id_imm;
+    assign      id_target = id_pc + id_imm;
 
     wire [3:0] id_cause = id_no_exec   ? CAUSE_FETCH_ACCESS :
                           id_illegal   ? CAUSE_ILLEGAL :
