@@ -36,6 +36,11 @@ module soc_uart #(
 
     assign tx = busy ? shift[0] : 1'b1;
 
+    // Receiver state that the register read below shows (declared here:
+    // Icarus Verilog 13 refuses a name used before its declaration).
+    reg [7:0]  rx_byte;
+    reg        rx_full, rx_overrun, rx_irq_en;
+
     always @* begin
         case (addr)
             2'd0:    rdata = {busy, 31'd0};
@@ -53,8 +58,7 @@ module soc_uart #(
     reg        rx_active;
     reg [15:0] rx_cnt;
     reg [3:0]  rx_bit;              // 0: start, 1-8: data, 9: stop
-    reg [7:0]  rx_shift, rx_byte;
-    reg        rx_full, rx_overrun, rx_irq_en;
+    reg [7:0]  rx_shift;
     wire       rx_read = sel && addr == 2'd1 && wstrb == 2'd0;
 
     assign irq = rx_full && rx_irq_en;

@@ -60,6 +60,8 @@ module rv32_soc #(
     reg  [1:0]  d_sel_q;            // which device answers
     reg  [31:0] d_reg_q;            // read data from a register (not RAM)
 
+    localparam [1:0] SEL_RAM = 2'd0, SEL_REG = 2'd1;    // values of d_sel_q
+
     wire [31:0] dbus_ram_rdata;
     wire        dbus_rsp_err   = d_err_q;
     wire [31:0] dbus_rsp_rdata = (d_sel_q == SEL_RAM) ? dbus_ram_rdata : d_reg_q;
@@ -103,8 +105,6 @@ module rv32_soc #(
     );
 
     // ------------------------------------------------------ address decode
-    localparam [1:0] SEL_RAM = 2'd0, SEL_REG = 2'd1;
-
     // Word index into RAM (wraps for addresses below the base, which then
     // fail the range check).
     wire [29:0] i_word   = ibus_req_addr[31:2] - RAM_BASE[31:2];

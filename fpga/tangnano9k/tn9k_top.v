@@ -33,9 +33,19 @@ module tn9k_top #(
     // reads pressed, until the button has read released for 2**16 cycles
     // (2.4 ms, which also covers contact bounce). The flip-flops below rely
     // on their initial values, which the FPGA gives them at configuration.
-    reg        btn_s1 = 1'b0, btn_s2 = 1'b0;    // synchroniser; 0 = pressed
-    reg [16:0] rst_cnt = 17'd0;
+    reg        btn_s1, btn_s2;                  // synchroniser; 0 = pressed
+    reg [16:0] rst_cnt;
     wire       rst = !rst_cnt[16];
+
+    // Initial values in an initial block, not on the declarations: version
+    // 5.054 of Verilator warns (PROCASSINIT) about a declaration initialiser
+    // on a register that an always block also assigns. Synthesis treats both
+    // forms as the flip-flop's value at configuration.
+    initial begin
+        btn_s1  = 1'b0;
+        btn_s2  = 1'b0;
+        rst_cnt = 17'd0;
+    end
 
     always @(posedge clk) begin
         btn_s1 <= btn_rst_n;

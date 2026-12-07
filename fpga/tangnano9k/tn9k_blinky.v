@@ -23,12 +23,30 @@ module tn9k_blinky (
 );
     localparam [7:0] BIT = 8'd233;  // clock cycles per bit, minus one
 
-    reg [24:0] count = 25'd0;
+    // Values at configuration, in an initial block and not on the
+    // declarations (Verilator 5.054 warns PROCASSINIT about the latter).
+    reg [24:0] count;
+    reg [2:0]  s1, s2;
+    reg        rx_seen;
+    reg [11:0] rx_hold;
+    reg [9:0]  shift;
+    reg [3:0]  left;
+    reg [7:0]  baud;
+    initial begin
+        count   = 25'd0;
+        s1      = 3'b111;
+        s2      = 3'b111;
+        rx_seen = 1'b0;
+        rx_hold = 12'd0;
+        shift   = 10'h3ff;
+        left    = 4'd0;
+        baud    = 8'd0;
+    end
+
     always @(posedge clk)
         count <= count + 25'd1;
 
     // Buttons and the receive line through two flip-flops each.
-    reg [2:0] s1 = 3'b111, s2 = 3'b111;
     always @(posedge clk) begin
         s1 <= {uart_rx, btn_user_n, btn_rst_n};
         s2 <= s1;
@@ -36,8 +54,6 @@ module tn9k_blinky (
 
     // A byte arriving: the line goes low for its start bit. Further edges
     // are ignored for ten bit times, the length of a byte.
-    reg        rx_seen = 1'b0;
-    reg [11:0] rx_hold = 12'd0;
     always @(posedge clk) begin
         if (rx_hold != 12'd0) begin
             rx_hold <= rx_hold - 12'd1;
@@ -49,9 +65,6 @@ module tn9k_blinky (
 
     // Transmitter: start bit, 0x55 ("U") low bit first, stop bit; sent
     // whenever the low 22 bits of the counter are zero (every 0.155 s).
-    reg [9:0] shift = 10'h3ff;
-    reg [3:0] left  = 4'd0;
-    reg [7:0] baud  = 8'd0;
     always @(posedge clk) begin
         if (left != 4'd0) begin
             if (baud == 8'd0) begin

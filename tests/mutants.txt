@@ -1229,8 +1229,8 @@
 # bp_all_branches) can only be caught by the cycle budgets of 'make bench'.
 
 == bp_off: nothing is ever predicted taken
--wire        id_pred   = (BPRED != 0) && id_valid && !id_trap &&
-+wire        id_pred   = 1'b0 && id_valid && !id_trap &&
+-assign      id_pred   = (BPRED != 0) && id_valid && !id_trap &&
++assign      id_pred   = 1'b0 && id_valid && !id_trap &&
 
 == bp_refetch_always: a correctly predicted jump is refetched from EX all the same
 -assign ex_flush = ex_go && !ex_trap_now && ((ex_jump != ex_pred) || ex_is_fencei);
@@ -1245,8 +1245,8 @@
 +assign ex_flush = ex_go && !ex_trap_now && ((ex_jump && !ex_pred) || ex_is_fencei);
 
 == bp_target: the predicted target is not the jump's target
--wire [31:0] id_target = id_pc + id_imm;
-+wire [31:0] id_target = id_pc + 32'd8;
+-assign      id_target = id_pc + id_imm;
++assign      id_target = id_pc + 32'd8;
 
 == bp_pred_lost: EX does not know that the instruction was predicted taken
 -ex_pred      <= id_pred;
