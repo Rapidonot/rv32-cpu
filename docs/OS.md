@@ -6,15 +6,20 @@ the core built with `SUPERVISOR=1` (`docs/ARCHITECTURE.md`, "Privilege modes
 and paging") and more RAM than the Tang Nano 9K's block RAM: it is a
 simulation target for now (roadmap S7 is the board).
 
-State: roadmap S1, the kernel. There is no filesystem yet (S2) and no shell
-(S3): programs are built into the kernel image and the first process is
-whatever the image was built with, at present the kernel's test suite.
+State: roadmap S3. There is a kernel (S1), a filesystem on a simulated disk
+(S2), and a userland (S3): a C library, a shell with pipes, redirection,
+scripts and jobs, the usual small tools, and a full-screen editor.
 
 ```
-make os-check        # build, boot on the reference model and on the RTL, compare the output
-make os-mutants      # 33 deliberate kernel bugs, each must make the tests fail
-scripts/run_os.py -v # boot on the reference model and show the console
+make os-check        # kernel tests, filesystem tests, sessions: on the reference model and on the RTL
+make os-test         # only the sessions at the shell
+make os-mutants      # 107 deliberate bugs, each must make those tests fail
+scripts/run_os.py -v # boot the kernel's test suite on the reference model and show the console
+scripts/os_session.py -v --only shell   # boot the system, type a session at its shell, show the console
 ```
+
+There is no way yet to sit at it oneself: the simulators take what is
+typed from a file. That is roadmap S6 (the reference model in a web page).
 
 ## The three kinds of program
 
@@ -22,7 +27,8 @@ scripts/run_os.py -v # boot on the reference model and show the console
 |---|---|---|---|
 | firmware | `os/fw` | machine | first 16 KiB of RAM, from `0x8000_0000` |
 | kernel | `os/kernel` | supervisor | from `0x8000_4000`, at its physical addresses |
-| user programs | `os/user` | user | ELF files linked at `0x0001_0000`, built into the kernel image |
+| the kernel's test programs, and `init` | `os/user` | user | ELF files linked at `0x0001_0000`, with the small `ulib.c`, built into the kernel image |
+| the userland | `os/bin`, `os/libc` | user | ELF files linked with the C library; on the disk, in `/bin` |
 
 `scripts/run_os.py` builds all three and writes one memory image,
 `build/os/<init>/os.hex`.
@@ -63,16 +69,27 @@ no locks. What it does:
   100,000 clock cycles (the timer interrupt, taken in user mode, ends in
   `yield`). `fork`, `exec`, `exit`, `wait`, `kill`. A process whose parent
   is gone belongs to process 1.
-- **Signals**: `kill(pid, sig)` exists and every signal ends the process;
-  there are no handlers yet. The kernel sends them itself for what a
-  program does wrong: SIGSEGV (a page fault the address space does not
-  explain), SIGILL, SIGTRAP (`ebreak`), SIGBUS, SIGPIPE; and SIGKILL to a
-  process that needs a page when none is free.
+- **Signals**: a signal ends the process; there are no handlers. The
+  kernel sends them itself for what a program does wrong: SIGSEGV (a page
+  fault the address space does not explain), SIGILL, SIGTRAP (`ebreak`),
+  SIGBUS, SIGPIPE; SIGKILL to a process that needs a page when none is
+  free; and SIGINT for control-C. A process can refuse SIGINT and SIGTERM
+  (`sigign`; a shell does, and its children inherit the refusal until they
+  undo it) and nothing else.
+- **Process groups**: every process is in one (`setpgid`; a child is born
+  into its parent's), `killpg` signals a whole group, and the console
+  knows which group is in front. That is all a shell needs for jobs.
 - **Files** (`file.c`): file descriptors, 16 per process, shared across
   `fork` and `dup`. Three kinds of file exist: the console, pipes, and
   files and directories of the filesystem (below).
 - **Console** (`console.c`): input is collected into lines with echo and
-  backspace; control-D ends a line, and on an empty line means end of file.
+  backspace; control-D ends a line, and on an empty line means end of
+  file. Control-C drops the line being typed, sends SIGINT to the group in
+  front, and gives whoever reads next an empty line (so that a shell,
+  which refuses the signal, prints its prompt again). In **raw mode**
+  (`consctl`) none of that happens: every byte reaches the reader at
+  once and nothing is echoed, which is what the editor needs. Changing the
+  mode throws away input not yet read.
 - **User pointers are never dereferenced.** A system call reaches user
   memory only through `copyin`, `copyout`, `copyinstr` and `uva2ka`, which
   walk the caller's page table and check what the hardware would check.
@@ -160,6 +177,95 @@ repair.
 | `mkdir(path)`, `chdir(path)` | |
 | `link(old, new)`, `unlink(path)` | `unlink` also removes an empty directory that nobody is in |
 | `freemem()` | free pages of memory; the tests use it to find leaks |
+| `setpgid(pid, pgid)` | puts the caller (`pid` 0) or one of its children into group `pgid` (0: a group of its own, named after its pid) |
+| `killpg(pgid, sig)` | `kill` for every process of a group; fails if nobody is in it |
+| `sigign(mask)` | the signals the caller refuses from now on, a bit each; only SIGINT and SIGTERM can be; returns the old mask |
+| `consctl(op, arg)` | the console as a terminal: `CONS_GETMODE`, `CONS_SETMODE` (0 or `CONS_RAW`), `CONS_SETFG` and `CONS_GETFG` (the group control-C goes to), `CONS_INTR` (was control-C typed since this was last asked: for a shell's own loops), `CONS_ISATTY` (is this file descriptor the console) |
+| `procinfo(slot, &info)` | one entry of the process table, for `ps`: pid, parent, group, state, pages, name |
+
+## Userland
+
+### The C library
+
+`os/libc`: the standard headers (`stdio.h`, `stdlib.h`, `string.h`,
+`ctype.h`, `unistd.h`, `fcntl.h`, `dirent.h`, `errno.h`, `setjmp.h`,
+`assert.h`, `sys/stat.h`) and one source file, compiled with a section per
+function so that a program carries only what it uses (`cat` is 17 KiB on
+the disk, the shell 37). What is there: the system calls with their usual
+names and a few that are built from others (`dup2`, `rename` as link and
+unlink, `execvp`, `getcwd` by walking up through `..`, `isatty`);
+strings and `ctype`; `malloc`, `free`, `realloc` (first fit, neighbours
+joined); `stdio` with buffers (`stdout` is flushed at every newline,
+`stderr` at once), `printf` with flags, width, precision and the length
+modifiers but **without floating point**; `strtol`, `qsort`, `rand`;
+`setjmp` and `longjmp`; `opendir` and `readdir`.
+
+What is not: floating point (`math.h`, `%f`, `strtod`), `scanf`, time,
+locales, signals' handlers, an environment (`getenv` returns nothing),
+`errno` values worth the name (the kernel says only "failed"). Roadmap S4
+(a scripting language compiled from its unmodified source) will need most
+of that list.
+
+### The shell
+
+`os/bin/sh.c`; `help` at its prompt prints a summary.
+
+| | |
+|---|---|
+| pipelines and lists | `a \| b`, `a ; b`, `a && b`, `a \|\| b`, `a &` |
+| redirection | `< file`, `> file`, `>> file`, `2> file`, `2>&1` |
+| quoting | `'as it is'`, `"with $NAME and $(command)"`, `\x` |
+| variables | `NAME=value`, `$NAME`, `${NAME}`, `$?`, `$$`, `$!`, `$#`, `$0` to `$9`, `$*`, `"$@"`; they belong to the shell, there is no environment |
+| substitution | `$(command)`, `$((1 + 2 * N))` with `+ - * / %`, comparisons and parentheses |
+| patterns | `*`, `?`, `[a-z]`, `[!x]` in any part of a path; names with a dot in front only if the pattern has it |
+| control | `if`/`then`/`elif`/`else`/`fi`, `while`/`do`/`done`, `for NAME in ...`, `break`, `continue` |
+| built in | `cd`, `pwd`, `echo`, `exit`, `test` and `[`, `read`, `shift`, `unset`, `.`, `jobs`, `fg`, `wait`, `kill`, `true`, `false`, `:`, `help` |
+| scripts | `sh FILE ARG...`, `sh -c 'COMMANDS'`, or by name: a file that is not a program is read as a script |
+
+A command that is not complete (an open quote, `if` without `fi`) gets a
+`> ` prompt for more. **Jobs:** each pipeline started at the console is a
+process group of its own and the console is told which is in front, so
+control-C ends that one and not the shell; `&` leaves a job behind, and
+`jobs`, `fg %N`, `wait` and `kill %N` deal with those. A loop of the
+shell's own (`while true; do :; done`) is stopped by control-C too: the
+shell asks the console on its way round. A command ended by a signal is
+reported (`Segmentation fault`) and its status is 128 plus the signal.
+
+Not there: stopping a job and continuing it (control-Z, `bg`), functions,
+`case`, here-documents, subshells in parentheses, redirection of a whole
+`if` or loop, an environment handed to programs, line editing beyond
+backspace, history. Programs are looked for in `/bin` (or along `$PATH` if
+that is set).
+
+### The tools
+
+`cat`, `cmp`, `cp`, `echo`, `free`, `grep` (`-n -v -i -c`; patterns with
+`.`, `*`, `^`, `$`, `[...]`, `\x`), `head`, `hexdump`, `kill`, `ln`, `ls`
+(`-l -a`), `mkdir` (`-p`), `mv`, `ps`, `rm` (`-r -f`), `rmdir`, `sleep`
+(in ticks of 100,000 clock cycles: the system has no clock that knows
+seconds), `sort` (`-r -n -u`), `tail`, `tee`, `touch`, `wc` (`-l -w -c`).
+`mv` moves files only: the filesystem cannot give a directory a second
+name. Each prints a usage line when called wrongly.
+
+### The editor
+
+`edit [-s ROWSxCOLS] FILE` (`os/bin/edit.c`): a full-screen editor without
+modes. What is typed goes into the text; arrows, Home, End, PgUp, PgDn
+move; `^S` saves, `^Q` leaves (and asks once if the text was changed),
+`^W` finds, `^G` goes to a line, `^K` cuts a line and `^U` pastes it,
+`^L` draws the screen again. It assumes a terminal of 24 lines by 80
+(`-s` for another size; there is no way to ask the terminal) that
+understands cursor positioning, erase to end of line and reverse video.
+After each key it sends only the lines of the screen that changed. Saving
+writes a new file and then gives it the old one's name. A key that means
+nothing rings the bell.
+
+### How the system starts
+
+The kernel starts `init` (`os/user/init.c`, built into the kernel image):
+it runs `/etc/rc` through the shell if there is one, then a shell on the
+console, and takes in the processes that lose their parents. When that
+shell ends, init ends, and the kernel shuts the machine down.
 
 ## Tests
 
@@ -179,9 +285,11 @@ with `+soc=1`, which models the SoC's timer, UART and GPIO) and on the RTL
 of the whole SoC. The output is the same text on both; the time it takes is
 not comparable (the model counts instructions).
 
-`make os-mutants` proves the suite can fail: each of the 33 bugs in
+`make os-mutants` proves the suite can fail: each of the 44 bugs in
 `tests/os_mutants.txt` in the kernel and the firmware must change the
-output (the 27 filesystem ones are judged by the filesystem's tests, below). It runs on the reference model only.
+output (the 27 filesystem ones are judged by the filesystem's tests and
+the 36 userland ones by the sessions, both below). It runs on the
+reference model only.
 
 ### The filesystem's tests
 
@@ -222,10 +330,52 @@ order could leave it, the checksum must make the kernel ignore it.
 `tests/os_mutants.txt` (the `fs_` ones) on the reference model, with 12
 and 40 cuts; all 27 are caught.
 
+### Sessions at the shell
+
+`scripts/os_session.py` (`make os-test`, in `make os-check`): the system
+is booted with `init` as its first process and a disk that holds the
+programs of `os/bin` in `/bin` and the files of `os/tests/disk`; the lines
+of `os/tests/sessions/NAME.txt` are typed at it; and everything the
+console shows must equal `NAME.expected`, byte for byte, escape sequences
+included. Afterwards the system must have shut down and its disk must be
+consistent. For the editor there is a second check that a person can
+read: `edit.screens` is what the screen showed each time the editor was
+left, worked out from the escape sequences by a small terminal emulator in
+the script.
+
+| session | |
+|---|---|
+| `hello` | one pipeline and `exit`: the one Icarus runs |
+| `shell` | every tool, pipes, redirection, quoting, variables, patterns, arithmetic, `if`, `while`, `for`, exit statuses, a command over three lines, a syntax error, a copy of the shell made with `cp` and run |
+| `jobs` | `&`, `jobs`, `kill %1`, `fg` and control-C, `wait`, control-C at `sleep`, at a pipeline of three, at a loop of the shell's own, and at the prompt; `cat` reading the console to control-D; programs ended by signals 11 and 9 |
+| `script` | scripts run with `sh`, by name and with `.`; arguments, `"$@"`, `shift`, `exit`; `break` and `continue`; a script written at the console with `cat >`; one that loops forever into `head` |
+| `edit` | four visits to the editor: typing, moving, find (also around the end of the text), go to line, cut and paste, save; leaving without saving; paging through a longer file; then `cat` of what was saved |
+
+All five run on the reference model and on the RTL in Verilator (119
+million clock cycles together), `hello` on Icarus too.
+
+**How the typing works** (`tb/tb_soc.v`, `+uart_idle`; the reference model
+does the same): a line is typed when the system has printed a prompt and
+then been silent for 200,000 clock cycles. A prompt is a `$` followed by
+nothing but blanks, or the bell. The bell is how a session stays in step
+with the editor, which prints no prompt: a line typed at it ends with
+`^T`, a key the editor answers with the bell after it has dealt with
+everything before. A line no prompt asks for (text for `cat`, control-C
+for `sleep`) is typed after 3,000,000 silent cycles, because silence is
+then the only sign that the program is running: starting a pipeline of
+three programs from the disk takes the RTL half a million. What this way
+of typing cannot do is type at a moment the system is not waiting, so
+type-ahead and races between keys and programs are not tested.
+
+`make os-mutants` judges the 36 userland bugs in `tests/os_mutants.txt`
+(the `u_` ones: 4 in the console, 12 in the shell, 8 in the tools, 5 in
+the library, 7 in the editor) by these sessions on the reference model.
+
 ## What is not there
 
-No shell, no signal handlers, no job control, no `mmap`, no
-floating point, one processor. Kernel stacks have no guard page. The
+No signal handlers, no stopping and continuing of jobs, no `mmap`, no
+floating point, no users or permissions, no clock, one processor. The
+userland's own gaps are listed with the library and the shell above. Kernel stacks have no guard page. The
 kernel's own code and data are writable by the kernel (one megapage). The
 console sends each character through the firmware, which waits for the
 UART's transmitter with interrupts off. The filesystem has no permissions,
