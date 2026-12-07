@@ -1,0 +1,6 @@
+rv32 kernel: 4096 KiB of RAM, <n> pages free
+disk: 2048 blocks, 256 inodes
+filesystem tests, second start
+ok   files from before the restart
+1 tests, 0 failed
+init exited, status 0: stopping

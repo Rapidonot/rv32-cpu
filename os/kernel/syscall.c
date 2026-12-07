@@ -76,16 +76,79 @@ static int sys_sleep(struct proc *p, uint32_t n) {
 
 static int sys_open(struct proc *p, uint32_t upath, uint32_t flags) {
     char path[MAXPATH];
-    if (copyinstr(p, path, upath, sizeof path) < 0 || flags > O_RDWR) return -1;
-    if (strcmp(path, "/dev/console") != 0) return -1;      /* all there is, before the filesystem */
+    uint32_t mode = flags & 3;
+    if (copyinstr(p, path, upath, sizeof path) < 0 || mode > O_RDWR ||
+        (flags & ~(3u | O_CREAT | O_TRUNC | O_APPEND)))
+        return -1;
     struct file *f = file_alloc();
     if (!f) return -1;
-    f->type = FD_CONSOLE;
-    f->readable = flags != O_WRONLY;
-    f->writable = flags != O_RDONLY;
-    int fd = fd_alloc(p, f);
-    if (fd < 0) file_close(f);
+    f->readable = mode != O_WRONLY;
+    f->writable = mode != O_RDONLY;
+    f->append = (flags & O_APPEND) != 0;
+    int fd = -1;
+    begin_op();
+    struct inode *ip = (flags & O_CREAT) ? fs_create(path, T_FILE) : namei(path);
+    if (ip && ip->type == T_DEV) {
+        /* The only device there is. */
+        iput(ip);
+        f->type = FD_CONSOLE;
+        fd = fd_alloc(p, f);
+    } else if (ip && !(ip->type == T_DIR && (mode != O_RDONLY || (flags & O_TRUNC)))) {
+        if ((flags & O_TRUNC) && ip->type == T_FILE && f->writable) itrunc(ip);
+        f->type = FD_INODE;
+        f->ip = ip;
+        fd = fd_alloc(p, f);
+        if (fd < 0) { iput(ip); f->type = FD_NONE; }
+    } else if (ip) {
+        iput(ip);
+    } else if (!fs_mounted && strcmp(path, "/dev/console") == 0 && !(flags & ~3u)) {
+        f->type = FD_CONSOLE;               /* without a disk the console still has its name */
+        fd = fd_alloc(p, f);
+    }
+    end_op();
+    if (fd < 0) { f->type = FD_NONE; f->ref = 0; }
     return fd;
+}
+
+static int stat_inode(struct proc *p, struct inode *ip, uint32_t ust) {
+    struct stat st = { ip->type, ip->inum, ip->nlink, ip->size };
+    return copyout(p, ust, &st, sizeof st);
+}
+
+static int sys_stat(struct proc *p, uint32_t upath, uint32_t ust) {
+    char path[MAXPATH];
+    if (copyinstr(p, path, upath, sizeof path) < 0) return -1;
+    begin_op();
+    struct inode *ip = namei(path);
+    int r = ip ? stat_inode(p, ip, ust) : -1;
+    if (ip) iput(ip);
+    end_op();
+    return r;
+}
+
+/* mkdir, unlink, chdir (which: the system call), and link with two paths. */
+static int sys_path(struct proc *p, uint32_t which, uint32_t upath, uint32_t upath2) {
+    char path[MAXPATH], path2[MAXPATH];
+    struct inode *ip;
+    int r = -1;
+    if (copyinstr(p, path, upath, sizeof path) < 0) return -1;
+    if (which == SYS_link && copyinstr(p, path2, upath2, sizeof path2) < 0) return -1;
+    if (!fs_mounted) return -1;
+    begin_op();
+    switch (which) {
+    case SYS_mkdir:
+        if ((ip = fs_create(path, T_DIR)) != 0) { iput(ip); r = 0; }
+        break;
+    case SYS_unlink: r = fs_unlink(path); break;
+    case SYS_link:   r = fs_link(path, path2); break;
+    case SYS_chdir:
+        ip = namei(path);
+        if (ip && ip->type == T_DIR) { iput(p->cwd); p->cwd = ip; r = 0; }
+        else if (ip) iput(ip);
+        break;
+    }
+    end_op();
+    return r;
 }
 
 void syscall(struct proc *p) {
@@ -117,6 +180,14 @@ void syscall(struct proc *p) {
     case SYS_uptime:  r = (int)ticks; break;
     case SYS_open:    r = sys_open(p, a0, a1); break;
     case SYS_freemem: r = (int)kfreepages(); break;
+    case SYS_lseek:   if ((f = fd_file(p, a0))) r = file_seek(f, (int32_t)a1, (int)a2); break;
+    case SYS_fstat:
+        if ((f = fd_file(p, a0)) && f->type == FD_INODE) r = stat_inode(p, f->ip, a1);
+        break;
+    case SYS_stat:    r = sys_stat(p, a0, a1); break;
+    case SYS_mkdir: case SYS_unlink: case SYS_link: case SYS_chdir:
+        r = sys_path(p, tf->a7, a0, a1);
+        break;
     default:          r = -1; break;
     }
     /* p->tf is still this process's frame, also after exec. */

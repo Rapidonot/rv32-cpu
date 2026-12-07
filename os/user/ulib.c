@@ -28,6 +28,13 @@ int  yield(void) { return (int)syscall(SYS_yield, 0, 0, 0); }
 int  uptime(void) { return (int)syscall(SYS_uptime, 0, 0, 0); }
 int  open(const char *path, int flags) { return (int)syscall(SYS_open, (long)path, flags, 0); }
 int  freemem(void) { return (int)syscall(SYS_freemem, 0, 0, 0); }
+int  lseek(int fd, int offset, int whence) { return (int)syscall(SYS_lseek, fd, offset, whence); }
+int  fstat(int fd, struct stat *st) { return (int)syscall(SYS_fstat, fd, (long)st, 0); }
+int  stat(const char *path, struct stat *st) { return (int)syscall(SYS_stat, (long)path, (long)st, 0); }
+int  mkdir(const char *path) { return (int)syscall(SYS_mkdir, (long)path, 0, 0); }
+int  unlink(const char *path) { return (int)syscall(SYS_unlink, (long)path, 0, 0); }
+int  link(const char *old, const char *new) { return (int)syscall(SYS_link, (long)old, (long)new, 0); }
+int  chdir(const char *path) { return (int)syscall(SYS_chdir, (long)path, 0, 0); }
 
 void *memset(void *dst, int c, size_t n) {
     uint8_t *d = dst;

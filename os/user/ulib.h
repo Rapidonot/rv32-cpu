@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "syscall.h"
+#include "fs.h"
 
 /* System calls: -1 for failure, see docs/OS.md. */
 void exit(int status) __attribute__((noreturn));
@@ -25,6 +26,13 @@ int  yield(void);
 int  uptime(void);
 int  open(const char *path, int flags);
 int  freemem(void);
+int  lseek(int fd, int offset, int whence);
+int  fstat(int fd, struct stat *st);
+int  stat(const char *path, struct stat *st);
+int  mkdir(const char *path);
+int  unlink(const char *path);
+int  link(const char *old, const char *new);
+int  chdir(const char *path);
 long syscall(long n, long a0, long a1, long a2);
 
 /* One write() per call, so that lines from different processes do not mix. */

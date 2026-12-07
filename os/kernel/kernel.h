@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include "syscall.h"
 #include "sbi.h"
+#include "fs.h"
 
 /* ---- the machine --------------------------------------------------------- */
 #define RAM_BASE    0x80000000u
@@ -106,17 +107,29 @@ struct proc {
     int            xstatus;                 /* wait status, once a zombie */
     uint32_t       brk_start, brk;          /* the heap is [brk_start, brk) */
     struct file   *ofile[NOFILE];
+    struct inode  *cwd;                     /* current directory; 0 without a filesystem */
     char           name[16];
 };
 
 /* ---- files ------------------------------------------------------------------ */
-enum filetype { FD_NONE, FD_CONSOLE, FD_PIPE };
+enum filetype { FD_NONE, FD_CONSOLE, FD_PIPE, FD_INODE };
 struct pipe;
 struct file {
     enum filetype type;
     int           ref;
-    char          readable, writable;
+    char          readable, writable, append;
     struct pipe  *pipe;
+    struct inode *ip;                       /* FD_INODE: a file or directory */
+    uint32_t      off;                      /* and the position in it */
+};
+
+/* An inode in memory (fs.c): a counted copy of the one on the disk. */
+struct inode {
+    uint32_t inum;
+    int      ref;
+    uint16_t type, nlink;
+    uint32_t size;
+    uint32_t addrs[NDIRECT + 2];
 };
 
 /* ---- functions ---------------------------------------------------------------- */
@@ -186,7 +199,25 @@ struct file *file_dup(struct file *f);
 void         file_close(struct file *f);
 int          file_read(struct file *f, uint32_t uva, int n);
 int          file_write(struct file *f, uint32_t uva, int n);
+int          file_seek(struct file *f, int32_t off, int whence);
 int          pipe_alloc(struct file **rd, struct file **wr);
+
+/* fs.c: everything that changes the disk must be between begin_op and
+ * end_op, and iput always, since it may free the inode. */
+extern int fs_mounted;
+void          fs_init(void);
+void          begin_op(void);
+void          end_op(void);
+struct inode *iget(uint32_t inum);
+struct inode *idup(struct inode *ip);
+void          iput(struct inode *ip);
+void          itrunc(struct inode *ip);
+int           readi(struct inode *ip, int user, uint32_t dst, uint32_t off, uint32_t n);
+int           writei(struct inode *ip, int user, uint32_t src, uint32_t off, uint32_t n);
+struct inode *namei(const char *path);
+struct inode *fs_create(const char *path, uint16_t type);
+int           fs_unlink(const char *path);
+int           fs_link(const char *old, const char *new);
 
 /* string.c */
 void  *memset(void *dst, int c, size_t n);

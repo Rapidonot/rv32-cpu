@@ -24,7 +24,14 @@
 #define SYS_open     16
 #define SYS_getppid  17
 #define SYS_freemem  18
-#define SYS_COUNT    19
+#define SYS_lseek    19
+#define SYS_fstat    20
+#define SYS_stat     21
+#define SYS_mkdir    22
+#define SYS_unlink   23
+#define SYS_link     24
+#define SYS_chdir    25
+#define SYS_COUNT    26
 
 /* wait(): options */
 #define WNOHANG 1
@@ -52,5 +59,13 @@
 #define O_RDONLY 0
 #define O_WRONLY 1
 #define O_RDWR   2
+#define O_CREAT  0x100      /* make the file if it is not there */
+#define O_TRUNC  0x200      /* empty it */
+#define O_APPEND 0x400      /* every write goes to the end */
+
+/* lseek(): whence */
+#define SEEK_SET 0
+#define SEEK_CUR 1
+#define SEEK_END 2
 
 #endif

@@ -7,6 +7,7 @@ void kmain(void) {
     kvm_init();
     trap_init();
     kprintf("rv32 kernel: %u KiB of RAM, %u pages free\n", (uint32_t)__ram_size >> 10, kfreepages());
+    fs_init();
     proc_init();
     scheduler();
 }

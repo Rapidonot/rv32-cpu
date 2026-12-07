@@ -1,0 +1,12 @@
+rv32 kernel: 4096 KiB of RAM, <n> pages free
+disk: 2048 blocks, 256 inodes
+filesystem tests, first start
+ok   files: open, read, write, lseek, stat
+ok   directories and paths
+ok   links, and files without a name
+ok   a large file
+ok   programs and processes
+ok   a full disk
+ok   files left for the next start
+7 tests, 0 failed
+init exited, status 0: stopping

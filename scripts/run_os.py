@@ -102,8 +102,23 @@ def build(init="ktest", ram=DEFAULT_RAM, OS=OS, out=None):
     return hexf, len(image)
 
 
-def run(hexf, on, typed, max_cycles, ram):
+def build_disk(hexf, blocks=2048):
+    """A disk image with every user program in /bin, next to the OS image."""
+    import osfs
+    out = hexf.parent
+    files = {f"/bin/{e.stem}": e.read_bytes() for e in sorted(out.glob("*.elf")) if e.stem not in ("fw", "kernel")}
+    files["/tmp"] = None
+    disk = out / "disk.img"
+    disk.write_bytes(osfs.mkfs(files, blocks))
+    return disk
+
+
+def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None):
     args = [f"+hex={hexf}", f"+max_cycles={max_cycles}"]
+    if disk:
+        args.append(f"+disk={disk}")
+    if disk_out:
+        args.append(f"+disk_out={disk_out}")
     if typed:
         args.append(f"+uart_in={typed}")
     if on == "ref":
@@ -141,6 +156,8 @@ def main():
     ap.add_argument("--max-cycles", type=int, default=400_000_000)
     ap.add_argument("--ram", type=lambda s: int(s, 0), default=DEFAULT_RAM)
     ap.add_argument("--build-only", action="store_true")
+    ap.add_argument("--disk", help="disk image to attach; 'new' makes one with the user programs in /bin")
+    ap.add_argument("--disk-out", help="where the simulator writes the disk when the run ends")
     ap.add_argument("-v", action="store_true", help="show the console output")
     a = ap.parse_args()
 
@@ -155,7 +172,8 @@ def main():
     inp = OS / "tests" / f"{a.init}.input"
     if typed is None and inp.exists():
         typed = inp.read_text().strip()
-    result, output = run(hexf, a.on, typed, a.max_cycles, a.ram)
+    disk = build_disk(hexf) if a.disk == "new" else a.disk
+    result, output = run(hexf, a.on, typed, a.max_cycles, a.ram, disk, a.disk_out)
     if a.v:
         sys.stdout.write(output)
     problems = []

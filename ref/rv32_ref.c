@@ -20,6 +20,9 @@
  *                      testbench: see "The SoC" below
  *   +ram=<bytes>       size of RAM (default 1 MiB)
  *   +uart_in=<text>    with +soc=1: what is typed on the UART
+ *   +disk=<file>       with +soc=1: the contents of the disk (raw bytes)
+ *   +disk_out=<file>   where to write the disk's contents when the run ends,
+ *                      however it ends
  *
  * Deliberately written as a direct transcription of the ISA manual, sharing
  * no code or structure with the RTL. Extend it with every new core feature.
@@ -217,6 +220,14 @@ static int         uart_line_left;  /* 1: the rest of the current line is being 
 static uint64_t    uart_next;       /* mtime at which the next character arrives */
 static int         soc_exit;        /* the program sent 0x04 */
 
+/* The disk: its contents as memory at DISK_ADDR, and a read-only register
+ * with its size in bytes (0: there is none). */
+#define DISK_ADDR     0x30000000u
+#define DISK_SIZE_REG 0x10020000u
+static uint8_t *disk;
+static uint32_t disk_bytes;
+static int in_disk(uint32_t addr) { return soc && (uint32_t)(addr - DISK_ADDR) < disk_bytes; }
+
 static uint64_t mtime64(void) { return (uint64_t)mtime[1] << 32 | mtime[0]; }
 
 /* Characters arrive one at a time, when the receiver is empty. */
@@ -388,9 +399,11 @@ static uint32_t *dev_word(uint32_t addr) {
 /* Is there something at this byte address: RAM or a device register? */
 static int soc_special(uint32_t addr) {     /* registers that are not plain words */
     addr &= ~3u;
-    return soc && (addr == UART_ADDR || addr == UART_ADDR + 4 || addr == GPIO_ADDR + 4);
+    return soc && (addr == UART_ADDR || addr == UART_ADDR + 4 || addr == GPIO_ADDR + 4 || addr == DISK_SIZE_REG);
 }
-static int mapped(uint32_t addr) { return in_ram(addr) || dev_word(addr & ~3u) != NULL || soc_special(addr); }
+static int mapped(uint32_t addr) {
+    return in_ram(addr) || dev_word(addr & ~3u) != NULL || soc_special(addr) || in_disk(addr);
+}
 
 /* ---- address translation (Sv32) ------------------------------------------ */
 enum { ACC_FETCH = 0, ACC_LOAD = 1, ACC_STORE = 2 };
@@ -501,8 +514,10 @@ static uint32_t irq_takeable(uint32_t pend) {
 
 static uint32_t read_byte(uint32_t addr) {          /* addr is physical and mapped */
     if (in_ram(addr)) return ram[addr - RAM_BASE];
+    if (in_disk(addr)) return disk[addr - DISK_ADDR];
     if (soc_special(addr)) {
         uint32_t w = 0;
+        if ((addr & ~3u) == DISK_SIZE_REG) w = disk_bytes;
         if ((addr & ~3u) == GPIO_ADDR + 4) w = 2;           /* the buttons, as tb/tb_soc.v holds them */
         if ((addr & ~3u) == UART_ADDR + 4) {
             /* RXDATA: reading its low byte takes the received byte; the
@@ -520,6 +535,7 @@ static uint32_t read_byte(uint32_t addr) {          /* addr is physical and mapp
 
 static void write_byte(uint32_t addr, uint32_t v) { /* addr is mapped */
     if (in_ram(addr)) { ram[addr - RAM_BASE] = (uint8_t)v; return; }
+    if (in_disk(addr)) { disk[addr - DISK_ADDR] = (uint8_t)v; return; }
     if (soc_special(addr)) {
         if (addr == UART_ADDR) uart_send(v & 0xff);
         return;                                     /* RXDATA and the inputs: read only */
@@ -656,6 +672,19 @@ int main(int argc, char **argv) {
     if (socarg) soc = atoi(socarg) != 0;
     if (ramarg) ram_bytes = (uint32_t)strtoul(ramarg, NULL, 0) & ~3u;
     if (typed) uart_typed = typed;
+    const char *diskname = arg_val(argc, argv, "+disk=");
+    const char *diskout  = arg_val(argc, argv, "+disk_out=");
+    if (diskname) {
+        FILE *df = fopen(diskname, "rb");
+        long len = 0;
+        if (!df || fseek(df, 0, SEEK_END) != 0 || (len = ftell(df)) <= 0 || len > (64l << 20) ||
+            fseek(df, 0, SEEK_SET) != 0 || !(disk = malloc((size_t)len)) ||
+            fread(disk, 1, (size_t)len, df) != (size_t)len) {
+            printf("RESULT ERROR cannot read disk %s\n", diskname); return 0;
+        }
+        fclose(df);
+        disk_bytes = (uint32_t)len & ~1023u;
+    }
     if (ram_bytes == 0 || ram_bytes > (1u << 30) || !(ram = calloc(ram_bytes, 1))) {
         printf("RESULT ERROR bad +ram\n"); return 0;
     }
@@ -1081,5 +1110,10 @@ int main(int argc, char **argv) {
     }
     if (tr) fclose(tr);
     free(ev);
+    if (diskout && disk) {
+        FILE *df = fopen(diskout, "wb");
+        if (!df || fwrite(disk, 1, disk_bytes, df) != disk_bytes) printf("ERROR cannot write disk %s\n", diskout);
+        if (df) fclose(df);
+    }
     return 0;
 }

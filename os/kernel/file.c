@@ -101,6 +101,11 @@ void file_close(struct file *f) {
     if (f->ref < 1) panic("file_close");
     if (--f->ref) return;
     if (f->type == FD_PIPE) pipe_close(f->pipe, f->writable);
+    if (f->type == FD_INODE) {
+        begin_op();
+        iput(f->ip);                        /* frees the file if it has no name any more */
+        end_op();
+    }
     f->type = FD_NONE;
 }
 
@@ -109,6 +114,12 @@ int file_read(struct file *f, uint32_t uva, int n) {
     if (n == 0) return 0;
     if (f->type == FD_PIPE) return pipe_read(f->pipe, uva, n);
     if (f->type == FD_CONSOLE) return console_read(uva, n);
+    if (f->type == FD_INODE) {
+        /* A directory reads as its entries (struct dirent). */
+        int r = readi(f->ip, 1, uva, f->off, (uint32_t)n);
+        if (r > 0) f->off += (uint32_t)r;
+        return r;
+    }
     return -1;
 }
 
@@ -117,5 +128,36 @@ int file_write(struct file *f, uint32_t uva, int n) {
     if (n == 0) return 0;
     if (f->type == FD_PIPE) return pipe_write(f->pipe, uva, n);
     if (f->type == FD_CONSOLE) return console_write(uva, n);
+    if (f->type == FD_INODE) {
+        /* In pieces small enough for one transaction each: a piece of k
+         * blocks changes at most k data blocks, 2 blocks of the bitmap, 4
+         * of block numbers and the inode. Each piece is on the disk, or
+         * not, as a whole; a write that is cut short by a power loss ends
+         * at a piece boundary. */
+        if (f->ip->type != T_FILE) return -1;
+        const uint32_t piece = (LOG_MAX - 8) * BSIZE;
+        int done = 0;
+        while (done < n) {
+            uint32_t chunk = (uint32_t)(n - done) < piece ? (uint32_t)(n - done) : piece;
+            begin_op();
+            if (f->append) f->off = f->ip->size;
+            int r = writei(f->ip, 1, uva + (uint32_t)done, f->off, chunk);
+            end_op();
+            if (r <= 0) break;
+            f->off += (uint32_t)r;
+            done += r;
+            if ((uint32_t)r < chunk) break;
+        }
+        return done ? done : -1;
+    }
     return -1;
+}
+
+int file_seek(struct file *f, int32_t off, int whence) {
+    if (f->type != FD_INODE) return -1;
+    int64_t base = whence == SEEK_SET ? 0 : whence == SEEK_CUR ? (int64_t)f->off :
+                   whence == SEEK_END ? (int64_t)f->ip->size : -1;
+    if (base < 0 || base + off < 0 || base + off > (int64_t)(MAXFILE * BSIZE)) return -1;
+    f->off = (uint32_t)(base + off);
+    return (int)f->off;
 }

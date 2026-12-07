@@ -54,6 +54,7 @@ void proc_init(void) {
     p->ofile[0] = f;
     p->ofile[1] = file_dup(f);
     p->ofile[2] = file_dup(f);
+    if (fs_mounted) p->cwd = iget(ROOT_INUM);
     static char args[] = "init";
     if (exec(p, "init", args, 1, sizeof args) < 0) panic("cannot start init");
     p->tf->a0 = 1;
@@ -130,6 +131,7 @@ int proc_fork(void) {
     c->tf->a0 = 0;                          /* fork returns 0 in the child */
     for (int i = 0; i < NOFILE; i++)
         if (p->ofile[i]) c->ofile[i] = file_dup(p->ofile[i]);
+    if (p->cwd) c->cwd = idup(p->cwd);
     memcpy(c->name, p->name, sizeof c->name);
     c->state = RUNNABLE;
     return c->pid;
@@ -143,6 +145,12 @@ void proc_exit(int xstatus) {
     }
     for (int i = 0; i < NOFILE; i++)
         if (p->ofile[i]) { file_close(p->ofile[i]); p->ofile[i] = 0; }
+    if (p->cwd) {
+        begin_op();
+        iput(p->cwd);
+        end_op();
+        p->cwd = 0;
+    }
     /* Its memory goes now; the slot and the kernel stack, which this code
      * is running on, when the parent waits. */
     kvm_switch();

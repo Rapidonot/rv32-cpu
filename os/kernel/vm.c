@@ -30,8 +30,13 @@ void kvm_init(void) {
     uint32_t ram = (uint32_t)__ram_size;
     for (uint32_t off = 0; off < ram; off += MEGA)
         kernel_pt[(RAM_BASE + off) >> 22] = PA2PTE(RAM_BASE + off) | PTE_V | PTE_R | PTE_W | PTE_X | PTE_G | PTE_A | PTE_D;
-    /* Devices: the timer block, to read the time. */
+    /* Devices: the timer block, to read the time; the megapage with the
+     * UART, GPIO and the disk's size register; the disk itself (64 MiB of
+     * address space; what is not there is a bus error). */
     kernel_pt[DEV_BASE >> 22] = PA2PTE(0x02000000u) | PTE_V | PTE_R | PTE_W | PTE_G | PTE_A | PTE_D;
+    kernel_pt[(DEV_BASE >> 22) + 1] = PA2PTE(0x10000000u) | PTE_V | PTE_R | PTE_W | PTE_G | PTE_A | PTE_D;
+    for (uint32_t i = 0; i < 16; i++)
+        kernel_pt[(DEV_BASE >> 22) + 4 + i] = PA2PTE(0x30000000u + i * MEGA) | PTE_V | PTE_R | PTE_W | PTE_G | PTE_A | PTE_D;
     kvm_switch();
 }
 
