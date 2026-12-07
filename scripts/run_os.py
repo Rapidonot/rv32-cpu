@@ -117,6 +117,17 @@ def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None, disk_cut=0):
     args = [f"+hex={hexf}", f"+max_cycles={max_cycles}"]
     if disk_cut:
         args.append(f"+disk_cut={disk_cut}")
+    raw_out = None
+    if on != "ref":
+        # The testbenches read and write the disk as hex words.
+        if disk:
+            words = Path(str(disk) + f".{on}.hex")
+            data = Path(disk).read_bytes()
+            words.write_text("".join(f"{w:08x}\n" for (w,) in struct.iter_unpack("<I", data)))
+            disk = words
+        if disk_out:
+            raw_out, disk_out = Path(disk_out), Path(str(disk_out) + ".hex")
+            disk_out.unlink(missing_ok=True)
     if disk:
         args.append(f"+disk={disk}")
     if disk_out:
@@ -130,6 +141,12 @@ def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None, disk_cut=0):
     else:
         cmd = ["vvp", "-n", str(isa.BUILD / "os/sim_soc_iverilog/tb.vvp")] + args
     r = subprocess.run(cmd, capture_output=True, timeout=3000)
+    if raw_out is not None:
+        raw_out.unlink(missing_ok=True)
+        if disk_out.exists():
+            words = [int(w, 16) for line in disk_out.read_text().splitlines()
+                     for w in line.split("//")[0].split() if not w.startswith("@")]
+            raw_out.write_bytes(struct.pack(f"<{len(words)}I", *words))
     lines = r.stdout.decode("latin-1").splitlines(keepends=True)
     cut = next((i for i, l in enumerate(lines) if l.startswith("RESULT ")), len(lines))
     result = lines[cut].strip() if cut < len(lines) else "RESULT NONE"

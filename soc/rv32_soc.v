@@ -6,8 +6,11 @@
 //   0x0200_0000  timer and software interrupt (CLINT layout)   soc_timer.v
 //   0x1000_0000  UART (its receive interrupt is the external interrupt) soc_uart.v
 //   0x1001_0000  GPIO: 0x0 outputs (LEDs), 0x4 inputs (buttons)
+//   0x1002_0000  size of the disk in bytes, read only (0: there is none)
 //   0x2000_0000  framebuffer, one pixel per word, only with VIDEO = 1
 //   0x2002_0000  video registers and palette                    soc_video.v
+//   0x3000_0000  the disk's contents, only with DISK = 1: a memory outside
+//                the SoC, reached through the disk_* ports
 //   0x8000_0000  RAM, RAM_WORDS * 4 bytes; execution starts here unless
 //                there is a boot ROM
 // Anything else answers with a bus error, which the core turns into an
@@ -30,6 +33,12 @@ module rv32_soc #(
     // operating system (os/, docs/OS.md) needs. The SoC's interrupts stay
     // machine interrupts; machine-mode firmware passes them on.
     parameter        SUPERVISOR  = 0,
+    // 1: the disk_* ports lead to a disk: a memory of up to 64 MiB that
+    // keeps its contents without power, read and written a word at a time
+    // with the timing of the RAM. In simulation the testbench is that
+    // memory (tb/tb_soc.v). 0: the size register reads 0 and nothing is
+    // at the disk's addresses.
+    parameter        DISK        = 0,
     // 1: a ROM of BOOT_WORDS words at 0x0001_0000 holds the UART bootloader
     // (sw/boot) and the core starts there. Its contents come from two files
     // of 16-bit hex words, the low and the high half of each instruction
@@ -76,7 +85,17 @@ module rv32_soc #(
     output wire [7:0] vid_b,
     output wire       vid_hsync,
     output wire       vid_vsync,
-    output wire       vid_de
+    output wire       vid_de,
+    // The disk (DISK = 1): a request in every cycle disk_en is high, for
+    // the word disk_addr, written where disk_wstrb is set; disk_rdata is
+    // that word in the next cycle. disk_bytes is its size and must not
+    // change.
+    output wire        disk_en,
+    output wire [23:0] disk_addr,
+    output wire [3:0]  disk_wstrb,
+    output wire [31:0] disk_wdata,
+    input  wire [31:0] disk_rdata,
+    input  wire [31:0] disk_bytes
 );
     localparam [31:0] RAM_BASE  = 32'h8000_0000;
     localparam [31:0] BOOT_BASE = 32'h0001_0000;
@@ -98,12 +117,13 @@ module rv32_soc #(
     reg  [1:0]  d_sel_q;            // which device answers
     reg  [31:0] d_reg_q;            // read data from a register (not RAM)
 
-    localparam [1:0] SEL_RAM = 2'd0, SEL_REG = 2'd1, SEL_PIX = 2'd2;    // values of d_sel_q
+    localparam [1:0] SEL_RAM = 2'd0, SEL_REG = 2'd1, SEL_PIX = 2'd2, SEL_DISK = 2'd3;   // values of d_sel_q
 
     wire [31:0] dbus_ram_rdata, dbus_pix_rdata;
     wire        dbus_rsp_err   = d_err_q;
-    wire [31:0] dbus_rsp_rdata = (d_sel_q == SEL_RAM) ? dbus_ram_rdata :
-                                 (d_sel_q == SEL_PIX) ? dbus_pix_rdata : d_reg_q;
+    wire [31:0] dbus_rsp_rdata = (d_sel_q == SEL_RAM)  ? dbus_ram_rdata :
+                                 (d_sel_q == SEL_PIX)  ? dbus_pix_rdata :
+                                 (d_sel_q == SEL_DISK) ? disk_rdata : d_reg_q;
 
     rv32_core #(
         .RESET_PC    (BOOT_ROM != 0 ? BOOT_BASE : RAM_BASE),
@@ -164,6 +184,16 @@ module rv32_soc #(
     wire        d_pix    = VIDEO != 0 && dbus_req_addr[31:17] == 15'h1000;
     wire        d_vreg   = VIDEO != 0 && dbus_req_addr[31:17] == 15'h1001;
     wire        d_fire   = dbus_req_valid;
+    // Disk: its size register always exists; its contents are the 64 MiB
+    // at 0x3000_0000, as far as the disk goes.
+    wire        d_dsize  = dbus_req_addr[31:2] == 30'h0400_8000;        // 0x1002_0000
+    wire [31:0] disk_size = DISK != 0 ? disk_bytes : 32'd0;
+    wire        d_disk   = DISK != 0 && dbus_req_addr[31:26] == 6'b0011_00 &&
+                           {6'd0, dbus_req_addr[25:2], 2'b00} < disk_size;
+    assign disk_en    = d_fire && d_disk;
+    assign disk_addr  = dbus_req_addr[25:2];
+    assign disk_wstrb = dbus_req_wstrb;
+    assign disk_wdata = dbus_req_wdata;
 
     // -------------------------------------------------------------- devices
     // One of three memories with the same ports (the block has one name
@@ -303,7 +333,7 @@ module rv32_soc #(
         end
     endgenerate
 
-    wire d_reg_ok = (d_timer && timer_exists) || d_uart || d_gpio ||
+    wire d_reg_ok = (d_timer && timer_exists) || d_uart || d_gpio || d_dsize || d_disk ||
                     ((d_pix || d_vreg) && video_exists);
 
     always @(posedge clk) begin
@@ -320,10 +350,11 @@ module rv32_soc #(
 
             dbus_rsp_valid <= d_fire;
             d_err_q        <= !(d_in_ram || d_reg_ok);
-            d_sel_q        <= d_in_ram ? SEL_RAM : d_pix ? SEL_PIX : SEL_REG;
+            d_sel_q        <= d_in_ram ? SEL_RAM : d_pix ? SEL_PIX : d_disk ? SEL_DISK : SEL_REG;
             d_reg_q        <= d_timer ? timer_rdata :
                               d_uart  ? uart_rdata  :
-                              d_vreg  ? video_rdata : gpio_rdata;
+                              d_vreg  ? video_rdata :
+                              d_dsize ? disk_size   : gpio_rdata;
 
             if (d_fire && d_gpio && !dbus_req_addr[2] && dbus_req_wstrb[0])
                 gpio_out_q <= dbus_req_wdata[5:0];

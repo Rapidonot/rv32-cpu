@@ -106,8 +106,11 @@ module tn9k_top #(
         .gpio_in  ({btn_rst_n, btn_user_n}),
         /* verilator lint_off PINCONNECTEMPTY */
         // No video in this design (tn9k_video_top.v has it).
-        .vid_r    (), .vid_g (), .vid_b (), .vid_hsync (), .vid_vsync (), .vid_de ()
+        .vid_r    (), .vid_g (), .vid_b (), .vid_hsync (), .vid_vsync (), .vid_de (),
+        // No disk on the board.
+        .disk_en  (), .disk_addr (), .disk_wstrb (), .disk_wdata (),
         /* verilator lint_on PINCONNECTEMPTY */
+        .disk_rdata (32'd0), .disk_bytes (32'd0)
     );
 endmodule
 

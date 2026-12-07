@@ -26,6 +26,13 @@
 // that keeps a frame short for the slower simulator. scripts/video.py knows
 // both.
 //
+// And it is the disk, if +disk=<file> is given (32-bit hex words, the
+// disk's contents; the disk has DISK_WORDS words): a memory behind the
+// SoC's disk_* ports. When the run ends, however it ends, +disk_out=<file>
+// gets the contents as they are then. +disk_cut=<n> is a power loss: the
+// run ends, with RESULT TIMEOUT, in the cycle after the n-th write to the
+// disk (ref/rv32_ref.c has the same three options).
+//
 // Plusargs: +hex=<file> (32-bit words, loaded at 0x8000_0000),
 //           +max_cycles=<n> (default 5,000,000), +uart_in=<text>,
 //           +profile=<file> (see "Profile" below), +frames=<prefix>
@@ -47,6 +54,8 @@ module tb_soc (
     parameter        RVC         = 1;
     parameter        BPRED       = 1;
     parameter        SUPERVISOR  = 0;       // 1, with more RAM and PMP: the SoC the operating system runs on
+    parameter        DISK_WORDS  = 524288;  // 2 MiB
+    parameter        DISK_AW     = 19;
     parameter        VMODE       = 0;
 
     wire       uart_tx;
@@ -71,6 +80,7 @@ module tb_soc (
         .RVC         (RVC),
         .BPRED       (BPRED),
         .SUPERVISOR  (SUPERVISOR),
+        .DISK        (1),
         .VIDEO       (1),
         .FB_W        (VMODE == 0 ? 160 : 20),
         .FB_H        (VMODE == 0 ? 120 : 8),
@@ -96,8 +106,62 @@ module tb_soc (
         .vid_b     (vid_b),
         .vid_hsync (vid_hsync),
         .vid_vsync (vid_vsync),
-        .vid_de    (vid_de)
+        .vid_de    (vid_de),
+        .disk_en    (disk_en),
+        .disk_addr  (disk_addr),
+        .disk_wstrb (disk_wstrb),
+        .disk_wdata (disk_wdata),
+        .disk_rdata (disk_rdata),
+        .disk_bytes (disk_there ? DISK_WORDS * 4 : 32'd0)
     );
+
+    // ------------------------------------------------------------ the disk
+    wire        disk_en;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [23:0] disk_addr;          // the SoC refuses addresses beyond disk_bytes
+    /* verilator lint_on UNUSEDSIGNAL */
+    wire [3:0]  disk_wstrb;
+    wire [31:0] disk_wdata;
+    reg  [31:0] disk_rdata;
+    reg  [31:0] disk [0:DISK_WORDS-1];
+    reg         disk_there;
+    reg  [8191:0] disk_file, disk_out_file;
+    reg         disk_out_there;
+    reg  [63:0] disk_writes, disk_cut;
+    reg         cut_pending;
+    wire [DISK_AW-1:0] disk_word = disk_addr[DISK_AW-1:0];
+
+    initial begin
+        disk_there = 0;
+        disk_writes = 0;
+        cut_pending = 0;
+        if ($value$plusargs("disk=%s", disk_file)) begin
+            $readmemh(disk_file, disk);
+            disk_there = 1;
+        end
+        disk_out_there = $value$plusargs("disk_out=%s", disk_out_file) != 0;
+        if (!$value$plusargs("disk_cut=%d", disk_cut)) disk_cut = 64'd0;
+    end
+
+    // End the run: the disk is written out first.
+    task finish_run;
+        begin
+            if (disk_there && disk_out_there) $writememh(disk_out_file, disk);
+            $finish;
+        end
+    endtask
+
+    always @(posedge clk) begin
+        disk_rdata <= disk[disk_word];
+        if (!cut_pending && disk_en && disk_wstrb != 4'd0) begin
+            if (disk_wstrb[0]) disk[disk_word][7:0]   <= disk_wdata[7:0];
+            if (disk_wstrb[1]) disk[disk_word][15:8]  <= disk_wdata[15:8];
+            if (disk_wstrb[2]) disk[disk_word][23:16] <= disk_wdata[23:16];
+            if (disk_wstrb[3]) disk[disk_word][31:24] <= disk_wdata[31:24];
+            disk_writes <= disk_writes + 64'd1;
+            if (disk_cut != 64'd0 && disk_writes + 64'd1 >= disk_cut) cut_pending <= 1'b1;
+        end
+    end
 
     video_capture monitor (
         .clk   (clk),
@@ -243,7 +307,11 @@ module tb_soc (
             rx_busy <= 1'b0;
         end else if (exiting) begin
             if (!vid_busy)
-                $finish;
+                finish_run;
+        end else if (!done && cut_pending) begin
+            done <= 1;
+            $display("\nRESULT TIMEOUT power cut after %0d disk writes, cycles=%0d", disk_writes, cycles);
+            finish_run;
         end else if (!done) begin
             cycles <= cycles + 1;
             if (!rx_busy) begin
@@ -263,16 +331,19 @@ module tb_soc (
                 if (!uart_tx) begin
                     done <= 1;
                     $display("\nRESULT ERROR UART framing: no stop bit, cycles=%0d", cycles);
-                    $finish;
+                    finish_run;
                 end else if (rx_sh == 8'h04) begin
                     // The end, at this cycle count; but a frame the program
                     // asked to be recorded is recorded to its end first.
                     done <= 1;
-                    $display("RESULT EXIT leds=%02x cycles=%0d", leds, cycles);
+                    if (disk_there)
+                        $display("RESULT EXIT leds=%02x disk_writes=%0d cycles=%0d", leds, disk_writes, cycles);
+                    else
+                        $display("RESULT EXIT leds=%02x cycles=%0d", leds, cycles);
                     if (vid_busy)
                         exiting <= 1'b1;
                     else
-                        $finish;
+                        finish_run;
                 end else begin
                     $write("%c", rx_sh);
                     if (rx_sh == ">")
@@ -284,7 +355,7 @@ module tb_soc (
             if (cycles >= max_cycles) begin
                 done <= 1;
                 $display("\nRESULT TIMEOUT cycles=%0d", cycles);
-                $finish;
+                finish_run;
             end
         end
     end

@@ -126,7 +126,12 @@ module tn9k_video_top #(
         .vid_b     (vid_b),
         .vid_hsync (vid_hsync),
         .vid_vsync (vid_vsync),
-        .vid_de    (vid_de)
+        .vid_de    (vid_de),
+        /* verilator lint_off PINCONNECTEMPTY */
+        // No disk on the board.
+        .disk_en   (), .disk_addr (), .disk_wstrb (), .disk_wdata (),
+        /* verilator lint_on PINCONNECTEMPTY */
+        .disk_rdata (32'd0), .disk_bytes (32'd0)
     );
 
     // ------------------------------------------------------------------- DVI
