@@ -56,10 +56,15 @@ static int sys_pipe(struct proc *p, uint32_t ufds) {
 }
 
 /* Move the break by incr bytes; returns the old one. Growing costs nothing
- * until the memory is touched (vm.c); shrinking gives pages back. */
+ * until the memory is touched (vm.c); shrinking gives pages back. The
+ * kernel promises more than it may be able to keep (a process that
+ * touches what cannot be had is killed, trap.c), but not what it could
+ * never keep: a heap larger than all of RAM is refused here, so that a
+ * program asking for a gigabyte is told no and can carry on. */
 static int sys_sbrk(struct proc *p, int32_t incr) {
     uint32_t old = p->brk, new = old + (uint32_t)incr;
     if (incr >= 0 ? (new < old || new > UBRK_MAX) : (new > old || new < p->brk_start)) return -1;
+    if (incr > 0 && new - p->brk_start > (uint32_t)__ram_size) return -1;
     if (PGROUNDUP(new) < PGROUNDUP(old)) uvm_unmap(p->pagetable, PGROUNDUP(new), PGROUNDUP(old));
     p->brk = new;
     return (int)old;

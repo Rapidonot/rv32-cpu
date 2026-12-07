@@ -318,6 +318,10 @@ static int t_sbrk(void) {
     CHECK(sbrk(0x7fffffff) == (void *)-1);
     CHECK(sbrk(0x70000000) == (void *)-1);
     CHECK(sbrk(0) == base);
+    /* More than is free is promised; more than the machine has is not. */
+    CHECK(sbrk(64 << 20) == (void *)-1 && sbrk(0) == base);
+    CHECK(sbrk(3 << 20) == base && sbrk(64 << 20) == (void *)-1 && sbrk(-(3 << 20)) == base + (3 << 20));
+    CHECK(sbrk(0) == base);
     /* Memory given back reads as zeros when asked for again. */
     CHECK(sbrk(4096) == base && base[99] == 0);
     int st = in_child(touch_freed_heap);

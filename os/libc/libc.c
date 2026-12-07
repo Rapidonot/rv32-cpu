@@ -765,15 +765,15 @@ static int format(struct sink *s, const char *fmt, va_list ap) {
             len = __fmt_double(fbuf, v, *fmt, prec > 1100 ? 1100 : prec, alt, &neg);
             finite = isdigit((unsigned char)fbuf[0]);
             sign = neg ? '-' : plus ? '+' : space ? ' ' : 0;
-            int total = len + (sign != 0), zeros = 0;
-            if (zero && !left && finite && width > total) { zeros = width - total; total = width; }
-            if (!left) pad(s, ' ', width - total);
+            int ftotal = len + (sign != 0), fzeros = 0;
+            if (zero && !left && finite && width > ftotal) { fzeros = width - ftotal; ftotal = width; }
+            if (!left) pad(s, ' ', width - ftotal);
             if (sign) out(s, sign);
             int skip = 0;
-            if (zeros && (*fmt == 'a' || *fmt == 'A')) { out(s, fbuf[0]); out(s, fbuf[1]); skip = 2; }    /* 0x first */
-            pad(s, '0', zeros);
+            if (fzeros && (*fmt == 'a' || *fmt == 'A')) { out(s, fbuf[0]); out(s, fbuf[1]); skip = 2; }   /* 0x first */
+            pad(s, '0', fzeros);
             for (int i = skip; i < len; i++) out(s, fbuf[i]);
-            if (left) pad(s, ' ', width - total);
+            if (left) pad(s, ' ', width - ftotal);
             break;
         }
         case 'c':
