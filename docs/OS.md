@@ -13,6 +13,7 @@ scripts and jobs, the usual small tools, and a full-screen editor.
 ```
 make os-check        # kernel tests, filesystem tests, sessions: on the reference model and on the RTL
 make os-test         # only the sessions at the shell
+make lua-test        # Lua's own test suite and sessions with Lua, inside the system
 make os-mutants      # 123 deliberate bugs, each must make those tests fail
 scripts/run_os.py -v # boot the kernel's test suite on the reference model and show the console
 scripts/os_session.py -v --only shell   # boot the system, type a session at its shell, show the console
@@ -376,11 +377,12 @@ the script.
 | `shell` | every tool, pipes, redirection, quoting, variables, patterns, arithmetic, `if`, `while`, `for`, exit statuses, a command over three lines, a syntax error, a copy of the shell made with `cp` and run |
 | `jobs` | `&`, `jobs`, `kill %1`, `fg` and control-C, `wait`, control-C at `sleep`, at a pipeline of three, at a loop of the shell's own, and at the prompt; `cat` reading the console to control-D; programs ended by signals 11 and 9 |
 | `script` | scripts run with `sh`, by name and with `.`; arguments, `"$@"`, `shift`, `exit`; `break` and `continue`; a script written at the console with `cat >`; one that loops forever into `head` |
-| `libc` | `os/bin/libtest.c`, the C library tested from the inside: nine groups of checks (strings and memory at every alignment, `ctype`, `strtol` and friends, `qsort`, `malloc`/`realloc`/`free` under churn and that freed memory is used again, 40 `printf` formats and `snprintf`'s limits, `setjmp`/`longjmp`, `stdio` on files with seeking and more open files than there are slots, directories, `rename`, `getcwd`, `dup2`), then the `atexit` functions and the flush at exit |
+| `env` | the environment: `export`, what a child and its child see, a changed and an unset exported variable, `export` alone, a script, `PATH` pointing nowhere and back; and empty quoted words, which crashed the shell until the eleventh run |
+| `libc` | `os/bin/libtest.c`, the C library tested from the inside: fifteen groups of checks (strings and memory at every alignment, `ctype`, `strtol` and friends, `qsort`, `malloc`/`realloc`/`free` under churn and that freed memory is used again, 40 `printf` formats and `snprintf`'s limits, `setjmp`/`longjmp`, `stdio` on files with seeking and more open files than there are slots, directories, `rename`, `getcwd`, `dup2`, doubles to text and back, the exact functions of `math.h`, dates against strings the host's `strftime` wrote, locale, `signal`, `system`, temporary files, `freopen`, `setvbuf`, streams used the wrong way, the environment through `exec`), then the `atexit` functions and the flush at exit |
 | `edit` | four visits to the editor: typing, moving, find (also around the end of the text), go to line, cut and paste, save; leaving without saving; paging through a longer file; then `cat` of what was saved |
 
-All six run on the reference model and on the RTL in Verilator (141
-million clock cycles together), `hello` on Icarus too.
+All seven run on the reference model and on the RTL in Verilator, `hello`
+on Icarus too.
 
 **How the typing works** (`tb/tb_soc.v`, `+uart_idle`; the reference model
 does the same): a line is typed when the system has printed a prompt and
@@ -395,9 +397,94 @@ three programs from the disk takes the RTL half a million. What this way
 of typing cannot do is type at a moment the system is not waiting, so
 type-ahead and races between keys and programs are not tested.
 
-`make os-mutants` judges the 52 userland bugs in `tests/os_mutants.txt`
-(the `u_` ones: 4 in the console, 12 in the shell, 8 in the tools, 21 in
-the library, 7 in the editor) by these sessions on the reference model.
+`make os-mutants` judges the userland bugs in `tests/os_mutants.txt`
+(the `u_` ones: in the console, the shell, the tools, the library and
+the editor; the README has the count) by these sessions on the reference
+model.
+
+**The allocator** (`os/libc/malloc.c`: blocks with a header that knows
+both neighbours, free blocks joined at once and kept in lists by size)
+has a test of its own on the host, `make malloc-host`
+(`os/tests/mallochost.c`, in `make os-test`): the file is compiled for
+the host against a simulated `sbrk` and does 900,000 random allocations,
+frees and reallocations twice over with every byte of every block
+checked and the allocator's own rules checked as it goes
+(`__malloc_check`), runs out of memory and recovers, has the break moved
+behind its back, and keeps 400,000 blocks alive at once. Inside the
+system `libtest` does the same in small, with 20,000 blocks.
+
+### Lua
+
+Roadmap S4. `third_party/lua` is Lua 5.4.7 as its authors publish it,
+source, manual and test suite, unchanged (`VENDORED.txt` says from where).
+`scripts/build_lua.py` compiles its 33 source files against `os/libc`
+with the flags of every other program here and links `lua` (about 230
+KiB); nothing in Lua's source or its `luaconf.h` is adapted, so it is
+configured as for a bare C89/C99 system: no `dlopen`, no `popen`, no
+`readline`, 64-bit integers and doubles on a 32-bit machine without a
+floating-point unit. It is not on the standard disk: `scripts/os_lua_test.py`
+(`make lua-test`, in `make os-check`) puts it there for its own tests.
+
+**Lua's own test suite** (`third_party/lua/testes`), file by file: the
+system is booted afresh for each file with all of `testes/` in `/t`, and
+`lua -e '_port=true _soft=true' NAME.lua; echo status $?` is typed at the
+shell. Everything the console shows must equal
+`os/tests/lua/suite/NAME.expected`, which is only ever written from a run
+that ended with status 0, and the disk must be consistent afterwards.
+`_port` ("avoid non-portable tests") and `_soft` ("avoid long or memory
+consuming tests") are the suite's own switches; its user mode sets both.
+
+- **On the reference model, 29 of the suite's 31 files pass**, on a
+  machine with 64 MiB of RAM and an 8 MiB disk: `main gc db calls strings
+  literals tpack attrib gengc constructs code nextvar pm utf8 api events
+  vararg closure coroutine goto errors math sort bitwise verybig files`
+  (26 of the 28 that `all.lua` runs, in its order) and `bwcoercion`,
+  `heavy` and `big`, which it does not run.
+- **`locals.lua` and `cstack.lua` do not pass.** Both make Lua's stack
+  overflow on purpose, several times, in the main thread and in
+  coroutines: each time it grows to its limit of 1,000,000 slots (16 MB)
+  with some 300,000 call records beside it. The C library's allocator
+  never gives memory back to the kernel, and what is left between two
+  overflows adds up: with 64 MiB Lua answers "not enough memory" where
+  the test wants "stack overflow"; with 128 MiB the first overflow is
+  reported rightly and at the second the kernel kills Lua for want of
+  memory. So **`all.lua`, the suite as its authors run it in one go,
+  does not pass either** (`make lua-test-full` tries it; it is not in
+  the gate). PROGRESS.md has what was tried.
+- **On the RTL** (the OS's SoC in Verilator, 4 MiB of RAM, 2 MiB disk):
+  six of the files, `goto bitwise events strings vararg tpack`, chosen
+  because they are short and print nothing that depends on the machine's
+  size or clock. Same expected files as on the model.
+
+What the suite's own switches leave out, so that "passes" is not read as
+more than it is:
+
+- Everything that needs the Lua team's instrumented interpreter
+  (`ltests.c`, the object `T` in the tests): `api.lua` and `code.lua`
+  consist of nothing else and only print that they are skipped; ten more
+  blocks in other files say the same (`grep testC
+  os/tests/lua/suite/*.expected`).
+- `main.lua` (the `lua` command driven through a Unix shell with
+  environment variables in front of commands and `2>&1` tricks): skipped
+  whole by `_port`. Lua's command line is exercised a little by the
+  sessions below instead.
+- `big.lua` and the longer loops of other files: skipped by `_soft`.
+- In `files.lua`: `io.popen`, `os.execute` with a shell's exit codes,
+  dates beyond 32 bits of seconds, other locales (`_port`; one block says
+  "pt_BR locale not available").
+
+**Sessions with Lua on the disk** (`os/tests/lua/NAME.txt`, the format and
+the checks of the sessions at the shell above, editor screens included),
+on the reference model and on the RTL in Verilator:
+
+| session | |
+|---|---|
+| `first` | `lua -v`, arithmetic on integers and doubles, `string.format`, `os.date`, a recursive function from a file, a run-time error with its traceback and exit status |
+| `program` | **a program written in the editor, saved and run** (a sieve; `lua primes.lua`, with an argument, into a pipe); the editor again to change it (find, delete, insert two lines), run again; a file with a syntax error and what Lua says; a program from standard input; a filter in a pipeline; a file written with `io.open` and read with `cat`; and Lua's interactive prompt, typed at, left with `os.exit(3)` |
+
+`make os-mutants` judges ten bugs in the C library by these tests (the
+`l_` ones in `tests/os_mutants.txt`: rounding, `floor`, `fmod`, `strcoll`,
+`memchr`, `strpbrk`, `ungetc`, `ftell`, the locale's decimal point).
 
 ## What is not there
 

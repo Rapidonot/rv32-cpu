@@ -1,0 +1,16 @@
+rv32 kernel: <n> KiB of RAM, <n> pages free
+disk: <n> blocks, 256 inodes
+$ cd /t
+$ lua -e '_port=true _soft=true' math.lua; echo status $?
+testing numbers and math lib
+64-bit integers, 53-bit (mantissa) floats
+testing order (floats cannot represent all integers)
+testing -0 and NaN
+testing 'math.random'
+random seeds: 3, 303116
+float random range in 37100 calls: [0.000006, 1.000000]
+integer random range in 64000 calls: [minint + 47ppm, maxint - 31ppm]
+OK
+status 0
+$ exit
+init exited, status 0: stopping

@@ -1,0 +1,12 @@
+rv32 kernel: <n> KiB of RAM, <n> pages free
+disk: <n> blocks, 256 inodes
+$ cd /t
+$ lua -e '_port=true _soft=true' heavy.lua; echo status $?
+(1 M)
+memory: 	16804182.0
+expected error: 	not enough memory
+size:	1048576
+OK
+status 0
+$ exit
+init exited, status 0: stopping
