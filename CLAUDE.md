@@ -40,7 +40,8 @@ A run that is cut off loses whatever was not pushed, so push often.
 - Unfinished work that does not pass yet goes to `claude/wip-<topic>` so it is
   not lost; the next run continues from there and merges it when green.
 - Never force-push. Never rewrite history. Never create other repos, releases,
-  issues or pull requests. Never commit secrets or build output.
+  issues or pull requests. Never commit secrets or build output, with one
+  exception: the prebuilt bitstreams in `january/` (see below).
 - Commit messages: one line saying what changed, then why if it is not obvious.
 
 ## Verification rules (these are the point of the project)
@@ -82,6 +83,43 @@ RAM (synchronous read), the core plus SoC has to fit comfortably in the LUT
 budget, and features that cost a lot of LUTs need to justify themselves or be
 switchable by parameter. The simulation build may use larger memories than the
 board has; the FPGA build must be honest about what fits.
+
+## The board arrives in January 2027
+
+The owner cannot get the Tang Nano 9K before January 2027, after this
+project's deadline. Nothing will be tried on hardware while you are working.
+Do not wait for it and do not list it under `Needs owner`. Carry on with the
+roadmap (M10 in simulation and through the FPGA tools, then the OS).
+
+In January the owner brings the board up with an assistant (Claude Opus) that
+can read this repo and reason about what the board does, but probably cannot
+run long unattended sessions. Anything that needs hours of work must be done
+before the deadline. So, before starting the OS, build the **January kit** in
+`january/`, and keep it current until the last run:
+
+- **Prebuilt bitstreams**, committed, each with the commit it was built from
+  and its checksum, so the board can be tried without installing the FPGA
+  tools. Rebuild them whenever the board design changes.
+- **A ladder of tests, simplest first**, each its own bitstream: blink an
+  LED; echo characters over the UART; write and read back block RAM and
+  report over the UART; the full SoC booting and printing hello; then the
+  demo and the OS when they exist. A failure at one step with the previous
+  one passing should say where the fault is. Each step proven in simulation
+  as far as it can be, including on the synthesized netlist.
+- **Fallbacks for the likeliest failures**, built and verified now, not
+  described for later: at least a variant of the SoC bitstream that does not
+  depend on block RAM behaving as modelled (for example RAM in LUTs or a
+  different block RAM configuration, smaller if need be), and a slower-clock
+  variant.
+- **`january/START_HERE.md`**, for someone who remembers nothing: what to
+  install on macOS, the exact commands for each step of the ladder, what
+  should be seen, and for each step that fails the likely causes and where
+  to look. Likely causes and pointers are enough; it need not solve every
+  case.
+- **A handoff section for the assistant** in the same file: how the design is
+  laid out, how to rebuild a bitstream, what each ladder step proves, what
+  the simulations do and do not cover, and a plain list of everything that
+  has never been tried on hardware.
 
 ## When blocked
 

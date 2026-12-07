@@ -4,6 +4,16 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+
+## 2026-12-07 - second note from the owner (not a scheduled run)
+
+The owner will not have the Tang Nano 9K until January 2027. Read the new
+section "The board arrives in January 2027" in CLAUDE.md: stop asking for a
+board test, and build the January kit in `january/` (prebuilt bitstreams, a
+ladder of bring-up tests, verified fallbacks, START_HERE.md with a handoff
+section) after M10 and before the OS. Remove item 1 from `Needs owner` in the
+README at the end of the next run.
+
 ## 2026-12-07 - note from the owner's Mac (not a scheduled run)
 
 Rerunning the gate with newer tools (Icarus Verilog 13.0, Verilator 5.054)
