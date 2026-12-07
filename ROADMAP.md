@@ -285,20 +285,45 @@ touched the OS).
     simulators, with and without bus wait states, and once more with a
     TLB of two entries. 49 bugs injected into the new logic are each
     caught (`tests/mutants.txt`, the `s_` ones).
-  - [ ] Not done, for later stages or if time remains: the SoC does not
-    pass `SUPERVISOR` on yet (S1 needs it); the supervisor timer and
-    external interrupts have no inputs (they are `mip` bits for
-    machine-mode software to set); no address-space identifiers; nothing
-    of this is covered by the formal checks or has been synthesized.
+  - [ ] Not done, for later stages or if time remains: the supervisor
+    timer and external interrupts have no inputs (they are `mip` bits for
+    machine-mode software to set, which is what the firmware of S1 does);
+    no address-space identifiers; nothing of this is covered by the formal
+    checks or has been synthesized. (The SoC passes `SUPERVISOR` on since
+    S1.)
   *Done when:* `rv32si` and the virtual-memory (`v` environment) runs of the
   official tests pass, and random programs running under paging with page
   faults and interrupts match the reference model.
 
-- [ ] **S1 - Kernel.** Unix-style kernel in C: each process in its own
+- [x] **S1 - Kernel.** Unix-style kernel in C: each process in its own
   address space, preemptive scheduling, `fork`/`exec`/`wait`/`exit`, pipes,
   signals enough to kill a process, file descriptors, demand-zero and
   copy-on-write pages if time allows. A user program that crashes, loops
   forever, or touches memory it does not own must not harm the system.
+  Steps (added by the agent; the Done-when line is unchanged):
+  - [x] `os/fw`: machine-mode firmware. It turns the SoC's timer and UART
+    interrupts into supervisor interrupts and serves four calls with the
+    legacy SBI's numbers (timer, put and get a character, shut down); PMP
+    closes its memory to the kernel.
+  - [x] `os/kernel`: Sv32 address spaces with the kernel in the upper half
+    of each; `fork` (copy-on-write), `exec` (ELF, programs built into the
+    image until S2), `exit`, `wait`, `kill`, `pipe`, `dup`, `sbrk`
+    (demand-zero heap and stack), `sleep`; round-robin time slices from
+    the timer; a console with line editing (`docs/OS.md`).
+  - [x] The SoC passes `SUPERVISOR` to the core; the reference model can
+    be the whole SoC (`+soc=1`: timer, UART, GPIO), so the same image boots
+    on it and on the RTL.
+  - [x] `os/user/ktest.c`, 20 tests run as the first process: every system
+    call, then 30 forbidden actions that must each end the process with
+    the right signal, system calls with pointers the caller has no right
+    to, memory exhaustion, a fork bomb; free pages are counted after every
+    test. `make os-check`, in `make check`: on the reference model and on
+    the RTL (Verilator; Icarus runs a short session, `os/user/smoke.c`).
+    33 bugs injected into the kernel and firmware are each caught
+    (`tests/os_mutants.txt`, `make os-mutants`).
+  - [ ] Not done, for later stages: signal handlers and job control (S3
+    needs them for the shell); control-C; the supervisor timer and
+    console go through firmware calls, a character at a time.
   *Done when:* scripted tests of every system call pass, and tests that
   deliberately crash and misbehave prove the isolation.
 

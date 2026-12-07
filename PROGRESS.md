@@ -7,6 +7,255 @@ next. Blockers go under **Blocked** at the bottom.
 
 
 
+## 2026-12-07 - eighth scheduled run: S1 done (a kernel: processes in their own address spaces, fork/exec/wait/kill, pipes, time slices; its tests pass on the reference model and on the RTL)
+
+**State:** M0 to M10, K1 and S0 done; **S1 done by its "Done when" line**:
+a kernel in `os/` boots on the SoC built with `SUPERVISOR=1`, and its test
+suite, run as the first process, passes: 20 tests that use every system
+call and then do what a program must not be able to do (30 forbidden
+actions, bad pointers in system calls, taking all memory, a fork bomb).
+The console output is the same text on the reference model (26,221,496
+instructions) and on the RTL in Verilator (29,369,713 clock cycles), and
+equals `os/tests/ktest.expected`. `make os-check` is in `make check`. 33
+bugs injected into the kernel and the firmware are each caught (`make
+os-mutants`). The gate was green on arrival and is green now (`CHECK PASSED`, 26 min 36 s with the builds of the first pass in place; the first pass on the fresh clone was not timed).
+Next is S2 (filesystem and block device). **Nothing has been on a board.**
+
+Read these first:
+
+**1. The operating system is a simulation target.** It needs the core with
+supervisor mode and 4 MiB of RAM; the board has neither in its current
+designs (S7 decides what the board gets). `soc/rv32_soc.v` has a new
+parameter, `SUPERVISOR`, passed to the core and off by default, so the
+board designs are unchanged in function; but because a file under `soc/`
+changed, the January kit had to be rebuilt (`make january`), and its
+manifests name this run's commit.
+
+**2. The reference model can now be the whole SoC** (`ref/rv32_ref.c`,
+`+soc=1`): timer, UART and GPIO as in `docs/SOC.md`, interrupts taken by
+itself, time counted in instructions. That is what lets the same OS image
+boot on the model and on the RTL. What is compared is the console output,
+not a trace: the two do not agree on when a timer interrupt arrives, so a
+test whose output depends on timing would differ. The kernel tests are
+written so that it does not. The model's SoC has no video device yet (S5,
+S6 will need it).
+
+**3. In a test with typed input, the console output must contain '>' only
+as a prompt.** `tb/tb_soc.v` (and the model, the same way) types the next
+line of `+uart_in` each time the program sends '>'. That is how the
+existing `sw/echo` test works and the kernel tests reuse it; a shell
+session in S3 will need something better (the prompt character as a
+plusarg, or timed input), and `+uart_in` holds 256 characters at most.
+
+**4. Choices in the kernel that a later stage may want to change**
+(`docs/OS.md` has the design): signals exist only as "end the process"
+(no handlers, no control-C); a process that needs a page when none is free
+is killed with SIGKILL; `fork` fails when fewer than 16 pages are free,
+because with copy-on-write a fork that "succeeds" into no memory only
+produces processes that die a moment later (a test showed exactly that);
+programs are ELF files built into the kernel image until there is a
+filesystem; the console goes through the firmware one character per call.
+
+### What was built
+
+- **`os/fw`** (232 lines): the only code in machine mode. Delegates
+  everything delegable, turns the machine timer and UART interrupts into
+  `mip.STIP` and `mip.SEIP`, keeps received bytes in a 64-byte buffer
+  (the UART holds one), and serves the legacy SBI calls 0, 1, 2 and 8.
+  PMP: devices read/write, the firmware's 16 KiB nothing, the rest
+  everything.
+- **`os/kernel`** (1,438 lines): `entry.S` (one trap entry for user and
+  kernel, told apart by `sscratch`), `vm.c` (Sv32, megapages for the
+  kernel in every address space, copy-on-write, demand-zero heap and
+  stack, and the only functions that touch user memory), `kalloc.c`
+  (pages with reference counts), `proc.c` (32 processes, round robin,
+  sleep and wakeup, fork, exit, wait, kill), `exec.c` (ELF), `file.c`
+  (descriptors and pipes), `console.c`, `trap.c`, `syscall.c` (18 calls).
+- **`os/user`**: `crt0.S`, `ulib.c`, the test suite `ktest.c` (759
+  lines), `helper.c` (what the tests exec), `smoke.c` (a short session
+  for Icarus, which would need most of an hour for the whole suite).
+- **`scripts/run_os.py`** builds the three kinds of program into one
+  image and boots it on the model or a simulator; **`scripts/os_mutants.py`**
+  and `tests/os_mutants.txt`; `scripts/run_mutants.py --os`.
+- `soc/rv32_soc.v`: parameter `SUPERVISOR`. `tb/tb_soc.v`,
+  `tb/tb_soc_iverilog.v`: the parameters the OS build sets. `make lint`
+  also lints the SoC with `SUPERVISOR=1`.
+
+It booted on the RTL the first time it was tried there, after being
+developed on the model: the first thing the RTL ran was the finished
+suite, and all 20 tests passed. I take that as evidence for S0's
+verification rather than for the kernel.
+
+### Evidence
+
+```
+$ make os-check
+OS ktest (RTL, Verilator): output as expected, 20 tests ok, image 73388 bytes, 29369713 clock cycles
+OS smoke (RTL, Verilator): output as expected, 0 tests ok, image 73388 bytes, 370709 clock cycles
+OS mutants: all 33 apply
+OS ktest (reference model): output as expected, 20 tests ok, image 73388 bytes, 26221496 instructions
+OS smoke (reference model): output as expected, 0 tests ok, image 73388 bytes, 363790 instructions
+OS smoke (RTL, Icarus): output as expected, 0 tests ok, image 73388 bytes, 370709 clock cycles
+$ make os-mutants
+OS mutants: 33 of 33 caught by the kernel tests (on the reference model)
+```
+
+("0 tests ok" for the smoke session is only the count of lines starting
+with "ok": it has none; its ten lines of output are compared.)
+
+### Can the new tests fail?
+
+**Kernel and firmware bugs: 33 of 33 caught, 3 only after I added tests.**
+The first run of the list caught 30 of 34. The four others:
+
+- `exec_failure_leaks` (a failed exec does not free the address space it
+  had built): no test made exec fail late. Added: arguments that fit the
+  kernel's buffer but not the stack page.
+- `pipe_never_full` (a full pipe is overwritten): the reader happened to
+  keep up. Added: one write of 5,000 bytes to a 2,048-byte pipe whose
+  reader sleeps first.
+- `copyinstr_unbounded`: a path longer than the kernel's 64-byte buffer was
+  never passed with its terminator in reach. Added: a 600-character path
+  (the mutant then runs the kernel off its stack).
+- `access_fault_is_skipped`: **I removed this mutant from the list, before
+  the list was ever committed, rather than catch it.** It changes what
+  happens on an access fault (causes 1, 5, 7) from user mode, and no user
+  program can cause one: the kernel maps only RAM into user space, so
+  every address a program may not use is a page fault first. The branch is
+  defensive and says so in a comment. If a later stage maps devices into
+  user space, the mutant belongs back in the list.
+
+Two of the test suite's own mistakes showed up as failures of the correct
+kernel and were fixed in the tests: a null status pointer to `wait` and a
+null argv entry are both legal.
+
+**RTL bugs seen through the OS: 17 of 49.** `scripts/run_mutants.py --os
+--match '^s_'` boots the kernel suite on each of the 49 mutants of the
+supervisor logic. 17 make it fail (user access to supervisor pages, stores
+without W, execution without X, SFENCE.VMA that does not flush, megapage
+address bits, SRET, delegation, SPP, CSR privilege and others); 32 do not,
+because the kernel does not use what they break (SUM, MXR, MPRV, clear A
+and D bits, TVM, TSR, PMP below machine mode beyond the firmware's own
+region, the walker's corner cases with a busy bus). That is the expected
+shape: the kernel is a user of the core, not a test of it, and the core's
+own checks catch all 49 (previous run). The baseline (unchanged RTL) passes
+in the same machinery.
+
+### What is not done or not as good as it should be
+
+- No signal handlers, no control-C, no job control: S3 needs them.
+- Kernel stacks (one page each) have no guard page; the kernel's code is
+  writable by the kernel (it sits in one megapage with its data).
+- The firmware's PMP protection is not tested from below: no user program
+  can reach it (page tables stop it first), and there is no test that
+  runs in supervisor mode. `s_pmp_no_match_allowed` and
+  `s_walk_pmp_ignored` surviving the OS run are this.
+- Icarus runs only the short session.
+- End of file on the console (control-D) is implemented and not tested:
+  `+uart_in` cannot type it.
+- The model's SoC and the RTL are compared by console output only.
+
+### Mistake of mine in this run
+
+The first `make check` was started as a background command with a
+10-minute limit and was stopped by that limit, not by a failure. Started
+again with a long limit it passed. No result was taken from the cut run.
+
+### S2 has been started, on the branch `claude/wip-fs` (not merged)
+
+While the January kit was being rebuilt and the gate ran, I began S2 in a
+separate worktree. It is on `origin/claude/wip-fs`, five commits on top
+of this run's first commit. **It is not on `claude/dev`**, for three
+reasons: it changes `soc/` and `fpga/` (the disk's ports), so merging it
+means rebuilding the January kit again, for which this run had no time
+left; its tests are not in `make check` yet; and only four deliberate
+bugs have been tried against them, by hand (below). What is there:
+
+- `os/include/fs.h`, `os/kernel/fs.c`: a filesystem with 1 KiB blocks,
+  inodes with 12 direct, one indirect and one double-indirect block
+  (files up to 64 MiB), directories with 28-character names, hard links,
+  and a write-ahead log with a checksum, so that each system call's
+  change to the disk happens entirely or not at all. `open` (create,
+  truncate, append), `read`, `write`, `lseek`, `stat`, `fstat`, `mkdir`,
+  `unlink`, `link`, `chdir`; `exec` loads programs from the disk; each
+  process has a current directory.
+- The disk as a device: its contents as memory at `0x3000_0000`, its size
+  in a register at `0x1002_0000`. In the RTL the SoC has a parameter
+  `DISK` and ports to a memory outside it (`disk_*`), which the testbench
+  provides; the board's top levels tie the ports off. In the model and in
+  `tb/tb_soc.v` alike: `+disk=`, `+disk_out=`, and `+disk_cut=<n>`, which
+  ends the run right after the n-th word written to the disk (a power
+  loss in the middle of a change).
+- `scripts/osfs.py`: `mkfs`, `fsck` (finishes or forgets the log's entry,
+  frees files without a name, then checks every block, link count and
+  bitmap bit), `ls`, `cat`, on the host.
+- `os/user/fstest.c` (7 tests, then a second start that must find what
+  the first left), `os/user/fsstress.c` (400 pseudo-random operations
+  writing checksummed records), `scripts/os_fs_test.py`.
+
+On that branch, on the reference model and on the RTL:
+
+```
+$ python3 scripts/os_fs_test.py
+Filesystem, reboot (reference model): 7 tests on a new disk, restart, the files are there; both disks consistent
+Filesystem, stress (reference model): 400 operations in 40613939 instructions, disk consistent, 8 files with 788 whole records
+Filesystem, power loss (reference model): 16 cuts: every disk consistent (5 with a change to finish from the log, 0 nameless files freed), 19090 records all whole, every restart ran the workload to its end
+$ python3 scripts/os_fs_test.py --on verilator --cuts 6
+Filesystem, reboot (RTL, Verilator): 7 tests on a new disk, restart, the files are there; both disks consistent
+Filesystem, stress (RTL, Verilator): 400 operations in 48474097 clock cycles, disk consistent, 8 files with 788 whole records
+Filesystem, power loss (RTL, Verilator): 6 cuts: every disk consistent (2 with a change to finish from the log, 0 nameless files freed), 6733 records all whole, every restart ran the workload to its end
+```
+
+The 20 kernel tests still pass there on both, and `make lint` is clean.
+(After those runs the block allocator was changed to look at the bitmap a
+byte at a time and the cuts were re-aimed, see below; the model's figures
+are then 39,656,489 instructions for the stress run and 24 cuts, 8 with a
+change to finish, 4 with a half-written one to forget, 33,559 records.
+On the RTL only the first start of `fstest` has been rerun since: it took
+310,121,846 clock cycles before the allocator change and 302,683,717
+after it, two and a quarter minutes in Verilator, so the allocator was
+not the cost. My reading, not measured: looking a name up and finding a
+free inode both go through the block cache one entry at a time, and the
+tests with 100 files in a directory and with every inode in use do that
+tens of thousands of times. Worth a profile before it goes into the
+gate. The stress and power-loss tests have not been rerun on the RTL.)
+
+Four deliberate bugs tried by hand against it on the model: a commit
+without its header record: caught; `bfree` that does nothing: caught;
+blocks written to their places before the log: caught; **recovery that
+ignores the checksum: not caught at first.** Random cuts on disk writes
+almost never fall where it matters: a header is whole as soon as its
+count, checksum and block numbers are written, a handful of words. The
+test now aims some cuts at the first four words written to the header
+block (`+disk_cut_block=1` counts writes to that block only), and with
+those the bug is caught: the restart writes the log's blocks over the
+superblock. None of this is in `tests/os_mutants.txt` yet.
+
+### Next
+
+S2, continuing from `claude/wip-fs`:
+
+1. Merge it early in the run: it changes `soc/rv32_soc.v` and the two
+   board top levels, so **the January kit must be rebuilt (`make january`,
+   35 minutes here) and committed before the gate can pass.** Do that
+   first and once; check that the board designs' LUT counts and timing in
+   the README are still true (the size register adds a little decoding).
+   `docs/SOC.md` needs the disk's two addresses and the `DISK` parameter.
+2. Put the filesystem's bugs into `tests/os_mutants.txt` (the runner only
+   runs the kernel suite today; `OS_ROOT` lets `scripts/os_fs_test.py` run
+   on a changed copy) and the tests into `make os-check`. They take four
+   minutes on the model with 24 cuts; a shorter workload would allow more
+   cuts for less.
+3. Run the power-loss test on the RTL again with the aimed cuts
+   (`+disk_cut_block` is in `tb/tb_soc.v` but has not been exercised).
+4. Files open without a name at a power loss are freed by the host
+   checker but not by the kernel at start, and no test produces one.
+5. `docs/OS.md` for all of it; then merge.
+
+
+
+
+
 ## 2026-12-07 - seventh scheduled run: S0 done (supervisor and user modes, Sv32 paging in the core and the reference model; rv32si and the `v` environment pass; random paging programs)
 
 **State:** M0 to M10 and K1 done; **S0 done by its "Done when" line**: with
