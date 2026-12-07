@@ -315,6 +315,10 @@ static int t_sigpipe(void) {
 static int t_fds(void) {
     char c;
     CHECK(read(99, &c, 1) == -1 && write(99, &c, 1) == -1 && close(99) == -1 && dup(99) == -1);
+    /* Every number from the end of the table on: what lies behind the
+     * table in the kernel is not a file, whatever it holds. */
+    for (int fd = 32; fd < 100; fd++)
+        CHECK(read(fd, &c, 1) == -1 && write(fd, &c, 1) == -1 && close(fd) == -1 && dup(fd) == -1 && fstat(fd, 0) == -1);
     CHECK(read(-1, &c, 1) == -1 && write(15, &c, 1) == -1 && close(7) == -1);
     int fds[2];
     CHECK(pipe(fds) == 0);
