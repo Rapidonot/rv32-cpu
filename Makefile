@@ -232,12 +232,20 @@ os-test: ref fp-host
 # The C library's conversions between doubles and text (os/libc/float.c),
 # compiled for the host and run against 4,500 results worked out by Python
 # (scripts/gen_fptest.py); libtest runs a few hundred inside the system.
+# os/libc/math.c the same way, against the host's own library, bit for bit.
+FP_RENAME = -Dstrtod=rv_strtod -Datof=rv_atof -Dfabs=rv_fabs -Dfloor=rv_floor -Dceil=rv_ceil -Dtrunc=rv_trunc \
+            -Dsqrt=rv_sqrt -Dmodf=rv_modf -Dfrexp=rv_frexp -Dldexp=rv_ldexp -Dfmod=rv_fmod
 fp-host:
 	python3 scripts/gen_fptest.py --check
 	python3 scripts/gen_fptest.py --full $(BUILD)/fphost/fptest_data.h
 	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -Dstrtod=rv_strtod -Datof=rv_atof -I$(BUILD)/fphost \
 		-o $(BUILD)/fphost/fphost os/tests/fphost.c os/libc/float.c
 	$(BUILD)/fphost/fphost
+	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -fno-builtin $(FP_RENAME) -c os/libc/math.c -o $(BUILD)/fphost/math.o
+	$(CC) -std=c99 -O2 -Wall -Wextra -Werror $(FP_RENAME) -c os/libc/float.c -o $(BUILD)/fphost/float.o
+	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -fno-builtin -o $(BUILD)/fphost/mathhost os/tests/mathhost.c \
+		$(BUILD)/fphost/math.o $(BUILD)/fphost/float.o -lm
+	$(BUILD)/fphost/mathhost
 
 # The part of it that scripts/run_mutants.py --os uses.
 os-verilator:

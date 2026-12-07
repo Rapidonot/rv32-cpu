@@ -87,7 +87,7 @@ static double from_bits(uint64_t u) { union { double d; uint64_t u; } x; x.u = u
 
 /* The double nearest to m * 2^e2, where sticky says that the true value is
  * a little more than that (less than one unit of m more). */
-static double make_double(int neg, uint64_t m, int e2, int sticky) {
+double __make_double(int neg, uint64_t m, int e2, int sticky) {
     uint64_t sign = (uint64_t)neg << 63;
     if (!m) return from_bits(sign);
     while (!(m >> 63)) { m <<= 1; e2--; }       /* exact: sticky stays below the lowest bit */
@@ -173,7 +173,7 @@ double strtod(const char *text, char **end) {
         }
         if (e2 > 5000) e2 = 5000;
         if (e2 < -5000) e2 = -5000;
-        return make_double(neg, m, e2, sticky);
+        return __make_double(neg, m, e2, sticky);
     }
 
     /* Decimal: D is the digits as a whole number, the value D * 10^dexp.
@@ -220,7 +220,7 @@ double strtod(const char *text, char **end) {
     }
     if (!d.n) return from_bits((uint64_t)neg << 63);
     if (nd + dexp > 310) return from_bits((uint64_t)neg << 63 | 0x7ffull << 52);
-    if (nd + dexp < -330) return make_double(neg, 1, -5000, 1);
+    if (nd + dexp < -330) return __make_double(neg, 1, -5000, 1);
 
     int shift = 0;
     if (dexp >= 0) {
@@ -245,7 +245,7 @@ double strtod(const char *text, char **end) {
     for (int i = 0; i < low && !sticky; i += 1)
         if (i % 32 == 0 && i + 32 <= low) { sticky |= d.w[i / 32] != 0; i += 31; }
         else sticky |= big_bit(&d, i);
-    return make_double(neg, m, low - shift, sticky);
+    return __make_double(neg, m, low - shift, sticky);
 }
 
 double atof(const char *s) { return strtod(s, 0); }

@@ -436,6 +436,34 @@ static void t_float(void) {
     CHECK(atof("2.5") == 2.5 && strtod("1e2", 0) == 100.0);
 }
 
+/* math.c: a few results of each function, as bits. The thorough comparison
+ * is on the host (os/tests/mathhost.c); this shows the RISC-V build agrees. */
+#include <math.h>
+
+static unsigned long long dbits(double d) { unsigned long long u; memcpy(&u, &d, 8); return u; }
+
+static void t_math(void) {
+    double w;
+    int e;
+    volatile double two = 2.0, minus = -1.0, big = 1e300, zero = 0.0;
+    CHECK(dbits(sqrt(two)) == 0x3ff6a09e667f3bcdull && sqrt(16.0) == 4.0 && dbits(sqrt(big)) == dbits(1e150));
+    CHECK(isnan(sqrt(minus)) && dbits(sqrt(-zero)) == dbits(-0.0) && sqrt(HUGE_VAL) == HUGE_VAL);
+    CHECK(dbits(sqrt(5e-324)) == 0x1e60000000000000ull);                  /* of the smallest number there is */
+    CHECK(floor(2.7) == 2.0 && floor(-2.7) == -3.0 && floor(-0.5) == -1.0 && dbits(floor(0.5)) == 0 && floor(big) == big);
+    CHECK(ceil(2.2) == 3.0 && ceil(-2.2) == -2.0 && dbits(ceil(-0.5)) == dbits(-0.0) && ceil(0.5) == 1.0);
+    CHECK(trunc(2.7) == 2.0 && trunc(-2.7) == -2.0 && floor(4503599627370497.0) == 4503599627370497.0);
+    CHECK(fabs(-2.5) == 2.5 && dbits(fabs(-zero)) == 0 && fabs(minus * HUGE_VAL) == HUGE_VAL);
+    CHECK(fmod(7.5, two) == 1.5 && fmod(-7.5, two) == -1.5 && fmod(7.5, -two) == 1.5 && fmod(1.0, big) == 1.0);
+    CHECK(isnan(fmod(1.0, zero)) && isnan(fmod(HUGE_VAL, two)) && fmod(two, HUGE_VAL) == two);
+    CHECK(dbits(fmod(big, 7.0)) == 0x3ff0000000000000ull);                /* the double nearest 10^300, modulo 7, is 1 */
+    CHECK(ldexp(1.0, 10) == 1024.0 && dbits(ldexp(1.0, -1074)) == 1 && dbits(ldexp(1.0, -1075)) == 0);
+    CHECK(dbits(ldexp(3.0, -1075)) == 2 && ldexp(1.0, 1024) == HUGE_VAL && ldexp(0.75, 2) == 3.0);
+    CHECK(frexp(8.0, &e) == 0.5 && e == 4 && frexp(-0.75, &e) == -0.75 && e == 0 && frexp(zero, &e) == 0.0 && e == 0);
+    CHECK(frexp(5e-324, &e) == 0.5 && e == -1073);
+    CHECK(modf(3.75, &w) == 0.75 && w == 3.0 && modf(-3.75, &w) == -0.75 && w == -3.0 && modf(5.0, &w) == 0.0 && w == 5.0);
+    CHECK(modf(0.25, &w) == 0.25 && w == 0.0 && dbits(modf(-HUGE_VAL, &w)) == dbits(-0.0) && w == -HUGE_VAL);
+}
+
 static int exits_called;
 static void at_exit_2(void) { printf("%s exit functions run last registered first\n", exits_called == 0 ? "ok  " : "FAIL"); exits_called++; }
 static void at_exit_1(void) {
@@ -450,6 +478,7 @@ int main(void) {
         { "setjmp, longjmp", t_setjmp }, { "stdio on files", t_stdio },
         { "directories, rename, getcwd, dup2", t_files },
         { "doubles to text and back", t_float },
+        { "math: the exact functions", t_math },
     };
     int failed = 0;
     for (unsigned i = 0; i < sizeof tests / sizeof tests[0]; i++) {
