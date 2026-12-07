@@ -1,6 +1,6 @@
 # Bitstreams for the Sipeed Tang Nano 9K (GW1NR-LV9QN88PC6/I5). Written by
 # scripts/january.py collect; 'make january' rebuilds everything here.
-# Built from commit 95313e302dc5883e14bd47b2f0a2c20afde83a73
+# Built from commit 35440da28824a6bf1e30b063862245948621c8da
 # Tools: Yosys 0.71 (git sha1 b4c586fd3, Release, Clang /workspace/YoWASP/yosys/wasi-sdk-33.0-x86_64-linux/share/cmake/../..//bin/clang++ 22.1.0); "yowasp-nextpnr-himbaechel-gowin" -- Next Generation Place and Route (Version nextpnr-0.11.1); gowin_pack: Apycula 0.32
 #
 # sha256  file  what nextpnr reported
