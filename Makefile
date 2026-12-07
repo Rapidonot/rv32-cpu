@@ -59,6 +59,8 @@
 #                expected configuration (scripts/synth.py). Skipped when
 #                nothing it depends on has changed since it last passed
 #   make board-gate  the board-test on the netlist that synthesis wrote
+#   make blinky  not in check: bitstream of a diagnostic design without a
+#                processor (LEDs, buttons, a UART that sends U)
 #   make lint    Verilator lint, warnings are errors
 #   make clean
 
@@ -81,7 +83,7 @@ RVC      ?= 1
 export RVC
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc soc-test bench board-test formal board-gate
 	@echo "CHECK PASSED"
@@ -267,10 +269,27 @@ board-test: sim-board sim-board-iverilog
 	python3 scripts/run_board.py --sim iverilog --test quick
 	@# The program that sends to the real board, against a stand-in for it.
 	python3 scripts/test_upload.py
+	@# The diagnostic design without a processor (tn9k_blinky.v), on Icarus.
+	@mkdir -p $(BUILD)/sim_blinky
+	iverilog -g2005 -o $(BUILD)/sim_blinky/tb.vvp tb/tb_blinky.v fpga/tangnano9k/tn9k_blinky.v
+	vvp -n $(BUILD)/sim_blinky/tb.vvp | grep RESULT | tee $(BUILD)/sim_blinky/result.txt
+	@grep -q "RESULT PASS" $(BUILD)/sim_blinky/result.txt
 
 # Bitstream and report: build/fpga/tn9k.fs, build/fpga/summary.txt.
 synth:
 	python3 scripts/synth.py
+
+# Not in check: the bitstream of the diagnostic design, for a board that
+# shows no sign of life with the real one (docs/FPGA.md, "If nothing works").
+FPGA_BIN := build/fpga-venv/bin
+blinky:
+	@mkdir -p build/fpga-blinky
+	$(FPGA_BIN)/yowasp-yosys -q -l build/fpga-blinky/yosys.log -p "read_verilog fpga/tangnano9k/tn9k_blinky.v; synth_gowin -top tn9k_blinky -json build/fpga-blinky/blinky.json"
+	$(FPGA_BIN)/yowasp-nextpnr-himbaechel-gowin --json build/fpga-blinky/blinky.json --write build/fpga-blinky/blinky_pnr.json \
+		--device GW1NR-LV9QN88PC6/I5 --vopt family=GW1N-9C --vopt cst=fpga/tangnano9k/tn9k.cst --freq 27 > build/fpga-blinky/nextpnr.log 2>&1 || (tail -5 build/fpga-blinky/nextpnr.log; exit 1)
+	$(FPGA_BIN)/gowin_pack -d GW1N-9C -o build/fpga-blinky/blinky.fs build/fpga-blinky/blinky_pnr.json
+	@grep "Max frequency" build/fpga-blinky/nextpnr.log | tail -1
+	@echo "blinky: build/fpga-blinky/blinky.fs"
 
 # The same test on the netlist that synthesis wrote (LUTs, flip-flops, block
 # RAMs with their contents), which is what place and route turns into the

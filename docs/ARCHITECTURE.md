@@ -539,17 +539,23 @@ instruction appears as its 16 bits, zero-extended.
 
 ## Decisions to revisit
 
-**Size comes first.** `make synth-stat` (yosys cell counts, no place and
-route) puts the core well over what the GW1NR-9 can hold in its default
-configuration; the figures and suspects are in `PROGRESS.md`, 2026-12-06,
-second run. Several items below are about that.
+**There are real figures now.** `make synth` places and routes the board
+design for the GW1NR-9 (`docs/FPGA.md`, "Size and speed" and "Other
+configurations"): 6,162 of 8,640 LUT sites and 36 to 38 MHz against the
+27 MHz needed, in the configuration the board uses (no PMP, iterative
+multiplier, C, static prediction). The items below say what those figures
+settled and what is still open. The core's own defaults (four PMP entries)
+do not fit the board's rules; see "PMP size and timing".
 
 - **Register file.** 32 x 32 flip-flop array with two combinational read
-  ports. Whether this maps to Gowin distributed RAM or should become a
-  block RAM with synchronous read is to be measured in M9 (`make synth`).
+  ports. Settled: yosys maps it to Gowin distributed RAM, 32 `RAM16SDP4`
+  cells that occupy 256 LUT sites (3% of the device). Nothing to gain from
+  a block RAM, which would also need the reads moved a stage earlier.
 - **Redirect path.** The branch target goes from the EX comparator straight
-  to the instruction-bus address in the same cycle. If that limits fmax on
-  the GW1NR-9 it can be registered at the cost of another lost cycle.
+  to the instruction-bus address in the same cycle. It is the critical
+  path of the board build (forwarding comparison, branch decision, flush,
+  fetch restart: 26 to 28 ns), and 27 MHz leaves it 9 ns of slack. Left as
+  it is.
 - **Misaligned access hardware** is always present. If its LUT cost matters
   on the GW1NR-9 (M9) it can become a parameter, with trapping as the
   alternative; `rv32ui/ma_data` needs it on.
@@ -560,25 +566,35 @@ second run. Several items below are about that.
   series with the EX address adder on the way to the data-bus request; if
   that path limits fmax on the GW1NR-9 (M9), the check can move to a
   registered address at the cost of a cycle per load/store, or the FPGA
-  build can set `PMP_ENTRIES` to 0 until user mode (S0) needs it. LUT cost
-  to be measured in M9.
+  build can set `PMP_ENTRIES` to 0 until user mode (S0) needs it. Measured:
+  four entries cost 1,043 LUT sites (7,205 instead of 6,162, less than 15%
+  spare) and the build reaches only 23.7 MHz. The board build has no PMP.
+  Before S0 the check has to get cheaper or move out of this path.
 - **WFI** is a no-op (see "Traps and CSRs"). A WFI that gates the pipeline
   until an interrupt is pending would save power on the board; it needs an
   answer to `rv32mi/illegal` first.
 - **Multiplier.** `MUL_FAST = 1` is the default because benchmarks want
-  it; whether yosys maps the 33 x 33 multiply onto the GW1NR-9's DSP blocks,
-  and what it costs in LUTs if not, is to be measured in M9. `MUL_FAST = 0`
+  it. Measured: yosys maps the multiply onto one of the GW1NR-9's 36 x 36
+  DSP blocks, the design becomes 210 LUT sites smaller than with the
+  iterative multiplier, and it meets timing (32 MHz, one run). The board
+  build still uses `MUL_FAST = 0` until the plain build has been seen
+  working on hardware and the DSP block has a simulation model
+  (`docs/FPGA.md`). `MUL_FAST = 0`
   is the fallback and is kept tested. The iterative path negates a 64-bit
   product combinationally; that adder could be shared if it shows in area.
 - **Divider speed.** 34 cycles, or 18 or 10 for small dividends (see
   "Multiply and divide"). A full count of leading zeros would shorten the
   cases in between; nothing measured asks for it yet.
 - **Branch prediction** is static for now (see "Branch prediction"). A
-  return-address stack and a table of counters are measured there and
-  postponed until the LUT budget is known.
+  return-address stack and a table of counters are measured there. The LUT
+  budget is known now (28.7% spare, 8 block RAMs free) and would allow it;
+  it is not built before the board has run the plain build and M10 has
+  taken what video needs.
 - **Prediction path.** Instruction-bus read data to instruction-bus address
-  through expander, decoder and an adder, in one cycle. First candidate if
-  M9's timing report complains.
+  through expander, decoder and an adder, in one cycle. With yosys'
+  default mapping (wide multiplexers) this was the critical path and
+  missed 27 MHz; with `-nowidelut`, which the build uses, it is not among
+  the longest.
 - **Jumps to 32-bit instructions at 2 mod 4** lose an extra cycle (see
   "Compressed instructions"). The compiler is now told to align jump
   targets, which leaves compressed code 17 to 24% smaller and 1 to 2%
@@ -588,13 +604,14 @@ second run. Several items below are about that.
   load in front of it: 6% of Dhrystone's cycles when it was measured
   (`PROGRESS.md`, 2026-12-06, third run). Removing it means forwarding
   data-bus read data into EX in the cycle it arrives, a path from the block
-  RAM's output through the ALU to the next address. Whether the board's 27
-  MHz clock leaves room for that is a question for the timing report (M9);
-  it is not built before there is one.
+  RAM's output through the ALU to the next address. The timing report says
+  the neighbouring path has 9 ns of slack at 27 MHz, and a block RAM's
+  clock-to-output delay would have to fit into that; not tried, for the
+  reason given under "Branch prediction".
 - **Cost of C.** The two yosys mappings tried so far disagree about how
   many LUTs the C extension costs (about 130 or about 2,000; `PROGRESS.md`,
-  2026-12-06, third run). Place and route (M9) decides whether the FPGA
-  build keeps `RVC = 1`.
+  2026-12-06, third run). Settled by place and route: 206 LUT sites (6,162
+  with, 5,956 without). The board build keeps `RVC = 1`.
 - **SC.W and AMO wait states.** One cycle each (see "Atomic instructions");
   forwarding the reservation or the read data would remove them. Not worth
   LUTs unless a workload shows it.

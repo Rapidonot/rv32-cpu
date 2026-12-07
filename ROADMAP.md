@@ -158,7 +158,7 @@ Targets marked "aim" are goals to measure against, not gates.
   *Done when:* the riscv-formal instruction and consistency checks pass, with
   a `make formal` target, or the blocker is documented and the fallback is in.
 
-- [ ] **M9 - Tang Nano 9K.** The owner's board is a Sipeed Tang Nano 9K
+- [x] **M9 - Tang Nano 9K.** The owner's board is a Sipeed Tang Nano 9K
   (see "Target board" in CLAUDE.md). Synthesize with the open-source Gowin
   flow (yosys `synth_gowin`, nextpnr for Gowin, apicula `gowin_pack`).
   `fpga/tangnano9k/`: top level with the 27 MHz clock, reset button, UART over
@@ -172,6 +172,26 @@ Targets marked "aim" are goals to measure against, not gates.
   Carried over from M7, to decide once there are real LUT and timing
   figures: dynamic branch prediction (counters, return stack), and removing
   the load-use cycle.
+  Steps (added by the agent; the Done-when line is unchanged):
+  - [x] `fpga/tangnano9k/`: top level, constraints with every pin taken from
+    Sipeed's published example files; boot ROM in the SoC with a UART
+    bootloader (`sw/boot`); `scripts/upload.py`; `docs/FPGA.md`.
+  - [x] `make synth`: bitstream and report. 6,162 of 8,640 LUT sites
+    (28.7% spare), 1,487 flip-flops, 18 of 26 block RAMs, 38.49 MHz against
+    27 (36.00 and 36.42 on two other seeds).
+  - [x] `make board-test` and `make board-gate`, in `make check`: the top
+    level loading programs over its UART, as RTL and as the netlist after
+    synthesis.
+  - [x] The two items carried over, decided with the figures: not now.
+    Both would add delay where the critical path ends, and M10 needs LUTs
+    and block RAM first; there is room to reopen them after M10
+    (`docs/FPGA.md`, "Other configurations").
+  - [ ] **Not done, and not the agent's to do: the design has never run on
+    a board.** `README.md`, "Needs owner". If it does not work there, this
+    milestone is open again.
+  - [ ] For a later run: the single-cycle multiplier on the board
+    (`MUL_FAST=1` is 210 LUT sites smaller, using a DSP block; it needs a
+    simulation model of that block first).
   *Done when:* `make synth` produces a bitstream and reports LUTs, flip-flops,
   block RAMs and fmax for the GW1NR-9, the design fits with at least 15% of
   LUTs spare, timing is met at the chosen clock, and the README shows the

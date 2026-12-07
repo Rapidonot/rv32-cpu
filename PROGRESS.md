@@ -3,6 +3,223 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-07 - fifth scheduled run: M9 done in simulation (Tang Nano 9K bitstream, UART bootloader, tests on the RTL and on the synthesized netlist); the board itself is untested
+
+**State:** M0 to M9 done by their "Done when" lines. `make check` is green
+on `claude/dev` and now includes `make board-test`, `make synth` and
+`make board-gate`. Next is M10 (framebuffer and demo). **The design has
+never been on a board**: the first thing that needs the owner is in
+`README.md` ("Needs owner") and `docs/FPGA.md` ("First power-on").
+
+`make synth`, on the configuration the board uses (RV32IMAC, iterative
+multiplier, static prediction, no PMP, 32 KiB RAM, boot ROM):
+
+| | Used | Of | |
+|---|---|---|---|
+| LUT sites | 6,162 | 8,640 | 71.3%, 28.7% spare (needed: 15%) |
+| Flip-flops | 1,487 | 6,480 | |
+| Block RAMs | 18 | 26 | 16 RAM, 2 boot ROM |
+| fmax | 38.49 MHz | 27 MHz needed | seed 1; 36.00 and 36.42 on seeds 2 and 3 |
+
+Three things to read first:
+
+**Read this first: nothing here has touched hardware, and block RAM is
+where I expect trouble if there is any.** The Apicula project's own
+hardware tests list block RAM byte enables as broken on the Tang Nano 9K
+with the open tools, narrow block RAMs as not holding their output while
+disabled, and wide ROMs as misreading word 0. I found that in their
+repository while looking for pin numbers, not by testing. The memories are
+written to avoid all three (no byte enables, nothing ever disabled, a
+16-bit ROM) and `make synth` fails if yosys maps them any other way. Three
+points remain that only a board can settle; `docs/FPGA.md`, "Block RAM",
+lists them. If the board shows nothing, `make blinky` builds a diagnostic
+bitstream without processor or block RAM to tell a board, pin or tool
+problem from a design problem.
+
+**Read this second: the netlist simulation uses block RAM models I wrote.**
+`make board-gate` runs the bootloader test on the netlist yosys produced,
+and it passes with exactly the cycle count of the RTL. But yosys ships only
+empty shells for Gowin's block RAM cells, so `tb/gowin_bsram_sim.v` is this
+project's own model of `DPB` and `SPX9`, from Gowin's documentation and
+yosys' mapping rules. It proves that synthesis preserved the design
+(logic, memory wiring, ROM contents) under my reading of those cells; it
+cannot prove the reading. Place and route and the bitstream are not
+simulated at all.
+
+**Read this third: the first place and route missed timing, and a mapping
+option fixed it, not a design change.** With yosys' default Gowin mapping
+the design took 7,021 LUT sites and reached 25.77 MHz (26.53 on another
+seed) against 27. `synth_gowin -nowidelut` gives 6,162 sites and 33.8 to
+38.5 MHz. I also tried moving an incrementer in the fetch unit out of what
+was then the critical path; under the new mapping it showed no gain (32.07
+MHz against 33.78 and 38.49 without it, which is within the spread between
+seeds), so it was reverted and `rtl/` is unchanged in this run.
+
+### What was built
+
+- **`fpga/tangnano9k/tn9k_top.v`, `tn9k.cst`.** The SoC on the 27 MHz
+  oscillator (no PLL), reset from configuration and from one button
+  (held until the button has read released for 2^16 cycles), the other
+  button and the reset button's pin as GPIO inputs, six LEDs (inverted:
+  Sipeed's example lights them with a 0), UART on the USB bridge.
+- **Boot ROM and bootloader.** `soc/soc_bootrom.v` (1 KiB at
+  `0x0001_0000`, fetches only), SoC parameter `BOOT_ROM`; `sw/boot/boot.S`
+  (324 bytes, plain RV32I, registers only): frame = `RV32`, length,
+  program, sum; answers `K`, `S` (length), `C` (sum), `T` (timeout of about
+  0.4 s inside a frame). `scripts/build_boot.py` assembles it into the
+  ROM's two hex files.
+- **`soc/soc_ram.v` changed** to what works as Gowin block RAM (see
+  above): no read enable, "no change" on the writing lane, `no_rw_check`.
+  In simulation a fetch of a word that is being written in the same cycle
+  now returns the complement of the old data, on purpose; every SoC test
+  and benchmark passes with that, so nothing depends on it.
+- **`make synth`** (`scripts/synth.py`): yosys, nextpnr-himbaechel,
+  `gowin_pack`; writes `build/fpga/tn9k.fs`; prints the table above; fails
+  on less than 15% spare LUT sites, on timing, on any block RAM that is not
+  one of 16 `DPB` (2 bits wide, no output register, "no change" write mode
+  on the data port) or 2 `SPX9` (18 bits), or on a block RAM clock enable
+  that is not tied high. About four minutes; skipped in `make check` when
+  its inputs and tools are unchanged since it last passed.
+- **`make board-test`** (`tb/tb_board.v`, `scripts/run_board.py`): the
+  testbench is the computer on the serial cable, at the real 234 clock
+  cycles per bit, and sees only pins. It sends noise, a frame with a wrong
+  sum, lengths zero and too large, a frame that stops in the middle, a
+  good frame with `sw/tiny`; presses the reset button; then loads
+  `sw/hello`, as rv32imac and as rv32im. 18.0 and 19.3 million cycles, 3
+  seconds each on Verilator. Icarus runs the short version (greeting, load
+  `sw/tiny`, run it): 327,270 cycles on both simulators.
+- **`make board-gate`**: the same full test on `build/fpga/tn9k_synth.v`.
+  18,014,142 cycles, as the RTL.
+- Not in the gate, run once by hand (`scripts/run_board.py --test full
+  --prog dhrystone --max-cycles 200000000`, and the same for `coremark`
+  and `strtest`): each loads through the bootloader into the board's 32
+  KiB and produces its expected output (27.7, 48.4 and 21.6 million
+  cycles). `echo` cannot be tried this way: the board testbench does not
+  type.
+- **`scripts/upload.py`**: sends a program to the real board and shows its
+  output (standard library only). `scripts/test_upload.py`, in
+  `make board-test`, runs it against a stand-in bootloader on a
+  pseudo-terminal: an accepted transfer and a damaged one.
+- **`make blinky`** (`fpga/tangnano9k/tn9k_blinky.v`, not in the gate; its
+  simulation test `tb/tb_blinky.v` is): the diagnostic bitstream. 125 LUT
+  sites.
+- **`sw/hello`** now also jumps to four addresses around the boot ROM and
+  expects a fault from each (it has to, see the surviving mutant below).
+- **`scripts/setup.sh`** installs the Gowin tools from PyPI into
+  `build/fpga-venv` (yowasp-yosys 0.71, yowasp-nextpnr-himbaechel-gowin
+  0.11.1, Apicula 0.32). apt's nextpnr-gowin 0.6 is too old (no block
+  RAM); with it, yosys 0.33's `synth_gowin -json` silently built the 16 KiB
+  RAM out of 4,096 LUT-RAM cells. That was the first thing this run saw.
+- **`docs/FPGA.md`** (new): build, first power-on, the bootloader, block
+  RAM, what is proven and what is not, and the source of every board fact.
+  Pin numbers are from Sipeed's example constraint files, cross-checked
+  with Apicula's; nothing from memory. `docs/SOC.md` and the "Decisions to
+  revisit" of `docs/ARCHITECTURE.md` are updated.
+
+### Measurements for the postponed decisions
+
+One place-and-route run each (`scripts/synth.py --param ...`):
+
+| Configuration | LUT sites | fmax | Decision |
+|---|---|---|---|
+| the build | 6,162 | 38.49 MHz (36.00, 36.42 on other seeds) | |
+| `RVC=0` | 5,956 | 35.62 MHz | C costs 206 sites: kept |
+| `BPRED=0` | 6,084 | 35.07 MHz | prediction costs 78 sites: kept |
+| `MUL_FAST=1` | 5,952 | 32.07 MHz | one DSP block, 210 sites *fewer*. Not switched on yet: no simulation model of the DSP block, and the first build on a board should be the most-simulated one |
+| `PMP_ENTRIES=4` | 7,205 | 23.71 MHz | fails both rules; a problem for S0, not for M9 or M10 |
+
+The two items carried over from M7 (dynamic prediction, removing the
+load-use cycle) are decided as "not now": the critical path (EX forwarding
+comparison, branch decision, flush, fetch restart; 26 to 28 ns of 37 on
+all three seeds) is where both would add delay, and M10 needs LUTs and
+block RAM first. There is room for them (28.7% of LUT sites, 8 block RAMs,
+9 ns), so this can be reopened after M10. The differences between fmax
+figures in this table are not significant: seeds alone move it by 2.5 MHz.
+
+### Proving the new tests can fail
+
+- `tests/mutants.txt` has 282 mutants now (254 core, 28 SoC). Five are new
+  and `scripts/run_mutants.py` tries SoC mutants on `make board-test` as
+  well as `make soc-test`. Run in this run (`--match
+  '^(soc_boot_.*|soc_ram_.*|soc_no_fetch_error|soc_gpio_in_swapped)$'`):
+  all 8 caught. `soc_boot_halves_swapped`, `soc_boot_rom_not_selected` and
+  `soc_boot_fetch_error` by the board test; `soc_ram_write_no_strobe`,
+  `soc_ram_lane1`, `soc_no_fetch_error` (both ported to the new text,
+  meaning unchanged) and `soc_gpio_in_swapped` by the SoC programs.
+- **One survived at first:** `soc_boot_rom_everywhere` (every fetch address
+  below RAM answered by the ROM). No test fetched from a low address
+  outside the ROM. `sw/hello` now does, and the mutant is caught by the
+  board test.
+- The machinery's baseline (the unchanged design must pass) failed the
+  first time: the Icarus board test had never been run and choked on a
+  warning Icarus prints about a short hex file. Fixed in
+  `scripts/run_board.py`; without the baseline rule every mutant would have
+  looked caught.
+- By hand, each restored afterwards (the files compare equal to their
+  originals): bootloader ignoring the sum (`K` where `C` is expected);
+  accepting any length (`T` instead of `S`); without its timeout (run times
+  out); top level with LEDs not inverted (LED value wrong); reset button
+  ignored (no second greeting). All by `scripts/run_board.py --test full`.
+- The netlist test: one bit of the ROM's contents changed in a copy of
+  `build/fpga/tn9k_synth.v` (the low half of the first instruction, `0437`
+  to `0435`): no greeting, the test fails.
+- `tb/tb_blinky.v`: catches the two buttons' LEDs swapped. It did **not**
+  catch a bit time of 231 instead of 234 cycles at first (a receiver that
+  samples mid-bit tolerates that); it now measures the bit time exactly
+  and does.
+
+### Evidence (commands anyone can rerun)
+
+- `make check`: CHECK PASSED, 12 minutes with the formal and synthesis
+  stamps valid (formal's inputs are unchanged since the run on arrival,
+  where all 67 checks passed in a fresh container; synthesis had passed
+  minutes before on the same inputs). On a fresh machine it will be about
+  25 minutes (12 plus the 8 and 4 that formal and synthesis take alone; not
+  measured as one run).
+- `make synth` (`scripts/synth.py --force` to run it again): the table
+  above. `scripts/synth.py --seed 2`, `--param RVC=0` and so on: the others.
+- `make board-test`, `make board-gate`: the lines quoted above.
+- ISA 78 of 78, directed 66 of 66 (and 68 without C), random 200 seeds,
+  coverage, benchmarks within budgets: unchanged from the last run, as
+  `rtl/` is. Dhrystone and CoreMark figures are unchanged.
+
+### Honest notes
+
+- **M9 is ticked on its "Done when" line**, which asks for a bitstream,
+  figures, fit, timing and README numbers. It does not ask for a working
+  board, and there is none yet. If the first power-on fails, M9 is open
+  again in everything but name.
+- The 273 older mutants were not rerun in this run either. The RTL they
+  apply to is unchanged since the last run, where the same caveat stood: a
+  full `make mutants` is still due, and now takes longer (SoC mutants run
+  the board test too).
+- fmax is nextpnr's estimate from Apicula's timing data for this device.
+  I have no way to judge how good that data is. 36 to 38 MHz against 27
+  is a margin of a third.
+- The UART divider gives 115,385 baud, 0.16% fast. The serial device
+  names in `docs/FPGA.md`, and which of the bridge's two ports is the
+  UART, are not confirmed.
+- The LED polarity and which button is which are inferred from Sipeed's
+  example sources, not stated in anything I could read (the Sipeed wiki is
+  not reachable from the build machine).
+- Clock time: the machine's clock again advanced only about 1 hour 35
+  minutes; the real duration was longer and unknown to me.
+- The branch `claude/wip-tangnano9k` holds a snapshot from the middle of
+  this run. Everything on it is on `claude/dev`.
+
+### Next
+
+1. M10: framebuffer and demo in simulation first. 8 block RAMs are free
+   (16 KiB: for example 160 x 120 at 4 bits per pixel, or 128 x 128 at 8);
+   HDMI needs a PLL and serializers (`rPLL`, `OSER10`, differential
+   outputs), which the open tools support on this board by their own
+   examples (Apicula `examples/`, "dvi-example-tangnano9k"); read those
+   first.
+2. When the owner reports on the board: act on it. If it works, switch
+   the build to `MUL_FAST=1` (needs a DSP model for `make board-gate`).
+3. A full `make mutants` in the background of M10 work.
+4. Before S0: PMP that fits (1,043 LUT sites and 23.7 MHz as it is).
+
 ## 2026-12-06 - fourth scheduled run: M7 closed, M8 done (riscv-formal through yosys and ABC; coverage of the random programs; a bus-protocol bug found and fixed)
 
 **State:** M0 to M8 done. `make check` is green on `claude/dev` and now
