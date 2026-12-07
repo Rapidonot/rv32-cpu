@@ -235,7 +235,8 @@ os-test: ref fp-host
 # os/libc/math.c the same way, against the host's own library, bit for bit.
 FP_RENAME = -Dstrtod=rv_strtod -Datof=rv_atof -Dfabs=rv_fabs -Dfloor=rv_floor -Dceil=rv_ceil -Dtrunc=rv_trunc \
             -Dsqrt=rv_sqrt -Dmodf=rv_modf -Dfrexp=rv_frexp -Dldexp=rv_ldexp -Dfmod=rv_fmod \
-            -Dexp=rv_exp -Dlog=rv_log -Dlog2=rv_log2 -Dlog10=rv_log10 -Dpow=rv_pow -Dsin=rv_sin -Dcos=rv_cos -Dtan=rv_tan -ffp-contract=off
+            -Dexp=rv_exp -Dlog=rv_log -Dlog2=rv_log2 -Dlog10=rv_log10 -Dpow=rv_pow -Dsin=rv_sin -Dcos=rv_cos -Dtan=rv_tan \
+            -Datan=rv_atan -Datan2=rv_atan2 -Dasin=rv_asin -Dacos=rv_acos -ffp-contract=off
 fp-host:
 	python3 scripts/gen_fptest.py --check
 	python3 scripts/gen_mathtab.py --check

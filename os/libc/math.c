@@ -5,7 +5,8 @@
  * them work on the 64 bits of the double with whole-number arithmetic and
  * never call libgcc's floating-point routines, so they cost tens of
  * instructions, not thousands. The functions that need approximation (exp,
- * log, pow, the trigonometric ones) are not here yet.
+ * the logarithms, pow, the trigonometric ones and their inverses) follow
+ * further down, each with the error it was measured to have.
  */
 #include <math.h>
 #include <stdint.h>
@@ -483,4 +484,79 @@ double tan(double x) {
     int n = reduce(x, &r);
     double sn = sin_kernel(r), cs = cos_kernel(r);
     return n & 1 ? -cs / sn : sn / cs;
+}
+
+/* ---- atan, atan2, asin, acos --------------------------------------------------- */
+/* atan of v in [0, 1]: v = c + (v - c) with c the nearest 16th, and
+ * atan v = atan c + atan t for t = (v - c) / (1 + v c), which is at most
+ * 1/32 in size, so that its series needs six terms; atan c is in the
+ * table as a pair. Returned as a pair, for the callers that subtract it
+ * from pi or pi/2. */
+static struct dd atan_01(double v) {
+    int ci = (int)(v * 16.0 + 0.5);
+    double c = ci / 16.0;
+    double t = ci ? (v - c) / (1.0 + v * c) : v;
+    double z = t * t;
+    double q = -1.0 / 3 + z * (1.0 / 5 + z * (-1.0 / 7 + z * (1.0 / 9 + z * (-1.0 / 11))));
+    struct dd r = two_sum(atan_16ths[ci].hi, t);
+    r.lo += atan_16ths[ci].lo + t * z * q;
+    return r;
+}
+
+/* atan of a quotient num / den of two numbers that are not negative, not
+ * both zero and not both infinite: the smaller over the larger, and the
+ * complement to pi/2 if that turned them round. */
+static struct dd atan_ratio(double num, double den) {
+    if (num <= den) return atan_01(num / den);
+    struct dd a = atan_01(den / num);
+    struct dd r = two_sum(pi_half.hi, -a.hi);
+    r.lo += pi_half.lo - a.lo;
+    return r;
+}
+
+/* Measured: within 1 unit in the last place of the host's result. */
+double atan(double x) {
+    uint64_t b = bits_of(x);
+    if (EXP(b) == 0x7ff && (b & FRAC)) return x;
+    if (!(b << 1)) return x;
+    struct dd a = atan_ratio(fabs(x), 1.0);
+    double r = a.hi + a.lo;
+    return b >> 63 ? -r : r;
+}
+
+/* The angle of the point (x, y): the standard's special cases, then atan
+ * of |y| / |x|, taken from pi where x is negative.
+ * Measured: within 2 units in the last place of the host's result. */
+double atan2(double y, double x) {
+    uint64_t bx = bits_of(x), by = bits_of(y);
+    int xneg = (int)(bx >> 63), yneg = (int)(by >> 63);
+    if ((EXP(bx) == 0x7ff && (bx & FRAC)) || (EXP(by) == 0x7ff && (by & FRAC))) return from_bits(0x7ff8ull << 48);
+    double ax = fabs(x), ay = fabs(y);
+    struct dd a;
+    if (!(by << 1)) { a.hi = 0.0; a.lo = 0.0; }                 /* on the x axis */
+    else if (EXP(bx) == 0x7ff && EXP(by) == 0x7ff) { a.hi = 0.5 * pi_half.hi; a.lo = 0.5 * pi_half.lo; }
+    else a = atan_ratio(ay, ax);                                /* x zero or y infinite give pi/2 by themselves */
+    if (xneg) {
+        struct dd r = two_sum(pi_whole.hi, -a.hi);
+        r.lo += pi_whole.lo - a.lo;
+        a = r;
+    }
+    double r = a.hi + a.lo;
+    return yneg ? -r : r;
+}
+
+/* asin x is the angle of (sqrt(1 - x^2), x) and acos x that of
+ * (x, sqrt(1 - x^2)); 1 - x^2 as (1 - x)(1 + x), whose first factor is
+ * exact where it matters, near 1.
+ * Measured: within 2 units in the last place of the host's results. */
+double asin(double x) {
+    if (!(fabs(x) <= 1.0)) return from_bits(0x7ff8ull << 48);
+    if (!(bits_of(x) << 1)) return x;
+    return atan2(x, sqrt((1.0 - x) * (1.0 + x)));
+}
+
+double acos(double x) {
+    if (!(fabs(x) <= 1.0)) return from_bits(0x7ff8ull << 48);
+    if (x == 1.0) return 0.0;
+    return atan2(sqrt((1.0 - x) * (1.0 + x)), x);
 }

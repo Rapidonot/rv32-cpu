@@ -28,4 +28,8 @@ double pow(double x, double y);
 double sin(double x);
 double cos(double x);
 double tan(double x);
+double atan(double x);
+double atan2(double y, double x);
+double asin(double x);
+double acos(double x);
 #endif

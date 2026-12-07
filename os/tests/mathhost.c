@@ -14,6 +14,7 @@ double rv_fabs(double), rv_floor(double), rv_ceil(double), rv_trunc(double), rv_
 double rv_modf(double, double *), rv_frexp(double, int *), rv_ldexp(double, int), rv_fmod(double, double);
 double rv_exp(double), rv_log(double), rv_log2(double), rv_log10(double), rv_pow(double, double);
 double rv_sin(double), rv_cos(double), rv_tan(double);
+double rv_atan(double), rv_atan2(double, double), rv_asin(double), rv_acos(double);
 
 static uint64_t seed = 88172645463325252ull;
 static uint64_t rnd(void) { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed; }
@@ -111,12 +112,28 @@ int main(void) {
         near(5, "sin", tx, rv_sin(tx), sin(tx), 1.0);
         near(6, "cos", tx, rv_cos(tx), cos(tx), 1.0);
         near(7, "tan", tx, rv_tan(tx), tan(tx), 2.0);
+        /* The inverse functions: anything, then the unit interval, its
+         * ends, and points of the plane of every kind. */
+        double u = i % 4 == 0 ? x : i % 4 == 1 ? ((double)(int64_t)(rnd() % 2000001) - 1000000.0) / 1e6
+                 : i % 4 == 2 ? 1.0 - ldexp((double)(rnd() % 1000 + 1), -(int)(rnd() % 50) - 10)
+                              : ldexp((double)(rnd() % 1000 + 1), -(int)(rnd() % 60) - 10);
+        near(8, "atan", tx, rv_atan(tx), atan(tx), 1.0);
+        near(8, "atan", u, rv_atan(u), atan(u), 1.0);
+        near(9, "asin", u, rv_asin(u), asin(u), 2.0);
+        near(10, "acos", u, rv_acos(u), acos(u), 2.0);
+        near(9, "asin", -u, rv_asin(-u), asin(-u), 2.0);
+        near(10, "acos", -u, rv_acos(-u), acos(-u), 2.0);
+        near(11, "atan2", x, rv_atan2(x, y), atan2(x, y), 2.0);
+        near(11, "atan2", px, rv_atan2(py, px), atan2(py, px), 2.0);
+        near(11, "atan2", wx, rv_atan2(wx, wy), atan2(wx, wy), 2.0);
         double p2 = ldexp(1.0, (int)(rnd() % 2098) - 1074);
         same("log2 of a power of two", p2, 0, rv_log2(p2), log2(p2));
     }
     printf("math.c on the host, approximations: worst distance from the host's result in units in the last place: "
-           "exp %.2f, log %.2f, log2 %.2f, log10 %.2f, pow %.2f, sin %.2f, cos %.2f, tan %.2f\n", worst[0], worst[1], worst[2],
-           worst[3], worst[4], worst[5], worst[6], worst[7]);
-    printf("math.c on the host: 9 functions, %ld inputs each, %ld results that differ from the host's\n", n, bad);
+           "exp %.2f, log %.2f, log2 %.2f, log10 %.2f, pow %.2f, sin %.2f, cos %.2f, tan %.2f, atan %.2f, asin %.2f, acos %.2f, atan2 %.2f\n",
+           worst[0], worst[1], worst[2], worst[3], worst[4], worst[5], worst[6], worst[7], worst[8], worst[9], worst[10],
+           worst[11]);
+    printf("math.c on the host: %ld rounds; the 9 exact functions equal the host's bit for bit, the 12 approximate "
+           "ones are within their bounds: %ld results that are not\n", n, bad);
     return bad != 0;
 }
