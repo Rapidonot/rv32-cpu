@@ -211,3 +211,160 @@ double log10(double x) {
     r = log_parts(x, &e);
     return e * 3.01029995663611771306e-01 + (r * 4.34294481903251816668e-01 + e * 3.69423907715893078616e-13);
 }
+
+/* ---- pow ---------------------------------------------------------------------- */
+/* A number as the unevaluated sum of two doubles, hi + lo with lo below
+ * half a unit in hi's last place: twice a double's precision. The three
+ * steps below are the classical exact ones (Knuth, Dekker); they rely on
+ * every operation being IEEE double with nothing kept in excess, which is
+ * what libgcc's routines are. */
+struct dd { double hi, lo; };
+
+static struct dd two_sum(double a, double b) {
+    struct dd r;
+    r.hi = a + b;
+    double bb = r.hi - a;
+    r.lo = (a - (r.hi - bb)) + (b - bb);
+    return r;
+}
+
+static struct dd two_prod(double a, double b) {     /* neither above 2^995 */
+    struct dd r;
+    double ca = 134217729.0 * a, cb = 134217729.0 * b;
+    double ah = ca - (ca - a), al = a - ah, bh = cb - (cb - b), bl = b - bh;
+    r.hi = a * b;
+    r.lo = ((ah * bh - r.hi) + ah * bl + al * bh) + al * bl;
+    return r;
+}
+
+static int is_whole(double y) { return floor(y) == y; }
+static int is_odd(double y) { return fabs(y) < 9007199254740992.0 && is_whole(y) && fmod(y, 2.0) != 0.0; }
+
+/* x^y for whole y up to 1,024 in size: squaring and multiplying with pairs
+ * of doubles, so that a power that is a double comes out as exactly that
+ * double (2^53, 10^15, 3^-0 ...). Returns 0 if a step left the range in
+ * which that works; the caller then takes the other way. */
+static int pow_whole(double x, int n, double *result) {
+    struct dd r = { 1.0, 0.0 }, b = { x, 0.0 };
+    int neg = n < 0;
+    if (neg) n = -n;
+    for (;;) {
+        if (n & 1) {
+            struct dd t = two_prod(r.hi, b.hi);
+            t.lo += r.hi * b.lo + r.lo * b.hi;
+            r = two_sum(t.hi, t.lo);
+        }
+        n >>= 1;
+        if (!n) break;
+        struct dd t = two_prod(b.hi, b.hi);
+        t.lo += 2.0 * b.hi * b.lo;
+        b = two_sum(t.hi, t.lo);
+        if (!(fabs(b.hi) < 1e150 && fabs(b.hi) > 1e-150)) return 0;
+    }
+    if (!(fabs(r.hi) < 1e290 && fabs(r.hi) > 1e-290)) return 0;
+    if (neg) {
+        /* 1 / (hi + lo): the quotient by hi, corrected by what it leaves. */
+        double q = 1.0 / r.hi;
+        struct dd p = two_prod(q, r.hi);
+        *result = q + ((1.0 - p.hi) - p.lo - q * r.lo) / r.hi;
+    } else {
+        *result = r.hi + r.lo;
+    }
+    return 1;
+}
+
+/* ln(i / 32) for i = 22 ... 46, each as a pair of doubles (the nearest
+ * double and what it misses), worked out with 80 decimal digits. */
+static const struct dd ln_32nds[25] = {
+    { -0x1.7fafa3bd8151cp-2, 0x1.219024acd3b77p-58 },   /* ln(22/32) */
+    { -0x1.522ae0738a3d8p-2, 0x1.8f7e9b38a6979p-57 },   /* ln(23/32) */
+    { -0x1.269621134db92p-2, -0x1.e0efadd9db02bp-56 },   /* ln(24/32) */
+    { -0x1.f991c6cb3b379p-3, -0x1.f665066f980a2p-57 },   /* ln(25/32) */
+    { -0x1.a93ed3c8ad9e3p-3, -0x1.bcafa9de97203p-57 },   /* ln(26/32) */
+    { -0x1.5bf406b543db2p-3, 0x1.1f5b44c0df7e7p-61 },   /* ln(27/32) */
+    { -0x1.1178e8227e47cp-3, 0x1.0e63a5f01c691p-58 },   /* ln(28/32) */
+    { -0x1.9335e5d594989p-4, 0x1.478a85704ccb7p-58 },   /* ln(29/32) */
+    { -0x1.08598b59e3a07p-4, 0x1.dd7009902bf32p-58 },   /* ln(30/32) */
+    { -0x1.0415d89e74444p-5, -0x1.c05cf1d753622p-59 },   /* ln(31/32) */
+    { 0x0.0p+0, 0x0.0p+0 },   /* ln(32/32) */
+    { 0x1.f829b0e783300p-6, 0x1.33e3f04f1ef23p-60 },   /* ln(33/32) */
+    { 0x1.f0a30c01162a6p-5, 0x1.85f325c5bbacdp-59 },   /* ln(34/32) */
+    { 0x1.6f0d28ae56b4cp-4, -0x1.906d99184b992p-58 },   /* ln(35/32) */
+    { 0x1.e27076e2af2e6p-4, -0x1.61578001e0162p-60 },   /* ln(36/32) */
+    { 0x1.29552f81ff523p-3, 0x1.301771c407dbfp-57 },   /* ln(37/32) */
+    { 0x1.5ff3070a793d4p-3, -0x1.bc60efafc6f6ep-58 },   /* ln(38/32) */
+    { 0x1.9525a9cf456b4p-3, 0x1.d904c1d4e2e26p-57 },   /* ln(39/32) */
+    { 0x1.c8ff7c79a9a22p-3, -0x1.4f689f8434012p-57 },   /* ln(40/32) */
+    { 0x1.fb9186d5e3e2bp-3, -0x1.caaae64f21acbp-57 },   /* ln(41/32) */
+    { 0x1.1675cababa60ep-2, 0x1.ce63eab883717p-61 },   /* ln(42/32) */
+    { 0x1.2e8e2bae11d31p-2, -0x1.8f4cdb95ebdf9p-56 },   /* ln(43/32) */
+    { 0x1.4618bc21c5ec2p-2, 0x1.f42decdeccf1dp-56 },   /* ln(44/32) */
+    { 0x1.5d1bdbf5809cap-2, 0x1.4236383dc7fe1p-56 },   /* ln(45/32) */
+    { 0x1.739d7f6bbd007p-2, -0x1.8c76ceb014b04p-56 },   /* ln(46/32) */
+};
+
+/* x^y. The special cases are the C standard's (F.10.4.4). Otherwise
+ * y * ln x is formed as a pair of doubles, with ln x itself a pair (the
+ * quotient s of the series above carried to twice the precision), because
+ * an error of one part in 2^53 in a product near 700 would be hundreds of
+ * units in the result's last place; then e to that power as in exp().
+ * Measured against the host: see `make fp-host`. */
+double pow(double x, double y) {
+    uint64_t bx = bits_of(x), by = bits_of(y);
+    int xnan = EXP(bx) == 0x7ff && (bx & FRAC), ynan = EXP(by) == 0x7ff && (by & FRAC);
+    if (!(by << 1) || x == 1.0) return 1.0;             /* also for a y or an x that is not a number */
+    if (xnan || ynan) return from_bits(0x7ff8ull << 48);
+    double ax = fabs(x);
+    if (EXP(by) == 0x7ff) {                             /* y infinite */
+        if (ax == 1.0) return 1.0;
+        return (ax < 1.0) == (by >> 63 != 0) ? HUGE_VAL : 0.0;
+    }
+    int odd = is_odd(y), yneg = (int)(by >> 63);
+    if (EXP(bx) == 0x7ff || !(bx << 1)) {               /* x infinite or zero */
+        int to_zero = (EXP(bx) == 0x7ff) == yneg;       /* inf^negative and 0^positive */
+        double r = to_zero ? 0.0 : HUGE_VAL;
+        return (bx >> 63) && odd ? -r : r;
+    }
+    if (bx >> 63) {
+        if (!is_whole(y)) return from_bits(0x7ff8ull << 48);
+        double r = pow(ax, y);
+        return odd ? -r : r;
+    }
+    if (y == 1.0) return x;
+    double whole;
+    if (is_whole(y) && fabs(y) <= 1024.0 && pow_whole(x, (int)y, &whole)) return whole;
+
+    /* ln x = e ln 2 + ln c + ln(m / c), with m in [sqrt(1/2), sqrt(2)) and c
+     * the nearest 32nd to m: ln c comes from the table, as a pair, and
+     * m / c is so close to 1 (within 1/45) that the series' terms after
+     * the first are below 2^-20 of the whole and a double is enough for
+     * them. The first term, 2s, is carried as a pair. */
+    int e;
+    double m = frexp(x, &e);
+    if (m < 0.70710678118654752440) { m *= 2; e--; }
+    int ci = (int)(m * 32.0 + 0.5);
+    double cc = ci / 32.0, f = m - cc;                  /* exact: m and c are within a factor of two */
+    struct dd den = two_sum(m, cc);
+    double s = f / den.hi;
+    struct dd sp = two_prod(s, den.hi);
+    double s_lo = (((f - sp.hi) - sp.lo) - s * den.lo) / den.hi;
+    double z = s * s;
+    double r = 1.0 / 3 + z * (1.0 / 5 + z * (1.0 / 7 + z * (1.0 / 9)));
+    struct dd lm = two_sum(ln_32nds[ci - 22].hi, 2.0 * s);
+    lm.lo += ln_32nds[ci - 22].lo + 2.0 * s_lo + 2.0 * s * z * r;
+    struct dd l = two_sum(e * LN2_HI, lm.hi);
+    l = two_sum(l.hi, l.lo + lm.lo + e * LN2_LO);
+
+    if (fabs(y) > 1e19) return (l.hi < 0) == !yneg ? 0.0 : HUGE_VAL;   /* ln x is not zero here: x is not 1 */
+    struct dd p = two_prod(y, l.hi);
+    p.lo += y * l.lo;
+    if (p.hi > 709.79) return HUGE_VAL;
+    if (p.hi < -745.2) return 0.0;
+    double kf = floor(p.hi * 1.4426950408889634 + 0.5);
+    double t = ((p.hi - kf * LN2_HI) - kf * LN2_LO) + p.lo;
+    static const double d[] = { 1.0 / 2, 1.0 / 6, 1.0 / 24, 1.0 / 120, 1.0 / 720, 1.0 / 5040, 1.0 / 40320,
+                                1.0 / 362880, 1.0 / 3628800, 1.0 / 39916800, 1.0 / 479001600, 1.0 / 6227020800.0 };
+    double q = d[11];
+    for (int i = 10; i >= 0; i--) q = q * t + d[i];
+    return ldexp(1.0 + (t + t * t * q), (int)kf);
+}

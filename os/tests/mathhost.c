@@ -12,7 +12,7 @@
 
 double rv_fabs(double), rv_floor(double), rv_ceil(double), rv_trunc(double), rv_sqrt(double);
 double rv_modf(double, double *), rv_frexp(double, int *), rv_ldexp(double, int), rv_fmod(double, double);
-double rv_exp(double), rv_log(double), rv_log2(double), rv_log10(double);
+double rv_exp(double), rv_log(double), rv_log2(double), rv_log10(double), rv_pow(double, double);
 
 static uint64_t seed = 88172645463325252ull;
 static uint64_t rnd(void) { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed; }
@@ -37,6 +37,7 @@ static double pick(void) {
 }
 
 static long bad;
+static void near(int which, const char *what, double x, double got, double want, double bound);
 static void same(const char *what, double x, double y, double got, double want) {
     if (bits_of(got) == bits_of(want) || (isnan(got) && isnan(want))) return;
     if (bad++ < 20) printf("%s(%a, %a): got %a, the host has %a\n", what, x, y, got, want);
@@ -45,6 +46,7 @@ static void same(const char *what, double x, double y, double got, double want) 
 /* For the approximate functions: how far apart, in units in the last place
  * of the host's result, and the worst seen for each function. */
 static double worst[8];
+#define POW_BOUND 1.0
 static void near(int which, const char *what, double x, double got, double want, double bound) {
     if (bits_of(got) == bits_of(want) || (isnan(got) && isnan(want))) return;
     double err = 1e300;
@@ -83,11 +85,28 @@ int main(void) {
         near(1, "log", x, rv_log(x), log(x), 1.0);
         near(2, "log2", x, rv_log2(x), log2(x), 2.0);
         near(3, "log10", x, rv_log10(x), log10(x), 2.0);
+        /* pow: anything to anything (mostly special cases and overflow),
+         * then the ranges where the result is an ordinary number: bases
+         * of every size with small exponents, bases near 1 with huge
+         * ones, whole exponents, halves. Powers that are exact must be. */
+        near(4, "pow", x, rv_pow(x, y), pow(x, y), POW_BOUND);
+        double px = i % 2 ? fabs(x) : ldexp(1.0 + (double)(rnd() % 1000000) / 1e6, (int)(rnd() % 40) - 20);
+        double py = ((double)(int64_t)(rnd() % 2000001) - 1000000.0) / (i % 4 == 0 ? 1e3 : 1e5);
+        near(4, "pow", px, rv_pow(px, py), pow(px, py), POW_BOUND);
+        double near1 = 1.0 + ((double)(int64_t)(rnd() % 2000001) - 1000000.0) / 1e9;
+        double huge = ((double)(int64_t)(rnd() % 2000001) - 1000000.0) * 300.0;
+        near(4, "pow", near1, rv_pow(near1, huge), pow(near1, huge), POW_BOUND);
+        double wy = (double)((int)(rnd() % 129) - 64), wx = (double)((int)(rnd() % 41) - 20) / (i % 2 ? 1.0 : 4.0);
+        near(4, "pow", wx, rv_pow(wx, wy), pow(wx, wy), POW_BOUND);
+        near(4, "pow", fabs(x), rv_pow(fabs(x), 0.5), pow(fabs(x), 0.5), POW_BOUND);
+        int k2 = (int)(rnd() % 2000) - 1000, k10 = (int)(rnd() % 23);
+        same("pow(2, whole)", 2, k2, rv_pow(2.0, k2), pow(2.0, k2));
+        same("pow(10, 0..22)", 10, k10, rv_pow(10.0, k10), pow(10.0, k10));
         double p2 = ldexp(1.0, (int)(rnd() % 2098) - 1074);
         same("log2 of a power of two", p2, 0, rv_log2(p2), log2(p2));
     }
     printf("math.c on the host, approximations: worst distance from the host's result in units in the last place: "
-           "exp %.2f, log %.2f, log2 %.2f, log10 %.2f\n", worst[0], worst[1], worst[2], worst[3]);
+           "exp %.2f, log %.2f, log2 %.2f, log10 %.2f, pow %.2f\n", worst[0], worst[1], worst[2], worst[3], worst[4]);
     printf("math.c on the host: 9 functions, %ld inputs each, %ld results that differ from the host's\n", n, bad);
     return bad != 0;
 }
