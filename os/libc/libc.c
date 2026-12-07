@@ -599,8 +599,10 @@ void perror(const char *s) {
 
 /* ---- printf ----------------------------------------------------------------- */
 /* %[flags][width][.precision][length]conversion with flags - 0 + space #,
- * lengths hh h l ll z t, conversions d i u x X o c s p %. No floating
- * point. out() gets every character; the count is of all of them. */
+ * lengths hh h l ll z t, conversions d i u x X o c s p % and, through
+ * float.c, e f g a for doubles (not long doubles). out() gets every
+ * character; the count is of all of them. */
+int __fmt_double(char *out, double value, int conv, int prec, int alt, int *neg);
 struct sink {
     char  *buf;
     size_t size, n;
@@ -642,7 +644,7 @@ static int format(struct sink *s, const char *fmt, va_list ap) {
             if (*fmt == '*') { prec = va_arg(ap, int); fmt++; }
             else while (isdigit((unsigned char)*fmt)) prec = prec * 10 + (*fmt++ - '0');
         }
-        while (*fmt == 'l' || *fmt == 'h' || *fmt == 'z' || *fmt == 't') {
+        while (*fmt == 'l' || *fmt == 'h' || *fmt == 'z' || *fmt == 't' || *fmt == 'L') {
             if (*fmt == 'l') lng++;
             fmt++;
         }
@@ -680,6 +682,27 @@ static int format(struct sink *s, const char *fmt, va_list ap) {
             while (*prefix) out(s, *prefix++);
             pad(s, '0', zeros);
             for (int i = 0; i < len; i++) out(s, body[i]);
+            if (left) pad(s, ' ', width - total);
+            break;
+        }
+        case 'e': case 'E': case 'f': case 'F': case 'g': case 'G': case 'a': case 'A': {
+            /* float.c writes the digits; sign and padding are done here.
+             * A precision beyond 1,100 is cut: no double has that many
+             * digits after the point that are not zero. */
+            static char fbuf[1600];
+            int neg, finite;
+            double v = va_arg(ap, double);
+            len = __fmt_double(fbuf, v, *fmt, prec > 1100 ? 1100 : prec, alt, &neg);
+            finite = isdigit((unsigned char)fbuf[0]);
+            sign = neg ? '-' : plus ? '+' : space ? ' ' : 0;
+            int total = len + (sign != 0), zeros = 0;
+            if (zero && !left && finite && width > total) { zeros = width - total; total = width; }
+            if (!left) pad(s, ' ', width - total);
+            if (sign) out(s, sign);
+            int skip = 0;
+            if (zeros && (*fmt == 'a' || *fmt == 'A')) { out(s, fbuf[0]); out(s, fbuf[1]); skip = 2; }    /* 0x first */
+            pad(s, '0', zeros);
+            for (int i = skip; i < len; i++) out(s, fbuf[i]);
             if (left) pad(s, ' ', width - total);
             break;
         }

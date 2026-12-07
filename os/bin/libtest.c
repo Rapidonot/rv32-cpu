@@ -403,6 +403,39 @@ static void t_files(void) {
     CHECK(stat("libtest.d", &a) < 0);
 }
 
+/* Doubles to text and back (os/libc/float.c), against results worked out
+ * on the host by scripts/gen_fptest.py: every one must be the correctly
+ * rounded one, digit for digit and bit for bit. */
+#include "fptest_data.h"
+
+static void t_float(void) {
+    static char b[600];
+    for (unsigned i = 0; i < sizeof fp_format / sizeof fp_format[0]; i++) {
+        double v;
+        memcpy(&v, &fp_format[i].bits, 8);
+        int n = snprintf(b, sizeof b, fp_format[i].fmt, v);
+        if (strcmp(b, fp_format[i].want) != 0 || n != (int)strlen(fp_format[i].want)) {
+            printf("  %s of %llx: \"%s\", not \"%s\"\n", fp_format[i].fmt, fp_format[i].bits, b, fp_format[i].want);
+            CHECK(0);
+        }
+    }
+    for (unsigned i = 0; i < sizeof fp_parse / sizeof fp_parse[0]; i++) {
+        char *end;
+        double v = strtod(fp_parse[i].text, &end);
+        unsigned long long bits;
+        memcpy(&bits, &v, 8);
+        if (bits != fp_parse[i].bits || end - fp_parse[i].text != fp_parse[i].used) {
+            printf("  strtod(\"%.40s\"): %llx after %d, not %llx after %d\n", fp_parse[i].text, bits,
+                   (int)(end - fp_parse[i].text), fp_parse[i].bits, fp_parse[i].used);
+            CHECK(0);
+        }
+    }
+    /* Through the argument list as C passes them: a float becomes a double. */
+    float third = 1.0f / 4.0f;
+    CHECK(snprintf(b, sizeof b, "%d %.2f %s %g %c", 7, third, "and", 2.5, 'x') == 16 && strcmp(b, "7 0.25 and 2.5 x") == 0);
+    CHECK(atof("2.5") == 2.5 && strtod("1e2", 0) == 100.0);
+}
+
 static int exits_called;
 static void at_exit_2(void) { printf("%s exit functions run last registered first\n", exits_called == 0 ? "ok  " : "FAIL"); exits_called++; }
 static void at_exit_1(void) {
@@ -416,6 +449,7 @@ int main(void) {
         { "qsort", t_qsort }, { "malloc, realloc, free", t_malloc }, { "printf", t_printf },
         { "setjmp, longjmp", t_setjmp }, { "stdio on files", t_stdio },
         { "directories, rename, getcwd, dup2", t_files },
+        { "doubles to text and back", t_float },
     };
     int failed = 0;
     for (unsigned i = 0; i < sizeof tests / sizeof tests[0]; i++) {

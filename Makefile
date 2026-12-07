@@ -119,7 +119,7 @@ PSEEDS   ?= 0:200
 IVTOP    ?=
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test os-check
 	@echo "CHECK PASSED"
@@ -222,12 +222,22 @@ os-check: ref os-verilator
 # lines are typed at it, and everything the console shows is compared; the
 # editor's screens too. On the reference model and on the RTL (Verilator);
 # Icarus runs the shortest one.
-os-test: ref
+os-test: ref fp-host
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os IVEXTRA="$(OS_IVEXTRA)" sim-soc-iverilog
 	python3 scripts/os_session.py
 	python3 scripts/os_session.py --on verilator
 	python3 scripts/os_session.py --on iverilog --only hello
+
+# The C library's conversions between doubles and text (os/libc/float.c),
+# compiled for the host and run against 4,500 results worked out by Python
+# (scripts/gen_fptest.py); libtest runs a few hundred inside the system.
+fp-host:
+	python3 scripts/gen_fptest.py --check
+	python3 scripts/gen_fptest.py --full $(BUILD)/fphost/fptest_data.h
+	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -Dstrtod=rv_strtod -Datof=rv_atof -I$(BUILD)/fphost \
+		-o $(BUILD)/fphost/fphost os/tests/fphost.c os/libc/float.c
+	$(BUILD)/fphost/fphost
 
 # The part of it that scripts/run_mutants.py --os uses.
 os-verilator:

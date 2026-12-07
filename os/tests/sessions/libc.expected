@@ -11,7 +11,8 @@ ok   printf
 ok   setjmp, longjmp
 ok   stdio on files
 ok   directories, rename, getcwd, dup2
-9 groups, 0 failed
+ok   doubles to text and back
+10 groups, 0 failed
 ok   exit functions run last registered first
 ok   and after them the buffers are flushed
 status 0

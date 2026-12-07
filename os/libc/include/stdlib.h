@@ -15,6 +15,8 @@ int   atoi(const char *s);
 long  atol(const char *s);
 long  strtol(const char *s, char **end, int base);
 unsigned long strtoul(const char *s, char **end, int base);
+double strtod(const char *s, char **end);       /* correctly rounded, decimal and hexadecimal (float.c) */
+double atof(const char *s);
 int   abs(int v);
 long  labs(long v);
 void  qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));
