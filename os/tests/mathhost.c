@@ -13,6 +13,7 @@
 double rv_fabs(double), rv_floor(double), rv_ceil(double), rv_trunc(double), rv_sqrt(double);
 double rv_modf(double, double *), rv_frexp(double, int *), rv_ldexp(double, int), rv_fmod(double, double);
 double rv_exp(double), rv_log(double), rv_log2(double), rv_log10(double), rv_pow(double, double);
+double rv_sin(double), rv_cos(double), rv_tan(double);
 
 static uint64_t seed = 88172645463325252ull;
 static uint64_t rnd(void) { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed; }
@@ -45,7 +46,7 @@ static void same(const char *what, double x, double y, double got, double want) 
 
 /* For the approximate functions: how far apart, in units in the last place
  * of the host's result, and the worst seen for each function. */
-static double worst[8];
+static double worst[16];
 #define POW_BOUND 1.0
 static void near(int which, const char *what, double x, double got, double want, double bound) {
     if (bits_of(got) == bits_of(want) || (isnan(got) && isnan(want))) return;
@@ -102,11 +103,20 @@ int main(void) {
         int k2 = (int)(rnd() % 2000) - 1000, k10 = (int)(rnd() % 23);
         same("pow(2, whole)", 2, k2, rv_pow(2.0, k2), pow(2.0, k2));
         same("pow(10, 0..22)", 10, k10, rv_pow(10.0, k10), pow(10.0, k10));
+        /* sin, cos, tan: anything at all (mostly huge), then arguments of
+         * ordinary size, and multiples of pi/2 as nearly as doubles get,
+         * where everything hangs on the reduction. */
+        double tx = i % 3 == 0 ? x : i % 3 == 1 ? ((double)(int64_t)(rnd() % 2000001) - 1000000.0) / 1e4
+                                               : (double)(rnd() % 100000) * 1.5707963267948966;
+        near(5, "sin", tx, rv_sin(tx), sin(tx), 1.0);
+        near(6, "cos", tx, rv_cos(tx), cos(tx), 1.0);
+        near(7, "tan", tx, rv_tan(tx), tan(tx), 2.0);
         double p2 = ldexp(1.0, (int)(rnd() % 2098) - 1074);
         same("log2 of a power of two", p2, 0, rv_log2(p2), log2(p2));
     }
     printf("math.c on the host, approximations: worst distance from the host's result in units in the last place: "
-           "exp %.2f, log %.2f, log2 %.2f, log10 %.2f, pow %.2f\n", worst[0], worst[1], worst[2], worst[3], worst[4]);
+           "exp %.2f, log %.2f, log2 %.2f, log10 %.2f, pow %.2f, sin %.2f, cos %.2f, tan %.2f\n", worst[0], worst[1], worst[2],
+           worst[3], worst[4], worst[5], worst[6], worst[7]);
     printf("math.c on the host: 9 functions, %ld inputs each, %ld results that differ from the host's\n", n, bad);
     return bad != 0;
 }

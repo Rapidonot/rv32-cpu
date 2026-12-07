@@ -25,4 +25,7 @@ double log(double x);
 double log2(double x);
 double log10(double x);
 double pow(double x, double y);
+double sin(double x);
+double cos(double x);
+double tan(double x);
 #endif

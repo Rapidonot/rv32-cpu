@@ -273,35 +273,9 @@ static int pow_whole(double x, int n, double *result) {
     return 1;
 }
 
-/* ln(i / 32) for i = 22 ... 46, each as a pair of doubles (the nearest
- * double and what it misses), worked out with 80 decimal digits. */
-static const struct dd ln_32nds[25] = {
-    { -0x1.7fafa3bd8151cp-2, 0x1.219024acd3b77p-58 },   /* ln(22/32) */
-    { -0x1.522ae0738a3d8p-2, 0x1.8f7e9b38a6979p-57 },   /* ln(23/32) */
-    { -0x1.269621134db92p-2, -0x1.e0efadd9db02bp-56 },   /* ln(24/32) */
-    { -0x1.f991c6cb3b379p-3, -0x1.f665066f980a2p-57 },   /* ln(25/32) */
-    { -0x1.a93ed3c8ad9e3p-3, -0x1.bcafa9de97203p-57 },   /* ln(26/32) */
-    { -0x1.5bf406b543db2p-3, 0x1.1f5b44c0df7e7p-61 },   /* ln(27/32) */
-    { -0x1.1178e8227e47cp-3, 0x1.0e63a5f01c691p-58 },   /* ln(28/32) */
-    { -0x1.9335e5d594989p-4, 0x1.478a85704ccb7p-58 },   /* ln(29/32) */
-    { -0x1.08598b59e3a07p-4, 0x1.dd7009902bf32p-58 },   /* ln(30/32) */
-    { -0x1.0415d89e74444p-5, -0x1.c05cf1d753622p-59 },   /* ln(31/32) */
-    { 0x0.0p+0, 0x0.0p+0 },   /* ln(32/32) */
-    { 0x1.f829b0e783300p-6, 0x1.33e3f04f1ef23p-60 },   /* ln(33/32) */
-    { 0x1.f0a30c01162a6p-5, 0x1.85f325c5bbacdp-59 },   /* ln(34/32) */
-    { 0x1.6f0d28ae56b4cp-4, -0x1.906d99184b992p-58 },   /* ln(35/32) */
-    { 0x1.e27076e2af2e6p-4, -0x1.61578001e0162p-60 },   /* ln(36/32) */
-    { 0x1.29552f81ff523p-3, 0x1.301771c407dbfp-57 },   /* ln(37/32) */
-    { 0x1.5ff3070a793d4p-3, -0x1.bc60efafc6f6ep-58 },   /* ln(38/32) */
-    { 0x1.9525a9cf456b4p-3, 0x1.d904c1d4e2e26p-57 },   /* ln(39/32) */
-    { 0x1.c8ff7c79a9a22p-3, -0x1.4f689f8434012p-57 },   /* ln(40/32) */
-    { 0x1.fb9186d5e3e2bp-3, -0x1.caaae64f21acbp-57 },   /* ln(41/32) */
-    { 0x1.1675cababa60ep-2, 0x1.ce63eab883717p-61 },   /* ln(42/32) */
-    { 0x1.2e8e2bae11d31p-2, -0x1.8f4cdb95ebdf9p-56 },   /* ln(43/32) */
-    { 0x1.4618bc21c5ec2p-2, 0x1.f42decdeccf1dp-56 },   /* ln(44/32) */
-    { 0x1.5d1bdbf5809cap-2, 0x1.4236383dc7fe1p-56 },   /* ln(45/32) */
-    { 0x1.739d7f6bbd007p-2, -0x1.8c76ceb014b04p-56 },   /* ln(46/32) */
-};
+/* The constants that need more digits than a double has: 2/pi, pi, and the
+ * tables of ln(i/32) and atan(i/16) as pairs (scripts/gen_mathtab.py). */
+#include "mathtab.h"
 
 /* x^y. The special cases are the C standard's (F.10.4.4). Otherwise
  * y * ln x is formed as a pair of doubles, with ln x itself a pair (the
@@ -312,6 +286,9 @@ static const struct dd ln_32nds[25] = {
 double pow(double x, double y) {
     uint64_t bx = bits_of(x), by = bits_of(y);
     int xnan = EXP(bx) == 0x7ff && (bx & FRAC), ynan = EXP(by) == 0x7ff && (by & FRAC);
+    /* A signalling not-a-number is an error whatever it meets; a quiet one
+     * is not, if the answer does not depend on it. */
+    if ((xnan && !(bx >> 51 & 1)) || (ynan && !(by >> 51 & 1))) return from_bits(0x7ff8ull << 48);
     if (!(by << 1) || x == 1.0) return 1.0;             /* also for a y or an x that is not a number */
     if (xnan || ynan) return from_bits(0x7ff8ull << 48);
     double ax = fabs(x);
@@ -367,4 +344,143 @@ double pow(double x, double y) {
     double q = d[11];
     for (int i = 10; i >= 0; i--) q = q * t + d[i];
     return ldexp(1.0 + (t + t * t * q), (int)kf);
+}
+
+/* ---- sin, cos, tan ------------------------------------------------------------ */
+/* x = n pi/2 + r with |r| <= pi/4: returns n modulo 4 and r as a pair.
+ * Done exactly for every x, however large (Payne and Hanek's way): x is
+ * M * 2^E with M a whole number of 53 bits; of the product M * (2/pi) only
+ * the two bits above the binary point and the bits below it matter, and
+ * those depend on a window of 192 bits of 2/pi, which the table has for
+ * every E a double can have. */
+static uint32_t pi_word(int i) { return i >= 0 && i < 38 ? two_over_pi[i] : 0; }
+
+static int reduce(double x, struct dd *r) {
+    uint64_t b = bits_of(x);
+    int neg = (int)(b >> 63);
+    double ax = fabs(x);
+    if (ax <= 0.78539816339744830962) { r->hi = x; r->lo = 0; return 0; }
+    uint64_t m = (b & FRAC) | 1ull << 52;       /* x is at least pi/4: not subnormal */
+    int e = EXP(b) - 1075;                      /* |x| = m * 2^e */
+    /* Bit j of 2/pi (j = 1 is the first after the point) has weight 2^-j;
+     * times 2^e that is 2^(e-j). The window: the 192 bits from weight
+     * 2^(10) down in the product's terms, that is j from e - 10 on. */
+    int first = e - 10;                         /* may be below 1: those bits are zero */
+    uint32_t w[6];
+    for (int i = 0; i < 6; i++) {
+        /* word i of the window holds bits first + 32 i ... first + 32 i + 31 */
+        int j = first + 32 * i - 1;             /* counted from 0 at the first place after the point */
+        int word = j >= 0 ? j / 32 : -((-j + 31) / 32), off = j - word * 32;
+        w[i] = off ? pi_word(word) << off | pi_word(word + 1) >> (32 - off) : pi_word(word);
+    }
+    /* p = m * window: 53 + 192 bits in eight words, most significant first.
+     * The window's top bit has weight 2^(e - first) = 2^10 times 2^-0... so
+     * in p the binary point lies 245 - 53 - 11 = 181 bits above the bottom. */
+    uint32_t p[8] = { 0 };
+    uint32_t mw[2] = { (uint32_t)(m >> 32), (uint32_t)m };
+    for (int i = 5; i >= 0; i--) {
+        uint64_t carry = 0;
+        for (int k = 1; k >= 0; k--) {
+            uint64_t t = (uint64_t)w[i] * mw[k] + p[i + k + 1] + carry;
+            p[i + k + 1] = (uint32_t)t;
+            carry = t >> 32;
+        }
+        p[i] += (uint32_t)carry;
+    }
+    /* 256 bits; the point is 181 bits above the bottom: bit 181 and 182 are
+     * n modulo 4, bits 180 ... 0 the fraction. */
+    int n = (int)(p[2] >> 21 & 3);              /* bits 181, 182: word 2 holds bits 191 ... 160 */
+    /* The fraction's first 128 bits, as two 64-bit numbers. */
+    uint64_t f1 = ((uint64_t)(p[2] & 0x1fffff) << 43) | ((uint64_t)p[3] << 11) | (p[4] >> 21);
+    uint64_t f2 = ((uint64_t)(p[4] & 0x1fffff) << 43) | ((uint64_t)p[5] << 11) | (p[6] >> 21);
+    int minus = 0;
+    if (f1 >> 63) {                             /* a half or more: the next multiple is nearer */
+        n = (n + 1) & 3;
+        f1 = ~f1; f2 = ~f2;                     /* 1 - f, but for one unit at the very bottom */
+        minus = 1;
+    }
+    /* f as a pair of doubles, then times pi/2. */
+    double fh = __make_double(0, f1, -64, f2 != 0);
+    uint64_t back = bits_of(fh);
+    /* what f1 has beyond fh: exact in whole numbers */
+    double fl;
+    {
+        int be = EXP(back) ? EXP(back) - 1075 : -1074;
+        uint64_t bm = (back & FRAC) | (EXP(back) ? 1ull << 52 : 0);
+        /* fh = bm * 2^be; f1 * 2^-64 - fh, with be + 64 >= 0 bits to shift */
+        int sh = be + 64;                       /* negative when f1 is short and fh holds all of it */
+        uint64_t whole = sh >= 64 ? 0 : sh >= 0 ? bm << sh : bm >> -sh;
+        if (f1 >= whole) fl = __make_double(0, f1 - whole, -64, 0) + __make_double(0, f2, -128, 0);
+        else fl = -(__make_double(0, whole - f1, -64, 0) - __make_double(0, f2, -128, 0));
+    }
+    struct dd t = two_prod(fh, pi_half.hi);
+    t.lo += fh * pi_half.lo + fl * pi_half.hi;
+    *r = two_sum(t.hi, t.lo);
+    if (minus) { r->hi = -r->hi; r->lo = -r->lo; }
+    if (neg) { n = (4 - n) & 3; r->hi = -r->hi; r->lo = -r->lo; }
+    return n;
+}
+
+/* sin and cos of hi + lo, |hi + lo| <= pi/4, by their series: up to
+ * r^17/17! and r^18/18!, below 2^-60 of the result there. */
+static double sin_kernel(struct dd r) {
+    double z = r.hi * r.hi;
+    static const double c[] = { -1.0 / 6, 1.0 / 120, -1.0 / 5040, 1.0 / 362880, -1.0 / 39916800,
+                                1.0 / 6227020800.0, -1.0 / 1307674368000.0, 1.0 / 355687428096000.0 };
+    double q = c[7];
+    for (int i = 6; i >= 0; i--) q = q * z + c[i];
+    return r.hi + (r.lo + r.hi * z * q);
+}
+
+static double cos_kernel(struct dd r) {
+    double z = r.hi * r.hi;
+    static const double c[] = { 1.0 / 24, -1.0 / 720, 1.0 / 40320, -1.0 / 3628800, 1.0 / 479001600,
+                                -1.0 / 87178291200.0, 1.0 / 20922789888000.0, -1.0 / 6402373705728000.0 };
+    double q = c[7];
+    for (int i = 6; i >= 0; i--) q = q * z + c[i];
+    /* 1 - z/2 + z^2 q - hi lo, with the subtraction from 1 kept exact. */
+    double hz = 0.5 * z, w = 1.0 - hz;
+    return w + (((1.0 - w) - hz) + (z * z * q - r.hi * r.lo));
+}
+
+static int trig_special(double x, double *result) {
+    uint64_t b = bits_of(x);
+    if (EXP(b) != 0x7ff) return 0;
+    *result = from_bits(0x7ff8ull << 48);       /* of an infinity or of what is not a number */
+    return 1;
+}
+
+double sin(double x) {
+    struct dd r;
+    double s;
+    if (trig_special(x, &s)) return s;
+    if (!(bits_of(x) << 1)) return x;           /* a zero keeps its sign */
+    switch (reduce(x, &r)) {
+    case 0:  return sin_kernel(r);
+    case 1:  return cos_kernel(r);
+    case 2:  return -sin_kernel(r);
+    default: return -cos_kernel(r);
+    }
+}
+
+double cos(double x) {
+    struct dd r;
+    double s;
+    if (trig_special(x, &s)) return s;
+    switch (reduce(x, &r)) {
+    case 0:  return cos_kernel(r);
+    case 1:  return -sin_kernel(r);
+    case 2:  return -cos_kernel(r);
+    default: return sin_kernel(r);
+    }
+}
+
+double tan(double x) {
+    struct dd r;
+    double s;
+    if (trig_special(x, &s)) return s;
+    if (!(bits_of(x) << 1)) return x;
+    int n = reduce(x, &r);
+    double sn = sin_kernel(r), cs = cos_kernel(r);
+    return n & 1 ? -cs / sn : sn / cs;
 }
