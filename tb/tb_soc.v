@@ -31,7 +31,8 @@
 // SoC's disk_* ports. When the run ends, however it ends, +disk_out=<file>
 // gets the contents as they are then. +disk_cut=<n> is a power loss: the
 // run ends, with RESULT TIMEOUT, in the cycle after the n-th write to the
-// disk (ref/rv32_ref.c has the same three options).
+// disk; with +disk_cut_block=<b> only writes to the disk's 1 KiB block b
+// are counted (ref/rv32_ref.c has the same four options).
 //
 // Plusargs: +hex=<file> (32-bit words, loaded at 0x8000_0000),
 //           +max_cycles=<n> (default 5,000,000), +uart_in=<text>,
@@ -128,6 +129,7 @@ module tb_soc (
     reg  [8191:0] disk_file, disk_out_file;
     reg         disk_out_there;
     reg  [63:0] disk_writes, disk_cut;
+    integer     disk_cut_block;     // -1: every block counts
     reg         cut_pending;
     wire [DISK_AW-1:0] disk_word = disk_addr[DISK_AW-1:0];
 
@@ -141,6 +143,7 @@ module tb_soc (
         end
         disk_out_there = $value$plusargs("disk_out=%s", disk_out_file) != 0;
         if (!$value$plusargs("disk_cut=%d", disk_cut)) disk_cut = 64'd0;
+        if (!$value$plusargs("disk_cut_block=%d", disk_cut_block)) disk_cut_block = -1;
     end
 
     // End the run: the disk is written out first.
@@ -158,8 +161,10 @@ module tb_soc (
             if (disk_wstrb[1]) disk[disk_word][15:8]  <= disk_wdata[15:8];
             if (disk_wstrb[2]) disk[disk_word][23:16] <= disk_wdata[23:16];
             if (disk_wstrb[3]) disk[disk_word][31:24] <= disk_wdata[31:24];
-            disk_writes <= disk_writes + 64'd1;
-            if (disk_cut != 64'd0 && disk_writes + 64'd1 >= disk_cut) cut_pending <= 1'b1;
+            if (disk_cut_block < 0 || {8'd0, disk_addr[23:8]} == disk_cut_block[23:0]) begin
+                disk_writes <= disk_writes + 64'd1;
+                if (disk_cut != 64'd0 && disk_writes + 64'd1 >= disk_cut) cut_pending <= 1'b1;
+            end
         end
     end
 

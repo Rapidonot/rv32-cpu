@@ -25,6 +25,8 @@
  *                      however it ends
  *   +disk_cut=<n>      power loss: end the run (RESULT TIMEOUT) right after
  *                      the n-th word written to the disk
+ *   +disk_cut_block=<b> count only words written to the disk's 1 KiB block b,
+ *                      for +disk_cut and for the disk_writes the run reports
  *
  * Deliberately written as a direct transcription of the ISA manual, sharing
  * no code or structure with the RTL. Extend it with every new core feature.
@@ -229,6 +231,7 @@ static int         soc_exit;        /* the program sent 0x04 */
 static uint8_t *disk;
 static uint32_t disk_bytes;
 static uint64_t disk_writes, disk_cut;  /* words written; +disk_cut (0: never) */
+static long     disk_cut_block = -1;    /* +disk_cut_block (-1: every block counts) */
 static int in_disk(uint32_t addr) { return soc && (uint32_t)(addr - DISK_ADDR) < disk_bytes; }
 
 static uint64_t mtime64(void) { return (uint64_t)mtime[1] << 32 | mtime[0]; }
@@ -540,7 +543,8 @@ static void write_byte(uint32_t addr, uint32_t v) { /* addr is mapped */
     if (in_ram(addr)) { ram[addr - RAM_BASE] = (uint8_t)v; return; }
     if (in_disk(addr)) {
         disk[addr - DISK_ADDR] = (uint8_t)v;
-        if ((addr & 3) == 0) disk_writes++;
+        if ((addr & 3) == 0 && (disk_cut_block < 0 || (long)((addr - DISK_ADDR) >> 10) == disk_cut_block))
+            disk_writes++;
         return;
     }
     if (soc_special(addr)) {
@@ -683,6 +687,8 @@ int main(int argc, char **argv) {
     const char *diskout  = arg_val(argc, argv, "+disk_out=");
     const char *cutarg = arg_val(argc, argv, "+disk_cut=");
     if (cutarg) disk_cut = strtoull(cutarg, NULL, 10);
+    const char *cutblock = arg_val(argc, argv, "+disk_cut_block=");
+    if (cutblock) disk_cut_block = strtol(cutblock, NULL, 10);
     if (diskname) {
         FILE *df = fopen(diskname, "rb");
         long len = 0;

@@ -15,7 +15,9 @@ Usage: scripts/os_fs_test.py [--on ref] [--cuts N] [-v]
    number of instructions, which mostly falls between changes to the disk,
    and half right after some number of words written to the disk, which
    always falls inside one: in the middle of writing the log, its header,
-   the blocks' own places, or clearing the header. Each such disk must be consistent, where finishing the log's
+   the blocks' own places, or clearing the header; and a third of those
+   are aimed at the block of the log's header itself, the one block whose
+   half-written state decides whether a change counts. Each such disk must be consistent, where finishing the log's
    interrupted change and freeing files that had no name count as
    repairs; every file on it must consist of whole valid records (a write
    happened entirely or not at all); and the system must start from it,
@@ -36,11 +38,12 @@ import run_os  # noqa: E402
 REC = 64
 
 
-def boot(init, on, disk, disk_out, max_cycles=400_000_000, disk_cut=0):
+def boot(init, on, disk, disk_out, max_cycles=400_000_000, disk_cut=0, cut_block=None):
     hexf, _ = run_os.build(init)
     if disk == "new":
         disk = run_os.build_disk(hexf)
-    result, output = run_os.run(hexf, on, None, max_cycles, run_os.DEFAULT_RAM, disk, disk_out, disk_cut)
+    result, output = run_os.run(hexf, on, None, max_cycles, run_os.DEFAULT_RAM, disk, disk_out, disk_cut,
+                                cut_block)
     return result, output
 
 
@@ -69,7 +72,7 @@ def records_ok(image):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--on", choices=["ref", "verilator"], default="ref")
-    ap.add_argument("--cuts", type=int, default=16)
+    ap.add_argument("--cuts", type=int, default=24)
     ap.add_argument("-v", action="store_true")
     a = ap.parse_args()
     what = {"ref": "reference model", "verilator": "RTL, Verilator"}[a.on]
@@ -126,18 +129,31 @@ def main():
     # 3. Power loss at fixed pseudo-random moments of that run.
     n2 = len(fail)
     rnd = random.Random(2026)
-    replayed = orphans = cut_records = 0
-    cuts = [(rnd.randrange(total // 20, total), 0) for _ in range(a.cuts // 2)] if total else []
-    cuts += [(0, rnd.randrange(1, writes)) for _ in range(a.cuts - a.cuts // 2)] if writes else []
-    for i, (at, at_write) in enumerate(cuts):
+    replayed = forgotten = orphans = cut_records = 0
+    # How many words the run writes to the log's header (block 1): each
+    # change writes the block once to commit and once to clear it.
+    result, _ = boot("fsstress", a.on, "new", None, cut_block=1) if total else ("", "")
+    header_writes = int(result.split("disk_writes=")[-1].split()[0]) if "disk_writes=" in result else 0
+    n_time, n_header = a.cuts // 2, (a.cuts - a.cuts // 2) // 3
+    cuts = [(rnd.randrange(total // 20, total), 0, None) for _ in range(n_time)] if total else []
+    cuts += [(0, rnd.randrange(1, writes), None) for _ in range(a.cuts - n_time - n_header)] if writes else []
+    # Within the first four of a commit's 512 header words: the count is
+    # there, the checksum and the list of blocks are not, or not all. (A
+    # header is whole once its count, checksum and block numbers are
+    # written; the rest of the block is zeros before and after.)
+    cuts += [(0, rnd.randrange(header_writes // 512) * 512 + 1 + i % 4, 1)
+             for i in range(n_header)] if header_writes >= 512 else []
+    for i, (at, at_write, block) in enumerate(cuts):
         dc, dr = out / f"cut{i}.img", out / f"cut{i}_after.img"
-        cut = f"instruction {at}" if at else f"disk write {at_write}"
-        result, output = boot("fsstress", a.on, "new", dc, max_cycles=at or 400_000_000, disk_cut=at_write)
+        cut = f"instruction {at}" if at else f"disk write {at_write}" + (" to the log's header" if block else "")
+        result, output = boot("fsstress", a.on, "new", dc, max_cycles=at or 400_000_000, disk_cut=at_write,
+                              cut_block=block)
         if not result.startswith("RESULT TIMEOUT"):
             fail.append(f"cut at {cut}: expected the run to be cut off, got {result}")
             continue
         repairs, fixed = check_disk(dc, f"cut at {cut}", True)
         replayed += sum("finished" in r for r in repairs)
+        forgotten += sum("forgot" in r for r in repairs)
         orphans += sum("no name" in r for r in repairs)
         files, records, problems = records_ok(fixed)
         cut_records += records
@@ -156,7 +172,8 @@ def main():
             print(f"  cut at {cut}: {len(repairs)} repairs, {files} files, {records} records", flush=True)
     print(f"Filesystem, power loss ({what}): " + ("FAILED" if len(fail) > n2 or not cuts else
           f"{len(cuts)} cuts: every disk consistent ({replayed} with a change to finish from the log, "
-          f"{orphans} nameless files freed), {cut_records} records all whole, every restart ran the workload to its end"),
+          f"{forgotten} with a half-written one to forget, {orphans} nameless files freed), "
+          f"{cut_records} records all whole, every restart ran the workload to its end"),
           flush=True)
     for f in fail[:10]:
         print("  " + f)

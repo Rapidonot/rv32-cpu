@@ -162,12 +162,22 @@ void end_op(void) {
 static uint32_t alloc_hint;
 
 static uint32_t balloc(void) {
+    struct buf *b = 0;
+    uint32_t have = ~0u;                                /* which bitmap block b is */
     for (uint32_t k = 0; k < sb.nblocks; k++) {
         uint32_t bn = alloc_hint + k;
         if (bn >= sb.nblocks) bn -= sb.nblocks;
         if (bn < sb.data_start) continue;
-        struct buf *b = bread(sb.bitmap_start + bn / (BSIZE * 8));
         uint32_t bit = bn % (BSIZE * 8);
+        if (bn / (BSIZE * 8) != have) {
+            if (b) brelse(b);
+            have = bn / (BSIZE * 8);
+            b = bread(sb.bitmap_start + have);
+        }
+        if (bit % 8 == 0 && b->data[bit / 8] == 0xff && bn + 8 <= sb.nblocks) {
+            k += 7;                                     /* eight used blocks at once */
+            continue;
+        }
         if (!(b->data[bit / 8] & (1u << (bit % 8)))) {
             b->data[bit / 8] |= (uint8_t)(1u << (bit % 8));
             log_write(b);
@@ -179,8 +189,8 @@ static uint32_t balloc(void) {
             alloc_hint = bn + 1;
             return bn;
         }
-        brelse(b);
     }
+    if (b) brelse(b);
     return 0;                                           /* the disk is full */
 }
 

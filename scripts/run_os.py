@@ -23,6 +23,7 @@ a hex number, and the run must end by the system shutting itself down.
 the contents of os/tests/<init>.input if that exists.
 """
 import argparse
+import os
 import struct
 import subprocess
 import sys
@@ -32,7 +33,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_isa_tests as isa  # noqa: E402
 import run_soc  # noqa: E402
 
-OS = isa.ROOT / "os"
+# OS_ROOT in the environment: another copy of os/ (one with a deliberate bug).
+OS = Path(os.environ.get("OS_ROOT", isa.ROOT / "os")).resolve()
 FW_SIZE = 0x4000
 DEFAULT_RAM = 4 << 20
 CFLAGS = ["-march=rv32imac_zicsr", "-mabi=ilp32", "-O2", "-Wall", "-Wextra", "-Werror",
@@ -113,10 +115,12 @@ def build_disk(hexf, blocks=2048):
     return disk
 
 
-def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None, disk_cut=0):
+def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None, disk_cut=0, cut_block=None):
     args = [f"+hex={hexf}", f"+max_cycles={max_cycles}"]
     if disk_cut:
         args.append(f"+disk_cut={disk_cut}")
+    if cut_block is not None:
+        args.append(f"+disk_cut_block={cut_block}")
     raw_out = None
     if on != "ref":
         # The testbenches read and write the disk as hex words.
