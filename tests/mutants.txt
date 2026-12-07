@@ -781,8 +781,8 @@
 
 == soc_reads_ram_only: register reads return RAM data
 @soc/rv32_soc.v
--(d_sel_q == SEL_PIX) ? dbus_pix_rdata : d_reg_q;
-+(d_sel_q == SEL_PIX) ? dbus_pix_rdata : dbus_ram_rdata;
+-(d_sel_q == SEL_DISK) ? disk_rdata : d_reg_q;
++(d_sel_q == SEL_DISK) ? disk_rdata : dbus_ram_rdata;
 
 == soc_ram_lane1: RAM byte lane 1 stores lane 0's data
 @soc/soc_ram.v
@@ -1480,13 +1480,13 @@
 
 == soc_video_pix_as_reg: reading a pixel returns register data
 @soc/rv32_soc.v
--d_sel_q        <= d_in_ram ? SEL_RAM : d_pix ? SEL_PIX : SEL_REG;
-+d_sel_q        <= d_in_ram ? SEL_RAM : SEL_REG;
+-d_sel_q        <= d_in_ram ? SEL_RAM : d_pix ? SEL_PIX : d_disk ? SEL_DISK : SEL_REG;
++d_sel_q        <= d_in_ram ? SEL_RAM : d_disk ? SEL_DISK : SEL_REG;
 
 == soc_video_reg_as_gpio: reading a video register returns GPIO data
 @soc/rv32_soc.v
--d_vreg  ? video_rdata : gpio_rdata;
-+gpio_rdata;
+-d_vreg  ? video_rdata :
++
 
 # ------------------------------------------------------- fallback memories
 # soc/soc_ram_banks.v, soc_ram_lut.v, soc_bootrom_logic.v; caught by the
