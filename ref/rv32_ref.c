@@ -230,6 +230,7 @@ static int         soc_exit;        /* the program sent 0x04 */
  * with only spaces after it, and nothing has been sent for n instructions.
  * In this mode '^' and the character after it are a control character. */
 static uint64_t    uart_idle;       /* 0: the old way */
+static uint64_t    uart_idle_unasked;   /* +uart_idle_unasked: the silence before a "^~" line */
 static const char *uart_prompts = ">";
 static int         uart_armed;
 static uint64_t    uart_fire;       /* mtime at which the armed line starts */
@@ -253,9 +254,13 @@ static int uart_can_fire(void) {
            (uart_armed || (uart_typed[0] == '^' && uart_typed[1] == '~'));
 }
 
+static uint64_t uart_fire_at(void) {
+    return uart_typed[0] == '^' && uart_typed[1] == '~' ? uart_fire - uart_idle + uart_idle_unasked : uart_fire;
+}
+
 /* Characters arrive one at a time, when the receiver is empty. */
 static void uart_tick(void) {
-    if (uart_can_fire() && mtime64() >= uart_fire) {
+    if (uart_can_fire() && mtime64() >= uart_fire_at()) {
         if (uart_typed[0] == '^' && uart_typed[1] == '~') uart_typed += 2;
         uart_armed = 0;
         uart_line_left = 1;
@@ -290,7 +295,7 @@ static void uart_send(uint32_t c) {
     if (c == 0x04) { soc_exit = 1; return; }
     putchar((int)c);
     if (uart_idle) {
-        if (c && strchr(uart_prompts, (int)c)) uart_armed = 1;
+        if (c == 7 || (c && strchr(uart_prompts, (int)c))) uart_armed = 1;     /* the bell is always a prompt */
         else if (c != ' ') uart_armed = 0;
         uart_fire = mtime64() + uart_idle;
         return;
@@ -724,7 +729,9 @@ int main(int argc, char **argv) {
     if (typed) uart_typed = typed;
     const char *idlearg = arg_val(argc, argv, "+uart_idle=");
     const char *promptarg = arg_val(argc, argv, "+uart_prompt=");
-    if (idlearg) uart_idle = strtoull(idlearg, NULL, 10);
+    if (idlearg) uart_idle = uart_idle_unasked = strtoull(idlearg, NULL, 10);
+    const char *idle2arg = arg_val(argc, argv, "+uart_idle_unasked=");
+    if (idle2arg) uart_idle_unasked = strtoull(idle2arg, NULL, 10);
     if (promptarg) uart_prompts = promptarg;
     const char *diskname = arg_val(argc, argv, "+disk=");
     const char *diskout  = arg_val(argc, argv, "+disk_out=");
@@ -1111,7 +1118,7 @@ int main(int argc, char **argv) {
                          * or the next typed character, whichever is first. */
                         uint64_t t = (uint64_t)mtimecmp[1] << 32 | mtimecmp[0];
                         if (uart_line_left && uart_rx < 0 && uart_next < t) t = uart_next;
-                        if (uart_can_fire() && uart_fire < t) t = uart_fire;
+                        if (uart_can_fire() && uart_fire_at() < t) t = uart_fire_at();
                         if (t != ~0ull && t > mtime64()) { mtime[0] = (uint32_t)t; mtime[1] = (uint32_t)(t >> 32); }
                     }
                 }

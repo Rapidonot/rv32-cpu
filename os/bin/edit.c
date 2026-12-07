@@ -11,6 +11,7 @@
  *   ^W  find text (Enter alone: the same text again)
  *   ^G  go to a line                 ^K  cut the line    ^U  paste it back
  *   ^L  draw the screen again        ^C  give up a question
+ * Any other control key rings the bell.
  *
  * The terminal is assumed to understand the usual escape sequences (cursor
  * position, erase to end of line, reverse video) and to be 24 lines of 80
@@ -44,6 +45,7 @@ static char  message[80];
 static char  clip[512];
 static int   clip_len = -1;             /* -1: nothing was cut yet */
 static char  last_find[64];
+static int   beep;                      /* a key that means nothing was pressed */
 
 /* ---- output --------------------------------------------------------------- */
 static char obuf[8192];
@@ -207,6 +209,8 @@ static void refresh(void) {
     }
     shown_valid = 1;
     emitf("\033[%d;%dH", cy - rowoff + 1, cursor_col - coloff + 1);
+    if (beep) emit("\a", 1);
+    beep = 0;
     flush();
 }
 
@@ -385,6 +389,7 @@ static void process(int c) {
     case '\t':                    insert_char(c); break;
     default:
         if (c >= ' ' && c < 0x7f) insert_char(c);
+        else beep = 1;
         break;
     }
     if (cx > lines[cy].len) cx = lines[cy].len;
@@ -415,6 +420,7 @@ int main(int argc, char **argv) {
         if (c == CTRL('q')) {
             if (!modified || quit_asked) break;
             quit_asked = 1;
+            beep = 1;
             snprintf(message, sizeof message, "not saved: ^S saves, ^Q again leaves without saving");
             continue;
         }

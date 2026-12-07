@@ -137,13 +137,13 @@ def build_disk(hexf, blocks=2048, extra=None, tests=True):
 
 
 def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None, disk_cut=0, cut_block=None, idle=0,
-        prompts="$"):
+        prompts="$", idle_unasked=0):
     """idle: type the lines of typed the other way (tb/tb_soc.v, +uart_idle):
     when the last thing printed was one of prompts and nothing for idle
     cycles."""
     args = [f"+hex={hexf}", f"+max_cycles={max_cycles}"]
     if idle:
-        args += [f"+uart_idle={idle}", f"+uart_prompt={prompts}"]
+        args += [f"+uart_idle={idle}", f"+uart_prompt={prompts}", f"+uart_idle_unasked={idle_unasked or idle}"]
     if disk_cut:
         args.append(f"+disk_cut={disk_cut}")
     if cut_block is not None:

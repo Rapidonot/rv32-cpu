@@ -20,14 +20,19 @@
 // +uart_idle=<n> is another way of typing, for sessions with a shell and an
 // editor, where '>' is something a user types and programs print: a line is
 // typed when the last character the program sent was one of the characters
-// of +uart_prompt=<chars> (default ">"), followed by nothing but spaces,
+// of +uart_prompt=<chars> (default ">") or the bell (0x07, which a
+// full-screen program sends for a key it has no use for: a session can
+// end what it types with such a key and so learn that all of it has been
+// dealt with), followed by nothing but spaces,
 // and it has sent nothing for n clock cycles. So a prompt character in the
 // middle of output, or in the echo of what is being typed, starts nothing.
 // In this mode '^' and the character after it are sent as one control
 // character ("^C" is 0x03, "^[" escape; "^?" 0x7f, the delete key; "^^" is a '^' and "^|" a '|'), and a line that ends
 // in "^." gets no newline. A line that starts with "^~" is typed after n
 // silent cycles whether there was a prompt or not: for typing at a program
-// that asks for nothing. '!' and '~' are ordinary characters then.
+// that asks for nothing. Silence is all there is to say that such a program
+// is ready, so +uart_idle_unasked=<m> can ask for more of it before these
+// lines. '!' and '~' are ordinary characters then.
 //
 // And it watches the video output as a monitor would (tb/video_capture.v):
 // with +frames=<prefix>, each time the program sends a form feed (0x0c, "this
@@ -226,6 +231,7 @@ module tb_soc (
         end
         in_pos = 0;
         if (!$value$plusargs("uart_idle=%d", idle_n)) idle_n = 0;
+        if (!$value$plusargs("uart_idle_unasked=%d", idle_unasked)) idle_unasked = idle_n;
         prompts = ">";
         if ($value$plusargs("uart_prompt=%s", prompts)) begin end
     end
@@ -242,6 +248,7 @@ module tb_soc (
     reg  [15:0]     tx_cnt, pause;
     reg  [7:0]      ch;
     integer         idle_n;         // +uart_idle, 0: lines are typed at once on '>'
+    integer         idle_unasked;   // +uart_idle_unasked
     reg  [8*8-1:0]  prompts;        // +uart_prompt
     reg             armed;          // a prompt was the last thing sent
     reg             sent_other;     // the monitor saw a character that is neither prompt nor space
@@ -274,7 +281,8 @@ module tb_soc (
             else if (sent_other) armed <= 1'b0;
             unasked = idle_n != 0 && in_pos + 1 < in_len && typed[8*(in_len-1-in_pos) +: 8] == "^" &&
                     typed[8*(in_len-2-in_pos) +: 8] == "~";
-            if (idle_n == 0 ? prompt : ((armed || unasked) && !prompt && !sent_any && silent >= idle_n && !line_open))
+            if (idle_n == 0 ? prompt : (!prompt && !sent_any && !line_open &&
+                                           (unasked ? silent >= idle_unasked : (armed && silent >= idle_n))))
                 if (in_pos < in_len) begin
                     line_open <= 1'b1;
                     armed     <= 1'b0;              // the next line needs a prompt of its own
@@ -418,7 +426,7 @@ module tb_soc (
                 end else begin
                     $write("%c", rx_sh);
                     sent_any <= 1'b1;
-                    is_prompt = (idle_n == 0) ? (rx_sh == ">") : 1'b0;
+                    is_prompt = (idle_n == 0) ? (rx_sh == ">") : (rx_sh == 8'h07);
                     if (idle_n != 0)
                         for (k = 0; k < 8; k = k + 1)
                             if (rx_sh != 8'd0 && prompts[8*k +: 8] == rx_sh)

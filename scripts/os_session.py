@@ -9,8 +9,13 @@ that holds the programs of os/bin in /bin and the files of os/tests/disk.
 For every os/tests/sessions/NAME.txt it is booted afresh, on the reference
 model or on the RTL of the SoC, and the lines of the file are typed at it
 the way tb/tb_soc.v describes under +uart_idle: each line when the system
-has printed a prompt (a '$', or the 'H' that ends the editor's redrawing of
-its screen) and then been silent for IDLE clock cycles. In a session file
+has printed a prompt (a '$', or the bell the editor rings for a key that
+means nothing to it: ^T at the end of a line typed at the editor makes
+the next line wait until the editor has dealt with this one) and then been
+silent for IDLE clock cycles (IDLE_UNASKED for a
+line that no prompt asks for: silence is then the only sign that the
+program is ready, and starting three programs from the disk takes the RTL
+half a million cycles). In a session file
 
     ^X     is the control character (^C, ^D, ^[ for escape, ^? for delete);
            ^^ is a '^'
@@ -39,9 +44,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import osfs  # noqa: E402
 import run_os  # noqa: E402
 
-IDLE = 500_000          # clock cycles of silence before a line is typed
+IDLE = 200_000          # clock cycles of silence after a prompt before a line is typed
+IDLE_UNASKED = 3_000_000    # ... and before a line that no prompt asked for (^~)
 DISK_BLOCKS = 2048      # what the testbench's disk holds
-MAX_CYCLES = 2_000_000_000
+MAX_CYCLES = 400_000_000
 ESC = "\x1b"
 
 
@@ -54,6 +60,19 @@ def typed_text(session):
 def visible(output):
     out = output.replace(ESC, "<ESC>").replace("\r", "<CR>")
     return re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", lambda m: f"<0x{ord(m.group()):02x}>", out)
+
+
+def shorten(problem, got, want):
+    """run_os.compare quotes whole lines, and the editor's are thousands of
+    characters long: say where such a line first differs instead."""
+    m = re.match(r"line (\d+): ", problem)
+    if not m or len(problem) < 400:
+        return problem
+    n = int(m.group(1)) - 1
+    g, w = got.splitlines()[n], want.splitlines()[n]
+    at = next((i for i, (a, b) in enumerate(zip(g, w)) if a != b), min(len(g), len(w)))
+    lo = max(0, at - 60)
+    return f"line {n + 1}, character {at + 1}: got ...{g[lo:at + 60]!r}, expected ...{w[lo:at + 60]!r}"
 
 
 def screens(output):
@@ -109,7 +128,7 @@ def run_session(name, hexf, disk, on, update=False, verbose=False):
     typed = typed_text((tests / f"{name}.txt").read_text())
     dout = hexf.parent / f"session.{name}.{on}.img"
     result, output = run_os.run(hexf, on, typed, MAX_CYCLES, run_os.DEFAULT_RAM, disk, dout, idle=IDLE,
-                                prompts="$H")
+                                prompts="$", idle_unasked=IDLE_UNASKED)
     if verbose:
         sys.stdout.write(visible(output))
     problems = []
@@ -123,7 +142,7 @@ def run_session(name, hexf, disk, on, update=False, verbose=False):
         if screens(output):
             expscr.write_text(scr)
     else:
-        problems += run_os.compare(shown, exp.read_text())
+        problems += [shorten(p, shown, exp.read_text()) for p in run_os.compare(shown, exp.read_text())]
         if expscr.exists() and scr != expscr.read_text():
             got, want = scr.splitlines(), expscr.read_text().splitlines()
             at = next((i for i, (g, w) in enumerate(zip(got, want)) if g != w), min(len(got), len(want)))

@@ -1096,7 +1096,9 @@ static int run_pipeline(struct node *n) {
             run_in_child(n->cmds[i]);
         }
         if (pids[i] > 0 && interactive && !subshell) {
-            if (!pgid) pgid = pids[i];
+            /* The group is in front from its first process on: control-C
+             * must not find the shell there while the rest is started. */
+            if (!pgid) { pgid = pids[i]; consctl(CONS_SETFG, pgid); }
             setpgid(pids[i], pgid);
         }
         if (in >= 0) close(in);
