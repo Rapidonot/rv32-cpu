@@ -12,6 +12,7 @@
 
 double rv_fabs(double), rv_floor(double), rv_ceil(double), rv_trunc(double), rv_sqrt(double);
 double rv_modf(double, double *), rv_frexp(double, int *), rv_ldexp(double, int), rv_fmod(double, double);
+double rv_exp(double), rv_log(double), rv_log2(double), rv_log10(double);
 
 static uint64_t seed = 88172645463325252ull;
 static uint64_t rnd(void) { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed; }
@@ -41,6 +42,22 @@ static void same(const char *what, double x, double y, double got, double want) 
     if (bad++ < 20) printf("%s(%a, %a): got %a, the host has %a\n", what, x, y, got, want);
 }
 
+/* For the approximate functions: how far apart, in units in the last place
+ * of the host's result, and the worst seen for each function. */
+static double worst[8];
+static void near(int which, const char *what, double x, double got, double want, double bound) {
+    if (bits_of(got) == bits_of(want) || (isnan(got) && isnan(want))) return;
+    double err = 1e300;
+    if (isfinite(got) && isfinite(want) && want != 0) {
+        int e;
+        frexp(want, &e);
+        double ulp = ldexp(1.0, (e < -1021 ? -1021 : e) - 53);
+        err = fabs(got - want) / ulp;
+    }
+    if (err > worst[which]) worst[which] = err;
+    if (err > bound && bad++ < 20) printf("%s(%a): got %a, the host has %a: %.1f units apart, %.1f allowed\n", what, x, got, want, err, bound);
+}
+
 int main(void) {
     long n = 300000;
     for (long i = 0; i < n; i++) {
@@ -59,7 +76,18 @@ int main(void) {
         double m1 = rv_frexp(x, &e1), m2 = frexp(x, &e2);
         same("frexp", x, 0, m1, m2);
         if (isfinite(x) && x != 0 && e1 != e2 && bad++ < 20) printf("frexp(%a): exponent %d, the host has %d\n", x, e1, e2);
+        /* exp over the whole range where it is finite and a little beyond;
+         * the logarithms over everything. */
+        double t = i % 3 == 0 ? x : ((double)(int64_t)(rnd() % 1500000001) - 750000000.0) / 1e6;
+        near(0, "exp", t, rv_exp(t), exp(t), 1.0);
+        near(1, "log", x, rv_log(x), log(x), 1.0);
+        near(2, "log2", x, rv_log2(x), log2(x), 2.0);
+        near(3, "log10", x, rv_log10(x), log10(x), 2.0);
+        double p2 = ldexp(1.0, (int)(rnd() % 2098) - 1074);
+        same("log2 of a power of two", p2, 0, rv_log2(p2), log2(p2));
     }
+    printf("math.c on the host, approximations: worst distance from the host's result in units in the last place: "
+           "exp %.2f, log %.2f, log2 %.2f, log10 %.2f\n", worst[0], worst[1], worst[2], worst[3]);
     printf("math.c on the host: 9 functions, %ld inputs each, %ld results that differ from the host's\n", n, bad);
     return bad != 0;
 }

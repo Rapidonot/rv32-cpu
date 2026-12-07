@@ -1,6 +1,7 @@
-/* math.h - what os/libc/math.c has so far: the functions whose results are
- * exact or correctly rounded and need no approximation. The core has no
- * floating-point unit; these work on the bits of the double. */
+/* math.h - what os/libc/math.c has so far. The first group is exact or
+ * correctly rounded and works on the bits of the double (the core has no
+ * floating-point unit); the second is approximate, each to the bound
+ * stated in math.c. */
 #ifndef _MATH_H
 #define _MATH_H
 #define HUGE_VAL (__builtin_huge_val())
@@ -18,4 +19,9 @@ double frexp(double x, int *exp);
 double ldexp(double x, int n);
 double fmod(double x, double y);
 double sqrt(double x);
+
+double exp(double x);
+double log(double x);
+double log2(double x);
+double log10(double x);
 #endif

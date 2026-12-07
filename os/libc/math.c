@@ -129,3 +129,85 @@ double sqrt(double x) {
     /* sqrt(m * 2^54) = root (and a bit), so sqrt(x) = root * 2^(e2/2 - 27). */
     return __make_double(0, root, (e2 >> 1) - 27, rem != 0);
 }
+
+/* ---- approximations ----------------------------------------------------------- */
+/* From here on results are computed in floating point (libgcc's routines
+ * on the real machine) and are close to the true value, not always the
+ * nearest double. os/tests/mathhost.c measures how close, against the
+ * host's library, and `make fp-host` holds each function to the bound
+ * stated with it. */
+
+/* ln 2 in two parts: the first has 21 zero bits at its end, so that k
+ * times it is exact for every k an exponent can be. */
+#define LN2_HI 6.93147180369123816490e-01
+#define LN2_LO 1.90821492927058770002e-10
+
+/* e^x. x = k ln 2 + r with |r| <= ln 2 / 2; e^r by its series up to
+ * r^13 / 13!, which is below 2^-58 there; then times 2^k, exactly.
+ * Measured: within 1 unit in the last place of the host's result. */
+double exp(double x) {
+    uint64_t b = bits_of(x);
+    if (EXP(b) == 0x7ff) return b & FRAC ? x : (b >> 63 ? 0.0 : x);
+    if (x > 709.782712893384) return HUGE_VAL;
+    if (x < -745.14) return 0.0;
+    double kf = floor(x * 1.4426950408889634 + 0.5);    /* x / ln 2, to the nearest whole number */
+    int k = (int)kf;
+    double r = (x - kf * LN2_HI) - kf * LN2_LO;
+    static const double c[] = { 1.0 / 2, 1.0 / 6, 1.0 / 24, 1.0 / 120, 1.0 / 720, 1.0 / 5040, 1.0 / 40320,
+                                1.0 / 362880, 1.0 / 3628800, 1.0 / 39916800, 1.0 / 479001600, 1.0 / 6227020800.0 };
+    double q = c[11];
+    for (int i = 10; i >= 0; i--) q = q * r + c[i];
+    return ldexp(1.0 + (r + r * r * q), k);
+}
+
+/* ln x. x = m * 2^e with m in [sqrt(1/2), sqrt(2)); ln m = 2 atanh(s) for
+ * s = (m - 1) / (m + 1), |s| < 0.1716, by its series up to s^23; then
+ * e ln 2 is added, its large part exactly.
+ * Measured: within 1 unit in the last place of the host's result. */
+static double log_parts(double x, int *e) {
+    double m = frexp(x, e);
+    if (m < 0.70710678118654752440) { m *= 2; (*e)--; }
+    double f = m - 1.0, s = f / (2.0 + f), z = s * s;
+    static const double c[] = { 1.0 / 3, 1.0 / 5, 1.0 / 7, 1.0 / 9, 1.0 / 11, 1.0 / 13, 1.0 / 15, 1.0 / 17,
+                                1.0 / 19, 1.0 / 21, 1.0 / 23 };
+    double r = c[10];
+    for (int i = 9; i >= 0; i--) r = r * z + c[i];
+    /* ln m = 2s + 2s z r. Written as f - s (f - 2 z r): f is exact and
+     * 2s = f - s f, so only the small term carries the division's error. */
+    return f - s * (f - 2.0 * z * r);
+}
+
+static int log_special(double x, double *result) {
+    uint64_t b = bits_of(x);
+    if (!(b << 1)) { *result = -HUGE_VAL; return 1; }
+    if (EXP(b) == 0x7ff && (b & FRAC)) { *result = x; return 1; }
+    if (b >> 63) { *result = from_bits(0x7ff8ull << 48); return 1; }
+    if (EXP(b) == 0x7ff) { *result = x; return 1; }
+    return 0;
+}
+
+double log(double x) {
+    double r;
+    int e;
+    if (log_special(x, &r)) return r;
+    r = log_parts(x, &e);
+    return e * LN2_HI + (r + e * LN2_LO);
+}
+
+/* Measured: within 1 unit in the last place (2 allowed); exact for powers of two. */
+double log2(double x) {
+    double r;
+    int e;
+    if (log_special(x, &r)) return r;
+    r = log_parts(x, &e);
+    return e + r * 1.4426950408889634074;
+}
+
+/* Measured: within 2 units in the last place. */
+double log10(double x) {
+    double r;
+    int e;
+    if (log_special(x, &r)) return r;
+    r = log_parts(x, &e);
+    return e * 3.01029995663611771306e-01 + (r * 4.34294481903251816668e-01 + e * 3.69423907715893078616e-13);
+}
