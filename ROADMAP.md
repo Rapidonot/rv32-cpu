@@ -382,21 +382,54 @@ touched the OS).
     For it the testbench and the reference model learnt to type when the
     system is ready (`+uart_idle`, `tb/tb_soc.v`). 52 userland mutants
     (`u_`), each caught.
-  - [ ] Not done. The library is not yet "sufficient to compile existing
-    software" in the sense S4 will test: no floating point, `scanf`,
-    time, `errno` values; S4 has to add what Lua needs. The shell has no
-    control-Z/`bg`, functions, `case`, here-documents or environment.
-    There are no signal handlers. Nobody can sit at the system yet
-    (S6): it has only been typed at from files.
+  - [ ] Not done. (What S4 needed of the library was added there: see
+    S4.) The shell has no control-Z/`bg`, functions, `case` or
+    here-documents. There are no signal handlers and no `scanf`. Nobody
+    can sit at the system yet (S6): it has only been typed at from
+    files.
   *Done when:* `make os-test` boots, runs scripted sessions that use pipes,
   redirection and the editor, and checks the output.
 
-- [ ] **S4 - Real software.** Port a scripting language (Lua preferred) by
+- [x] **S4 - Real software.** Port a scripting language (Lua preferred) by
   compiling its unmodified source against the C library. A user must be
   able to write a program in the editor, save it and run it, all inside
   the OS. If its source cannot be obtained in the cloud environment, record
   that under Blocked and write a small interpreter for this project
   instead.
+  - [x] Lua 5.4.7, unmodified, in `third_party/lua` (from the Lua team's
+    repository on GitHub; www.lua.org cannot be reached from here). Its 33
+    source files compile against `os/libc` and link into `lua`, 230 KiB.
+  - [x] What the C library lacked: doubles to text and back, exactly
+    (`float.c`); `math.h` (`math.c`); time without a clock, locale,
+    `signal`, `system`, temporary files (`extra.c`); an environment
+    (`exec` passes `envp`; `getenv`, `setenv`; `export` in the shell); 32
+    open files; streams that report misuse; and an allocator whose cost
+    does not grow with the number of blocks (`malloc.c`; the old one
+    walked every block at every call, and Lua's tests did not finish).
+    Each with tests of its own, on the host where a host can be the
+    judge (`make fp-host`, `make malloc-host`) and inside the system
+    (`libtest`, 15 groups).
+  - [x] `make lua-test` (`scripts/os_lua_test.py`), in `make os-check`
+    and so in `make check`: **all 31 files of Lua's own test suite**, each
+    run inside the system from the shell in the suite's portable mode
+    (`_port`, `_soft`), on the reference model; six short ones on the RTL
+    in Verilator as well; and two sessions with Lua on the disk, on both,
+    one of which **writes a program in the editor, saves it, runs it,
+    changes it and runs it again**.
+  - [x] `make lua-test-full`: `testes/all.lua`, the suite as its authors
+    run it in one go, in its user mode, on the reference model: "final OK
+    !!!". Not in the gate (docs/OS.md, "Lua").
+  - [ ] Not done, and what "pass" does not mean. Two of the 31 files
+    (`locals.lua`, `cstack.lua`) and `all.lua` need a machine that
+    promises 256 MiB of heap, although the kernel never has more than 64
+    MiB of pages and they touch less: the allocator does not give memory
+    back, so the heap's span only grows. The suite's own switches skip
+    everything that needs the Lua team's instrumented interpreter
+    (`api.lua` and `code.lua` whole, blocks in ten other files),
+    `main.lua` (needs a Unix shell's syntax), `big.lua`, and the
+    non-portable parts of `files.lua` (`popen`, locales). Only six short
+    files have run on the RTL. Lua is not on the standard disk yet (S6
+    should put it there).
   *Done when:* the language's own test programs (or a meaningful subset,
   with the subset stated) pass inside the OS in simulation.
 

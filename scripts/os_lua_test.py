@@ -92,6 +92,7 @@ SPAN_RAM = 256 << 20
 RTL_SUITE = ["goto", "bitwise", "events", "strings", "vararg", "tpack"]
 SESSIONS_MAX = 400_000_000
 SUITE_MAX = 60_000_000_000
+RTL_SUITE_MAX = 150_000_000     # clock cycles; the longest file of RTL_SUITE takes 28 million
 WHAT = {"ref": "reference model", "verilator": "RTL, Verilator"}
 
 
@@ -129,7 +130,8 @@ def run_suite_file(name, on, hexf, elf, update, verbose, span=None):
     # any_size: the banner's numbers are <n> in the expected file, so that
     # one file does for both machines.
     problems, cycles, _, output = os_session.run_session(
-        name, hexf, disk, on, update, verbose, tests=HERE / "suite", ram=ram, max_cycles=SUITE_MAX,
+        name, hexf, disk, on, update, verbose, tests=HERE / "suite", ram=ram,
+        max_cycles=SUITE_MAX if on == "ref" else RTL_SUITE_MAX,
         text=suite_text(name), any_size=True, timeout=3 * 3600)
     lines = os_session.visible(output).splitlines()
     # testes/tracegc.lua prints a dot when a collection runs as Lua closes:
