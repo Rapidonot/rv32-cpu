@@ -201,7 +201,7 @@ def main():
             print(f"  (suite {suite} needs the C extension: not run on this build)")
             continue
         if (suite in NEEDS_S or env == "v") and not SMODE:
-            continue    # the summary line says so
+            continue    # supervisor mode and paging: 'make smode' runs them
         for src in sorted((ISA / suite).glob("*.S")):
             tid = f"{suite}/{src.stem}" if env == "p" else f"{suite}-{env}/{src.stem}"
             if a.only in tid:

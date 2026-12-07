@@ -67,6 +67,7 @@ make synth         # the Tang Nano 9K bitstream and its size and timing report (
 | `make demo-quick` | four pictures of the demo (`sw/demo`), recorded from the simulated video output, must equal the same C source compiled and run on this computer. `make demo` (not in the gate, several minutes) does all 48 and rewrites `docs/demo.gif` |
 | `make bench` | Dhrystone, CoreMark and eight smaller riscv-tests benchmarks on the simulated SoC, two multipliers, with and without compressed code: checks their results, prints cycle counts, DMIPS/MHz and CoreMark iterations/s per MHz, and fails if a cycle count exceeds its budget in `tests/perf_budget.txt` |
 | `make mulslow` | ISA, directed and random checks on the core built with the four-bit iterative multiplier and without branch prediction (`MUL_FAST=0 BPRED=0`) |
+| `make smode` | the core built with supervisor and user modes and Sv32 paging (`SUPERVISOR=1`), on both simulators: all ISA suites again plus `rv32si` and the official tests in the `v` environment (user mode under paging); the directed tests with those for supervisor mode; the random programs; 200 random paging programs in machine, supervisor and user mode with page faults of every kind and interrupts (`scripts/gen_random_s.py`), with and without bus wait states |
 | `make norvc` | the same on the core built without the C extension and with the one-bit multiplier (`RVC=0 MUL_FAST=0 MUL_BITS=1`), including the tests that only apply without C |
 | `make formal` | riscv-formal: 62 instruction checks and 5 consistency checks by bounded model checking, and that each instruction check is not empty ([docs/FORMAL.md](docs/FORMAL.md)); about eight minutes, skipped if nothing it depends on changed since it last passed |
 | `make board-test` | the Tang Nano 9K design as RTL: programs loaded through its UART bootloader at the real bit rate, after every kind of bad frame; the design with HDMI showing `sw/fbtest`'s pictures, decoded from its HDMI pins by a DVI receiver in the testbench; the three fallback designs (`make fallback-test`); the upload tool against a stand-in board; the diagnostic design |
@@ -100,11 +101,11 @@ them.
 | `sw/` | C runtime (crt0, linker script, small libc), programs for the SoC, and the bootloader (`sw/boot`) |
 | `ref/` | reference model in C: the golden model the RTL is compared with |
 | `tb/` | simulation testbenches (Verilator and Icarus) for the core, the SoC and the board designs; a frame recorder and a DVI receiver for the video output; simulation models of the Gowin block RAM, PLL, clock divider and serialiser cells |
-| `tests/` | ISA suite list, skip list (empty), directed tests, mutant list, cycle budgets, coverage waivers |
+| `tests/` | ISA suite list, skip list (empty), directed tests, mutant list, cycle budgets, coverage waivers, two header stubs for the `v` test environment |
 | `formal/` | riscv-formal wrapper and configuration for the core |
-| `scripts/` | setup, test runners, random program generator, trace comparison, coverage and statistics, formal runs, profiler, synthesis, video and demo checks, the January kit, `upload.py` for the board |
+| `scripts/` | setup, test runners, the two random program generators (instruction set; privilege and paging), trace comparison, coverage and statistics, formal runs, profiler, synthesis, video and demo checks, the January kit, `upload.py` for the board |
 | `docs/` | architecture of the core, memory map of the SoC, what the formal checks prove, the FPGA builds, the demo's animation |
-| `third_party/riscv-tests/` | official test sources, unmodified |
+| `third_party/riscv-tests/` | official test sources and test environments (`p`, and `v` for virtual memory), unmodified |
 | `third_party/coremark/` | CoreMark benchmark sources, unmodified |
 
 ## Licence of third-party code

@@ -1737,3 +1737,8 @@
 @rtl/rv32_pmp_match.v
 -if (match[k] && !mmode)
 +if (1'b0)
+
+== s_walk_pmp_ignored: the page-table walker reads where PMP forbids supervisor mode to
+@rtl/rv32_mmu.v
+-wire        w_refused = w_beyond || pmp_deny;
++wire        w_refused = w_beyond;
