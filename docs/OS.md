@@ -17,7 +17,7 @@ make os-check        # kernel tests, filesystem tests, sessions: on the referenc
 make os-test         # only the sessions at the shell
 make gfx-test        # the console on the framebuffer and programs that draw: pictures compared
 make lua-test        # Lua's own test suite and sessions with Lua, inside the system
-make os-mutants      # 216 deliberate bugs, each must make those tests fail
+make os-mutants      # 231 deliberate bugs, each must make those tests fail
 scripts/run_os.py -v # boot the kernel's test suite on the reference model and show the console
 scripts/os_session.py -v --only shell   # boot the system, type a session at its shell, show the console
 ```
@@ -187,6 +187,7 @@ repair.
 | `consctl(op, arg)` | the console as a terminal: `CONS_GETMODE`, `CONS_SETMODE` (0 or `CONS_RAW`), `CONS_SETFG` and `CONS_GETFG` (the group control-C goes to), `CONS_INTR` (was control-C typed since this was last asked: for a shell's own loops), `CONS_ISATTY` (is this file descriptor the console) |
 | `procinfo(slot, &info)` | one entry of the process table, for `ps`: pid, parent, group, state, pages, name |
 | `fbmap()` | the video device in the caller's address space: returns `FB_UVA` (`0x7800_0000`), where the pixels are, one word each; the registers and the palette are at `FB_UVA + 0x2_0000`, as in physical memory (`docs/SOC.md`). -1 on a machine without the device. A child made by `fork` has it too; `exec` takes it away |
+| `gpu(list, nwords)` | the GPU draws a command list of the caller's (`docs/GPU.md`), up to its `END` or its last word; at most 65,536 words. Returns when everything is drawn, with the number of pixels written. -1 on a machine without the GPU, and for a list the kernel refuses ("The GPU" below) |
 
 `consctl` has two more operations for the screen: `CONS_FB` (1: draw the
 console on the framebuffer too, from an empty screen; 0: stop; 2: ask;
@@ -371,6 +372,67 @@ page of pixels is not full (19,200 pixels are 18.75 pages); the rest of
 it, and the addresses between the registers, are bus errors, which end
 the program with a segmentation fault like any other wild access.
 
+### The GPU
+
+The simulated SoC has a GPU (`docs/GPU.md`; no board design has it). It
+reads physical memory and checks nothing: a command list is wherever its
+register points, and a `BLIT` or a textured triangle turns the bytes at
+any address the list names into pixels, which every program can read back
+through `fbmap()`. A program that could reach its registers could read
+the kernel and every other process. So the registers are mapped for the
+kernel only, and a program hands its list to the kernel with the system
+call `gpu(list, nwords)`. The driver is `os/kernel/gpu.c` (193 lines).
+What the GPU runs is a list the kernel writes:
+
+- **Copied.** Each command is copied into a page of the kernel's before
+  it is looked at, so what was checked is what is run.
+- **`FILL` and `COPY`** name no memory and pass as they are.
+- **`BLIT`.** The picture is in the caller's memory, at the caller's
+  addresses, and its pages are not next to each other in physical memory.
+  The kernel turns one `BLIT` into several: one for each run of whole
+  rows that lie in one page, one for each part of a row that a page
+  boundary cuts. Every piece's address is looked up in the caller's page
+  table and must be memory the caller may read (`uva2ka`, as for every
+  other system call; a page of the heap or the stack not touched yet is
+  filled in). Only the bytes of pixels that reach the screen are asked
+  for, as the GPU reads only those: a picture may hang over the right or
+  the bottom edge without its hidden part being there.
+- **`TRI` with a texture.** The texture must lie within one page: at most
+  4,096 texels (64 x 64, or 32 x 128), and not across a page boundary (a
+  program aligns it: `os/bin/gputest.c`). A texel's address cannot be
+  split up the way a picture's rows can, and the kernel has no memory
+  that is contiguous over several pages to copy a texture into. This is
+  the driver's limit, not the GPU's. Without the texture flag the address
+  word is not passed on.
+- **Refused:** a command number above 4, a command cut off by the end of
+  the list, more than 65,536 words, a list that cannot be read.
+
+The page is run when it is full (1,023 words) or holds about a time slice
+of drawing, and **the kernel waits for the GPU** before doing anything
+else: while the GPU is busy the processor's own access to pixels is held
+(`docs/SOC.md`, "GPU"), and neither the console nor a program may walk
+into that. Addresses are looked up just before the page they are in is
+run and nothing else runs in between. Between two pages the processor is
+given up if the drawing was long. What that leaves:
+
+- The wait is with interrupts off, like all of this kernel. A single
+  `COPY` of 1,023 x 1,023, nearly all of it off the screen, takes the GPU
+  a million clock cycles: ten time slices in which nothing else runs and
+  the clock's ticks are lost (`uptime` falls behind). A list of nothing
+  but those is a slow machine for everyone, not a stuck one.
+- If a command is refused, the commands before it have been drawn or not,
+  depending on where the kernel's pages ended. Nothing is promised about
+  the picture after a -1.
+- The depth buffer and the screen are one each, for everybody. Two
+  programs drawing at once draw into each other, as with `fbmap()`.
+- The kernel takes the GPU's word for what a command does: it checks
+  addresses, not coordinates. The GPU clips to the screen itself, which
+  its own tests cover (`make gpu-test`).
+
+`gpu/driver/gpu_cmd.h` builds lists (fills, copies, pictures, triangles
+from three corners) and is what `os/bin/gputest.c` uses; programs in
+`os/bin` can include it.
+
 ### The game
 
 `lamps` is LAMPLIGHTER, written for this project (`os/bin/lamps.c`; the
@@ -549,7 +611,8 @@ recording one whole frame can take two.
 | `boot` | `/etc/fbcon` on the disk: the terminal from the start. The editor at the screen's size, with its reverse-video status line. `fbtest paint`: a program takes the screen, draws, and a child made by `fork` draws on the same screen; these two pictures are also computed by the script from the formula. Memory free before and after a program that mapped the device; the words after the last pixel and between the registers end a program |
 | `lamps` | the game, a little: the title, nine steps into the dark until the shade has you, the level again, a lamp, `r`, a step into a wall (nothing happens), arrow keys, `q`; then the console has the screen back. 19 pictures, on the model and on the RTL |
 | `lamps_all` | the whole game with the planner's keys: three levels cleared, the last page, 374 pictures, 369 moves. Reference model only: on the RTL each key costs a million clock cycles |
-| `novideo` | the reference model without the device (`+video=0`): `/etc/fbcon`, `fbcon` and `fbtest` say so and nothing breaks. Not run on the RTL, whose testbench always has the device |
+| `gpu` | the GPU through the kernel's driver (`gputest`). **Drawn and read back by the program**, which computes what it can: a picture of 100 x 50 from heap pages that were touched in reverse order, so that neighbours are not neighbours in physical memory, starting five bytes before a page ends; one of 300 x 20 of which 50 columns are on the screen; one whose rows below the screen are past the end of the heap; arrows with a key colour, from read-only memory and from a copy that a page boundary cuts in a row; two shaded triangles with depth that pass through each other, and one whose texture's texels are compared one by one; a copy; 400 fills in one list, more than a page of the kernel's; twelve whole-screen copies, more than a time slice. The numbers of pixels the GPU reports are in the expected output. One picture, on the model and on the RTL. **Refused**, each leaving the screen as it was: pictures and textures in the kernel, at the kernel's address for a device, nowhere, past the end of the stack, in the video device's pages, at the top of the address space; a texture across two pages and one of two pages; commands 5 and 255; a `FILL` of three words and a `TRI` of 25; lists in the kernel, nowhere, past the stack, of 65,537 words, of 2^32 - 1. Then `free`: no page is lost |
+| `novideo` | the reference model without the device (`+video=0`): `/etc/fbcon`, `fbcon`, `fbtest` and `gputest` say so and nothing breaks. Not run on the RTL, whose testbench always has the device |
 
 The game's sessions have too many pictures to store: every picture's
 colours are hashed into `NAME.sums` (the model's and the RTL's must both
@@ -566,7 +629,11 @@ and looked at (`--png` writes them as pictures); the console's are right
 because someone read them, not because a second implementation agrees.
 The RTL and the model agreeing says the kernel computes the same on both,
 not that the font is pretty. Mutants whose names start with `g_`
-(`tests/os_mutants.txt`) are judged by these sessions.
+(`tests/os_mutants.txt`) are judged by these sessions, on the reference
+model: 53 of them, 15 in the GPU's driver (`g_gpu_`). The reference
+model's GPU is never busy, so a driver that does not wait for it is not
+among them; that bug was put in by hand once and the session on the RTL
+caught it (PROGRESS.md, fourteenth run).
 
 ### Lua
 
@@ -649,7 +716,9 @@ on the reference model and on the RTL in Verilator:
 
 No signal handlers, no stopping and continuing of jobs, no `mmap`, no
 floating-point unit (doubles are computed in software), no keyboard (the
-screen's terminal takes its input from the UART), no users or
+screen's terminal takes its input from the UART), textures for the GPU
+only up to one page and no way to keep a program's GPU lists from
+holding the machine for ten time slices at a go ("The GPU"), no users or
 permissions, no clock that knows the date, one processor. The
 userland's own gaps are listed with the library and the shell above. Kernel stacks have no guard page. The
 kernel's own code and data are writable by the kernel (one megapage). The

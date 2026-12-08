@@ -499,8 +499,17 @@ touched the OS).
   - [x] Its size by yosys cell counts and which FPGA that points to
     (`make gpu-synth-stat`, `docs/GPU.md`, "How big"). Not placed and
     routed.
-  - [ ] A driver in the operating system (the GPU reads physical memory:
-    lists from user programs have to be checked by the kernel).
+  - [x] A driver in the operating system (`os/kernel/gpu.c`, the system
+    call `gpu`; `docs/OS.md`, "The GPU"). The GPU reads physical memory,
+    so a program's list is copied by the kernel, and every picture's and
+    texture's address is looked up in the program's page table before
+    the GPU sees it; a picture is split where its pages are not
+    neighbours. `os/bin/gputest.c` and the session `gpu` of `make
+    gfx-test`, in `make check`, on the reference model and the RTL: what
+    is drawn is read back and compared, 19 lists that must be refused
+    are. 15 injected bugs (`g_gpu_` in `tests/os_mutants.txt`). Limits: a
+    texture must lie in one page (64 x 64); the kernel waits for the GPU
+    with interrupts off.
   - [ ] The cube demo (`sw/demo`) and the S5 game drawn through it, each
     beside its processor-drawn self.
   - [ ] Through the C model in the browser demo: with S6.

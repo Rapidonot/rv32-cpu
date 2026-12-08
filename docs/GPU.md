@@ -4,12 +4,14 @@ Roadmap G1. A graphics unit written for this project: it fills and copies
 rectangles and draws triangles with a depth buffer, flat or Gouraud
 shading and textures, from a list of commands in memory.
 
-**State (thirteenth run): the unit exists, is verified on its own, and is
+**State (fourteenth run): the unit exists, is verified on its own, and is
 in the SoC when that is compiled with the macro `SOC_GPU` (the simulation
 testbench is; nothing for the board is), where programs on the bare
 machine draw with it and one of them measures it against the processor.
-The operating system has no driver, and the demo and the game do not use
-it. It has not been placed and routed.** What is here:
+The operating system has a driver: programs give the kernel their lists
+and it checks and translates them (`docs/OS.md`, "The GPU"). The demo and
+the game do not use it yet. It has not been placed and routed.** What is
+here:
 
 | | |
 |---|---|
@@ -23,6 +25,8 @@ it. It has not been placed and routed.** What is here:
 | `sw/gputest` | a program that draws with it on the whole SoC |
 | `scripts/gpu_soc_test.py` | runs that on the RTL and on the reference model and compares (`make gpu-soc-test`) |
 | `sw/gpubench`, `scripts/gpu_bench.py` | one scene by the GPU and by the processor alone, compared and timed (`make gpu-bench`) |
+| `os/kernel/gpu.c` | the operating system's driver: the system call `gpu` (`docs/OS.md`, "The GPU") |
+| `os/bin/gputest.c`, `os/tests/gfx/gpu.*` | a program that draws through the driver and tries what it must refuse; its session and picture (`make gfx-test`) |
 | `scripts/soc_gpu_inert.py` | checks that the SoC's sources contain nothing of the GPU when `SOC_GPU` is not defined (`make lint`) |
 
 It draws into the framebuffer the SoC already has (`docs/SOC.md`, "Video"):
