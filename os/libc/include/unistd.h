@@ -52,6 +52,7 @@ int  chdir(const char *path);
 char *getcwd(char *buf, size_t size);
 int  consctl(int op, int arg);
 void *fbmap(void);          /* the video device at FB_UVA, or (void *)-1 */
+int  gpu(const void *list, unsigned nwords);    /* the GPU draws a command list: pixels written, or -1 */
 int  sigign(unsigned mask);
 int  procinfo(int slot, struct procinfo *pi);
 int  isatty(int fd);

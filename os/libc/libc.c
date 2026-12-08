@@ -64,6 +64,7 @@ int  link(const char *old, const char *new_) { return (int)syscall(SYS_link, (lo
 int  chdir(const char *path) { return (int)syscall(SYS_chdir, (long)path, 0, 0); }
 int  consctl(int op, int arg) { return (int)syscall(SYS_consctl, op, arg, 0); }
 void *fbmap(void) { return (void *)syscall(SYS_fbmap, 0, 0, 0); }
+int  gpu(const void *list, unsigned nwords) { return (int)syscall(SYS_gpu, (long)list, (long)nwords, 0); }
 int  sigign(unsigned mask) { return (int)syscall(SYS_sigign, (long)mask, 0, 0); }
 int  procinfo(int slot, struct procinfo *pi) { return (int)syscall(SYS_procinfo, slot, (long)pi, 0); }
 

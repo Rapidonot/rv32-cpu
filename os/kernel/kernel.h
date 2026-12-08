@@ -163,6 +163,9 @@ void fbcon_repaint(void);
 int  fbcon_size(void);
 int  fb_map(struct proc *p);
 
+/* gpu.c */
+int  gpu_draw(struct proc *p, uint32_t ulist, uint32_t nwords);
+
 /* kalloc.c */
 void     kinit(void);
 void    *kalloc(void);                      /* a zeroed page, or 0 */

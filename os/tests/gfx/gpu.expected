@@ -1,0 +1,39 @@
+rv32 kernel: 4096 KiB of RAM, <n> pages free
+disk: 2048 blocks, 256 inodes
+$ gputest
+gputest: there is a GPU
+$ gputest draw
+clear: 37296 pixels
+picture: 5000 pixels, 0 wrong
+off the edge: 1600 pixels, 0 wrong
+arrows: 168 pixels, 0 wrong
+triangles: 5497 pixels, 0 texels wrong
+copy and 1605 words: 1300 pixels, 0 wrong
+twelve screens: 230400 pixels, the picture as it was
+<0x0c>$ gputest refuse
+a picture in the kernel: refused
+a picture at the kernel's address for a device: refused
+a picture nowhere: refused
+a picture that runs past the stack: refused
+a picture in the video device: refused
+a picture at the top of what a program can have: refused
+a texture in the kernel: refused
+a texture across two pages: refused
+a texture of two pages: refused
+a texture nowhere: refused
+command 5: refused
+command 255: refused
+a fill of three words: refused
+a triangle of 25 words: refused
+a list in the kernel: refused
+a list nowhere: refused
+a list that runs past the stack: refused
+a list of 65537 words: refused
+a list of -1 words: refused
+an empty list: 0; pictures off the screen: 0; the screen as it was
+$ free
+925 pages free (3700 KiB)
+$ echo done
+done
+$ exit
+init exited, status 0: stopping

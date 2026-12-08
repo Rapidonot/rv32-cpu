@@ -4,6 +4,8 @@ fbcon
 fbcon on
 fbtest size
 fbtest paint
+gputest
+gputest draw
 ^L^.
 edit /home/poem.txt
 ^~^Q^.

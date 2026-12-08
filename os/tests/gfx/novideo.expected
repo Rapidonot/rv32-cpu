@@ -9,6 +9,10 @@ $ fbtest size
 fbtest: no video device
 $ fbtest paint
 fbtest: no video device
+$ gputest
+gputest: no GPU
+$ gputest draw
+gputest: no GPU
 $ <0x0c>edit /home/poem.txt
 <ESC>[2J<ESC>[1;1HThe fog comes<ESC>[K<ESC>[2;1Hon little cat feet.<ESC>[K<ESC>[4;1HIt sits looking<ESC>[K<ESC>[5;1Hover harbor and city<ESC>[K<ESC>[6;1Hon silent haunches<ESC>[K<ESC>[7;1Hand then moves on.<ESC>[K<ESC>[9;1H  -- Carl Sandburg, "Fog" (1916)<ESC>[K<ESC>[10;1H~<ESC>[K<ESC>[11;1H~<ESC>[K<ESC>[12;1H~<ESC>[K<ESC>[13;1H~<ESC>[K<ESC>[14;1H~<ESC>[K<ESC>[15;1H~<ESC>[K<ESC>[16;1H~<ESC>[K<ESC>[17;1H~<ESC>[K<ESC>[18;1H~<ESC>[K<ESC>[19;1H~<ESC>[K<ESC>[20;1H~<ESC>[K<ESC>[21;1H~<ESC>[K<ESC>[22;1H~<ESC>[K<ESC>[23;1H~<ESC>[K<ESC>[24;1H<ESC>[7m /home/poem.txt  line 1 of 9, column 1  ^S save  ^Q leave  ^W find  ^K cut  ^U p<ESC>[m<ESC>[1;1H<ESC>[2J<ESC>[H$ exit
 init exited, status 0: stopping

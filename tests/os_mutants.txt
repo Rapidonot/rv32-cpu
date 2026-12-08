@@ -930,6 +930,85 @@
 # os/tests/gfx): the framebuffer's terminal, the video device in a
 # program's address space, a machine without the device.
 
+# The GPU's driver (G1; fourteenth run): os/kernel/gpu.c, judged by the
+# session os/tests/gfx/gpu (os/bin/gputest.c) and, for a machine without
+# the device, novideo.
+
+== g_gpu_kernel_addresses: a picture or a texture may be in the kernel's memory
+@os/kernel/gpu.c
+-    uint32_t pa = (uint32_t)uva2ka(p, uva, 0);
++    uint32_t pa = uva >= RAM_BASE ? uva : (uint32_t)uva2ka(p, uva, 0);
+
+== g_gpu_blit_untranslated: the GPU is given a picture's address as the program wrote it
+@os/kernel/gpu.c
+-            o[0] = c[0]; o[1] = pa; o[2] = dx | (dy + row) << 16; o[3] = w | rows << 16;
++            o[0] = c[0]; o[1] = a; o[2] = dx | (dy + row) << 16; o[3] = w | rows << 16;
+
+== g_gpu_blit_next_page_assumed: a picture's rows are taken to follow the first page in physical memory
+@os/kernel/gpu.c
+-            uint32_t pa = readable(j->p, a, rows * w), *o;
++            uint32_t pa = readable(j->p, addr, 1) + row * w, *o;
+
+== g_gpu_row_piece_at_row_start: the second piece of a row cut by a page is drawn where the row starts
+@os/kernel/gpu.c
+-                o[0] = c[0]; o[1] = pa; o[2] = (dx + i) | (dy + row) << 16; o[3] = n | 1u << 16;
++                o[0] = c[0]; o[1] = pa; o[2] = dx | (dy + row) << 16; o[3] = n | 1u << 16;
+
+== g_gpu_blit_key_lost: the pieces of a picture lose its key colour
+@os/kernel/gpu.c
+-                o[0] = c[0]; o[1] = pa; o[2] = (dx + i) | (dy + row) << 16; o[3] = n | 1u << 16;
++                o[0] = CMD_BLIT; o[1] = pa; o[2] = (dx + i) | (dy + row) << 16; o[3] = n | 1u << 16;
+
+== g_gpu_rows_below_screen_read: rows of a picture below the screen must be readable too
+@os/kernel/gpu.c
+-    if (h > FB_H - dy) h = FB_H - dy;
++    (void)dy;
+
+== g_gpu_texture_any_size: a texture may be larger than its page
+@os/kernel/gpu.c
+-    if (n > PGSIZE - (uva & (PGSIZE - 1))) return 0;
++    (void)n;
+
+== g_gpu_texture_untranslated: a texture is checked, but the GPU gets the program's address
+@os/kernel/gpu.c
+-                c[24] = readable(p, c[24], 1u << ((c[25] & 15) + ((c[25] >> 4) & 15)));
++                if (!readable(p, c[24], 1u << ((c[25] & 15) + ((c[25] >> 4) & 15)))) c[24] = 0;
+
+== g_gpu_cut_off_command: a command may run past the end of the list as given
+@os/kernel/gpu.c
+-        if (cmd > CMD_TRI || words[cmd] > nwords - at) break;
++        if (cmd > CMD_TRI) break;
+
+== g_gpu_end_ignored: END does not end a list
+@os/kernel/gpu.c
+-        if (cmd == CMD_END) { r = 0; break; }
++        if (cmd == CMD_END) { at++; continue; }
+
+== g_gpu_full_page_dropped: when the kernel's page is full, what is in it is not drawn
+@os/kernel/gpu.c
+-    if ((j->n + n + 1 > PAGE_WORDS || j->cost >= SLICE_COST) && run(j) < 0) return 0;
++    if (j->n + n + 1 > PAGE_WORDS || j->cost >= SLICE_COST) j->n = 0;
+
+== g_gpu_any_length: a list may be of any length
+@os/kernel/gpu.c
+-    if (!gpu_present() || nwords > GPU_MAX_WORDS) return -1;
++    if (!gpu_present()) return -1;
+
+== g_gpu_page_leaked: the kernel's page for the list is never given back
+@os/kernel/gpu.c
+-    kfree(j.page);
++    (void)j.page;
+
+== g_gpu_count_of_last_page: the pixels counted are only those of the last page run
+@os/kernel/gpu.c
+-    j->pixels += GPU_REG[GPU_COUNT];
++    j->pixels = GPU_REG[GPU_COUNT];
+
+== g_gpu_without_gpu: the driver does not look whether there is a GPU
+@os/kernel/gpu.c
+-        present = fb_present() && kprobe(&GPU_REG[GPU_CTRL], &v);
++        present = 1; (void)v;
+
 == g_font_glyph: one pixel of one letter is wrong
 @os/include/font3x5.h
 -    0x2b7b,     /* Q

@@ -88,7 +88,9 @@ def build(init="ktest", ram=DEFAULT_RAM, OS=OS, out=None):
     libc = OS / "libc"
     if libc.exists():
         (out / "bin").mkdir(exist_ok=True)
-        lflags = [*CFLAGS, f"-I{libc / 'include'}", "-ffunction-sections", "-fdata-sections"]
+        # gpu/driver: gpu_cmd.h, which builds the GPU's command lists (os/bin/gputest.c).
+        lflags = [*CFLAGS, f"-I{libc / 'include'}", f"-I{isa.ROOT / 'gpu/driver'}", "-ffunction-sections",
+                  "-fdata-sections"]
         objs = []
         for src in sorted(libc.glob("*.c")):
             sh([gcc, *lflags, "-c", src, "-o", out / f"bin/{src.stem}.o"])

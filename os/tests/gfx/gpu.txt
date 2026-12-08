@@ -1,0 +1,10 @@
+## The GPU through the kernel's driver (the system call gpu): a program
+## draws and reads back what it can compute, then lists that must be
+## refused. The picture is the reference model's; the RTL's must equal it.
+gputest
+gputest draw
+x^.
+gputest refuse
+free
+echo done
+exit

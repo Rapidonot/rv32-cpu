@@ -37,7 +37,8 @@
 #define SYS_procinfo 29
 #define SYS_killpg   30
 #define SYS_fbmap    31
-#define SYS_COUNT    32
+#define SYS_gpu      32
+#define SYS_COUNT    33
 
 /* wait(): options */
 #define WNOHANG 1
@@ -83,6 +84,15 @@
  * exec takes it away again; a child made by fork has it too. */
 #define FB_UVA   0x78000000u
 #define FB_UREG  (FB_UVA + 0x20000u)
+
+/* gpu(list, nwords): have the GPU (docs/GPU.md) draw a command list of at
+ * most nwords words (and at most GPU_MAX_WORDS), up to its END or its
+ * last word. The addresses in it are the caller's own: the kernel checks
+ * and translates them (docs/OS.md, "The GPU"). A BLIT's picture may be
+ * anywhere in the caller's memory; a texture must lie within one page of
+ * 4096 bytes. Returns when everything is drawn, with the number of pixels
+ * written; -1 without the GPU, or for a list that is refused or fails. */
+#define GPU_MAX_WORDS 65536u
 
 /* procinfo(slot, &info): one entry of the process table, for ps. Returns
  * -1 past the end of the table, 0 for a free slot, 1 with info filled in. */
