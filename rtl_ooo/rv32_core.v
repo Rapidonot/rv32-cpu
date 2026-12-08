@@ -73,6 +73,10 @@
 `ifndef OOO_DISPATCH_W
 `define OOO_DISPATCH_W 4
 `endif
+// ALUs besides the one that also does branches and jumps (0 to 2).
+`ifndef OOO_MORE_ALUS
+`define OOO_MORE_ALUS 2
+`endif
 // How many instructions may retire in one cycle (1 to 8).
 `ifndef OOO_RETIRE_W
 `define OOO_RETIRE_W 4
@@ -113,6 +117,9 @@ module rv32_core #(
     // Instructions renamed in one cycle, at most (docs/OOO.md, "Renaming
     // several").
     parameter        DISPATCH_W = `OOO_DISPATCH_W,
+    // ALUs besides the first: these do arithmetic only, not branches or
+    // jumps (0 to 2).
+    parameter        MORE_ALUS = `OOO_MORE_ALUS,
     parameter        IC_BITS = 9,
     parameter        GH = 64,
     // Where a load may be made before it is known to retire: physical
@@ -752,33 +759,91 @@ module rv32_core #(
     reg [PB-1:0]      q_p2  [0:IQ_SIZE-1];
     reg [1:0]         q_k   [0:IQ_SIZE-1];
 
-    // Results written to physical registers in this cycle (up to four),
+    // Results written to physical registers in this cycle (up to six),
     // which is also what wakes waiting entries up.
     wire          w_alu, w_md, w_ld, w_hd;
     wire [PB-1:0] w_alu_p, w_md_p, w_ld_p, w_hd_p;
     wire [31:0]   w_alu_v, w_md_v, w_ld_v, w_hd_v;
+    wire [1:0]      w_x;                // the other ALUs'
+    wire [2*PB-1:0] w_x_p;
+    wire [63:0]     w_x_v;
     function woken;
         input [PB-1:0] p;
         input          a, b, c, d;
         input [PB-1:0] pa, pb, pc, pd;
-        woken = (a && pa == p) || (b && pb == p) || (c && pc == p) || (d && pd == p);
+        input [1:0]      x;
+        input [2*PB-1:0] px;
+        woken = (a && pa == p) || (b && pb == p) || (c && pc == p) || (d && pd == p) ||
+                (x[0] && px[PB-1:0] == p) || (x[1] && px[2*PB-1:PB] == p);
     endfunction
-    `define WOKEN(p) woken(p, w_alu, w_md, w_ld, w_hd, w_alu_p, w_md_p, w_ld_p, w_hd_p)
+    `define WOKEN(p) woken(p, w_alu, w_md, w_ld, w_hd, w_alu_p, w_md_p, w_ld_p, w_hd_p, w_x, w_x_p)
 
-    // Selection: the oldest ready entry of each kind.
+    // Selection: the oldest ready entry of each kind. Of the ALU's kind,
+    // the first ALU takes the oldest branch or jump that is ready (the
+    // sooner a wrong guess is found the better), or else the oldest of
+    // the others; the other ALUs take the next oldest that are not
+    // branches or jumps.
     reg               sel_alu_v, sel_md_v, sel_mem_v;
     reg [4:0]         sel_alu, sel_md, sel_mem;
+    reg [1:0]         sel_x_v;
+    reg [9:0]         sel_x;
+    reg               sel_ctl_v, q_ctl;
+    reg [1:0]         sel_xn;
+    integer           si;
     always @* begin
-        sel_alu_v = 1'b0; sel_md_v = 1'b0; sel_mem_v = 1'b0;
-        sel_alu = 5'd0; sel_md = 5'd0; sel_mem = 5'd0;
+        sel_md_v = 1'b0; sel_mem_v = 1'b0; sel_ctl_v = 1'b0;
+        sel_md = 5'd0; sel_mem = 5'd0; sel_alu = 5'd0;
         for (i = IQ_SIZE - 1; i >= 0; i = i - 1) begin
             if (q_v[i] && q_r1[i] && q_r2[i]) begin
-                if (q_k[i] == K_ALU) begin sel_alu_v = 1'b1; sel_alu = i[4:0]; end
+                if (q_k[i] == K_ALU && (r_branch[q_rob[i]] || r_jal[q_rob[i]] || r_jalr[q_rob[i]])) begin
+                    sel_ctl_v = 1'b1;
+                    sel_alu   = i[4:0];
+                end
                 if (q_k[i] == K_MD)  begin sel_md_v  = 1'b1; sel_md  = i[4:0]; end
                 if (q_k[i] == K_LOAD || q_k[i] == K_STORE) begin sel_mem_v = 1'b1; sel_mem = i[4:0]; end
             end
         end
+        sel_alu_v = sel_ctl_v;
+        sel_x_v = 2'd0; sel_x = 10'd0; sel_xn = 2'd0; q_ctl = 1'b0;
+        for (si = 0; si < IQ_SIZE; si = si + 1) begin
+            q_ctl = r_branch[q_rob[si]] || r_jal[q_rob[si]] || r_jalr[q_rob[si]];
+            if (q_v[si] && q_r1[si] && q_r2[si] && q_k[si] == K_ALU && !q_ctl) begin
+                if (!sel_alu_v) begin
+                    sel_alu_v = 1'b1;
+                    sel_alu   = si[4:0];
+                end else if (sel_xn < MORE_ALUS[1:0]) begin
+                    sel_x_v[sel_xn[0]]        = 1'b1;
+                    if (sel_xn[0]) sel_x[9:5] = si[4:0];
+                    else           sel_x[4:0] = si[4:0];
+                    sel_xn = sel_xn + 2'd1;
+                end
+            end
+        end
     end
+
+    // ---- the other ALUs: arithmetic, LUI, AUIPC
+    wire [2*RB-1:0] x_rob2;
+    genvar ga;
+    generate
+        for (ga = 0; ga < 2; ga = ga + 1) begin : xalu
+            wire [3:0]    qi   = sel_x[5*ga +: 4];
+            wire [RB-1:0] rob  = q_rob[qi];
+            wire [31:0]   va   = prf[q_p1[qi]];
+            wire [31:0]   vb   = prf[q_p2[qi]];
+            wire [31:0]   y;
+            rv32_alu alu (
+                .a      (va),
+                .b      (r_aimm[rob] ? r_imm[rob] : vb),
+                .funct3 (r_f3[rob]),
+                .alt    (r_aalt[rob]),
+                .y      (y)
+            );
+            assign x_rob2[RB*ga +: RB] = rob;
+            assign w_x[ga]             = sel_x_v[ga] && r_rdw[rob];
+            assign w_x_p[PB*ga +: PB]  = r_preg[rob];
+            assign w_x_v[32*ga +: 32]  = r_lui[rob] ? r_imm[rob] : r_auipc[rob] ? r_pc[rob] + r_imm[rob] : y;
+        end
+    endgenerate
     // Whether each selected entry leaves the queue in this cycle.
     wire go_alu, go_md, go_mem;
 
@@ -1471,6 +1536,8 @@ module rv32_core #(
     always @(posedge clk) begin
         // ---------------- physical registers
         if (w_alu) prf[w_alu_p] <= w_alu_v;
+        if (w_x[0]) prf[w_x_p[PB-1:0]]    <= w_x_v[31:0];
+        if (w_x[1]) prf[w_x_p[2*PB-1:PB]] <= w_x_v[63:32];
         if (w_md)  prf[w_md_p]  <= w_md_v;
         if (w_ld)  prf[w_ld_p]  <= w_ld_v;
         if (w_hd)  prf[w_hd_p]  <= w_hd_v;
@@ -1532,6 +1599,14 @@ module rv32_core #(
 
             // ---------------- results
             if (w_alu) prf_rdy[w_alu_p] <= 1'b1;
+            // (An entry these two finish may be one that a mispredicted
+            // branch drops in this very cycle. Then it is gone, its
+            // register is free, and both are set up again when they are
+            // next given out: nothing is renamed in such a cycle.)
+            if (w_x[0]) prf_rdy[w_x_p[PB-1:0]]    <= 1'b1;
+            if (w_x[1]) prf_rdy[w_x_p[2*PB-1:PB]] <= 1'b1;
+            if (sel_x_v[0]) r_done[x_rob2[RB-1:0]]    <= 1'b1;
+            if (sel_x_v[1]) r_done[x_rob2[2*RB-1:RB]] <= 1'b1;
             if (w_md)  prf_rdy[w_md_p]  <= 1'b1;
             if (w_ld)  prf_rdy[w_ld_p]  <= 1'b1;
             if (w_hd)  prf_rdy[w_hd_p]  <= 1'b1;
@@ -1614,6 +1689,7 @@ module rv32_core #(
             n = 5'd0;
             for (i = 0; i < IQ_SIZE; i = i + 1) begin
                 keep = q_v[i] && !(go_alu && sel_alu == i[4:0]) && !(go_md && sel_md == i[4:0]) &&
+                       !(sel_x_v[0] && sel_x[4:0] == i[4:0]) && !(sel_x_v[1] && sel_x[9:5] == i[4:0]) &&
                        !(go_mem && !(m_fwd && !m_fwd_go) && sel_mem == i[4:0]) &&
                        !(early && younger(q_rob[i], head, a_age));
                 if (keep) begin
@@ -1895,7 +1971,7 @@ module rv32_core #(
     // values that are only partly used).
     /* verilator lint_off UNUSEDSIGNAL */
     wire unused = &{1'b0, irq_any, dbus_req_spec, wb_spec, wbx_valid, wbx_wen, wbx_ld, wbx_pc, wbx_insn, wbx_npc, wbx_result,
-                    wbx_rs1v, wbx_rs2v, wbx_addr, wbx_rdata, wbx_rd, wbx_rs1, wbx_rs2, wbx_mask, x_go[0], sel_alu[4], sel_md[4], sel_mem[4], a_insn[31:2], m_wdata8[63:32],
+                    wbx_rs1v, wbx_rs2v, wbx_addr, wbx_rdata, wbx_rd, wbx_rs1, wbx_rs2, wbx_mask, x_go[0], sel_x[4], sel_x[9], sel_alu[4], sel_md[4], sel_mem[4], a_insn[31:2], m_wdata8[63:32],
                     a_rs1_imm[0], ptw_fire, ptw_rsp,
                     dispatch, id_pc, if_valid, bp_u_valid, bp_u_taken, bp_u_ind, bp_u_pc, bp_u_target, bp_known, bp_taken, 1'b0};
     /* verilator lint_on UNUSEDSIGNAL */
