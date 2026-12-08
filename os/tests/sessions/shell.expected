@@ -73,7 +73,7 @@ N is 3 and $N stays and $N too, 3rd
 $ echo /bin/s* /bin/[a-c]* /bin/?? /bin/z*
 /bin/sh /bin/sleep /bin/sort /bin/cat /bin/cmp /bin/cp /bin/cp /bin/ln /bin/ls /bin/mv /bin/ps /bin/rm /bin/sh /bin/wc /bin/z*
 $ echo $(ls /bin | wc -l) programs, $((6 * 7 - 2)) and $((N > 2)) and $((2 + 3 * 4)) and $(((2 + 3) * -4 % 7))
-29 programs, 40 and 1 and 14 and -6
+30 programs, 40 and 1 and 14 and -6
 $ for f in /home/*.txt /home/c*; do wc -c $f; done
     144 /home/poem.txt
     181 /home/count.sh

@@ -116,7 +116,7 @@ static uint32_t readable(struct proc *p, uint32_t uva, uint32_t n) {
 static int blit(struct job *j, const uint32_t *c) {
     uint32_t addr = c[1], dx = c[2] & 0xffff, dy = c[2] >> 16;
     uint32_t w = c[3] & 0x3ff, h = (c[3] >> 16) & 0x3ff;
-    if (dx >= FB_W || dy >= FB_H) return 0;             /* no pixel reaches the screen */
+    if (!w || !h || dx >= FB_W || dy >= FB_H) return 0; /* no pixel reaches the screen */
     uint32_t vw = w < FB_W - dx ? w : FB_W - dx;        /* of each row, what does */
     if (h > FB_H - dy) h = FB_H - dy;
     for (uint32_t row = 0; row < h; ) {
