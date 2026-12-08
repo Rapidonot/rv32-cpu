@@ -1,12 +1,12 @@
-# Deliberate bugs in the GPU (soc/soc_gpu.v), to prove that 'make gpu-test'
+# Deliberate bugs in the GPU (gpu/rtl/gpu.v), to prove that 'make gpu-test'
 # can fail. 'make gpu-mutants' (scripts/gpu_test.py --mutants) applies each
-# to a copy of soc/soc_gpu.v, builds the testbench from the copy and requires at
+# to a copy of gpu/rtl/gpu.v, builds the testbench from the copy and requires at
 # least one case to differ from the reference model. A mutant nobody
 # catches is a hole in the tests: fix the tests, never delete the mutant.
 #
 # Format as tests/mutants.txt:
 #   == <name>: <what the bug is>
-#   -<a line fragment that occurs exactly once in soc/soc_gpu.v>
+#   -<a line fragment that occurs exactly once in gpu/rtl/gpu.v>
 #   +<its replacement>
 
 # ------------------------------------------------------------------- lists

@@ -115,6 +115,7 @@ def main():
         shutil.rmtree(work, ignore_errors=True)
         shutil.copytree(ROOT / "rtl", work / "rtl")
         shutil.copytree(ROOT / "soc", work / "soc")
+        shutil.copytree(ROOT / "gpu/rtl", work / "gpu/rtl")
         target = work / m["file"]
         text = target.read_text()
         bad = [old for old, _ in m.get("edits", []) if text.count(old) != 1]
@@ -150,7 +151,7 @@ def main():
             if (label, goal) in EXTRA and caught and not m["name"].endswith(BASELINE):
                 break
             r = subprocess.run(["make", "-C", str(ROOT), goal, f"RTL_DIR={work / 'rtl'}",
-                                f"SOC_DIR={work / 'soc'}",
+                                f"SOC_DIR={work / 'soc'}", f"GPU_DIR={work / 'gpu/rtl'}",
                                 f"BUILD={work / 'build'}", f"SEEDS={a.seeds}", "OS_MAX_CYCLES=120000000"],
                                env=env, capture_output=True, text=True)
             # Traces are most of what a check leaves behind (hundreds of MB

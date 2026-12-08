@@ -3,7 +3,7 @@
  *
  * A scene is a command list of 84 triangles: a lit cube turning over a
  * textured floor, sorted by the depth buffer. Each frame is drawn twice:
- *   - by the GPU (soc/soc_gpu.v);
+ *   - by the GPU (gpu/rtl/gpu.v);
  *   - by the processor running the GPU's reference model
  *     (gpu/model/gpu_model.c, compiled for it) on the same list into a
  *     picture in RAM, which is then copied to the screen.

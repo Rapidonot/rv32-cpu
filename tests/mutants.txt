@@ -1460,8 +1460,8 @@
 
 == video_pixel_3bit: a pixel keeps only three bits
 @soc/soc_video.v
--if (fb_we) fb[cpu_addr] <= cpu_wdata;
-+if (fb_we) fb[cpu_addr] <= {1'b0, cpu_wdata[2:0]};
+-if (fb_we) fb[cpu_addr] <= wdata[3:0];
++if (fb_we) fb[cpu_addr] <= {1'b0, wdata[2:0]};
 
 == video_extra_pixel: the word after the last pixel answers without an error
 @soc/soc_video.v
@@ -1753,18 +1753,18 @@
 
 == socgpu_no_stall: the processor's pixel accesses do not wait for a busy GPU
 @soc/rv32_soc.v
--assign      d_stall  = GPU != 0 && gpu_busy && d_pix;
+-assign      d_stall  = gpu_busy && d_pix;
 +assign      d_stall  = 1'b0;
 
 == socgpu_grant_over_cpu: the GPU takes the RAM port in a cycle the processor uses it
 @soc/rv32_soc.v
--wire        g_gnt    = GPU != 0 && g_valid && !g_ready && !d_fire;
-+wire        g_gnt    = GPU != 0 && g_valid && !g_ready;
+-wire        g_gnt    = g_valid && !g_ready && !d_fire;
++wire        g_gnt    = g_valid && !g_ready;
 
 == socgpu_grant_twice: the GPU's request is granted again in the cycle it is answered
 @soc/rv32_soc.v
--wire        g_gnt    = GPU != 0 && g_valid && !g_ready && !d_fire;
-+wire        g_gnt    = GPU != 0 && g_valid && !d_fire;
+-wire        g_gnt    = g_valid && !g_ready && !d_fire;
++wire        g_gnt    = g_valid && !d_fire;
 
 == socgpu_error_dropped: the GPU is not told that an address is not RAM
 @soc/rv32_soc.v
@@ -1773,8 +1773,8 @@
 
 == socgpu_strobes_kept: a waiting store's strobes reach the RAM with the GPU's address
 @soc/rv32_soc.v
--wire [3:0]        ram_b_wstrb = g_gnt ? 4'b0000 : dbus_req_wstrb;
-+wire [3:0]        ram_b_wstrb = dbus_req_wstrb;
+-`define SOC_RAM_B_WSTRB (g_gnt ? 4'b0000 : dbus_req_wstrb)
++`define SOC_RAM_B_WSTRB (dbus_req_wstrb)
 
 == socgpu_cpu_data_to_fb: the GPU's pixels carry the processor's write data
 @soc/soc_video.v
@@ -1787,7 +1787,7 @@
 +wire [FB_AW-1:0] cpu_addr  = addr[FB_AW-1:0];
 
 == socgpu_list_byte_lane: the second byte of LIST is written with the first byte's strobe
-@soc/soc_gpu.v
+@gpu/rtl/gpu.v
 -if (reg_wstrb[1]) list[15:8]  <= reg_wdata[15:8];
 +if (reg_wstrb[0]) list[15:8]  <= reg_wdata[15:8];
 
@@ -1798,5 +1798,10 @@
 
 == socgpu_stall_everything: every request waits for a busy GPU
 @soc/rv32_soc.v
--assign      d_stall  = GPU != 0 && gpu_busy && d_pix;
-+assign      d_stall  = GPU != 0 && gpu_busy;
+-assign      d_stall  = gpu_busy && d_pix;
++assign      d_stall  = gpu_busy;
+
+== socgpu_pixel_3bit: a pixel keeps only three bits, in the SoC that has the GPU (video_pixel_3bit is the same bug in the SoC without it)
+@soc/soc_video.v
+-if (fb_we) fb[cpu_addr] <= cpu_wdata;
++if (fb_we) fb[cpu_addr] <= {1'b0, cpu_wdata[2:0]};

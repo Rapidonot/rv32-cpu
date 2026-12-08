@@ -1,4 +1,4 @@
-/* gpu_model.h - the reference model of the GPU (soc/soc_gpu.v).
+/* gpu_model.h - the reference model of the GPU (gpu/rtl/gpu.v).
  *
  * This is the definition of what the GPU draws: the RTL is compared with
  * it pixel for pixel (scripts/gpu_test.py), and docs/GPU.md describes it in

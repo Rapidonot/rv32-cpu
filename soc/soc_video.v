@@ -60,13 +60,18 @@ module soc_video #(
     output wire [31:0]      rdata_pix,  // valid the cycle after sel_pix
     output reg  [31:0]      rdata_reg,  // combinational, like the other devices
     output wire             exists,     // the address holds a pixel or a register
-    // The GPU's way into the framebuffer (soc_gpu.v): while g_en is set the
-    // processor's port of the framebuffer is the GPU's, and rdata_pix is
-    // what it reads. The registers and the palette stay the processor's.
+`ifdef SOC_GPU
+    // The GPU's way into the framebuffer (gpu/rtl/gpu.v): while g_en is set
+    // the processor's port of the framebuffer is the GPU's, and rdata_pix
+    // is what it reads. The registers and the palette stay the
+    // processor's. (Everything about the GPU is under this `ifdef, here and
+    // in rv32_soc.v, so that a build without it reads exactly the source
+    // it read before the GPU existed.)
     input  wire             g_en,
     input  wire [FB_AW-1:0] g_addr,
     input  wire             g_we,
     input  wire [3:0]       g_wdata,
+`endif
     // Picture.
     output reg  [7:0]       vid_r,
     output reg  [7:0]       vid_g,
@@ -167,6 +172,7 @@ module soc_video #(
     reg [3:0] cpu_q, vid_q;
 
     wire in_range = addr < PIXELS;
+`ifdef SOC_GPU
     wire fb_we    = g_en ? g_we : sel_pix && we && in_range;
     wire [FB_AW-1:0] cpu_addr  = g_en ? g_addr : addr[FB_AW-1:0];
     wire [3:0]       cpu_wdata = g_en ? g_wdata : wdata[3:0];
@@ -175,6 +181,15 @@ module soc_video #(
         if (fb_we) fb[cpu_addr] <= cpu_wdata;
         else       cpu_q        <= fb[cpu_addr];
     end
+`else
+    wire fb_we    = sel_pix && we && in_range;
+    wire [FB_AW-1:0] cpu_addr = addr[FB_AW-1:0];
+
+    always @(posedge clk) begin
+        if (fb_we) fb[cpu_addr] <= wdata[3:0];
+        else       cpu_q        <= fb[cpu_addr];
+    end
+`endif
     always @(posedge clk)
         vid_q <= fb[vid_addr];
 

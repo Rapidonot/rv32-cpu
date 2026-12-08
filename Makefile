@@ -111,6 +111,10 @@ SEEDS    ?= 0:200
 RTL      := $(wildcard $(RTL_DIR)/*.v)
 SOC_DIR  ?= soc
 SOC      := $(wildcard $(SOC_DIR)/*.v)
+# The GPU (docs/GPU.md) is in the simulated SoC only: tb/tb_soc.v's builds
+# define SOC_GPU and read its file; nothing for the board does.
+GPU_DIR  ?= gpu/rtl
+GPU_RTL  := $(GPU_DIR)/gpu.v
 TB       := tb/tb_top.v
 NPROC    := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 # VEXTRA: extra Verilator options, e.g. -GMUL_FAST=0 to set a testbench parameter.
@@ -162,10 +166,12 @@ lint:
 	@# (its Gowin cells come from this project's simulation models).
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 --top-module rv32_soc $(RTL) $(SOC)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 -DVIDEO_LINT --top-module tn9k_video_top $(FPGA_VIDEO) tb/gowin_video_sim.v $(RTL) $(SOC)
-	@# The GPU (roadmap G1) alone, and the SoC with it.
-	verilator --lint-only -Wall --top-module soc_gpu soc/soc_gpu.v
-	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 -GGPU=1 --top-module rv32_soc $(RTL) $(SOC)
-	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 -GGPU=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(RTL) $(SOC)
+	@# The GPU (roadmap G1) alone, and the SoC with it; and that nothing of
+	@# it is left in the SoC's sources when SOC_GPU is not defined.
+	verilator --lint-only -Wall --top-module gpu $(GPU_RTL)
+	verilator --lint-only -Wall -DSOC_GPU -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 --top-module rv32_soc $(RTL) $(SOC) $(GPU_RTL)
+	verilator --lint-only -Wall -DSOC_GPU -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(RTL) $(SOC) $(GPU_RTL)
+	python3 scripts/soc_gpu_inert.py
 
 sim: $(BUILD)/sim/Vtb_top
 $(BUILD)/sim/Vtb_top: $(RTL) $(TB) tb/sim_main.cpp
@@ -182,16 +188,16 @@ $(BUILD)/sim_iverilog/tb.vvp: $(RTL) $(TB) tb/tb_iverilog.v
 	iverilog -g2005 -Wall -s tb_iverilog $(IVTOP) -o $@ tb/tb_iverilog.v $(TB) $(RTL)
 
 sim-soc: $(BUILD)/sim_soc/Vtb_soc
-$(BUILD)/sim_soc/Vtb_soc: $(RTL) $(SOC) tb/tb_soc.v tb/video_capture.v tb/sim_soc.cpp
+$(BUILD)/sim_soc/Vtb_soc: $(RTL) $(SOC) $(GPU_RTL) tb/tb_soc.v tb/video_capture.v tb/sim_soc.cpp
 	@mkdir -p $(BUILD)/sim_soc
-	verilator --cc --exe -O2 -Wall -Wno-fatal --top-module tb_soc $(VEXTRA) -Mdir $(BUILD)/sim_soc -o Vtb_soc \
-		tb/tb_soc.v tb/video_capture.v $(SOC) $(RTL) $(abspath tb/sim_soc.cpp) > $(BUILD)/sim_soc/verilate.log 2>&1 || (cat $(BUILD)/sim_soc/verilate.log; exit 1)
+	verilator --cc --exe -O2 -Wall -Wno-fatal -DSOC_GPU --top-module tb_soc $(VEXTRA) -Mdir $(BUILD)/sim_soc -o Vtb_soc \
+		tb/tb_soc.v tb/video_capture.v $(SOC) $(GPU_RTL) $(RTL) $(abspath tb/sim_soc.cpp) > $(BUILD)/sim_soc/verilate.log 2>&1 || (cat $(BUILD)/sim_soc/verilate.log; exit 1)
 	$(MAKE) -s -C $(BUILD)/sim_soc -f Vtb_soc.mk -j $(NPROC) > $(BUILD)/sim_soc/compile.log 2>&1 || (cat $(BUILD)/sim_soc/compile.log; exit 1)
 
 sim-soc-iverilog: $(BUILD)/sim_soc_iverilog/tb.vvp
-$(BUILD)/sim_soc_iverilog/tb.vvp: $(RTL) $(SOC) tb/tb_soc.v tb/video_capture.v tb/tb_soc_iverilog.v
+$(BUILD)/sim_soc_iverilog/tb.vvp: $(RTL) $(SOC) $(GPU_RTL) tb/tb_soc.v tb/video_capture.v tb/tb_soc_iverilog.v
 	@mkdir -p $(BUILD)/sim_soc_iverilog
-	iverilog -g2005 -Wall -s tb_soc_iverilog $(IVEXTRA) -o $@ tb/tb_soc_iverilog.v tb/tb_soc.v tb/video_capture.v $(SOC) $(RTL)
+	iverilog -g2005 -Wall -DSOC_GPU -s tb_soc_iverilog $(IVEXTRA) -o $@ tb/tb_soc_iverilog.v tb/tb_soc.v tb/video_capture.v $(SOC) $(GPU_RTL) $(RTL)
 
 soc-test hello: sim-soc sim-soc-iverilog
 	python3 scripts/run_soc.py hello --sim verilator
@@ -287,9 +293,9 @@ gpu-soc-test: ref sim-soc
 # place and route (so no clock frequency, and the counts are before packing).
 gpu-synth-stat:
 	@mkdir -p $(BUILD)/synth
-	yosys -q -p "read_verilog soc/soc_gpu.v; synth_gowin -top soc_gpu; tee -o $(BUILD)/synth/gpu_stat.txt stat" \
+	yosys -q -p "read_verilog $(GPU_RTL); synth_gowin -top gpu; tee -o $(BUILD)/synth/gpu_stat.txt stat" \
 		> $(BUILD)/synth/gpu_yosys.log 2>&1 || (tail -20 $(BUILD)/synth/gpu_yosys.log; exit 1)
-	@python3 scripts/synth_summary.py $(BUILD)/synth/gpu_stat.txt "the GPU alone (soc/soc_gpu.v)"
+	@python3 scripts/synth_summary.py $(BUILD)/synth/gpu_stat.txt "the GPU alone (gpu/rtl/gpu.v)"
 
 # The same scene by the GPU and by the processor alone, and the cycles each
 # takes (scripts/gpu_bench.py, sw/gpubench); also the last step of

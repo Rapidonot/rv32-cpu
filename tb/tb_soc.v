@@ -37,7 +37,8 @@
 // And it watches the video output as a monitor would (tb/video_capture.v):
 // with +frames=<prefix>, each time the program sends a form feed (0x0c, "this
 // picture is complete") the next whole frame on the video signals is written
-// to <prefix>NNNN.txt. The SoC here always has the video device; parameter
+// to <prefix>NNNN.txt. The SoC here always has the video device, and the GPU
+// (gpu/rtl/gpu.v: this testbench is compiled with SOC_GPU defined); parameter
 // VMODE picks its mode: 0 is the board's (160 x 120 pixels shown four times
 // enlarged in 720x480p), 1 a tiny one (20 x 8 pixels doubled, in 48 x 20)
 // that keeps a frame short for the slower simulator. scripts/video.py knows
@@ -75,7 +76,6 @@ module tb_soc (
     parameter        DISK_WORDS  = 524288;  // 2 MiB
     parameter        DISK_AW     = 19;
     parameter        VMODE       = 0;
-    parameter        GPU         = 1;       // the GPU is there, as the video device is
 
     wire       uart_tx;
     reg        uart_rx;             // the line into the SoC, driven below
@@ -101,7 +101,6 @@ module tb_soc (
         .SUPERVISOR  (SUPERVISOR),
         .DISK        (1),
         .VIDEO       (1),
-        .GPU         (GPU),
         .FB_W        (VMODE == 0 ? 160 : 20),
         .FB_H        (VMODE == 0 ? 120 : 8),
         .FB_AW       (VMODE == 0 ? 15  : 8),

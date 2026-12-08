@@ -16,7 +16,7 @@ its second variant adds the framebuffer and an HDMI output.
 | `0x1002_0000` | 4 bytes | size of the disk in bytes, read only; 0 if there is none | in `soc/rv32_soc.v` |
 | `0x2000_0000` | 4 bytes per pixel | framebuffer, only if `VIDEO` = 1 | `soc/soc_video.v` |
 | `0x2002_0000` | 128 bytes | video registers and palette, only if `VIDEO` = 1 | `soc/soc_video.v` |
-| `0x2004_0000` | 16 bytes | the GPU's registers, only if `GPU` = 1 (simulation only) | `soc/soc_gpu.v` |
+| `0x2004_0000` | 16 bytes | the GPU's registers, only if `GPU` = 1 (simulation only) | `gpu/rtl/gpu.v` |
 | `0x3000_0000` | up to 64 MiB | the disk's contents, only if `DISK` = 1: a memory outside the SoC | ports `disk_*` of `soc/rv32_soc.v` |
 | `0x8000_0000` | `RAM_WORDS` x 4 bytes | RAM; the core starts executing here unless there is a boot ROM | `soc/soc_ram.v` |
 
@@ -223,7 +223,7 @@ contents read from two hex files that `scripts/build_boot.py` writes from
 | `VIDEO` | 0 | 1: the framebuffer and video timing exist. The clock must then be the pixel clock of the video mode |
 | `FB_W`, `FB_H`, `FB_AW`, `FB_SCALE` | 160, 120, 15, 4 | framebuffer size, address bits (`FB_W` x `FB_H` <= 2^`FB_AW`, at most 15), and how many screen pixels a pixel is wide and high |
 | `H_ACTIVE`, `H_FP`, `H_SYNC`, `H_BP`, `V_ACTIVE`, `V_FP`, `V_SYNC`, `V_BP` | 720, 16, 62, 60, 480, 9, 6, 30 | the video mode: picture, front porch, sync pulse, back porch, in pixels and lines |
-| `GPU` | 0 | 1: the GPU of `soc/soc_gpu.v` (above; `docs/GPU.md`), with `VIDEO` = 1. Simulation only: it has not been synthesized |
+| `GPU` | 0 | 1: the GPU of `gpu/rtl/gpu.v` (above; `docs/GPU.md`), with `VIDEO` = 1. Simulation only: it has not been synthesized |
 | `BOOT_LO`, `BOOT_HI` | `build/boot/boot_lo.hex`, `boot_hi.hex` | the ROM's contents, low and high 16 bits of each word; relative to where the simulator or yosys is started, which is the repository root |
 
 The core parameters default to the small configuration, which is the one

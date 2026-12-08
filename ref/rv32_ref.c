@@ -77,7 +77,7 @@
  * compares the two). FRAME and STATUS follow the count of instructions as
  * they follow the clock in the RTL: not comparable. +video=0 leaves the
  * device out. The GPU is there too (gpu/model/gpu_model.c behind the
- * registers of soc/soc_gpu.v; +gpu=0 leaves it out): it draws a list at
+ * registers of gpu/rtl/gpu.v; +gpu=0 leaves it out): it draws a list at
  * once, so a program never sees it busy here. The image is a program for the SoC such as the operating
  * system in os/. Time exists here: mtime counts executed instructions, the
  * timer interrupt is mtime >= mtimecmp, and an interrupt is taken as soon
@@ -293,7 +293,7 @@ static void frame_dump(void) {
 
 static uint64_t mtime64(void) { return (uint64_t)mtime[1] << 32 | mtime[0]; }
 
-/* The GPU (soc/soc_gpu.v, docs/GPU.md): gpu/model/gpu_model.c behind its
+/* The GPU (gpu/rtl/gpu.v, docs/GPU.md): gpu/model/gpu_model.c behind its
  * four registers. A list is drawn the moment it is started: here the GPU
  * is never seen busy, and never stopped. It draws into the video device's
  * framebuffer and reads RAM, nothing else. */

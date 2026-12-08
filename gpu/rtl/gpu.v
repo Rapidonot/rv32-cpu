@@ -1,4 +1,4 @@
-// soc_gpu.v - a small graphics unit: fills, copies, and triangles with a depth
+// gpu.v - a small graphics unit: fills, copies, and triangles with a depth
 // buffer, shading and textures, from a command list in memory.
 //
 // docs/GPU.md describes the commands; gpu/model/gpu_model.c is the
@@ -23,7 +23,7 @@
 // state machine, one pixel at a time, one to four cycles a pixel.
 `default_nettype none
 
-module soc_gpu #(
+module gpu #(
     parameter FB_W  = 160,
     parameter FB_H  = 120,
     parameter FB_AW = 15            // FB_W * FB_H <= 2**FB_AW

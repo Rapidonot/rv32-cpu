@@ -1,4 +1,4 @@
-// tb_gpu.v - testbench for the GPU alone (soc/soc_gpu.v).
+// tb_gpu.v - testbench for the GPU alone (gpu/rtl/gpu.v).
 //
 // It is the GPU's surroundings: a memory with the command lists and
 // textures, the framebuffer, and a processor that does nothing but start
@@ -45,7 +45,7 @@ module tb_gpu (
     reg  [3:0]  fb_rdata;
     wire        busy;
 
-    soc_gpu dut (
+    gpu dut (
         .clk(clk), .rst(rst),
         .reg_sel(reg_sel), .reg_addr(reg_addr), .reg_wstrb(reg_high ? 4'b1110 : {4{reg_we}}),
         .reg_wdata(reg_wdata), .reg_rdata(reg_rdata),

@@ -12,7 +12,7 @@ synthesized.** What is here:
 
 | | |
 |---|---|
-| `soc/soc_gpu.v` | the GPU, 365 lines of Verilog |
+| `gpu/rtl/gpu.v` | the GPU, 365 lines of Verilog |
 | `gpu/model/gpu_model.c` | the reference model: the definition of what every command draws |
 | `gpu/model/gpu_main.c` | runs the model on a memory image, as the testbench runs the RTL |
 | `gpu/driver/gpu_cmd.h` | for C programs: builds command lists, including triangle setup |

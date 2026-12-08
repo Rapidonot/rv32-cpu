@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The GPU (soc/soc_gpu.v) against its reference model (gpu/model), pixel
+"""The GPU (gpu/rtl/gpu.v) against its reference model (gpu/model), pixel
 for pixel.
 
 Usage: scripts/gpu_test.py [--sim verilator|iverilog] [--random N] [--only NAME]
@@ -28,7 +28,7 @@ checked here against something that is not the model:
   * fills and copies, against the same done on a Python list.
 
 --mutants: every deliberate bug in tests/gpu_mutants.txt is applied to a
-copy of soc/soc_gpu.v and must make at least one case differ.
+copy of gpu/rtl/gpu.v and must make at least one case differ.
 """
 import argparse
 import random
@@ -40,6 +40,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+GPU_RTL = ROOT / "gpu/rtl"
 
 W, H = 160, 120
 BASE = 0x8000_0000
@@ -620,7 +621,7 @@ def build_model(build):
 def build_sim(sim, rtl, build):
     """The command that runs the testbench. None, with the reason, if the RTL does not build."""
     build.mkdir(parents=True, exist_ok=True)
-    srcs = [str(Path(rtl) / "soc_gpu.v")]
+    srcs = [str(Path(rtl) / "gpu.v")]
     if sim == "iverilog":
         r = sh(["iverilog", "-g2005", "-s", "tb_gpu_iverilog", "-o", str(build / "tb.vvp"), "tb/tb_gpu_iverilog.v",
                 "tb/tb_gpu.v"] + srcs)
@@ -782,7 +783,7 @@ def parse_mutants(path):
     for line in Path(path).read_text().splitlines():
         if line.startswith("== "):
             name, _, what = line[3:].partition(":")
-            cur = {"name": name.strip(), "what": what.strip(), "file": "soc/soc_gpu.v", "pairs": []}
+            cur = {"name": name.strip(), "what": what.strip(), "file": "gpu/rtl/gpu.v", "pairs": []}
             muts.append(cur)
         elif cur and line.startswith("@"):
             cur["file"] = line[1:].strip()
@@ -799,7 +800,7 @@ def apply_mutant(m, dest):
     """Copies the GPU's RTL to dest with the mutant applied. Returns an error text or None."""
     shutil.rmtree(dest, ignore_errors=True)
     dest.mkdir(parents=True)
-    shutil.copy(ROOT / "soc/soc_gpu.v", dest)
+    shutil.copy(ROOT / "gpu/rtl/gpu.v", dest)
     f = dest / Path(m["file"]).name
     text = f.read_text()
     for old, new in m["pairs"]:
@@ -848,7 +849,7 @@ def main():
             print(f"GPU mutants: {len(muts) - bad} of {len(muts)} apply")
             sys.exit(1 if bad else 0)
         # The unchanged RTL through the same machinery first: it must pass.
-        base_cmd, err = build_sim("verilator", ROOT / "soc", build / "mutant_base")
+        base_cmd, err = build_sim("verilator", GPU_RTL, build / "mutant_base")
         if not base_cmd or run_cases(cases, base_cmd, model, build, stalls, "mutbase")[0]:
             sys.exit("GPU mutants: the unchanged RTL does not pass; nothing can be said about mutants")
         survivors = []
@@ -876,7 +877,7 @@ def main():
               (f"; survived: {', '.join(survivors)}" if survivors else ""))
         sys.exit(1 if survivors or bad else 0)
 
-    sim_cmd, err = build_sim(args.sim, ROOT / "soc", build / args.sim)
+    sim_cmd, err = build_sim(args.sim, GPU_RTL, build / args.sim)
     if not sim_cmd:
         sys.exit("the GPU testbench does not build:\n" + err)
     bad, cycles = run_cases(cases, sim_cmd, model, build, stalls, args.sim)
