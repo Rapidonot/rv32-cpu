@@ -218,6 +218,8 @@ static int refuse(void) {
     l.n = 0;
     gpu_blit(&l, KERNEL, 160, 0, 16, 16, -1);
     gpu_blit(&l, 0x1000, 0, 120, 16, 16, -1);
+    gpu_blit(&l, 0x1000, 0, 0, 0, 16, -1);                  /* and one of no width */
+    gpu_blit(&l, KERNEL, 0, 0, 16, 0, -1);                  /* or no height */
     printf("an empty list: %d; pictures off the screen: %d; the screen %s\n", gpu(words, 0), gpu(words, l.n),
            screen_sum() == before ? "as it was" : "CHANGED");
     return 0;

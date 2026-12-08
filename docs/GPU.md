@@ -388,7 +388,7 @@ the gate checks that it is current).
 **The game** (`docs/OS.md`, "The game"): `lamps -g` draws every picture
 as a command list through the kernel's driver, and all 425 pictures of its
 two sessions must be, pixel for pixel, the pictures of the game drawn by
-the processor; on the RTL the session with the GPU takes 204,051 clock
+the processor; on the RTL the session with the GPU takes 202,398 clock
 cycles a picture fewer.
 
 ## How big
