@@ -5,14 +5,13 @@ parameters of the pipeline (`rtl/rv32_core.v`) and the same module name,
 so that a build takes one file or the other and nothing else changes:
 `make ... OOO=1`.
 
-**State (fourteenth run, on the branch `claude/wip-ooo`, not on
-`claude/dev`): it exists and passes what is listed under "What has been
-run". X1 is not done:** `make ooo` has not been run as one command and is
-not in `make check`; the injected bugs (`tests/ooo_mutants.txt`) are
-listed but "What has been run" says how many were tried; the README has
-no figures for it; its size has not been measured; nothing compares it
-with other cores yet. It is one instruction wide. It has never been
-synthesized.
+**State (fifteenth run): roadmap X1 is done.** The core is on
+`claude/dev`; `make ooo` takes it through what the pipeline goes through
+and is part of `make check`; all 48 bugs injected into it are caught;
+its figures and its size are below and in the README. It is one
+instruction wide, so per clock cycle it is only a little ahead of the
+pipeline; making it wide is X4. Nothing is known about its clock
+frequency, and it has not been placed or routed for any FPGA.
 
 ## What it is
 
@@ -123,48 +122,63 @@ load retires with is still compared with the reference model's.
 The marks are the core's own word. A core that marked a device read as
 speculative would be caught only by the new check on the address.
 
-## What has been run (fourteenth run)
+## What has been run
 
-On the tree as committed at the time; all on `claude/wip-ooo`. Each line
-is a command anyone can rerun.
+`make ooo`, which `make check` runs. In the fifteenth run's final gate
+it printed, with nothing failing (the numbers are that run's):
 
-| | |
+| part of `make ooo` | what passed |
 |---|---|
-| `make isa isa-iverilog OOO=1 BUILD=build/ooo` | 78 of 78 official tests (rv32ui, mi, um, ua, uc), traces compared with the reference model, on both simulators |
-| `make directed OOO=1 BUILD=build/ooo` | 66 of 66 directed tests, both simulators |
-| `python3 scripts/run_random.py --sim verilator --seeds 0:200 [--stall 1000]` with `BUILD=build/ooo` | 200 of 200 random programs with interrupts match the reference model, with and without bus wait states |
-| `make smode-verilator OOO=1 BUILD=build/ooo` | supervisor build: 146 of 146 official tests (with the `v` environment), 65 directed, 200 random paging programs with and without wait states; again with a TLB of two entries. (Run before EARLY and the early store write were added; not rerun since) |
-| `make os-verilator OOO=1 BUILD=build/ooo` | the operating system boots on the SoC with this core and its 21 kernel tests pass. (Same remark) |
-| `make lint` | the core is clean under Verilator `-Wall` in three configurations |
+| `isa isa-iverilog` | 78 of 78 official tests (rv32ui, mi, um, ua, uc), traces compared with the reference model, on both simulators |
+| `directed` | 67 of 67 directed tests on both simulators |
+| `random coverage` | 200 of 200 random programs with interrupts match the reference model on both simulators (585,156 instructions, 15,552 interrupts); every coverage bin that is not waived is hit |
+| `stall` | all of the above again with random bus wait states, on both simulators (the random programs: 708,338 instructions, 24,424 interrupts) |
+| `mulslow norvc` | official, directed and random again with the four-bit multiplier and no branch prediction, and on a build without C with the one-bit multiplier (77 official, 69 directed, 200 random) |
+| `smode` | the supervisor build: 146 of 146 official tests (with the `v` environment), 66 directed, 200 random programs, 200 random paging programs (1,870,978 instructions, 34,435 interrupts) with and without wait states, on both simulators; on Verilator again with a TLB of two entries |
+| `soc-test` | the four C programs on the SoC, with and without compressed code, UART output compared |
+| `ooo-bench` | Dhrystone, CoreMark and the eight small benchmarks with verified results, cycle counts within the budgets `ooo` and `ooo-fast` of `tests/perf_budget.txt` |
+| `ooo-os` | the operating system on the SoC with this core: the 21 kernel tests, the boot, the 7 sessions typed at its shell and the 5 sets of pictures (115 pictures) that are run on the RTL, each as expected |
 
-Not run at all: `make ooo` as a whole (it also has the builds with the
-iterative multipliers and without C, the random programs on Icarus, the
-coverage check, `soc-test`, the sessions and pictures of the operating
-system); Lua; the filesystem's tests; anything on a netlist.
+Not run on this core: Lua's test suite and the Lua session, the
+filesystem's stress test as a separate run, the sessions on Icarus,
+anything on a netlist, and the formal checks (riscv-formal runs on
+`rtl/rv32_core.v` only; whether it can run on this core has not been
+tried).
 
-`make ooo-mutants` (48 injected bugs, `scripts/run_mutants.py --ooo
---first`), run once in this run: **47 of 48 caught** (30 by the official
-tests, 5 by the random programs, 4 by the directed tests, 4 only with
-bus wait states, 4 by the supervisor build), after the unchanged core
-passed every check in the same machinery. **One survived:**
-`o_early_load_survives`. With it, a speculative read that is still on the
-bus when a mispredicted branch drops its load is not cancelled, and its
-answer is written to a physical register that may by then belong to
-another instruction. Nothing in the tests has a load behind a
-mispredicted branch whose answer is late enough. That is a hole in the
-tests, not a harmless mutant, and X1 is not done before a test catches
-it. (The run began before the registers' reset was added, below, and
-copies the core afresh for each mutant, so some mutants had it and some
-did not; it changes nothing on Verilator, which is what the run uses.)
+## Injected bugs
 
-**A difference between the simulators, found by `make ooo` and fixed:**
-`misaligned_ram_end` passed on Verilator and hung on Icarus. A branch
-executed on a register nothing had written yet, before the trap that
-would have written it was taken; Icarus has an unknown value there and
-everything after it became unknown. All physical registers are now reset
-to zero.
+`make ooo-mutants` (`tests/ooo_mutants.txt`, 48 deliberate bugs in
+`rtl_ooo/rv32_core.v`; `scripts/run_mutants.py --ooo --first` builds the
+core with each and requires one of its checks to fail). Run in full in
+the fifteenth run on the core as it is: **48 of 48 caught** (30 by the
+official tests, 4 by the directed tests, 5 by the random programs, 5
+only with bus wait states, 4 by the supervisor build), after the
+unchanged core passed every check in the same machinery. `make check`
+itself only checks that all 48 still apply.
 
-## Figures so far
+One of them had survived the fourteenth run: `o_early_load_survives` (a
+speculative read that is still on the bus when a mispredicted branch
+drops its load is not cancelled; its answer is then written to a
+physical register, and marks as done a buffer entry, that may by then
+belong to the instruction at the branch's real target). The directed
+test `ooo_wrong_path_load` was written for it: 168 cases of a load
+behind a mispredicted branch, the read sent zero to six cycles before
+the branch executes, with something slow at the target. **It catches
+the bug only with bus wait states** (with seeds 1 to 5 of the
+testbench's generator, each tried by hand; the gate uses seed 2), and
+not without: on a bus that answers in the next cycle the answer is back
+before the target's first instruction is renamed, and then the stale
+write lands in an entry and a register nobody owns. So the bug needs a
+slow bus to do harm, and the test needs one to see it.
+
+**A difference between the simulators, found by `make ooo` in the
+fourteenth run and fixed:** `misaligned_ram_end` passed on Verilator and
+hung on Icarus. A branch executed on a register nothing had written yet,
+before the trap that would have written it was taken; Icarus has an
+unknown value there and everything after it became unknown. All physical
+registers are now reset to zero.
+
+## Figures
 
 From `scripts/bench.py` on the SoC with this core (`make ooo-bench`),
 iterative multiplier, rv32im code, beside the pipeline's from `make
@@ -186,6 +200,58 @@ go on (CoreMark). It loses a little where a branch depends on a load
 (`median` 1.20 against 1.11, `towers` 1.11 against 1.04): the load's data
 reaches a waiting branch a cycle later than in the pipeline.
 
+With the single-cycle multiplier (`ooo-fast`): Dhrystone the same 478.1
+cycles a run (the pipeline: 479.1, 1.188 DMIPS/MHz), CoreMark 337,578
+cycles an iteration, 2.962 iterations/s per MHz, against the pipeline's
+346,604 and 2.885.
+
+The operating system's 21 kernel tests take 32,741,141 clock cycles with
+this core and 32,805,161 with the pipeline: no difference to speak of.
+
+## Size
+
+`make ooo-synth-stat` (not in the gate; `scripts/synth_lut6.py`): both
+cores through yosys 0.71 `synth -flatten; abc -lut 6`, with
+`PMP_ENTRIES=4` and `MUL_FAST=1`, counted as six-input LUTs and
+flip-flops.
+
+| | LUT6 cells | flip-flops |
+|---|---|---|
+| pipeline | 10,605 | 2,806 |
+| out-of-order core | 76,743 | 15,296 |
+
+What that is and is not: a technology-independent count for comparing
+the two with each other. No block RAM, distributed RAM, carry chain or
+multiplier block is used, so every memory is flip-flops and multiplexers
+and the multiplier is LUTs; on a real FPGA the pipeline's register file
+and both multipliers would not be LUTs. (The pipeline on the Tang Nano
+9K, through the real flow and without PMP, is 6,168 four-input LUT
+sites.) Nothing was placed or routed and nothing is known about the
+clock. Read as an order of magnitude, the out-of-order core as written
+wants a device of about a hundred thousand six-input LUTs: that is an
+estimate from this count, not a result, and no device was tried.
+
+Why it is seven times the pipeline: nothing in it is written to be
+small. The 64 physical registers are read at nine places and written
+at four; every field of the 32 reorder-buffer entries is a register
+array read at the head, at each execution unit and by loops over all
+entries (the store search for a load, the undoing of renaming); the
+issue queue is closed up every cycle. A design meant for an FPGA would
+keep most of that in RAM.
+
+The yosys that Ubuntu 24.04 packages (0.33) could not do it: it was
+killed at 13.8 GB on the out-of-order core. `make synth-stat
+OOO=1` (the Gowin mapping, with that yosys) therefore does not work for
+this core.
+
+**Found by that synthesis, not fixed in this run:** yosys warns of two
+drivers on one 32-bit register. It is the loop variable `i`, which the
+core uses both in a combinational block (the selection loop, which
+leaves it at -1) and in the clocked block. No logic reads it outside a
+loop, both simulators and Verilator's lint accept it, and the netlist is
+not affected, but one variable should not be shared between two blocks.
+To be given variables of their own at the next change to the core.
+
 How it got there, each step measured on Dhrystone (cycles per run) and
 CoreMark (cycles per iteration):
 
@@ -198,7 +264,7 @@ CoreMark (cycles per iteration):
 
 ## Other open cores, as their authors publish them
 
-For the README's comparison (not yet written). Each figure was read from
+Used in the README's comparison. Each figure was read from
 the project's own README on 2026-12-08, not remembered; one that I had
 remembered (VexRiscv, 1.44 DMIPS/MHz) was wrong.
 
@@ -217,22 +283,14 @@ BOOM is a 64-bit core; and this project's CoreMark figure is from 40
 iterations in simulation, which CoreMark's own rules do not accept as a
 score.
 
-## Still to do for X1
+## Left open after X1
 
-1. `make ooo` green in one run, and in `make check` (it will lengthen the
-   gate: measure, and choose what the gate runs of it).
-2. Every injected bug caught: a directed test for `o_early_load_survives`
-   (a load behind a mispredicted branch, bus wait states, the freed
-   register taken again at once), then the whole list again.
-3. The supervisor suites, the OS and Icarus again on the final RTL.
-4. Size: yosys cell counts for a larger FPGA (`make synth-stat` with this
-   core), stated as counts, not as a fit.
-5. README: its figures beside the pipeline's and beside published figures
-   of other open cores, each with its source. The sources have to be
-   read, not remembered.
-6. `docs/ARCHITECTURE.md`: a pointer here.
-7. The formal checks (riscv-formal) run on `rtl/rv32_core.v` only. Whether
-   they can run on this core has not been tried.
+1. The loop variable shared between two blocks (above).
+2. The formal checks have not been tried on this core.
+3. Lua and the filesystem's stress run have not been run on it.
+4. `make ooo` adds to the gate everything the pipeline's own stages
+   cost, again. If the gate becomes too long, the candidates to leave to
+   `make ooo` alone are its Icarus runs of the random programs.
 
 ## Ideas not tried
 
