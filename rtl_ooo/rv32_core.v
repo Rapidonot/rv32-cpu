@@ -310,7 +310,7 @@ module rv32_core #(
     wire [3:0]   f_err2;                // (slot 0's is id_fetch_err2)
     /* verilator lint_on UNUSEDSIGNAL */
     wire [127:0] f_pc, f_raw;
-    wire [2:0]   nd;                    // how many of them are renamed in this cycle
+    reg  [2:0]   nd;                    // how many of them are renamed in this cycle
     generate
         if (OWN_FETCH != 0) begin : own_fetch
             // Four are cut from the buffer; the core takes the first.
@@ -687,21 +687,39 @@ module rv32_core #(
     reg  [2:0]  g_n, g_dst, g_iq;
     reg         g_open;
     integer     gk;
+    // (Each is given its value once, at the end: a store in the middle of the
+    // block would show the logic behind it a value that is not the answer,
+    // which costs an event-driven simulator the work of following it.)
+    // (The block's results go through variables of its own, the *_t, and
+    // are given to the signals other logic reads once, at its end. Stored
+    // in the middle of a loop, a value that is not yet the answer is shown
+    // to everything behind it, and an event-driven simulator follows it:
+    // Icarus Verilog ran the fetch unit's blocks three times as often.)
+    reg [3:0] go_t;
+    reg [1:0] kc_t;
+    reg c_v_t;
     always @* begin
-        go = 4'd0; g_n = 3'd0; g_dst = 3'd0; g_iq = 3'd0; kc = 2'd0; c_v = 1'b0;
+        go_t = 4'd0; g_n = 3'd0; g_dst = 3'd0; g_iq = 3'd0; kc_t = 2'd0; c_v_t = 1'b0;
         g_open = !flush && !halt;
         for (gk = 0; gk < 4; gk = gk + 1) begin
-            if (g_open && gk < DISPATCH_W && f_valid[gk] && s_ok[gk] &&
+            // (Whether there is anything in the slot to take is asked
+            // first and alone: a simulator evaluates every term of an
+            // expression, and for an empty slot, or one past where the
+            // group stopped, the others need not be.)
+            if (!(g_open && gk < DISPATCH_W && f_valid[gk])) begin
+                g_open = 1'b0;
+            end else
+            if (s_ok[gk] &&
                 count + {{(RB-2){1'b0}}, g_n} < NR[RB:0] &&
                 (!s_dest[gk] || {{(PB-2){1'b0}}, g_dst} < fl_free) &&
                 (s_athead[gk] || iq_n + {2'd0, g_iq} < IQ_SIZE[4:0])) begin
-                go[gk] = 1'b1;
+                go_t[gk] = 1'b1;
                 g_n    = g_n + 3'd1;
                 if (s_dest[gk])    g_dst = g_dst + 3'd1;
                 if (!s_athead[gk]) g_iq  = g_iq + 3'd1;
                 if (s_jal[gk] || s_jalr[gk] || s_branch[gk]) begin
-                    kc = gk[1:0];
-                    c_v = 1'b1;
+                    kc_t = gk[1:0];
+                    c_v_t = 1'b1;
                     g_open = 1'b0;      // one prediction a cycle
                 end
                 if (s_athead[gk])
@@ -710,8 +728,11 @@ module rv32_core #(
                 g_open = 1'b0;
             end
         end
+        go  = go_t;
+        kc  = kc_t;
+        c_v = c_v_t;
+        nd  = g_n;
     end
-    assign nd       = g_n;
     assign dispatch = go[0];
 
     // Renaming: sources from the table, or from an instruction earlier
@@ -790,35 +811,51 @@ module rv32_core #(
     reg               sel_ctl_v, q_ctl;
     reg [1:0]         sel_xn;
     integer           si;
+    reg sel_alu_v_t;
+    reg sel_md_v_t;
+    reg sel_mem_v_t;
+    reg [4:0] sel_alu_t;
+    reg [4:0] sel_md_t;
+    reg [4:0] sel_mem_t;
+    reg [1:0] sel_x_v_t;
+    reg [9:0] sel_x_t;
     always @* begin
-        sel_md_v = 1'b0; sel_mem_v = 1'b0; sel_ctl_v = 1'b0;
-        sel_md = 5'd0; sel_mem = 5'd0; sel_alu = 5'd0;
+        sel_md_v_t = 1'b0; sel_mem_v_t = 1'b0; sel_ctl_v = 1'b0;
+        sel_md_t = 5'd0; sel_mem_t = 5'd0; sel_alu_t = 5'd0;
         for (i = IQ_SIZE - 1; i >= 0; i = i - 1) begin
             if (q_v[i] && q_r1[i] && q_r2[i]) begin
                 if (q_k[i] == K_ALU && (r_branch[q_rob[i]] || r_jal[q_rob[i]] || r_jalr[q_rob[i]])) begin
                     sel_ctl_v = 1'b1;
-                    sel_alu   = i[4:0];
+                    sel_alu_t   = i[4:0];
                 end
-                if (q_k[i] == K_MD)  begin sel_md_v  = 1'b1; sel_md  = i[4:0]; end
-                if (q_k[i] == K_LOAD || q_k[i] == K_STORE) begin sel_mem_v = 1'b1; sel_mem = i[4:0]; end
+                if (q_k[i] == K_MD)  begin sel_md_v_t  = 1'b1; sel_md_t  = i[4:0]; end
+                if (q_k[i] == K_LOAD || q_k[i] == K_STORE) begin sel_mem_v_t = 1'b1; sel_mem_t = i[4:0]; end
             end
         end
-        sel_alu_v = sel_ctl_v;
-        sel_x_v = 2'd0; sel_x = 10'd0; sel_xn = 2'd0; q_ctl = 1'b0;
+        sel_alu_v_t = sel_ctl_v;
+        sel_x_v_t = 2'd0; sel_x_t = 10'd0; sel_xn = 2'd0; q_ctl = 1'b0;
         for (si = 0; si < IQ_SIZE; si = si + 1) begin
             q_ctl = r_branch[q_rob[si]] || r_jal[q_rob[si]] || r_jalr[q_rob[si]];
             if (q_v[si] && q_r1[si] && q_r2[si] && q_k[si] == K_ALU && !q_ctl) begin
-                if (!sel_alu_v) begin
-                    sel_alu_v = 1'b1;
-                    sel_alu   = si[4:0];
+                if (!sel_alu_v_t) begin
+                    sel_alu_v_t = 1'b1;
+                    sel_alu_t   = si[4:0];
                 end else if (sel_xn < MORE_ALUS[1:0]) begin
-                    sel_x_v[sel_xn[0]]        = 1'b1;
-                    if (sel_xn[0]) sel_x[9:5] = si[4:0];
-                    else           sel_x[4:0] = si[4:0];
+                    sel_x_v_t[sel_xn[0]]        = 1'b1;
+                    if (sel_xn[0]) sel_x_t[9:5] = si[4:0];
+                    else           sel_x_t[4:0] = si[4:0];
                     sel_xn = sel_xn + 2'd1;
                 end
             end
         end
+        sel_alu_v = sel_alu_v_t;
+        sel_md_v = sel_md_v_t;
+        sel_mem_v = sel_mem_v_t;
+        sel_alu = sel_alu_t;
+        sel_md = sel_md_t;
+        sel_mem = sel_mem_t;
+        sel_x_v = sel_x_v_t;
+        sel_x = sel_x_t;
     end
 
     // ---- the other ALUs: arithmetic, LUI, AUIPC
@@ -1234,21 +1271,31 @@ module rv32_core #(
     reg [31:0]    o_data;
     reg [RB-1:0]  o_idx;
     wire [RB-1:0] m_dist = m_rob - head;
+    reg o_unknown_t;
+    reg o_hit_t;
+    reg [3:0] o_lanes_t;
+    reg [31:0] o_data_t;
     always @* begin
-        o_unknown = 1'b0; o_hit = 1'b0; o_lanes = 4'd0; o_data = 32'd0; o_idx = {RB{1'b0}};
+        o_unknown_t = 1'b0; o_hit_t = 1'b0; o_lanes_t = 4'd0; o_data_t = 32'd0; o_idx = {RB{1'b0}};
+        // (Only a load asks: m_load, below, is all that uses the answer.)
+        if (sel_mem_v && m_is_ld)
         for (j = 0; j < NR; j = j + 1) begin
-            o_idx = head + j[RB-1:0];
             if (j[RB-1:0] < m_dist) begin
+            o_idx = head + j[RB-1:0];
                 if (r_amo[o_idx] || r_sc[o_idx] || (r_store[o_idx] && !r_sknown[o_idx]))
-                    o_unknown = 1'b1;
+                    o_unknown_t = 1'b1;
                 else if (r_store[o_idx] && r_pword[o_idx] == d_pword && (r_lanes[o_idx] & m_lanes8[3:0]) != 4'd0) begin
                     // The youngest such store is what the load would see.
-                    o_hit   = 1'b1;
-                    o_lanes = r_lanes[o_idx];
-                    o_data  = r_mdata[o_idx];
+                    o_hit_t   = 1'b1;
+                    o_lanes_t = r_lanes[o_idx];
+                    o_data_t  = r_mdata[o_idx];
                 end
             end
         end
+        o_unknown = o_unknown_t;
+        o_hit = o_hit_t;
+        o_lanes = o_lanes_t;
+        o_data = o_data_t;
     end
     wire          o_covers = o_hit && (o_lanes & m_lanes8[3:0]) == m_lanes8[3:0];
 
@@ -1434,35 +1481,45 @@ module rv32_core #(
         trains = r_branch[x] || (r_jalr[x] && !r_ret[x]);
     endfunction
     reg  [RW-1:0] x_go;                 // bit s: the entry s behind the head retires too (bit 0 is not used)
-    reg           x_open;
+    reg           x_open, x_fit;
     reg  [RB-1:0] x_idx;
     reg  [RB:0]   x_cnt;
     integer       s;
+    reg [RW-1:0] x_go_t;
+    reg [3:0] x_n_t;
+    reg tr_used_t;
+    reg [RB-1:0] tr_idx_t;
     always @* begin
-        x_go    = {RW{1'b0}};
-        x_n     = 4'd0;
+        x_go_t    = {RW{1'b0}};
+        x_n_t     = 4'd0;
         x_cnt   = {{RB{1'b0}}, 1'b1};       // with the head
         // Not behind a head that drops everything, and not while an
         // interrupt waits: that is taken on the head, alone.
         x_open  = c_ok && !flush && !irq_pending;
-        tr_used = h_plain && trains(head);
-        tr_idx  = head;
+        tr_used_t = h_plain && trains(head);
+        tr_idx_t  = head;
         x_idx   = head;
         for (s = 1; s < RW; s = s + 1) begin
             x_idx = head + s[RB-1:0];
-            if (x_open && x_cnt < count && plain_at(x_idx) &&
-                !(trains(x_idx) && tr_used)) begin
-                x_go[s] = 1'b1;
-                x_n     = x_n + 4'd1;
+            x_fit = 1'b0;
+            if (x_open && x_cnt < count)
+                x_fit = plain_at(x_idx) && !(trains(x_idx) && tr_used_t);
+            if (x_fit) begin
+                x_go_t[s] = 1'b1;
+                x_n_t     = x_n_t + 4'd1;
                 x_cnt   = x_cnt + 1'b1;
                 if (trains(x_idx)) begin
-                    tr_used = 1'b1;
-                    tr_idx  = x_idx;
+                    tr_used_t = 1'b1;
+                    tr_idx_t  = x_idx;
                 end
             end else begin
                 x_open = 1'b0;
             end
         end
+        x_go = x_go_t;
+        x_n = x_n_t;
+        tr_used = tr_used_t;
+        tr_idx = tr_idx_t;
     end
     wire [3:0]    n_ok   = {3'd0, c_ok} + x_n;          // retire without trapping
     wire [3:0]    n_ret  = {3'd0, commit} + x_n;        // leave the buffer
@@ -1688,7 +1745,9 @@ module rv32_core #(
             /* verilator lint_off BLKSEQ */
             n = 5'd0;
             for (i = 0; i < IQ_SIZE; i = i + 1) begin
-                keep = q_v[i] && !(go_alu && sel_alu == i[4:0]) && !(go_md && sel_md == i[4:0]) &&
+                keep = 1'b0;
+                if (q_v[i])
+                keep = !(go_alu && sel_alu == i[4:0]) && !(go_md && sel_md == i[4:0]) &&
                        !(sel_x_v[0] && sel_x[4:0] == i[4:0]) && !(sel_x_v[1] && sel_x[9:5] == i[4:0]) &&
                        !(go_mem && !(m_fwd && !m_fwd_go) && sel_mem == i[4:0]) &&
                        !(early && younger(q_rob[i], head, a_age));

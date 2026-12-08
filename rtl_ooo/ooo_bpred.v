@@ -108,23 +108,15 @@ module ooo_bpred #(
             // The history folded onto the width of an index and of a tag
             // (twice, with different widths, so that two histories that
             // fold alike one way seldom do the other).
-            reg [T_BITS-1:0]   p_fi, u_fi;
-            reg [TAG_BITS-1:0] p_ft, u_ft;
-            reg [TAG_BITS-2:0] p_fs, u_fs;
-            integer k;
-            always @* begin
-                p_fi = {T_BITS{1'b0}};       u_fi = {T_BITS{1'b0}};
-                p_ft = {TAG_BITS{1'b0}};     u_ft = {TAG_BITS{1'b0}};
-                p_fs = {(TAG_BITS-1){1'b0}}; u_fs = {(TAG_BITS-1){1'b0}};
-                for (k = 0; k < L; k = k + 1) begin
-                    p_fi[k % T_BITS]         = p_fi[k % T_BITS]         ^ p_ghr[k];
-                    u_fi[k % T_BITS]         = u_fi[k % T_BITS]         ^ u_ghr[k];
-                    p_ft[k % TAG_BITS]       = p_ft[k % TAG_BITS]       ^ p_ghr[k];
-                    u_ft[k % TAG_BITS]       = u_ft[k % TAG_BITS]       ^ u_ghr[k];
-                    p_fs[k % (TAG_BITS - 1)] = p_fs[k % (TAG_BITS - 1)] ^ p_ghr[k];
-                    u_fs[k % (TAG_BITS - 1)] = u_fs[k % (TAG_BITS - 1)] ^ u_ghr[k];
-                end
-            end
+            wire [T_BITS-1:0]   p_fi, u_fi;
+            wire [TAG_BITS-1:0] p_ft, u_ft;
+            wire [TAG_BITS-2:0] p_fs, u_fs;
+            ooo_fold #(.GH(GH), .L({24'd0, L}), .W(T_BITS))       fold_pi (.h(p_ghr), .y(p_fi));
+            ooo_fold #(.GH(GH), .L({24'd0, L}), .W(T_BITS))       fold_ui (.h(u_ghr), .y(u_fi));
+            ooo_fold #(.GH(GH), .L({24'd0, L}), .W(TAG_BITS))     fold_pt (.h(p_ghr), .y(p_ft));
+            ooo_fold #(.GH(GH), .L({24'd0, L}), .W(TAG_BITS))     fold_ut (.h(u_ghr), .y(u_ft));
+            ooo_fold #(.GH(GH), .L({24'd0, L}), .W(TAG_BITS - 1)) fold_ps (.h(p_ghr), .y(p_fs));
+            ooo_fold #(.GH(GH), .L({24'd0, L}), .W(TAG_BITS - 1)) fold_us (.h(u_ghr), .y(u_fs));
             wire [T_BITS-1:0]   p_i = p_a[T_BITS-1:0] ^ p_a[2*T_BITS-1:T_BITS] ^ p_fi;
             wire [T_BITS-1:0]   u_i = u_a[T_BITS-1:0] ^ u_a[2*T_BITS-1:T_BITS] ^ u_fi;
             wire [TAG_BITS-1:0] p_t = p_a[TAG_BITS-1:0] ^ p_ft ^ {p_fs, 1'b0};
@@ -160,16 +152,25 @@ module ooo_bpred #(
     // said without it.
     reg p_pv, p_pp, p_alt, p_weak;
     integer i;
+    // (Results through the *_t, as for the group in rv32_core.v.)
+    reg p_pv_t;
+    reg p_pp_t;
+    reg p_alt_t;
+    reg p_weak_t;
     always @* begin
-        p_pv = 1'b0; p_pp = p_bim[1]; p_alt = p_bim[1]; p_weak = 1'b0;
+        p_pv_t = 1'b0; p_pp_t = p_bim[1]; p_alt_t = p_bim[1]; p_weak_t = 1'b0;
         for (i = 0; i < NT; i = i + 1) begin
             if (p_hit[i]) begin
-                p_alt  = p_pp;
-                p_pp   = p_ctr[3*i + 2];
-                p_weak = (p_ctr[3*i +: 3] == 3'd3 || p_ctr[3*i +: 3] == 3'd4) && p_use[2*i +: 2] == 2'd0;
-                p_pv   = 1'b1;
+                p_alt_t  = p_pp_t;
+                p_pp_t   = p_ctr[3*i + 2];
+                p_weak_t = (p_ctr[3*i +: 3] == 3'd3 || p_ctr[3*i +: 3] == 3'd4) && p_use[2*i +: 2] == 2'd0;
+                p_pv_t   = 1'b1;
             end
         end
+        p_pv = p_pv_t;
+        p_pp = p_pp_t;
+        p_alt = p_alt_t;
+        p_weak = p_weak_t;
     end
     assign p_known = p_pv || p_bim[2];
     assign p_taken = (p_pv && p_weak) ? p_alt : p_pp;
@@ -179,33 +180,45 @@ module ooo_bpred #(
     reg [3:0] u_prov;                   // the table that decided (if u_pv)
     integer j, j2;
     wire      u_final = (u_pv && u_weak) ? u_alt : u_pp;
+    reg u_pv_t;
+    reg u_pp_t;
+    reg u_alt_t;
+    reg u_weak_t;
+    reg [3:0] u_prov_t;
     always @* begin
-        u_pv = 1'b0; u_pp = u_bim[1]; u_alt = u_bim[1]; u_weak = 1'b0; u_prov = 4'd0;
+        u_pv_t = 1'b0; u_pp_t = u_bim[1]; u_alt_t = u_bim[1]; u_weak_t = 1'b0; u_prov_t = 4'd0;
         for (j = 0; j < NT; j = j + 1) begin
             if (u_hit[j]) begin
-                u_alt  = u_pp;
-                u_pp   = u_ctr[3*j + 2];
-                u_weak = (u_ctr[3*j +: 3] == 3'd3 || u_ctr[3*j +: 3] == 3'd4) && u_use[2*j +: 2] == 2'd0;
-                u_pv   = 1'b1;
-                u_prov = j[3:0];
+                u_alt_t  = u_pp_t;
+                u_pp_t   = u_ctr[3*j + 2];
+                u_weak_t = (u_ctr[3*j +: 3] == 3'd3 || u_ctr[3*j +: 3] == 3'd4) && u_use[2*j +: 2] == 2'd0;
+                u_pv_t   = 1'b1;
+                u_prov_t = j[3:0];
             end
         end
+        u_pv = u_pv_t;
+        u_pp = u_pp_t;
+        u_alt = u_alt_t;
+        u_weak = u_weak_t;
+        u_prov = u_prov_t;
     end
+    reg [2*NT-1:0] w_op_t;
+    reg [1:0] train_use_t;
     always @* begin
-        w_op      = {(2*NT){1'b0}};
+        w_op_t      = {(2*NT){1'b0}};
         u_found   = 1'b0;
-        train_use = 2'd0;
+        train_use_t = 2'd0;
         for (j2 = 0; j2 < NT; j2 = j2 + 1) begin
             if (u_valid && u_pv && u_prov == j2[3:0]) begin
                 // The entry that decided: its counter follows the outcome;
                 // it is the more useful for having been right where the
                 // alternative was wrong, and the less for the opposite.
-                train_use = u_use[2*j2 +: 2];
+                train_use_t = u_use[2*j2 +: 2];
                 if (u_pp != u_alt) begin
-                    if (u_pp == u_taken) train_use = (train_use == 2'd3) ? 2'd3 : train_use + 2'd1;
-                    else                 train_use = (train_use == 2'd0) ? 2'd0 : train_use - 2'd1;
+                    if (u_pp == u_taken) train_use_t = (train_use_t == 2'd3) ? 2'd3 : train_use_t + 2'd1;
+                    else                 train_use_t = (train_use_t == 2'd0) ? 2'd0 : train_use_t - 2'd1;
                 end
-                w_op[2*j2 +: 2] = OP_TRAIN;
+                w_op_t[2*j2 +: 2] = OP_TRAIN;
             end else if (u_valid && u_final != u_taken && (!u_pv || j2[3:0] > u_prov) && !u_found) begin
                 // Mispredicted: the branch gets an entry in one table with
                 // a longer history, the first whose entry is of no use to
@@ -214,12 +227,14 @@ module ooo_bpred #(
                 // be free another time.
                 if (u_use[2*j2 +: 2] == 2'd0) begin
                     u_found = 1'b1;
-                    w_op[2*j2 +: 2] = OP_ALLOC;
+                    w_op_t[2*j2 +: 2] = OP_ALLOC;
                 end else begin
-                    w_op[2*j2 +: 2] = OP_LESS;
+                    w_op_t[2*j2 +: 2] = OP_LESS;
                 end
             end
         end
+        w_op = w_op_t;
+        train_use = train_use_t;
     end
 
     always @(posedge clk) begin

@@ -170,20 +170,22 @@ module ooo_fetch #(
     reg  [31:0] hw;
     reg  [2:0]  fo;
     integer     a;
+    // (Results through the *_t, as for the group in rv32_core.v.)
+    reg [3:0] in_n_t;
     always @* begin
         for (a = 0; a < 8; a = a + 1)
             in_p[a] = 17'd0;
-        in_n = 4'd0;
+        in_n_t = 4'd0;
         hw   = 32'd0;
         fo   = 3'd0;
         if (arriving) begin
             if (pending_skip) begin
                 in_p[0] = {rsp_err, rsp_rdata[31:16]};
-                in_n    = 4'd1;
+                in_n_t    = 4'd1;
             end else begin
                 in_p[0] = {rsp_err, rsp_rdata[15:0]};
                 in_p[1] = {rsp_err, rsp_rdata[31:16]};
-                in_n    = 4'd2;
+                in_n_t    = 4'd2;
             end
         end else begin
             for (a = 0; a < 4; a = a + 1) begin
@@ -191,14 +193,15 @@ module ooo_fetch #(
                     fo = f2_word[2:0] + a[2:0];
                     hw = f2_data[{fo, 5'd0} +: 32];
                     if (!(a == 0 && f2_skip)) begin
-                        in_p[in_n[2:0]] = {1'b0, hw[15:0]};
-                        in_n = in_n + 4'd1;
+                        in_p[in_n_t[2:0]] = {1'b0, hw[15:0]};
+                        in_n_t = in_n_t + 4'd1;
                     end
-                    in_p[in_n[2:0]] = {1'b0, hw[31:16]};
-                    in_n = in_n + 4'd1;
+                    in_p[in_n_t[2:0]] = {1'b0, hw[31:16]};
+                    in_n_t = in_n_t + 4'd1;
                 end
             end
         end
+        in_n = in_n_t;
     end
 
     // ---------------- the instructions at the head
@@ -218,6 +221,12 @@ module ooo_fetch #(
     reg         o_open, o_c;
     reg  [16:0] p0, p1;
     integer     k;
+    reg [FW-1:0] out_valid_t;
+    reg [32*FW-1:0] out_pc_t;
+    reg [32*FW-1:0] out_insn_t;
+    reg [FW-1:0] out_err_t;
+    reg [FW-1:0] out_err2_t;
+    reg [4*FW-1:0] ends_t;
     always @* begin
         pos    = 4'd0;
         o_open = !flush;
@@ -227,29 +236,37 @@ module ooo_fetch #(
             o_c = (RVC != 0) && p0[1:0] != 2'b11;
             // (One whose first parcel could not be fetched is handed over
             // at once, as a failure.)
-            out_pc[32*k +: 32]   = {head_pc + {27'd0, pos}, 1'b0};
-            out_insn[32*k +: 32] = {p1[15:0], p0[15:0]};
+            out_pc_t[32*k +: 32]   = {head_pc + {27'd0, pos}, 1'b0};
+            out_insn_t[32*k +: 32] = {p1[15:0], p0[15:0]};
             if (o_open && {3'd0, pos} + ((o_c || p0[16]) ? 7'd1 : 7'd2) <= total) begin
-                out_valid[k] = 1'b1;
+                out_valid_t[k] = 1'b1;
                 pos = pos + ((o_c || p0[16]) ? 4'd1 : 4'd2);
             end else begin
-                out_valid[k] = 1'b0;
+                out_valid_t[k] = 1'b0;
                 o_open = 1'b0;
             end
-            out_err[k]           = p0[16] || (!o_c && p1[16]);
-            out_err2[k]          = !p0[16];
-            ends[4*k +: 4] = pos;
+            out_err_t[k]           = p0[16] || (!o_c && p1[16]);
+            out_err2_t[k]          = !p0[16];
+            ends_t[4*k +: 4] = pos;
         end
+        out_valid = out_valid_t;
+        out_pc = out_pc_t;
+        out_insn = out_insn_t;
+        out_err = out_err_t;
+        out_err2 = out_err2_t;
+        ends = ends_t;
     end
     // Parcels of the `take` first instructions. (Apart from the above,
     // which the core's `take` itself depends on.)
     reg  [3:0]  used;
     integer     u;
+    reg [3:0] used_t;
     always @* begin
-        used = 4'd0;
+        used_t = 4'd0;
         for (u = 0; u < FW; u = u + 1)
             if (u[2:0] < take)
-                used = ends[4*u +: 4];
+                used_t = ends[4*u +: 4];
+        used = used_t;
     end
 
     // ---------------- what next
