@@ -1,0 +1,1316 @@
+// rv32_ooo_core.v - the out-of-order core (roadmap X1; docs/OOO.md).
+//
+// The module is called rv32_core and has the ports and parameters of the
+// pipeline (rtl/rv32_core.v), so that every testbench and the SoC take
+// either: a build reads this file instead of that one, and everything else
+// of rtl/ (fetch, decode, ALU, multiplier, CSRs, MMU, PMP), which this core
+// uses unchanged. The privileged architecture is therefore the pipeline's
+// by construction: the same rv32_csr, rv32_mmu and rv32_pmp.
+//
+// One instruction a cycle is renamed and one retired; in between they
+// execute as their operands arrive.
+//
+//   front     rv32_fetch, decode, static prediction, as in the pipeline
+//   rename    32 registers onto NP physical ones (rat, free list); an
+//             entry in the reorder buffer (rob); for most instructions an
+//             entry in the issue queue (iq)
+//   execute   out of the issue queue, oldest ready first of its kind:
+//               - ALU, branches and jumps: one cycle
+//               - multiply and divide: rv32_muldiv, one at a time
+//               - loads: speculatively, if the address is in the TLB, is
+//                 allowed, and lies where reading has no side effect
+//                 (SPEC_BASE/SPEC_MASK): from an older store still in the
+//                 buffer that covers it, else from the bus. Never past an
+//                 older store whose address is not known.
+//               - stores: only "captured" here (address translated, data
+//                 kept), for the loads behind them
+//   retire    at the head of the reorder buffer, in order. Here, and only
+//             here, happens everything that cannot be taken back: stores
+//             are written; loads that could not be done speculatively
+//             are done (a TLB miss, a fault, two words, a device); LR, SC
+//             and the AMOs; CSR instructions, returns, SFENCE.VMA,
+//             FENCE.I; traps and interrupts. This part is the pipeline's
+//             EX and MEM stages again, one instruction at a time.
+//
+// Recovery is one mechanism: when an instruction retires that the
+// instructions behind it must not have followed (a mispredicted branch or
+// jump, a trap, anything that changes CSRs or translations), everything
+// younger is dropped, the rename table goes back to the retired one
+// (crat), and the fetch restarts. Simple, and slow for branches: a
+// mispredicted branch is only acted on when it retires.
+//
+// What speculation may touch: physical registers, the TLB (never: only
+// retiring instructions ask for page-table walks for data), and the data
+// bus with reads inside the SPEC region. Requests on the data bus still
+// come one at a time, and one that was offered is offered until accepted
+// (bus rules 3 and 5); a speculative read that is no longer wanted is
+// completed and its answer dropped.
+`default_nettype none
+
+module rv32_core #(
+    parameter [31:0] RESET_PC = 32'h8000_0000,
+    parameter        PMP_ENTRIES = 4,
+    parameter        MUL_FAST = 1,
+    parameter        MUL_BITS = 4,
+    parameter        RVC = 1,
+    parameter        BPRED = 1,
+    parameter        SUPERVISOR = 0,
+    parameter        TLB_ENTRIES = 16,
+    // Reorder buffer entries (2^ROB_BITS), physical registers (2^PREG_BITS,
+    // more than 32), issue queue entries.
+    parameter        ROB_BITS = 5,
+    parameter        PREG_BITS = 6,
+    parameter        IQ_SIZE = 16,
+    // Where a load may be made before it is known to retire: physical
+    // addresses a with (a & SPEC_MASK) == SPEC_BASE. That must be memory:
+    // reading it changes nothing.
+    parameter [31:0] SPEC_BASE = 32'h8000_0000,
+    parameter [31:0] SPEC_MASK = 32'hf000_0000
+) (
+    input  wire        clk,
+    input  wire        rst,
+
+    output wire        ibus_req_valid,
+    input  wire        ibus_req_ready,
+    output wire [31:0] ibus_req_addr,
+    input  wire        ibus_rsp_valid,
+    input  wire        ibus_rsp_err,
+    input  wire [31:0] ibus_rsp_rdata,
+
+    output wire        dbus_req_valid,
+    input  wire        dbus_req_ready,
+    output wire [31:0] dbus_req_addr,
+    output wire [31:0] dbus_req_wdata,
+    output wire [3:0]  dbus_req_wstrb,
+    input  wire        dbus_rsp_valid,
+    input  wire        dbus_rsp_err,
+    input  wire [31:0] dbus_rsp_rdata,
+    output wire        dbus_req_ptw,
+
+    input  wire        irq_software,
+    input  wire        irq_timer,
+    input  wire        irq_external,
+
+    output wire        rvfi_valid,
+    output wire        rvfi_trap,
+    output wire [31:0] rvfi_cause,
+    output wire [31:0] rvfi_tval,
+    output wire        rvfi_csr_wen,
+    output wire [11:0] rvfi_csr_addr,
+    output wire [31:0] rvfi_csr_wdata,
+    output wire [31:0] rvfi_insn,
+    output wire [31:0] rvfi_pc_rdata,
+    output wire [31:0] rvfi_pc_wdata,
+    output wire [4:0]  rvfi_rs1_addr,
+    output wire [4:0]  rvfi_rs2_addr,
+    output wire [31:0] rvfi_rs1_rdata,
+    output wire [31:0] rvfi_rs2_rdata,
+    output wire [4:0]  rvfi_rd_addr,
+    output wire [31:0] rvfi_rd_wdata,
+    output wire [31:0] rvfi_mem_addr,
+    output wire [3:0]  rvfi_mem_rmask,
+    output wire [3:0]  rvfi_mem_wmask,
+    output wire [31:0] rvfi_mem_rdata,
+    output wire [31:0] rvfi_mem_wdata,
+    output wire [29:0] rvfi_mem_pword1,
+    output wire [29:0] rvfi_mem_pword2
+);
+    localparam S  = SUPERVISOR != 0;
+    localparam NR = 1 << ROB_BITS;
+    localparam NP = 1 << PREG_BITS;
+    localparam RB = ROB_BITS;
+    localparam PB = PREG_BITS;
+
+    localparam [3:0] CAUSE_FETCH_MISALIGNED = 4'd0,
+                     CAUSE_FETCH_ACCESS     = 4'd1,
+                     CAUSE_ILLEGAL          = 4'd2,
+                     CAUSE_BREAKPOINT       = 4'd3,
+                     CAUSE_LOAD_MISALIGNED  = 4'd4,
+                     CAUSE_LOAD_ACCESS      = 4'd5,
+                     CAUSE_STORE_MISALIGNED = 4'd6,
+                     CAUSE_STORE_ACCESS     = 4'd7,
+                     CAUSE_ECALL_M          = 4'd11,
+                     CAUSE_FETCH_PAGE       = 4'd12,
+                     CAUSE_LOAD_PAGE        = 4'd13,
+                     CAUSE_STORE_PAGE       = 4'd15;
+    localparam [1:0] PRV_U = 2'b00, PRV_S = 2'b01, PRV_M = 2'b11;
+
+    // Kinds of issue-queue entry.
+    localparam [1:0] K_ALU = 2'd0, K_MD = 2'd1, K_LOAD = 2'd2, K_STORE = 2'd3;
+
+    integer i, j;
+
+    // =================================================================
+    // The reorder buffer
+    // =================================================================
+    reg [RB-1:0] head, tail;
+    reg [RB:0]   count;
+    wire         rob_full  = count == NR[RB:0];
+    wire         rob_empty = count == {(RB+1){1'b0}};
+
+    reg [31:0]   r_pc    [0:NR-1];
+    reg [31:0]   r_insn  [0:NR-1];      // as fetched: 16 bits, zero-extended, if compressed
+    reg [31:0]   r_imm   [0:NR-1];
+    reg [31:0]   r_npc   [0:NR-1];      // where execution goes after it
+    reg [4:0]    r_rd    [0:NR-1];
+    reg [4:0]    r_rs1   [0:NR-1];      // 0 if the instruction does not read one
+    reg [4:0]    r_rs2   [0:NR-1];
+    reg [PB-1:0] r_preg  [0:NR-1];      // the physical register it writes
+    reg [PB-1:0] r_opreg [0:NR-1];      // the one rd had before
+    reg [PB-1:0] r_ps1   [0:NR-1];
+    reg [PB-1:0] r_ps2   [0:NR-1];
+    reg [2:0]    r_f3    [0:NR-1];
+    reg [3:0]    r_cause [0:NR-1];      // of a trap known at decode
+    reg [3:0]    r_ecause[0:NR-1];      // of one found in execution
+    reg [31:0]   r_etval [0:NR-1];
+    reg [31:0]   r_maddr [0:NR-1];      // a speculative load's address / a captured store's
+    reg [29:0]   r_pword [0:NR-1];      // physical word of that
+    reg [3:0]    r_lanes [0:NR-1];      // byte lanes of that word
+    reg [31:0]   r_mdata [0:NR-1];      // load: what was read, moved down; store: the word's lanes
+    reg [NR-1:0] r_rdw;                 // writes a physical register
+    reg [NR-1:0] r_done;
+    reg [NR-1:0] r_pred;                // predicted taken at decode
+    reg [NR-1:0] r_misp;                // went the other way
+    reg [NR-1:0] r_trap;                // traps, known at decode
+    reg [NR-1:0] r_err2;
+    reg [NR-1:0] r_exc;                 // traps, found in execution
+    reg [NR-1:0] r_load, r_store, r_lr, r_sc, r_amo;
+    reg [NR-1:0] r_csr, r_csrw, r_csri, r_mret, r_sret, r_sfence, r_fencei, r_wfi;
+    reg [NR-1:0] r_lui, r_auipc, r_jal, r_jalr, r_branch, r_aimm, r_aalt;
+    reg [NR-1:0] r_slow;                // a load that must be done when it retires
+    reg [NR-1:0] r_cap;                 // a store that has been through the issue queue
+    reg [NR-1:0] r_sknown;              // ... and whose word and lanes are known (one word, translated)
+
+    // =================================================================
+    // Renaming
+    // =================================================================
+    reg [PB-1:0] rat  [0:31];           // as renamed so far
+    reg [PB-1:0] crat [0:31];           // as retired
+    reg [31:0]   prf  [0:NP-1];
+    reg [NP-1:0] prf_rdy;
+    // The free list: a ring of register numbers. Registers are taken at
+    // fl_head in program order and come back at fl_tail when the
+    // instruction that replaced them retires; fl_chead is where fl_head
+    // would be had only retired instructions taken any, which is where it
+    // returns to when everything younger is dropped.
+    reg [PB-1:0] fl [0:NP-1];
+    reg [PB:0]   fl_head, fl_chead, fl_tail;
+    wire         fl_empty = fl_head == fl_tail;
+
+    // =================================================================
+    // Flush (decided at retirement, below)
+    // =================================================================
+    wire        flush;
+    wire [31:0] flush_pc;
+
+    // =================================================================
+    // Front end: fetch, translation of the fetch address, decode. This is
+    // the pipeline's IF and ID.
+    // =================================================================
+    wire [31:0] id_pc, id_raw;
+    wire        id_fetch_err, id_fetch_err2;
+    wire        if_valid;
+    wire        pmp_f_deny, pmp_d_deny;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [29:0] if_rsp_word;
+    wire        pmp_w_deny;
+    wire [1:0]  priv, st_mpp;
+    wire        st_mprv, st_sum, st_mxr, st_tvm, st_tw, st_tsr, satp_mode;
+    wire [21:0] satp_ppn;
+    wire        mmu_flush;
+    wire [19:0] f_vpn, d_vpn;
+    wire        f_hit, d_hit, f_walk, d_walk;
+    wire [21:0] f_ppn, d_ppn;
+    wire [7:0]  f_pte, d_pte;
+    wire        mmu_fault, mmu_fault_data, mmu_fault_page, mmu_busy;
+    wire [19:0] mmu_fault_vpn;
+    wire        mmu_req_valid;
+    wire [31:0] mmu_req_addr;
+    wire [29:0] mmu_pmp_word;
+    wire        fq_valid, fq_ready, fr_valid, fr_err;
+    wire [31:0] fq_addr, fr_rdata;
+    wire [29:0] f_pmp_word;
+    /* verilator lint_on UNUSEDSIGNAL */
+    wire        id_pred;
+    wire [31:0] id_target;
+    wire        dispatch;
+
+    rv32_fetch #(.RESET_PC(RESET_PC), .RVC(RVC)) fetch (
+        .clk       (clk),
+        .rst       (rst),
+        .flush     (flush),
+        .flush_pc  (flush_pc),
+        .redirect  (id_pred),
+        .redirect_pc (id_target),
+        .req_valid (fq_valid),
+        .req_ready (fq_ready),
+        .req_addr  (fq_addr),
+        .rsp_valid (fr_valid),
+        .rsp_err   (fr_err),
+        .rsp_rdata (fr_rdata),
+        .rsp_word  (if_rsp_word),
+        .out_valid (if_valid),
+        .out_ready (dispatch),
+        .out_pc    (id_pc),
+        .out_insn  (id_raw),
+        .out_err   (id_fetch_err),
+        .out_err2  (id_fetch_err2)
+    );
+
+    generate
+        if (!S) begin : fbus_plain
+            assign ibus_req_valid = fq_valid;
+            assign ibus_req_addr  = fq_addr;
+            assign fq_ready       = ibus_req_ready;
+            assign fr_valid       = ibus_rsp_valid;
+            assign fr_err         = ibus_rsp_err || pmp_f_deny;
+            assign fr_rdata       = ibus_rsp_rdata;
+            assign f_pmp_word     = if_rsp_word;
+            assign f_vpn          = 20'd0;
+            assign f_walk         = 1'b0;
+        end else begin : fbus_xlate
+            // As in the pipeline (rtl/rv32_core.v, fbus_xlate), where the
+            // reasons are given.
+            wire f_xlate   = satp_mode && priv != PRV_M;
+            wire f_perm_ok = f_pte[3] && f_pte[6] && (priv == PRV_U ? f_pte[4] : !f_pte[4]);
+            wire f_hold    = flush;
+            wire f_ok      = !f_xlate || (f_hit && f_perm_ok && f_ppn[21:20] == 2'b00);
+            wire f_pf      = f_xlate && f_hit && !f_perm_ok;
+            wire f_af      = f_xlate && f_hit && f_perm_ok && f_ppn[21:20] != 2'b00;
+            wire f_wfault  = f_xlate && !f_hit && mmu_fault && !mmu_fault_data && mmu_fault_vpn == f_vpn;
+            wire f_fake    = fq_valid && !f_hold && (f_pf || f_af || f_wfault);
+            reg  fake_rsp, fake_pf;
+            reg  [29:0] if_pword;
+            assign f_vpn          = fq_addr[31:12];
+            assign f_walk         = fq_valid && !f_hold && f_xlate && !f_hit;
+            assign ibus_req_valid = fq_valid && !f_hold && f_ok;
+            assign ibus_req_addr  = f_xlate ? {f_ppn[19:0], fq_addr[11:0]} : fq_addr;
+            assign fq_ready       = f_fake || (ibus_req_valid && ibus_req_ready);
+            assign fr_valid       = ibus_rsp_valid || fake_rsp;
+            assign fr_err         = fake_rsp || ibus_rsp_err || pmp_f_deny;
+            assign fr_rdata       = fake_rsp ? (fake_pf ? 32'h0001_0001 : 32'd0) :
+                                    (ibus_rsp_err || pmp_f_deny) ? 32'd0 : ibus_rsp_rdata;
+            assign f_pmp_word     = if_pword;
+            always @(posedge clk) begin
+                if (rst) begin
+                    fake_rsp <= 1'b0;
+                end else begin
+                    fake_rsp <= f_fake;
+                    fake_pf  <= f_pf || (f_wfault && mmu_fault_page);
+                    if (ibus_req_valid && ibus_req_ready)
+                        if_pword <= ibus_req_addr[31:2];
+                end
+            end
+        end
+    endgenerate
+
+    wire        id_valid = if_valid;
+    wire        id_is_c = (RVC != 0) && id_raw[1:0] != 2'b11;
+    wire [31:0] id_expanded;
+    wire        id_c_illegal;
+    rv32_cexpand cexpand (
+        .c       (id_raw[15:0]),
+        .insn    (id_expanded),
+        .illegal (id_c_illegal)
+    );
+    wire [31:0] id_insn = id_is_c ? {16'd0, id_raw[15:0]} : id_raw;
+    wire [31:0] id_dec  = id_is_c ? id_expanded : id_raw;
+    wire        id_dec_illegal;
+    wire        id_is_sret, id_is_wfi, id_is_sfence;
+    wire        id_uses_rs1, id_uses_rs2, id_rd_wen;
+    wire [4:0]  id_rs1, id_rs2, id_rd;
+    wire [31:0] id_imm;
+    wire [2:0]  id_funct3;
+    wire        id_is_lui, id_is_auipc, id_is_jal, id_is_jalr, id_is_branch;
+    wire        id_is_load, id_is_store, id_is_fencei, id_is_muldiv, id_alu_imm, id_alu_alt;
+    wire        id_is_csr, id_csr_writes, id_csr_imm, id_is_ecall, id_is_ebreak, id_is_mret;
+    wire        id_csr_exists;
+    wire        id_is_lr, id_is_sc, id_is_amo;
+    // The privilege mode used here is the retired one. An instruction
+    // decoded while something older is about to change it is dropped when
+    // that retires, like everything else behind it.
+    wire        id_priv_illegal = S && ((id_is_mret   && priv != PRV_M) ||
+                                        (id_is_sret   && (priv == PRV_U || (priv == PRV_S && st_tsr))) ||
+                                        (id_is_wfi    && (priv == PRV_U || (priv == PRV_S && st_tw))) ||
+                                        (id_is_sfence && (priv == PRV_U || (priv == PRV_S && st_tvm))));
+    wire        id_illegal = id_dec_illegal || (id_is_c && id_c_illegal) || id_priv_illegal;
+
+    rv32_decode #(.SUPERVISOR(SUPERVISOR)) decode (
+        .insn      (id_dec),
+        .csr_exists(id_csr_exists),
+        .is_csr    (id_is_csr),
+        .csr_writes(id_csr_writes),
+        .csr_imm   (id_csr_imm),
+        .is_ecall  (id_is_ecall),
+        .is_ebreak (id_is_ebreak),
+        .is_mret   (id_is_mret),
+        .is_sret   (id_is_sret),
+        .is_wfi    (id_is_wfi),
+        .is_sfence (id_is_sfence),
+        .illegal   (id_dec_illegal),
+        .rs1       (id_rs1),
+        .rs2       (id_rs2),
+        .rd        (id_rd),
+        .uses_rs1  (id_uses_rs1),
+        .uses_rs2  (id_uses_rs2),
+        .rd_wen    (id_rd_wen),
+        .imm       (id_imm),
+        .is_lui    (id_is_lui),
+        .is_auipc  (id_is_auipc),
+        .is_jal    (id_is_jal),
+        .is_jalr   (id_is_jalr),
+        .is_branch (id_is_branch),
+        .is_load   (id_is_load),
+        .is_store  (id_is_store),
+        .is_fencei (id_is_fencei),
+        .is_muldiv (id_is_muldiv),
+        .is_lr     (id_is_lr),
+        .is_sc     (id_is_sc),
+        .is_amo    (id_is_amo),
+        .alu_imm   (id_alu_imm),
+        .alu_alt   (id_alu_alt),
+        .funct3    (id_funct3)
+    );
+
+    wire       id_no_exec = id_fetch_err;
+    wire       id_trap    = id_no_exec || id_illegal || id_is_ecall || id_is_ebreak;
+    assign     id_pred    = (BPRED != 0) && id_valid && !id_trap &&
+                            (id_is_jal || (id_is_branch && id_imm[31]));
+    assign     id_target  = id_pc + id_imm;
+    wire       id_fetch_pf = S && (id_fetch_err2 ? id_raw[16] : id_raw[0]);
+    wire [3:0] id_cause = id_no_exec   ? (id_fetch_pf ? CAUSE_FETCH_PAGE : CAUSE_FETCH_ACCESS) :
+                          id_illegal   ? CAUSE_ILLEGAL :
+                          id_is_ecall  ? (CAUSE_ECALL_M & {2'b11, priv}) : CAUSE_BREAKPOINT;
+
+    // What the instruction is to the back end.
+    // Retired one at a time, in order, without an issue-queue entry:
+    wire id_at_head = id_trap || id_is_csr || id_is_mret || id_is_sret || id_is_sfence || id_is_fencei ||
+                      id_is_wfi || id_is_lr || id_is_sc || id_is_amo;
+    // ... and of those, the ones behind which nothing is of use, because
+    // they drop everything younger when they retire:
+    wire id_stops   = id_trap || id_is_csr || id_is_mret || id_is_sret || id_is_sfence || id_is_fencei;
+    wire [1:0] id_kind = id_is_muldiv ? K_MD : id_is_load ? K_LOAD : id_is_store ? K_STORE : K_ALU;
+    wire id_dest    = !id_trap && id_rd_wen && id_rd != 5'd0;
+    wire [4:0] id_s1 = (!id_trap && id_uses_rs1) ? id_rs1 : 5'd0;
+    wire [4:0] id_s2 = (!id_trap && id_uses_rs2) ? id_rs2 : 5'd0;
+
+    // After an instruction that will drop everything behind it, nothing
+    // more is taken in until it has.
+    reg  halt;
+    reg  [4:0] iq_n;                    // entries in the issue queue
+    wire iq_full = iq_n == IQ_SIZE[4:0];
+    assign dispatch = id_valid && !flush && !halt && !rob_full && !(id_dest && fl_empty) &&
+                      !(!id_at_head && iq_full);
+
+    wire [PB-1:0] new_preg = fl[fl_head[PB-1:0]];
+    wire [PB-1:0] id_ps1   = rat[id_s1];
+    wire [PB-1:0] id_ps2   = rat[id_s2];
+
+    // =================================================================
+    // The issue queue: entries in order of age, the oldest at 0.
+    // =================================================================
+    reg [IQ_SIZE-1:0] q_v, q_r1, q_r2;
+    reg [RB-1:0]      q_rob [0:IQ_SIZE-1];
+    reg [PB-1:0]      q_p1  [0:IQ_SIZE-1];
+    reg [PB-1:0]      q_p2  [0:IQ_SIZE-1];
+    reg [1:0]         q_k   [0:IQ_SIZE-1];
+
+    // Results written to physical registers in this cycle (up to four),
+    // which is also what wakes waiting entries up.
+    wire          w_alu, w_md, w_ld, w_hd;
+    wire [PB-1:0] w_alu_p, w_md_p, w_ld_p, w_hd_p;
+    wire [31:0]   w_alu_v, w_md_v, w_ld_v, w_hd_v;
+    function woken;
+        input [PB-1:0] p;
+        input          a, b, c, d;
+        input [PB-1:0] pa, pb, pc, pd;
+        woken = (a && pa == p) || (b && pb == p) || (c && pc == p) || (d && pd == p);
+    endfunction
+    `define WOKEN(p) woken(p, w_alu, w_md, w_ld, w_hd, w_alu_p, w_md_p, w_ld_p, w_hd_p)
+
+    // Selection: the oldest ready entry of each kind.
+    reg               sel_alu_v, sel_md_v, sel_mem_v;
+    reg [4:0]         sel_alu, sel_md, sel_mem;
+    always @* begin
+        sel_alu_v = 1'b0; sel_md_v = 1'b0; sel_mem_v = 1'b0;
+        sel_alu = 5'd0; sel_md = 5'd0; sel_mem = 5'd0;
+        for (i = IQ_SIZE - 1; i >= 0; i = i - 1) begin
+            if (q_v[i] && q_r1[i] && q_r2[i]) begin
+                if (q_k[i] == K_ALU) begin sel_alu_v = 1'b1; sel_alu = i[4:0]; end
+                if (q_k[i] == K_MD)  begin sel_md_v  = 1'b1; sel_md  = i[4:0]; end
+                if (q_k[i] == K_LOAD || q_k[i] == K_STORE) begin sel_mem_v = 1'b1; sel_mem = i[4:0]; end
+            end
+        end
+    end
+    // Whether each selected entry leaves the queue in this cycle.
+    wire go_alu, go_md, go_mem;
+
+    // =================================================================
+    // Execute: ALU, branches, jumps
+    // =================================================================
+    wire [RB-1:0] a_rob = q_rob[sel_alu[3:0]];
+    wire [31:0]   a_insn = r_insn[a_rob];
+    wire [31:0]   a_pc  = r_pc[a_rob];
+    wire [31:0]   a_imm = r_imm[a_rob];
+    wire [31:0]   a_a   = prf[q_p1[sel_alu[3:0]]];
+    wire [31:0]   a_b   = prf[q_p2[sel_alu[3:0]]];
+    wire          a_is_c = (RVC != 0) && a_insn[1:0] != 2'b11;
+    wire          a_lui = r_lui[a_rob], a_auipc = r_auipc[a_rob], a_jal = r_jal[a_rob],
+                  a_jalr = r_jalr[a_rob], a_branch = r_branch[a_rob], a_opimm = r_aimm[a_rob];
+    wire [2:0]    a_f3  = r_f3[a_rob];
+    wire          a_alt = r_aalt[a_rob];
+    wire [31:0]   alu_y;
+    rv32_alu alu (
+        .a      (a_a),
+        .b      (a_opimm ? a_imm : a_b),
+        .funct3 (a_f3),
+        .alt    (a_alt),
+        .y      (alu_y)
+    );
+    reg a_taken;
+    always @* begin
+        case (a_f3)
+            3'b000:  a_taken = a_a == a_b;
+            3'b001:  a_taken = a_a != a_b;
+            3'b100:  a_taken = $signed(a_a) <  $signed(a_b);
+            3'b101:  a_taken = $signed(a_a) >= $signed(a_b);
+            3'b110:  a_taken = a_a <  a_b;
+            default: a_taken = a_a >= a_b;
+        endcase
+    end
+    wire [31:0] a_pc4     = a_pc + (a_is_c ? 32'd2 : 32'd4);
+    wire [31:0] a_pc_imm  = a_pc + a_imm;
+    wire [31:0] a_rs1_imm = a_a + a_imm;
+    wire        a_jump    = a_jal || a_jalr || (a_branch && a_taken);
+    wire [31:0] a_target  = a_jalr ? {a_rs1_imm[31:1], 1'b0} : a_pc_imm;
+    wire [31:0] a_npc     = a_jump ? a_target : a_pc4;
+    wire        a_jump_mis = (RVC == 0) && a_jump && a_target[1];
+    wire [31:0] a_result  = a_lui ? a_imm : a_auipc ? a_pc_imm : (a_jal || a_jalr) ? a_pc4 : alu_y;
+    assign go_alu  = sel_alu_v;
+    assign w_alu   = go_alu && r_rdw[a_rob];
+    assign w_alu_p = r_preg[a_rob];
+    assign w_alu_v = a_result;
+
+    // =================================================================
+    // Execute: multiply and divide, one at a time
+    // =================================================================
+    reg           md_busy;
+    reg [RB-1:0]  md_rob;
+    reg [31:0]    md_a, md_b;
+    reg [2:0]     md_f3;
+    wire          md_done;
+    wire [31:0]   md_result;
+    wire          md_finish = md_busy && md_done;
+    assign go_md   = sel_md_v && !md_busy;
+    rv32_muldiv #(.MUL_FAST(MUL_FAST), .MUL_BITS(MUL_BITS)) muldiv (
+        .clk    (clk),
+        .rst    (rst),
+        .valid  (md_busy),
+        .leave  (md_finish || flush),
+        .funct3 (md_f3),
+        .a      (md_a),
+        .b      (md_b),
+        .done   (md_done),
+        .result (md_result)
+    );
+    assign w_md   = md_finish && !flush && r_rdw[md_rob];
+    assign w_md_p = r_preg[md_rob];
+    assign w_md_v = md_result;
+
+    // =================================================================
+    // The data bus: one request at a time, from three places.
+    // =================================================================
+    localparam [1:0] B_HEAD = 2'd0, B_PTW = 2'd1, B_SPEC = 2'd2;
+    reg         bus_wait;               // a request was accepted and its answer is not there yet
+    reg  [1:0]  bus_owner;              // whose
+    reg         held;                   // a request was offered and not accepted
+    reg  [1:0]  held_who;
+    reg  [31:0] held_addr, held_wdata;
+    reg  [3:0]  held_wstrb;
+    wire        bus_free = !bus_wait || dbus_rsp_valid;
+    wire        hd_req;                 // the retiring instruction wants the bus
+    wire [31:0] hd_req_addr, hd_req_wdata;
+    wire [3:0]  hd_req_wstrb;
+    wire        sp_req;                 // a speculative load does
+    wire [31:0] sp_req_addr;
+    wire [1:0]  pick     = hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
+    wire        any_req  = hd_req || mmu_req_valid || sp_req;
+    wire [1:0]  req_who  = held ? held_who : pick;
+    assign dbus_req_valid = held || (bus_free && any_req);
+    assign dbus_req_addr  = held ? held_addr  : hd_req ? hd_req_addr : mmu_req_valid ? mmu_req_addr : sp_req_addr;
+    assign dbus_req_wdata = held ? held_wdata : hd_req ? hd_req_wdata : 32'd0;
+    assign dbus_req_wstrb = held ? held_wstrb : hd_req ? hd_req_wstrb : 4'd0;
+    assign dbus_req_ptw   = dbus_req_valid && req_who == B_PTW;
+    wire        bus_fire  = dbus_req_valid && dbus_req_ready;
+    wire        hd_fire   = bus_fire && req_who == B_HEAD;
+    wire        ptw_fire  = bus_fire && req_who == B_PTW;
+    wire        sp_offer  = dbus_req_valid && req_who == B_SPEC && !held;   // offered now for the first time
+    wire        sp_fire   = bus_fire && req_who == B_SPEC;
+    wire        hd_rsp    = bus_wait && dbus_rsp_valid && bus_owner == B_HEAD;
+    wire        ptw_rsp   = bus_wait && dbus_rsp_valid && bus_owner == B_PTW;
+    wire        sp_rsp    = bus_wait && dbus_rsp_valid && bus_owner == B_SPEC;
+    // For testbenches: this request is a speculative read.
+    wire        dbus_req_spec = dbus_req_valid && req_who == B_SPEC;
+
+    // =================================================================
+    // Retirement: the head of the reorder buffer
+    // =================================================================
+    wire          h_v     = !rob_empty;
+    wire [31:0]   h_pc    = r_pc[head];
+    wire [31:0]   h_insn  = r_insn[head];
+    wire [31:0]   h_imm   = r_imm[head];
+    wire [2:0]    h_f3    = r_f3[head];
+    wire [31:0]   h_a     = prf[r_ps1[head]];
+    wire [31:0]   h_b     = prf[r_ps2[head]];
+    wire          h_is_c  = (RVC != 0) && h_insn[1:0] != 2'b11;
+    wire [31:0]   h_pc4   = h_pc + (h_is_c ? 32'd2 : 32'd4);
+
+    wire          irq_pending, irq_any;
+    wire [3:0]    irq_code;
+
+    // ---- memory operations done at retirement: stores, LR, SC, AMOs and
+    // the loads that could not be done before. One or two bus requests
+    // (two words, or an AMO's read and write), as in the pipeline's EX.
+    localparam [1:0] HS_IDLE = 2'd0,    // about to make the first request
+                     HS_W1   = 2'd1,    // waiting for its answer
+                     HS_GAP  = 2'd2,    // about to make the second
+                     HS_W2   = 2'd3;
+    reg  [1:0]  hs;
+    reg  [31:0] first_rdata;
+    reg  [29:0] first_pword, req_pword;
+    reg         walk_pf, walk_af;
+    reg         resv_valid;
+    reg  [29:0] resv_word;
+
+    wire        h_store  = r_store[head] || r_sc[head];
+    wire        h_loadop = r_load[head] || r_lr[head];
+    wire        h_memop  = h_v && !r_trap[head] &&
+                           ((r_store[head] && !r_sc[head] && r_cap[head]) || r_sc[head] || r_lr[head] || r_amo[head] ||
+                            (r_load[head] && !r_lr[head] && r_slow[head]));
+    wire        h_second = hs == HS_GAP || hs == HS_W2;
+    wire        h_asking = h_memop && (hs == HS_IDLE || hs == HS_GAP);   // uses the TLB and PMP ports now
+    wire [31:0] h_addr   = h_a + h_imm;
+    wire [1:0]  h_off    = h_addr[1:0];
+    wire [3:0]  h_mask   = (h_f3[1:0] == 2'b00) ? 4'b0001 : (h_f3[1:0] == 2'b01) ? 4'b0011 : 4'b1111;
+    wire [7:0]  h_lanes8 = {4'b0000, h_mask} << h_off;
+    wire [63:0] h_wdata8 = {32'd0, h_b} << {h_off, 3'b000};
+    wire        h_split  = ((h_loadop || h_store) && !r_amo[head] && h_lanes8[7:4] != 4'b0000) || r_amo[head];
+    wire [29:0] h_word   = h_addr[31:2] + {29'd0, h_second && !r_amo[head]};
+    wire        h_a_mis  = (r_lr[head] || r_sc[head] || r_amo[head]) && h_addr[1:0] != 2'b00;
+    wire        h_sc_fail = r_sc[head] && !(resv_valid && resv_word == h_addr[31:2]);
+    wire        amo_lt   = (h_insn[30] ? 1'b0 : (first_rdata[31] ^ h_b[31])) ? first_rdata[31] : (first_rdata < h_b);
+    reg  [31:0] amo_wdata;
+    always @* begin
+        case (h_insn[31:27])
+            5'b00001: amo_wdata = h_b;
+            5'b00000: amo_wdata = first_rdata + h_b;
+            5'b00100: amo_wdata = first_rdata ^ h_b;
+            5'b01100: amo_wdata = first_rdata & h_b;
+            5'b01000: amo_wdata = first_rdata | h_b;
+            default:  amo_wdata = (amo_lt ^ h_insn[29]) ? first_rdata : h_b;
+        endcase
+    end
+
+    // Translation and protection of a data address: one TLB port and one
+    // PMP port, the retiring instruction's when it asks, otherwise the
+    // speculative side's (below).
+    wire [1:0]  dpriv    = (priv == PRV_M && st_mprv) ? st_mpp : priv;
+    wire        d_xlate  = S && satp_mode && dpriv != PRV_M;
+    wire [29:0] s_word;                 // the speculative side's word
+    wire        s_write;
+    wire [29:0] x_word   = h_asking ? h_word : s_word;
+    wire        x_write  = h_asking ? (h_store || r_amo[head]) : s_write;
+    assign      d_vpn    = x_word[29:10];
+    wire        d_perm_ok = (x_write ? d_pte[2] : (d_pte[1] || (st_mxr && d_pte[3]))) &&
+                            (d_pte[4] ? (dpriv == PRV_U || st_sum) : dpriv == PRV_S) &&
+                            d_pte[6] && (!x_write || d_pte[7]);
+    wire [29:0] d_pword  = d_xlate ? {d_ppn[19:0], x_word[9:0]} : x_word;
+    wire        d_good   = !d_xlate || (d_hit && d_perm_ok && d_ppn[21:20] == 2'b00);
+
+    wire        h_cand   = h_asking && !h_sc_fail && !h_a_mis;
+    wire        h_miss   = d_xlate && h_cand && !d_hit && !walk_pf && !walk_af;
+    assign      d_walk   = h_miss;
+    wire        h_wfault = mmu_fault && mmu_fault_data && h_miss && mmu_fault_vpn == d_vpn;
+    wire        h_page_fault = d_xlate && h_cand && ((d_hit && !d_perm_ok) || walk_pf);
+    wire        h_xlate_af   = d_xlate && h_cand && (walk_af || (d_hit && d_perm_ok && d_ppn[21:20] != 2'b00));
+    wire        h_pmp_fault  = h_cand && pmp_d_deny && (!d_xlate || (d_hit && d_perm_ok));
+    wire [31:0] h_fault_addr = h_second ? {h_word, 2'b00} : h_addr;
+    // The access traps before it reaches the bus.
+    wire        h_mem_exc = h_asking && (h_a_mis || h_page_fault || h_xlate_af || h_pmp_fault);
+    wire [3:0]  h_mem_cause = h_a_mis ? (h_loadop ? CAUSE_LOAD_MISALIGNED : CAUSE_STORE_MISALIGNED) :
+                              h_page_fault ? (h_loadop ? CAUSE_LOAD_PAGE : CAUSE_STORE_PAGE) :
+                                             (h_loadop ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS);
+    wire [31:0] h_mem_tval  = h_a_mis ? h_addr : h_fault_addr;
+    // The answer to its request is an error.
+    wire        h_bus_err = h_memop && hd_rsp && dbus_rsp_err;
+    wire [31:0] h_bus_err_addr = (hs == HS_W2 && !r_amo[head]) ? {h_addr[31:2] + 30'd1, 2'b00} : h_addr;
+
+    // An interrupt is taken on whatever is at the head, before it does
+    // anything: not once it has put a request on the bus.
+    wire        irq_now  = h_v && irq_pending && hs == HS_IDLE && !(held && held_who == B_HEAD);
+
+    wire        h_amo_write = r_amo[head] && h_second;
+    assign hd_req       = h_cand && !irq_now && !h_mem_exc && !h_miss && !mmu_busy;
+    assign hd_req_addr  = {d_pword, 2'b00};
+    assign hd_req_wstrb = h_amo_write ? 4'b1111 :
+                          !h_store    ? 4'b0000 :
+                          h_second    ? h_lanes8[7:4] : h_lanes8[3:0];
+    assign hd_req_wdata = (hd_req_wstrb == 4'b0000) ? 32'd0 :
+                          r_amo[head] ? amo_wdata :
+                          h_second    ? h_wdata8[63:32] : h_wdata8[31:0];
+
+    // The access is complete with this answer (or without one: a failing SC).
+    wire        h_last_rsp = h_memop && hd_rsp && !dbus_rsp_err && (hs == HS_W2 || (hs == HS_W1 && !h_split));
+    wire        h_first_rsp = h_memop && hd_rsp && !dbus_rsp_err && hs == HS_W1 && h_split;
+    wire        h_sc_skip  = h_asking && hs == HS_IDLE && r_sc[head] && h_sc_fail && !h_a_mis;
+    wire [31:0] load_lo  = (hs == HS_W2) ? first_rdata : dbus_rsp_rdata;
+    wire [23:0] load_hi  = (hs == HS_W2) ? dbus_rsp_rdata[23:0] : 24'd0;
+    reg  [31:0] h_load_raw;
+    always @* begin
+        case (h_off)
+            2'd0:    h_load_raw = load_lo;
+            2'd1:    h_load_raw = {load_hi[7:0],  load_lo[31:8]};
+            2'd2:    h_load_raw = {load_hi[15:0], load_lo[31:16]};
+            default: h_load_raw = {load_hi[23:0], load_lo[31:24]};
+        endcase
+    end
+    function [31:0] extend;
+        input [2:0]  f3;
+        input [31:0] raw;
+        begin
+            case (f3)
+                3'b000:  extend = {{24{raw[7]}},  raw[7:0]};
+                3'b001:  extend = {{16{raw[15]}}, raw[15:0]};
+                3'b100:  extend = {24'd0, raw[7:0]};
+                3'b101:  extend = {16'd0, raw[15:0]};
+                default: extend = raw;
+            endcase
+        end
+    endfunction
+    wire [31:0] h_load_val = extend(h_f3, h_load_raw);
+    wire [31:0] h_bmask    = {{8{h_mask[3]}}, {8{h_mask[2]}}, {8{h_mask[1]}}, {8{h_mask[0]}}};
+
+    // ---- CSR instructions
+    wire [31:0] csr_rdata_m, pmp_rdata, trap_vector, mepc, sepc;
+    wire        csr_is_pmp = h_insn[31:22] == 10'b0011_1010_00 || h_insn[31:24] == 8'h3b;
+    wire [31:0] csr_rdata  = csr_is_pmp ? pmp_rdata : csr_rdata_m;
+    wire [31:0] csr_operand = r_csri[head] ? {27'd0, h_insn[19:15]} : h_a;
+    wire [31:0] csr_wdata  = (h_f3[1:0] == 2'b01) ? csr_operand :
+                             (h_f3[1:0] == 2'b10) ? (csr_rdata |  csr_operand) :
+                                                    (csr_rdata & ~csr_operand);
+
+    // ---- what happens to the head in this cycle
+    wire h_simple = h_v && !r_trap[head] && (r_csr[head] || r_mret[head] || r_sret[head] || r_sfence[head] ||
+                                             r_fencei[head] || r_wfi[head]);
+    wire h_plain  = h_v && !r_trap[head] && !h_simple && r_done[head] &&
+                    !(r_store[head] || r_sc[head] || r_lr[head] || r_amo[head]) && !(r_load[head] && r_slow[head]);
+    // It retires as a trap ...
+    wire c_irq    = irq_now;
+    wire c_trap   = c_irq || (h_v && hs == HS_IDLE && r_trap[head]) || (h_plain && r_exc[head]) ||
+                    h_mem_exc || h_bus_err;
+    // ... or as itself.
+    wire c_ok     = !c_trap && ((h_simple) || (h_plain && !r_exc[head]) || h_last_rsp || h_sc_skip);
+    wire commit   = c_trap || c_ok;
+
+    wire do_csr    = c_ok && r_csr[head];
+    wire do_mret   = c_ok && r_mret[head];
+    wire do_sret   = c_ok && r_sret[head];
+    wire do_sfence = c_ok && r_sfence[head];
+    wire do_fencei = c_ok && r_fencei[head];
+    wire csr_wen   = do_csr && r_csrw[head];
+    wire c_misp    = c_ok && h_plain && r_misp[head];
+    assign flush   = c_trap || do_csr || do_mret || do_sret || do_sfence || do_fencei || c_misp;
+
+    wire [3:0]  c_cause = c_irq                 ? irq_code :
+                          r_trap[head]          ? r_cause[head] :
+                          h_mem_exc             ? h_mem_cause :
+                          h_bus_err             ? ((h_loadop && !r_amo[head]) ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS) :
+                                                  r_ecause[head];
+    wire [31:0] c_tval  = c_irq                 ? 32'd0 :
+                          r_trap[head]          ? ((r_cause[head] == CAUSE_FETCH_ACCESS || r_cause[head] == CAUSE_FETCH_PAGE) ?
+                                                       h_pc + {30'd0, r_err2[head], 1'b0} :
+                                                   r_cause[head] == CAUSE_ILLEGAL ? h_insn : 32'd0) :
+                          h_mem_exc             ? h_mem_tval :
+                          h_bus_err             ? h_bus_err_addr :
+                                                  r_etval[head];
+    wire [31:0] c_npc   = c_trap  ? trap_vector :
+                          do_sret ? sepc :
+                          do_mret ? mepc :
+                          (h_plain) ? r_npc[head] : h_pc4;
+    assign flush_pc = c_npc;
+
+    // The value written to rd.
+    wire        h_from_fsm = h_last_rsp || h_sc_skip;
+    wire [31:0] h_fsm_val  = r_sc[head] ? {31'd0, h_sc_fail} : h_load_val;
+    wire        h_fsm_wr   = h_from_fsm && r_rdw[head];
+    assign w_hd   = c_ok && (h_fsm_wr || (do_csr && r_rdw[head]));
+    assign w_hd_p = r_preg[head];
+    assign w_hd_v = do_csr ? csr_rdata : h_fsm_val;
+    wire [31:0] c_rd_val = w_hd ? w_hd_v : prf[r_preg[head]];
+
+    assign mmu_flush = do_sfence || (csr_wen && h_insn[31:20] == 12'h180);
+
+    // =================================================================
+    // Execute: loads, speculatively; stores, captured
+    // =================================================================
+    wire [RB-1:0] m_rob   = q_rob[sel_mem[3:0]];
+    wire          m_is_ld = q_k[sel_mem[3:0]] == K_LOAD;
+    wire [31:0]   m_a     = prf[q_p1[sel_mem[3:0]]];
+    wire [31:0]   m_b     = prf[q_p2[sel_mem[3:0]]];
+    wire [31:0]   m_addr  = m_a + r_imm[m_rob];
+    wire [2:0]    m_f3    = r_f3[m_rob];
+    wire [3:0]    m_mask  = (m_f3[1:0] == 2'b00) ? 4'b0001 : (m_f3[1:0] == 2'b01) ? 4'b0011 : 4'b1111;
+    wire [7:0]    m_lanes8 = {4'b0000, m_mask} << m_addr[1:0];
+    wire [63:0]   m_wdata8 = {32'd0, m_b} << {m_addr[1:0], 3'b000};
+    wire          m_one   = m_lanes8[7:4] == 4'b0000;
+    assign        s_word  = m_addr[31:2];
+    assign        s_write = !m_is_ld;
+    // The ports are this side's when the retiring instruction is not asking.
+    wire          m_turn  = sel_mem_v && !h_asking;
+    wire          m_inspec = ({d_pword, 2'b00} & SPEC_MASK) == SPEC_BASE;
+    // The address is one word, translated, permitted and plain memory.
+    wire          m_easy  = m_one && d_good && !pmp_d_deny && m_inspec;
+
+    // Older stores still in the buffer, against this load. An AMO or SC
+    // counts as a store nobody knows the address of.
+    reg           o_unknown, o_hit;
+    reg [3:0]     o_lanes;
+    reg [31:0]    o_data;
+    reg [RB-1:0]  o_idx;
+    wire [RB-1:0] m_dist = m_rob - head;
+    always @* begin
+        o_unknown = 1'b0; o_hit = 1'b0; o_lanes = 4'd0; o_data = 32'd0; o_idx = {RB{1'b0}};
+        for (j = 0; j < NR; j = j + 1) begin
+            o_idx = head + j[RB-1:0];
+            if (j[RB-1:0] < m_dist) begin
+                if (r_amo[o_idx] || r_sc[o_idx] || (r_store[o_idx] && !r_sknown[o_idx]))
+                    o_unknown = 1'b1;
+                else if (r_store[o_idx] && r_pword[o_idx] == d_pword && (r_lanes[o_idx] & m_lanes8[3:0]) != 4'd0) begin
+                    // The youngest such store is what the load would see.
+                    o_hit   = 1'b1;
+                    o_lanes = r_lanes[o_idx];
+                    o_data  = r_mdata[o_idx];
+                end
+            end
+        end
+    end
+    wire          o_covers = o_hit && (o_lanes & m_lanes8[3:0]) == m_lanes8[3:0];
+
+    // One speculative read on the bus at a time.
+    localparam [1:0] LD_IDLE = 2'd0, LD_REQ = 2'd1, LD_WAIT = 2'd2;
+    reg  [1:0]    ld_state;
+    reg           ld_kill;
+    reg  [RB-1:0] ld_rob;
+    reg  [1:0]    ld_off;
+    reg  [2:0]    ld_f3;
+    reg  [31:0]   ld_addr;
+
+    wire m_load   = m_turn && m_is_ld;
+    wire m_slow   = m_load && !m_easy;                              // to be done at retirement
+    wire m_fwd    = m_load && m_easy && !o_unknown && o_covers;     // from the store
+    wire m_bus    = m_load && m_easy && !o_unknown && !o_hit && ld_state == LD_IDLE;
+    assign sp_req      = m_bus;
+    assign sp_req_addr = {d_pword, 2'b00};
+    wire m_sent   = m_bus && sp_offer;                              // on the bus, or offered to it
+    wire m_store  = m_turn && !m_is_ld;
+    assign go_mem = m_slow || m_fwd || m_sent || m_store;
+
+    function [31:0] lanes_down;
+        input [1:0]  off;
+        input [31:0] w;
+        begin
+            case (off)
+                2'd0:    lanes_down = w;
+                2'd1:    lanes_down = {8'd0,  w[31:8]};
+                2'd2:    lanes_down = {16'd0, w[31:16]};
+                default: lanes_down = {24'd0, w[31:24]};
+            endcase
+        end
+    endfunction
+    wire [31:0] fwd_raw = lanes_down(m_addr[1:0], o_data);
+    wire [31:0] ld_raw  = lanes_down(ld_off, dbus_rsp_rdata);
+    wire        ld_back = sp_rsp && !ld_kill && !flush;
+    // One result a cycle from this side: an answer from the bus comes
+    // first, and a load that could be served from a store waits a cycle.
+    wire        m_fwd_go = m_fwd && !ld_back;
+    assign w_ld   = (ld_back && !dbus_rsp_err && r_rdw[ld_rob]) || (m_fwd_go && r_rdw[m_rob]);
+    assign w_ld_p = ld_back ? r_preg[ld_rob] : r_preg[m_rob];
+    assign w_ld_v = ld_back ? extend(ld_f3, ld_raw) : extend(m_f3, fwd_raw);
+
+    // =================================================================
+    // CSRs, PMP, MMU
+    // =================================================================
+    generate
+        if (S) begin : paging
+            rv32_mmu #(.ENTRIES(TLB_ENTRIES)) mmu (
+                .clk        (clk),
+                .rst        (rst),
+                .flush      (mmu_flush),
+                .kill       (flush),
+                .satp_ppn   (satp_ppn),
+                .f_vpn      (f_vpn),
+                .f_hit      (f_hit),
+                .f_ppn      (f_ppn),
+                .f_pte      (f_pte),
+                .d_vpn      (d_vpn),
+                .d_hit      (d_hit),
+                .d_ppn      (d_ppn),
+                .d_pte      (d_pte),
+                .f_walk     (f_walk),
+                .d_walk     (d_walk),
+                .fault      (mmu_fault),
+                .fault_data (mmu_fault_data),
+                .fault_page (mmu_fault_page),
+                .fault_vpn  (mmu_fault_vpn),
+                .busy       (mmu_busy),
+                .req_valid  (mmu_req_valid),
+                .req_addr   (mmu_req_addr),
+                .req_ready  (ptw_fire),
+                .rsp_valid  (ptw_rsp),
+                .rsp_err    (dbus_rsp_err),
+                .rsp_rdata  (dbus_rsp_rdata),
+                .pmp_word   (mmu_pmp_word),
+                .pmp_deny   (pmp_w_deny)
+            );
+        end else begin : no_paging
+            assign f_hit = 1'b0;
+            assign f_ppn = 22'd0;
+            assign f_pte = 8'd0;
+            assign d_hit = 1'b0;
+            assign d_ppn = 22'd0;
+            assign d_pte = 8'd0;
+            assign mmu_fault      = 1'b0;
+            assign mmu_fault_data = 1'b0;
+            assign mmu_fault_page = 1'b0;
+            assign mmu_fault_vpn  = 20'd0;
+            assign mmu_busy       = 1'b0;
+            assign mmu_req_valid  = 1'b0;
+            assign mmu_req_addr   = 32'd0;
+            assign mmu_pmp_word   = 30'd0;
+        end
+    endgenerate
+
+    rv32_pmp #(.ENTRIES(PMP_ENTRIES)) pmp (
+        .clk       (clk),
+        .rst       (rst),
+        .csr_addr  (h_insn[31:20]),
+        .csr_rdata (pmp_rdata),
+        .csr_wen   (csr_wen),
+        .csr_wdata (csr_wdata),
+        .f_word    (f_pmp_word),
+        .f_mmode   (priv == PRV_M),
+        .f_deny    (pmp_f_deny),
+        .d_word    (d_pword),
+        .d_write   (x_write),
+        .d_mmode   (dpriv == PRV_M),
+        .d_deny    (pmp_d_deny),
+        .w_word    (mmu_pmp_word),
+        .w_deny    (pmp_w_deny)
+    );
+
+    rv32_csr #(.HAS_PMP(PMP_ENTRIES != 0), .RVC(RVC), .SUPERVISOR(SUPERVISOR)) csr (
+        .clk          (clk),
+        .rst          (rst),
+        .chk_addr     (id_dec[31:20]),
+        .chk_exists   (id_csr_exists),
+        .addr         (h_insn[31:20]),
+        .rdata        (csr_rdata_m),
+        .wen          (csr_wen),
+        .wdata        (csr_wdata),
+        .instr_commit (c_ok),
+        .trap_take    (c_trap),
+        .trap_epc     (h_pc),
+        .trap_interrupt (c_irq),
+        .trap_code    ({1'b0, c_cause}),
+        .trap_tval    (c_tval),
+        .mret_take    (do_mret),
+        .sret_take    (do_sret),
+        .irq_software (irq_software),
+        .irq_timer    (irq_timer),
+        .irq_external (irq_external),
+        .irq_pending  (irq_pending),
+        .irq_any      (irq_any),
+        .irq_code     (irq_code),
+        .trap_vector  (trap_vector),
+        .mepc_out     (mepc),
+        .sepc_out     (sepc),
+        .priv         (priv),
+        .st_mpp       (st_mpp),
+        .st_mprv      (st_mprv),
+        .st_sum       (st_sum),
+        .st_mxr       (st_mxr),
+        .st_tvm       (st_tvm),
+        .st_tw        (st_tw),
+        .st_tsr       (st_tsr),
+        .satp_mode    (satp_mode),
+        .satp_ppn     (satp_ppn)
+    );
+
+    // =================================================================
+    // The retire port, one cycle after retirement (as the pipeline's WB)
+    // =================================================================
+    reg        wb_valid, wb_trap, wb_irq, wb_csr_wen, wb_ld, wb_st, wb_wen;
+    reg [31:0] wb_pc, wb_insn, wb_npc, wb_result, wb_addr, wb_wdata, wb_rdata, wb_tval, wb_csr_wdata;
+    reg [31:0] wb_rs1v, wb_rs2v;
+    reg [4:0]  wb_rd, wb_rs1, wb_rs2;
+    reg [3:0]  wb_mask, wb_cause;
+    reg [29:0] wb_pword1, wb_pword2;
+    // For testbenches: the load retiring now did not make a bus request of
+    // its own at retirement (it was done speculatively).
+    reg        wb_spec;
+
+    assign rvfi_valid     = wb_valid;
+    assign rvfi_trap      = wb_trap;
+    assign rvfi_cause     = wb_trap ? {wb_irq, 27'd0, wb_cause} : 32'd0;
+    assign rvfi_csr_wen   = wb_csr_wen;
+    assign rvfi_csr_addr  = wb_csr_wen ? wb_insn[31:20] : 12'd0;
+    assign rvfi_csr_wdata = wb_csr_wen ? wb_csr_wdata : 32'd0;
+    assign rvfi_tval      = wb_trap ? wb_tval : 32'd0;
+    assign rvfi_insn      = wb_insn;
+    assign rvfi_pc_rdata  = wb_pc;
+    assign rvfi_pc_wdata  = wb_npc;
+    assign rvfi_rs1_addr  = wb_trap ? 5'd0  : wb_rs1;
+    assign rvfi_rs2_addr  = wb_trap ? 5'd0  : wb_rs2;
+    assign rvfi_rs1_rdata = wb_trap ? 32'd0 : wb_rs1v;
+    assign rvfi_rs2_rdata = wb_trap ? 32'd0 : wb_rs2v;
+    assign rvfi_rd_addr   = wb_wen ? wb_rd : 5'd0;
+    assign rvfi_rd_wdata  = wb_wen ? wb_result : 32'd0;
+    assign rvfi_mem_addr  = (wb_ld || wb_st) ? wb_addr : 32'd0;
+    assign rvfi_mem_rmask = wb_ld ? wb_mask : 4'd0;
+    assign rvfi_mem_wmask = wb_st ? wb_mask : 4'd0;
+    assign rvfi_mem_rdata = wb_ld ? wb_rdata : 32'd0;
+    assign rvfi_mem_wdata = wb_st ? wb_wdata : 32'd0;
+    assign rvfi_mem_pword1 = wb_pword1;
+    assign rvfi_mem_pword2 = wb_pword2;
+
+    // A load done speculatively reports what it kept; one done at
+    // retirement, a store, an LR, SC or AMO what the pipeline would.
+    wire        h_spec_ld = h_plain && r_load[head];
+    wire [3:0]  h_spec_mask = (h_f3[1:0] == 2'b00) ? 4'b0001 : (h_f3[1:0] == 2'b01) ? 4'b0011 : 4'b1111;
+    wire [31:0] h_spec_bmask = {{8{h_spec_mask[3]}}, {8{h_spec_mask[2]}}, {8{h_spec_mask[1]}}, {8{h_spec_mask[0]}}};
+
+    // =================================================================
+    // State
+    // =================================================================
+    // The issue queue's next contents: what stays, closed up, then the
+    // new entry.
+    reg [4:0] n;
+    reg       keep;
+    wire [RB-1:0] tail_next = tail + {{(RB-1){1'b0}}, 1'b1};
+    wire [RB-1:0] head_next = head + {{(RB-1){1'b0}}, 1'b1};
+
+    always @(posedge clk) begin
+        // ---------------- physical registers
+        if (w_alu) prf[w_alu_p] <= w_alu_v;
+        if (w_md)  prf[w_md_p]  <= w_md_v;
+        if (w_ld)  prf[w_ld_p]  <= w_ld_v;
+        if (w_hd)  prf[w_hd_p]  <= w_hd_v;
+
+        if (rst) begin
+            head <= {RB{1'b0}};
+            tail <= {RB{1'b0}};
+            count <= {(RB+1){1'b0}};
+            for (i = 0; i < 32; i = i + 1) begin
+                rat[i]  <= i[PB-1:0];
+                crat[i] <= i[PB-1:0];
+            end
+            for (i = 0; i < NP; i = i + 1)
+                fl[i] <= i[PB-1:0] + 6'd32;     // the first NP - 32 slots are what is free
+            fl_head  <= {(PB+1){1'b0}};
+            fl_chead <= {(PB+1){1'b0}};
+            fl_tail  <= NP[PB:0] - 7'd32;
+            prf_rdy  <= {NP{1'b1}};
+            prf[0]   <= 32'd0;
+            q_v      <= {IQ_SIZE{1'b0}};
+            iq_n     <= 5'd0;
+            halt     <= 1'b0;
+            md_busy  <= 1'b0;
+            bus_wait <= 1'b0;
+            held     <= 1'b0;
+            hs       <= HS_IDLE;
+            walk_pf  <= 1'b0;
+            walk_af  <= 1'b0;
+            resv_valid <= 1'b0;
+            ld_state <= LD_IDLE;
+            ld_kill  <= 1'b0;
+            wb_valid <= 1'b0;
+        end else begin
+            // ---------------- the data bus
+            held <= dbus_req_valid && !dbus_req_ready;
+            if (dbus_req_valid && !dbus_req_ready && !held) begin
+                held_who   <= req_who;
+                held_addr  <= dbus_req_addr;
+                held_wdata <= dbus_req_wdata;
+                held_wstrb <= dbus_req_wstrb;
+            end
+            if (bus_fire) begin
+                bus_wait  <= 1'b1;
+                bus_owner <= req_who;
+            end else if (dbus_rsp_valid) begin
+                bus_wait  <= 1'b0;
+            end
+
+            // ---------------- results
+            if (w_alu) prf_rdy[w_alu_p] <= 1'b1;
+            if (w_md)  prf_rdy[w_md_p]  <= 1'b1;
+            if (w_ld)  prf_rdy[w_ld_p]  <= 1'b1;
+            if (w_hd)  prf_rdy[w_hd_p]  <= 1'b1;
+
+            if (go_alu) begin
+                r_done[a_rob] <= 1'b1;
+                r_npc[a_rob]  <= a_npc;
+                r_misp[a_rob] <= a_jump != r_pred[a_rob];
+                if (a_jump_mis) begin
+                    r_exc[a_rob]    <= 1'b1;
+                    r_ecause[a_rob] <= CAUSE_FETCH_MISALIGNED;
+                    r_etval[a_rob]  <= a_target;
+                end
+            end
+
+            if (go_md) begin
+                md_busy <= 1'b1;
+                md_rob  <= q_rob[sel_md[3:0]];
+                md_a    <= prf[q_p1[sel_md[3:0]]];
+                md_b    <= prf[q_p2[sel_md[3:0]]];
+                md_f3   <= r_f3[q_rob[sel_md[3:0]]];
+            end
+            if (md_finish) begin
+                md_busy <= 1'b0;
+                r_done[md_rob] <= 1'b1;
+            end
+
+            // ---------------- loads and stores out of the issue queue
+            if (m_store) begin
+                r_cap[m_rob]    <= 1'b1;
+                r_sknown[m_rob] <= m_one && d_good;
+                r_maddr[m_rob]  <= m_addr;
+                r_pword[m_rob]  <= d_pword;
+                r_lanes[m_rob]  <= m_lanes8[3:0];
+                r_mdata[m_rob]  <= m_wdata8[31:0];
+            end
+            if (m_slow)
+                r_slow[m_rob] <= 1'b1;
+            if (m_fwd_go) begin
+                r_done[m_rob]  <= 1'b1;
+                r_maddr[m_rob] <= m_addr;
+                r_pword[m_rob] <= d_pword;
+                r_mdata[m_rob] <= fwd_raw;
+            end
+            if (m_sent) begin
+                ld_state <= sp_fire ? LD_WAIT : LD_REQ;
+                ld_kill  <= 1'b0;
+                ld_rob   <= m_rob;
+                ld_off   <= m_addr[1:0];
+                ld_f3    <= m_f3;
+                ld_addr  <= m_addr;
+                r_maddr[m_rob] <= m_addr;
+                r_pword[m_rob] <= d_pword;
+            end
+            if (ld_state == LD_REQ && sp_fire)
+                ld_state <= LD_WAIT;
+            if (sp_rsp) begin
+                ld_state <= LD_IDLE;
+                if (ld_back) begin
+                    r_done[ld_rob]  <= 1'b1;
+                    r_mdata[ld_rob] <= ld_raw;
+                    if (dbus_rsp_err) begin
+                        r_exc[ld_rob]    <= 1'b1;
+                        r_ecause[ld_rob] <= CAUSE_LOAD_ACCESS;
+                        r_etval[ld_rob]  <= ld_addr;
+                    end
+                end
+            end
+
+            // ---------------- the issue queue
+            n = 5'd0;
+            for (i = 0; i < IQ_SIZE; i = i + 1) begin
+                keep = q_v[i] && !(go_alu && sel_alu == i[4:0]) && !(go_md && sel_md == i[4:0]) &&
+                       !(go_mem && !(m_fwd && !m_fwd_go) && sel_mem == i[4:0]);
+                if (keep) begin
+                    q_rob[n[3:0]] <= q_rob[i];
+                    q_p1[n[3:0]]  <= q_p1[i];
+                    q_p2[n[3:0]]  <= q_p2[i];
+                    q_k[n[3:0]]   <= q_k[i];
+                    q_r1[n[3:0]]  <= q_r1[i] || `WOKEN(q_p1[i]);
+                    q_r2[n[3:0]]  <= q_r2[i] || `WOKEN(q_p2[i]);
+                    q_v[n[3:0]]   <= 1'b1;
+                    n = n + 5'd1;
+                end
+            end
+            if (dispatch && !id_at_head) begin
+                q_rob[n[3:0]] <= tail;
+                q_p1[n[3:0]]  <= id_ps1;
+                q_p2[n[3:0]]  <= id_ps2;
+                q_k[n[3:0]]   <= id_kind;
+                q_r1[n[3:0]]  <= prf_rdy[id_ps1] || `WOKEN(id_ps1);
+                q_r2[n[3:0]]  <= prf_rdy[id_ps2] || `WOKEN(id_ps2);
+                q_v[n[3:0]]   <= 1'b1;
+                n = n + 5'd1;
+            end
+            for (i = 0; i < IQ_SIZE; i = i + 1)
+                if (i[4:0] >= n)
+                    q_v[i] <= 1'b0;
+            iq_n <= n;
+
+            // ---------------- rename and dispatch
+            if (dispatch) begin
+                r_pc[tail]    <= id_pc;
+                r_insn[tail]  <= id_insn;
+                r_imm[tail]   <= id_imm;
+                r_npc[tail]   <= id_pc + (id_is_c ? 32'd2 : 32'd4);
+                r_rd[tail]    <= id_rd;
+                r_rs1[tail]   <= id_s1;
+                r_rs2[tail]   <= id_s2;
+                r_ps1[tail]   <= id_ps1;
+                r_ps2[tail]   <= id_ps2;
+                r_preg[tail]  <= new_preg;
+                r_opreg[tail] <= rat[id_rd];
+                r_f3[tail]    <= id_funct3;
+                r_cause[tail] <= id_cause;
+                r_rdw[tail]   <= id_dest;
+                r_done[tail]  <= 1'b0;
+                r_pred[tail]  <= id_pred;
+                r_misp[tail]  <= 1'b0;
+                r_trap[tail]  <= id_trap;
+                r_err2[tail]  <= id_fetch_err2;
+                r_exc[tail]   <= 1'b0;
+                r_load[tail]  <= id_is_load;
+                r_store[tail] <= id_is_store;
+                r_lr[tail]    <= id_is_lr;
+                r_sc[tail]    <= id_is_sc;
+                r_amo[tail]   <= id_is_amo;
+                r_csr[tail]   <= id_is_csr;
+                r_csrw[tail]  <= id_csr_writes;
+                r_csri[tail]  <= id_csr_imm;
+                r_mret[tail]  <= id_is_mret;
+                r_sret[tail]  <= id_is_sret;
+                r_sfence[tail] <= id_is_sfence;
+                r_fencei[tail] <= id_is_fencei;
+                r_wfi[tail]   <= id_is_wfi;
+                r_lui[tail]   <= id_is_lui;
+                r_auipc[tail] <= id_is_auipc;
+                r_jal[tail]   <= id_is_jal;
+                r_jalr[tail]  <= id_is_jalr;
+                r_branch[tail] <= id_is_branch;
+                r_aimm[tail]  <= id_alu_imm;
+                r_aalt[tail]  <= id_alu_alt;
+                r_slow[tail]  <= 1'b0;
+                r_cap[tail]   <= 1'b0;
+                r_sknown[tail] <= 1'b0;
+                tail <= tail_next;
+                if (id_dest) begin
+                    rat[id_rd]        <= new_preg;
+                    prf_rdy[new_preg] <= 1'b0;
+                    fl_head           <= fl_head + 1'b1;
+                end
+                if (id_stops)
+                    halt <= 1'b1;
+            end
+
+            // ---------------- the head's memory operation
+            if (h_wfault) begin
+                walk_pf <= mmu_fault_page;
+                walk_af <= !mmu_fault_page;
+            end
+            if (hd_fire) begin
+                req_pword <= dbus_req_addr[31:2];
+                hs <= (hs == HS_IDLE) ? HS_W1 : HS_W2;
+            end
+            if (h_first_rsp) begin
+                first_rdata <= dbus_rsp_rdata;
+                first_pword <= req_pword;
+                hs <= HS_GAP;
+            end
+
+            // ---------------- retirement
+            wb_valid <= commit;
+            if (commit) begin
+                hs      <= HS_IDLE;
+                walk_pf <= 1'b0;
+                walk_af <= 1'b0;
+                head    <= head_next;
+                wb_pc   <= h_pc;
+                wb_insn <= h_insn;
+                wb_npc  <= c_npc;
+                wb_trap <= c_trap;
+                wb_irq  <= c_irq;
+                wb_cause <= c_cause;
+                wb_tval <= c_tval;
+                wb_rs1  <= r_rs1[head];
+                wb_rs2  <= r_rs2[head];
+                wb_rs1v <= h_a;
+                wb_rs2v <= h_b;
+                wb_rd   <= r_rd[head];
+                wb_wen  <= c_ok && r_rdw[head];
+                wb_result <= c_rd_val;
+                wb_csr_wen <= csr_wen;
+                wb_csr_wdata <= csr_wdata;
+                wb_spec <= c_ok && h_spec_ld;
+                if (h_spec_ld) begin
+                    wb_ld    <= c_ok;
+                    wb_st    <= 1'b0;
+                    wb_addr  <= r_maddr[head];
+                    wb_mask  <= h_spec_mask;
+                    wb_rdata <= r_mdata[head] & h_spec_bmask;
+                    wb_wdata <= 32'd0;
+                    wb_pword1 <= r_pword[head];
+                    wb_pword2 <= r_pword[head];
+                end else begin
+                    wb_ld    <= c_ok && h_last_rsp && (h_loadop || r_amo[head]);
+                    wb_st    <= c_ok && h_last_rsp && (h_store || r_amo[head]);
+                    wb_addr  <= h_addr;
+                    wb_mask  <= h_mask;
+                    wb_rdata <= h_load_raw & h_bmask;
+                    wb_wdata <= (r_amo[head] ? amo_wdata : h_b) & h_bmask;
+                    // The physical words asked for: as the pipeline reports
+                    // them, also for an access that trapped.
+                    wb_pword1 <= h_second ? first_pword : (hs == HS_W1 ? req_pword : d_pword);
+                    wb_pword2 <= (hs == HS_W1 || hs == HS_W2) ? req_pword : d_pword;
+                end
+                if (c_ok) begin
+                    if (r_lr[head]) begin
+                        resv_valid <= 1'b1;
+                        resv_word  <= h_addr[31:2];
+                    end else if (r_sc[head]) begin
+                        resv_valid <= 1'b0;
+                    end
+                    if (r_rdw[head]) begin
+                        crat[r_rd[head]] <= r_preg[head];
+                        fl[fl_tail[PB-1:0]] <= r_opreg[head];
+                        fl_tail  <= fl_tail + 1'b1;
+                        fl_chead <= fl_chead + 1'b1;
+                    end
+                end
+            end
+            count <= count + {{RB{1'b0}}, dispatch} - {{RB{1'b0}}, commit};
+
+            // ---------------- dropping everything younger
+            if (flush) begin
+                tail  <= head_next;
+                count <= {(RB+1){1'b0}};
+                for (i = 0; i < 32; i = i + 1)
+                    rat[i] <= crat[i];
+                if (c_ok && r_rdw[head])
+                    rat[r_rd[head]] <= r_preg[head];
+                fl_head <= fl_chead + {{PB{1'b0}}, c_ok && r_rdw[head]};
+                q_v     <= {IQ_SIZE{1'b0}};
+                iq_n    <= 5'd0;
+                halt    <= 1'b0;
+                md_busy <= 1'b0;
+                // (Also a read that goes out in this very cycle.)
+                if ((ld_state != LD_IDLE && !sp_rsp) || m_sent)
+                    ld_kill <= 1'b1;
+            end
+        end
+    end
+    `undef WOKEN
+
+    // Nothing here reads these (they are for testbenches, or parts of
+    // values that are only partly used).
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire unused = &{1'b0, irq_any, dbus_req_spec, wb_spec, sel_alu[4], sel_md[4], sel_mem[4], a_insn[31:2], m_wdata8[63:32],
+                    1'b0};
+    /* verilator lint_on UNUSEDSIGNAL */
+endmodule
+
+`default_nettype wire

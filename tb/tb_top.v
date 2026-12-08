@@ -48,6 +48,11 @@ module tb_top (
     parameter        BPRED     = 1;                // passed to the core
     parameter        SUPERVISOR = 0;               // passed to the core
     parameter        TLB_ENTRIES = 16;             // passed to the core
+    // 1: the core is the out-of-order one (rtl_ooo/). It reads memory
+    // before it knows that the load will retire, so a read on the data bus
+    // need not belong to a retiring instruction any more; see "accesses
+    // must match retirement" below for what is still required.
+    parameter        OOO = 0;
 
     reg [31:0] mem [0:RAM_WORDS-1];
 
@@ -354,6 +359,25 @@ module tb_top (
     // instructions that never retire (wrong path, or trapping).
     // The retire port gives the byte address and a mask of the bytes used;
     // on the bus that is one request, or two when the bytes span two words.
+    //
+    // The out-of-order core (OOO) marks the reads it makes speculatively
+    // (dut.dbus_req_spec) and the loads that retire having been done that
+    // way or from an older store's data (dut.wb_spec). Those reads are
+    // not queued and those loads take nothing from the queue. What is
+    // still required of that core: every write, and every read that is
+    // not marked, belongs to a retiring instruction, in order, as above;
+    // and a marked read is a read of RAM (it may not touch a device).
+    wire spec_req, spec_ret;
+    generate
+        if (OOO != 0) begin : ooo_marks
+            assign spec_req = dut.dbus_req_spec;
+            assign spec_ret = dut.wb_spec;
+        end else begin : no_marks
+            assign spec_req = 1'b0;
+            assign spec_ret = 1'b0;
+        end
+    endgenerate
+    wire spec_bad = d_fire && spec_req && (dbus_req_wstrb != 4'd0 || dbus_req_addr[31:28] != RAM_BASE[31:28]);
     reg [36:0] q [0:7];             // {write, wstrb, addr}
     reg [2:0]  q_wr, q_rd;
     reg        last_refused;        // the newest request in the queue got a bus error
@@ -363,7 +387,7 @@ module tb_top (
     wire [2:0]  q_count = q_wr - q_rd;
     wire        q_empty = q_wr == q_rd;
     wire        ret_wr  = rvfi_mem_wmask != 4'd0;
-    wire        ret_mem = rvfi_valid && !rvfi_trap && (rvfi_mem_rmask != 4'd0 || ret_wr);
+    wire        ret_mem = rvfi_valid && !rvfi_trap && (rvfi_mem_rmask != 4'd0 || ret_wr) && !spec_ret;
     wire [7:0]  ret_lanes = {4'd0, rvfi_mem_rmask | rvfi_mem_wmask} << rvfi_mem_addr[1:0];
     wire        ret_split = ret_lanes[7:4] != 4'd0;
     // The words the requests were for. Without paging: the word of the
@@ -429,7 +453,7 @@ module tb_top (
             else
                 dev_wr_out <= dev_wr_out + {2'd0, dev_wr} - ret_dev;
             // (The page-table walker's reads belong to no instruction.)
-            if (d_fire && !dbus_req_ptw) begin
+            if (d_fire && !dbus_req_ptw && !spec_req) begin
                 q[q_wr] <= {dbus_req_wstrb != 4'd0, dbus_req_wstrb, dbus_req_addr};
                 q_wr    <= q_wr + 3'd1;
                 last_refused <= !d_ok;
@@ -524,7 +548,12 @@ module tb_top (
                          rs1_bad ? rvfi_rs1_addr : rvfi_rs2_addr, rvfi_pc_rdata, cycles);
                 $finish;
             end
-            if (i_overlap || d_overlap) begin
+            if (spec_bad) begin
+                done <= 1;
+                $display("RESULT ERROR speculative data bus request that is a write or outside RAM addr=%08x cycles=%0d",
+                         dbus_req_addr, cycles);
+                $finish;
+            end else if (i_overlap || d_overlap) begin
                 done <= 1;
                 $display("RESULT ERROR %0s bus request offered while a response is outstanding cycles=%0d",
                          d_overlap ? "data" : "instruction", cycles);

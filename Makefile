@@ -109,6 +109,14 @@ RTL_DIR  ?= rtl
 export BUILD
 SEEDS    ?= 0:200
 RTL      := $(wildcard $(RTL_DIR)/*.v)
+# OOO=1: the out-of-order core (rtl_ooo/, docs/OOO.md) instead of the
+# pipeline. It is a module of the same name and ports and uses the rest of
+# rtl/ as it is, so only the one file changes; the testbench is told
+# (-GOOO=1) that reads of memory may now be speculative.
+OOO      ?= 0
+ifeq ($(OOO),1)
+RTL      := $(wildcard rtl_ooo/*.v) $(filter-out $(RTL_DIR)/rv32_core.v,$(wildcard $(RTL_DIR)/*.v))
+endif
 SOC_DIR  ?= soc
 SOC      := $(wildcard $(SOC_DIR)/*.v)
 # The GPU (docs/GPU.md) is in the simulated SoC only: tb/tb_soc.v's builds
