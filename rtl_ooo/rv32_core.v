@@ -24,7 +24,8 @@
 //               - loads: speculatively, if the address is in the TLB, is
 //                 allowed, and lies where reading has no side effect
 //                 (SPEC_BASE/SPEC_MASK): from an older store still in the
-//                 buffer that covers it, else from the bus. Never past an
+//                 buffer that covers it, else from the data cache
+//                 (ooo_dcache.v), else from the bus. Never past an
 //                 older store whose address is not known.
 //               - stores: only "captured" here (address translated, data
 //                 kept), for the loads behind them
@@ -48,7 +49,8 @@
 //
 // What speculation may touch: physical registers, the TLB (never: only
 // retiring instructions ask for page-table walks for data), and the data
-// bus with reads inside the SPEC region. Requests on the data bus still
+// bus with reads inside the SPEC region (whose answers the data cache
+// keeps: they are memory's words, whoever asked). Requests on the data bus still
 // come one at a time, and one that was offered is offered until accepted
 // (bus rules 3 and 5); a speculative read that is no longer wanted is
 // completed and its answer dropped.
