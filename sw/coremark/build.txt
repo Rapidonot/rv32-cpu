@@ -3,8 +3,10 @@
 srcglob third_party/coremark/core_*.c
 include sw/coremark
 include third_party/coremark
-# Forty iterations: enough for the program to accept its own run (ten of its
-# "seconds", which here are millions of clock cycles), far too few for a result
-# that may be reported as a CoreMark score (README.md there: at least ten
-# seconds). Warnings off for the third-party sources.
-cflags -O2 -w -DITERATIONS=40 -DPERFORMANCE_RUN=1
+# A hundred iterations: enough for the program to accept its own run on
+# either core (ten of its "seconds", which here are millions of clock
+# cycles: forty were enough until the out-of-order core needed fewer than
+# 250,000 cycles for one), far too few for a result that may be reported as
+# a CoreMark score (README.md there: at least ten seconds). Warnings off for
+# the third-party sources.
+cflags -O2 -w -DITERATIONS=100 -DPERFORMANCE_RUN=1

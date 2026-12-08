@@ -16,7 +16,7 @@ timed region (mcycle, read just inside it):
 
 (1757 Dhrystones per second is the VAX 11/780, the 1 MIPS reference.)
 CoreMark (third_party/coremark, unmodified, with the port in sw/coremark)
-runs 40 iterations; its output must match sw/coremark/expected.txt, which
+runs 100 iterations; its output must match sw/coremark/expected.txt, which
 includes the benchmark's own "Correct operation validated" and its CRCs.
 Printed: iterations per second per MHz = 1,000,000 * iterations / cycles,
 from the "Total ticks" the program reports (ticks are clock cycles). That
@@ -97,7 +97,7 @@ def main():
 
     failed = False
     result, output, size, problems = run_soc.run_program(
-        "coremark", "verilator", max_cycles=100_000_000,
+        "coremark", "verilator", max_cycles=200_000_000,
         sim_dir=Path(a.sim_dir) if a.sim_dir else None, march=a.march)
     ticks = re.search(r"^Total ticks      : (\d+)$", output, re.M)
     iters = re.search(r"^Iterations       : (\d+)$", output, re.M)

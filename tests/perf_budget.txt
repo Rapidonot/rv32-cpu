@@ -8,7 +8,7 @@
 #         fast-c   the same with compressed code
 #         ooo      the out-of-order core (rtl_ooo/, 'make ooo'), iterative multiplier, rv32im code
 #         ooo-fast the same with the single-cycle multiplier
-# cycles: Dhrystone: the 500 timed runs; CoreMark: its "Total ticks" (40
+# cycles: Dhrystone: the 500 timed runs; CoreMark: its "Total ticks" (100
 #         iterations); the others: their measured region.
 #
 # A run that needs more cycles than its budget fails the gate. That is how
@@ -24,7 +24,7 @@
 # accident", written here next to the entry.
 
 small    dhrystone     246878   # measured 242037
-small    coremark    16058213   # measured 15743346
+small    coremark    40143877   # measured 39356743
 small    median          4824   # measured 4729
 small    multiply       24295   # measured 23818
 small    qsort         141417   # measured 138644
@@ -35,7 +35,7 @@ small    memcpy         20454   # measured 20052
 small    spmv         1057658   # measured 1036919
 
 small-c  dhrystone     249940   # measured 245040
-small-c  coremark    16302612   # measured 15982953
+small-c  coremark    40754873   # measured 39955758
 small-c  median          4823   # measured 4729
 small-c  multiply       24396   # measured 23918
 small-c  qsort         146510   # measured 143638
@@ -46,7 +46,7 @@ small-c  memcpy         20453   # measured 20052
 small-c  spmv         1070713   # measured 1049719 with word-aligned jump targets; budget kept from before
 
 fast     dhrystone     244328   # measured 239537
-fast     coremark    14141429   # measured 13864146
+fast     coremark    35351917   # measured 34658743
 fast     median          4824   # measured 4729
 fast     multiply       24295   # measured 23818
 fast     qsort         141417   # measured 138644
@@ -57,7 +57,7 @@ fast     memcpy         20454   # measured 20052
 fast     spmv          862307   # measured 845399
 
 fast-c   dhrystone     247390   # measured 242540
-fast-c   coremark    14385828   # measured 14103753
+fast-c   coremark    35962913   # measured 35257758
 fast-c   median          4823   # measured 4729
 fast-c   multiply       24396   # measured 23918
 fast-c   qsort         146510   # measured 143638
@@ -68,24 +68,24 @@ fast-c   memcpy         20453   # measured 20052
 fast-c   spmv          875362   # measured 858199 with word-aligned jump targets; budget kept from before
 
 # The out-of-order core (roadmap X1), fourteenth run.
-ooo      dhrystone     220410   # measured 216089
-ooo      coremark    13342545   # measured 13080927
-ooo      median          5029   # measured 4931
-ooo      multiply       21942   # measured 21512
-ooo      qsort         138066   # measured 135359
-ooo      rsort         174588   # measured 171165
-ooo      towers          4185   # measured 4103
-ooo      vvadd           2469   # measured 2421
-ooo      memcpy         20449   # measured 20049
-ooo      spmv          931370   # measured 913108
+ooo      dhrystone     130991   # measured 128423
+ooo      coremark    22324575   # measured 21886839
+ooo      median          4191   # measured 4109
+ooo      multiply        9758   # measured 9567
+ooo      qsort         103136   # measured 101114
+ooo      rsort         123826   # measured 121399
+ooo      towers          4215   # measured 4133
+ooo      vvadd           2178   # measured 2136
+ooo      memcpy         16409   # measured 16088
+ooo      spmv          581773   # measured 570366
 
-ooo-fast dhrystone     220408   # measured 216087
-ooo-fast coremark    13061323   # measured 12805219
-ooo-fast median          5029   # measured 4931
-ooo-fast multiply       21942   # measured 21512
-ooo-fast qsort         138066   # measured 135359
-ooo-fast rsort         174588   # measured 171165
-ooo-fast towers          4185   # measured 4103
-ooo-fast vvadd           2469   # measured 2421
-ooo-fast memcpy         20449   # measured 20049
-ooo-fast spmv          826140   # measured 809942
+ooo-fast dhrystone     128955   # measured 126427
+ooo-fast coremark    18274303   # measured 17915984
+ooo-fast median          4191   # measured 4109
+ooo-fast multiply        9758   # measured 9567
+ooo-fast qsort         103136   # measured 101114
+ooo-fast rsort         123826   # measured 121399
+ooo-fast towers          4215   # measured 4133
+ooo-fast vvadd           2178   # measured 2136
+ooo-fast memcpy         16409   # measured 16088
+ooo-fast spmv          386488   # measured 378910
