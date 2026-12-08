@@ -159,9 +159,11 @@ def main():
             # The out-of-order core: its build takes the place of the
             # pipeline's in the same goals (OOO=1 below). Not the board:
             # the board designs are the pipeline's. The benchmarks are
-            # held to that core's own budgets.
+            # held to that core's own budgets, and come before the C
+            # programs on the SoC: a bug that only costs time is caught
+            # there in a minute, and the SoC's programs take ten on Icarus.
             checks = CHECKS + [("mulslow", "mulslow"), ("norvc", "norvc"), ("smode", "smode-verilator"),
-                               ("rob64", "ooo-rob64"), ("soc", "soc-test"), ("bench", "ooo-bench")]
+                               ("rob64", "ooo-rob64"), ("bench", "ooo-bench"), ("soc", "soc-test")]
             if m["name"].startswith("s_"):
                 checks = [("smode", "smode-verilator")]
         if a.os:
