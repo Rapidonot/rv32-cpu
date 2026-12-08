@@ -230,20 +230,27 @@ static void t_malloc(void) {
     CHECK(same == whole && tail > whole && tail < whole + M * 20 && (char *)sbrk(0) <= (char *)top);
     free(tail);
     CHECK(realloc(same, M * 10) == whole && (char *)sbrk(0) <= (char *)top);
-    /* The last block of the heap grows where it is, however often: a
-     * megabyte in the end, and the break moved by about that, not by the
-     * sum of the sizes on the way. */
+    /* The last block of the heap grows where it is, however often: two
+     * and a half megabytes in the end, far more than the heap ever keeps
+     * free, and the break moved by about that, not by the sum of the
+     * sizes on the way. */
     top = sbrk(0);
     whole = realloc(whole, 300000);
     char *first = whole;
-    for (size_t n = 400000; whole && n <= 1000000; n += 100000) {
-        whole[n - 100001] = (char)(n / 100000);
+    for (size_t n = 500000; whole && n <= 2500000; n += 250000) {
+        whole[n - 250001] = (char)(n / 250000);
         whole = realloc(whole, n);
     }
-    CHECK(whole == first && whole[299999] == 4 && whole[899999] == 10);
-    CHECK((char *)sbrk(0) > (char *)top + 500000 && (char *)sbrk(0) < (char *)top + 1300000);
+    CHECK(whole == first && whole[249999] == 2 && whole[2249999] == 10);
+    CHECK((char *)sbrk(0) > (char *)top + 1500000 && (char *)sbrk(0) < (char *)top + 2800000);
     free(whole);
     CHECK((char *)sbrk(0) < (char *)top + 200000);
+    /* Not everything went back: what is kept at the end serves the next
+     * request without the kernel. */
+    top = sbrk(0);
+    whole = malloc(100000);
+    CHECK(whole && sbrk(0) == top);
+    free(whole);
     CHECK(__malloc_check() == 0);
     int *z = calloc(100, sizeof(int));
     CHECK(z);
