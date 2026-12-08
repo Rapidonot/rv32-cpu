@@ -36,8 +36,11 @@
 // instructions behind it must not have followed (a mispredicted branch or
 // jump, a trap, anything that changes CSRs or translations), everything
 // younger is dropped, the rename table goes back to the retired one
-// (crat), and the fetch restarts. Simple, and slow for branches: a
-// mispredicted branch is only acted on when it retires.
+// (crat), and the fetch restarts. A mispredicted branch or jump does not
+// wait for that (EARLY): when it executes, the entries younger than it
+// are taken out of the buffer and the queue, the rename table is put back
+// by undoing them youngest first (each entry knows which register its
+// destination had before), and the fetch restarts at the real target.
 //
 // What speculation may touch: physical registers, the TLB (never: only
 // retiring instructions ask for page-table walks for data), and the data
@@ -61,6 +64,9 @@ module rv32_core #(
     parameter        ROB_BITS = 5,
     parameter        PREG_BITS = 6,
     parameter        IQ_SIZE = 16,
+    // 1: a mispredicted branch or jump is acted on when it executes; 0:
+    // when it retires.
+    parameter        EARLY = 1,
     // Where a load may be made before it is known to retire: physical
     // addresses a with (a & SPEC_MASK) == SPEC_BASE. That must be memory:
     // reading it changes nothing.
@@ -202,6 +208,10 @@ module rv32_core #(
     // =================================================================
     wire        flush;
     wire [31:0] flush_pc;
+    // The fetch unit's own: it is also turned round early, at a
+    // mispredicted branch (below), and then left alone when that retires.
+    wire        f_flush;
+    wire [31:0] f_flush_pc;
 
     // =================================================================
     // Front end: fetch, translation of the fetch address, decode. This is
@@ -238,8 +248,8 @@ module rv32_core #(
     rv32_fetch #(.RESET_PC(RESET_PC), .RVC(RVC)) fetch (
         .clk       (clk),
         .rst       (rst),
-        .flush     (flush),
-        .flush_pc  (flush_pc),
+        .flush     (f_flush),
+        .flush_pc  (f_flush_pc),
         .redirect  (id_pred),
         .redirect_pc (id_target),
         .req_valid (fq_valid),
@@ -487,6 +497,18 @@ module rv32_core #(
     wire        a_jump_mis = (RVC == 0) && a_jump && a_target[1];
     wire [31:0] a_result  = a_lui ? a_imm : a_auipc ? a_pc_imm : (a_jal || a_jalr) ? a_pc4 : alu_y;
     assign go_alu  = sel_alu_v;
+    // A mispredicted branch or jump: everything younger goes, now. (Not if
+    // it is about to trap itself, and not in a cycle in which something
+    // older drops everything anyway.)
+    wire [RB-1:0] a_age   = a_rob - head;
+    wire        early     = (EARLY != 0) && go_alu && !flush && (a_jump != r_pred[a_rob]) && !a_jump_mis;
+    // Entry x of the buffer is younger than that branch.
+    function younger;
+        input [RB-1:0] x;
+        input [RB-1:0] hd;
+        input [RB-1:0] age;
+        younger = (x - hd) > age;
+    endfunction
     assign w_alu   = go_alu && r_rdw[a_rob];
     assign w_alu_p = r_preg[a_rob];
     assign w_alu_v = a_result;
@@ -502,11 +524,12 @@ module rv32_core #(
     wire [31:0]   md_result;
     wire          md_finish = md_busy && md_done;
     assign go_md   = sel_md_v && !md_busy;
+    wire          md_cancel = early && md_busy && younger(md_rob, head, a_age);
     rv32_muldiv #(.MUL_FAST(MUL_FAST), .MUL_BITS(MUL_BITS)) muldiv (
         .clk    (clk),
         .rst    (rst),
         .valid  (md_busy),
-        .leave  (md_finish || flush),
+        .leave  (md_finish || flush || md_cancel),
         .funct3 (md_f3),
         .a      (md_a),
         .b      (md_b),
@@ -720,6 +743,8 @@ module rv32_core #(
     wire csr_wen   = do_csr && r_csrw[head];
     wire c_misp    = c_ok && h_plain && r_misp[head];
     assign flush   = c_trap || do_csr || do_mret || do_sret || do_sfence || do_fencei || c_misp;
+    assign f_flush    = flush || early;
+    assign f_flush_pc = flush ? flush_pc : a_npc;
 
     wire [3:0]  c_cause = c_irq                 ? irq_code :
                           r_trap[head]          ? r_cause[head] :
@@ -996,6 +1021,9 @@ module rv32_core #(
     // new entry.
     reg [4:0] n;
     reg       keep;
+    // ... and of the loop that undoes renaming.
+    reg [PB:0]   undone;
+    reg [RB-1:0] u_idx, u_age;
     wire [RB-1:0] tail_next = tail + {{(RB-1){1'b0}}, 1'b1};
     wire [RB-1:0] head_next = head + {{(RB-1){1'b0}}, 1'b1};
 
@@ -1059,7 +1087,9 @@ module rv32_core #(
             if (go_alu) begin
                 r_done[a_rob] <= 1'b1;
                 r_npc[a_rob]  <= a_npc;
-                r_misp[a_rob] <= a_jump != r_pred[a_rob];
+                // (Acted on at once, if early: then there is nothing left
+                // to do when it retires.)
+                r_misp[a_rob] <= (a_jump != r_pred[a_rob]) && !early;
                 if (a_jump_mis) begin
                     r_exc[a_rob]    <= 1'b1;
                     r_ecause[a_rob] <= CAUSE_FETCH_MISALIGNED;
@@ -1067,7 +1097,7 @@ module rv32_core #(
                 end
             end
 
-            if (go_md) begin
+            if (go_md && !(early && younger(q_rob[sel_md[3:0]], head, a_age))) begin
                 md_busy <= 1'b1;
                 md_rob  <= q_rob[sel_md[3:0]];
                 md_a    <= prf[q_p1[sel_md[3:0]]];
@@ -1078,6 +1108,8 @@ module rv32_core #(
                 md_busy <= 1'b0;
                 r_done[md_rob] <= 1'b1;
             end
+            if (md_cancel)
+                md_busy <= 1'b0;
 
             // ---------------- loads and stores out of the issue queue
             if (m_store) begin
@@ -1129,7 +1161,8 @@ module rv32_core #(
             n = 5'd0;
             for (i = 0; i < IQ_SIZE; i = i + 1) begin
                 keep = q_v[i] && !(go_alu && sel_alu == i[4:0]) && !(go_md && sel_md == i[4:0]) &&
-                       !(go_mem && !(m_fwd && !m_fwd_go) && sel_mem == i[4:0]);
+                       !(go_mem && !(m_fwd && !m_fwd_go) && sel_mem == i[4:0]) &&
+                       !(early && younger(q_rob[i], head, a_age));
                 if (keep) begin
                     q_rob[n[3:0]] <= q_rob[i];
                     q_p1[n[3:0]]  <= q_p1[i];
@@ -1288,6 +1321,31 @@ module rv32_core #(
                 end
             end
             count <= count + {{RB{1'b0}}, dispatch} - {{RB{1'b0}}, commit};
+
+            // ---------------- dropping what is younger than a mispredicted branch
+            if (early) begin
+                tail  <= a_rob + {{(RB-1){1'b0}}, 1'b1};
+                count <= {1'b0, a_age} + {{RB{1'b0}}, 1'b1} - {{RB{1'b0}}, commit};
+                halt  <= 1'b0;
+                // Undo the renaming of each entry that goes, the youngest
+                // first, so that for a register renamed more than once the
+                // oldest of them has the last word.
+                /* verilator lint_off BLKSEQ */
+                undone = {(PB+1){1'b0}};
+                for (i = 0; i < NR; i = i + 1) begin
+                    u_idx = tail - {{(RB-1){1'b0}}, 1'b1} - i[RB-1:0];
+                    u_age = u_idx - head;
+                    if ({1'b0, u_age} < count && u_age > a_age && r_rdw[u_idx]) begin
+                        rat[r_rd[u_idx]] <= r_opreg[u_idx];
+                        undone = undone + 1'b1;
+                    end
+                end
+                /* verilator lint_on BLKSEQ */
+                fl_head <= fl_head - undone;
+                if ((ld_state != LD_IDLE && !sp_rsp && younger(ld_rob, head, a_age)) ||
+                    (m_sent && younger(m_rob, head, a_age)))
+                    ld_kill <= 1'b1;
+            end
 
             // ---------------- dropping everything younger
             if (flush) begin
