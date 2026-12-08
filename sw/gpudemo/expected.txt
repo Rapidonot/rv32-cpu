@@ -1,0 +1,9 @@
+frame 5: 57 words, gpu ctrl 0, 24725 pixels drawn; the processor from the list: drawn, 0 pixels differ; the demo's own: 104 pixels of faces more, 0 of another face, 0 others differ
+frame 5 cycles: list <n>, gpu <n>, cpu <n>, demo <n>, demo copy <n>
+frame 11: 161 words, gpu ctrl 0, 24894 pixels drawn; the processor from the list: drawn, 0 pixels differ; the demo's own: 105 pixels of faces more, 47 of another face, 0 others differ
+frame 11 cycles: list <n>, gpu <n>, cpu <n>, demo <n>, demo copy <n>
+frame 13: 109 words, gpu ctrl 0, 24884 pixels drawn; the processor from the list: drawn, 0 pixels differ; the demo's own: 82 pixels of faces more, 82 of another face, 0 others differ
+frame 13 cycles: list <n>, gpu <n>, cpu <n>, demo <n>, demo copy <n>
+frame 27: 161 words, gpu ctrl 0, 24928 pixels drawn; the processor from the list: drawn, 0 pixels differ; the demo's own: 73 pixels of faces more, 44 of another face, 0 others differ
+frame 27 cycles: list <n>, gpu <n>, cpu <n>, demo <n>, demo copy <n>
+[exit 0]

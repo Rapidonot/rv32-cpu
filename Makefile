@@ -136,7 +136,7 @@ PSEEDS   ?= 0:200
 IVTOP    ?=
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check
 	@echo "CHECK PASSED"
@@ -288,6 +288,7 @@ gpu-soc-test: ref sim-soc
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
 	python3 scripts/gpu_soc_test.py
 	python3 scripts/gpu_bench.py --docs --check
+	python3 scripts/gpu_demo.py --docs --check
 
 # Not a check: yosys synth_gowin cell counts for the GPU alone, without
 # place and route (so no clock frequency, and the counts are before packing).
@@ -303,6 +304,13 @@ gpu-synth-stat:
 gpu-bench: ref
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
 	python3 scripts/gpu_bench.py --docs --check
+
+# The demo's cube (sw/demo) by the GPU, by the processor from the same
+# command list, and by the demo's own code (scripts/gpu_demo.py,
+# sw/gpudemo); also a step of gpu-soc-test.
+gpu-demo: ref
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
+	python3 scripts/gpu_demo.py --docs --check
 
 # The game's rules compiled for the host (os/tests/lampshost.c): each rule
 # on a small town, and the keys in os/tests/lamps_solution.txt (one line

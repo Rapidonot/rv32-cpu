@@ -9,9 +9,10 @@ in the SoC when that is compiled with the macro `SOC_GPU` (the simulation
 testbench is; nothing for the board is), where programs on the bare
 machine draw with it and one of them measures it against the processor.
 The operating system has a driver: programs give the kernel their lists
-and it checks and translates them (`docs/OS.md`, "The GPU"). The demo and
-the game do not use it yet. It has not been placed and routed.** What is
-here:
+and it checks and translates them (`docs/OS.md`, "The GPU"). The game
+(`lamps -g`) and the demo's cube (`sw/gpudemo`) are drawn with it, each
+beside its processor-drawn self ("The demo's cube and the game" below).
+It has not been placed and routed.** What is here:
 
 | | |
 |---|---|
@@ -27,6 +28,8 @@ here:
 | `sw/gpubench`, `scripts/gpu_bench.py` | one scene by the GPU and by the processor alone, compared and timed (`make gpu-bench`) |
 | `os/kernel/gpu.c` | the operating system's driver: the system call `gpu` (`docs/OS.md`, "The GPU") |
 | `os/bin/gputest.c`, `os/tests/gfx/gpu.*` | a program that draws through the driver and tries what it must refuse; its session and picture (`make gfx-test`) |
+| `sw/gpudemo`, `scripts/gpu_demo.py` | the cube of `sw/demo` by the GPU, by the processor from the same list, and by the demo's own code, compared and timed (`make gpu-demo`) |
+| `os/bin/lamps.c` (`-g`), `os/tests/gfx/lamps_gpu.*`, `lamps_all_gpu.*` | the game drawn by the GPU; its sessions, whose pictures must be the processor-drawn game's (`make gfx-test`) |
 | `scripts/soc_gpu_inert.py` | checks that the SoC's sources contain nothing of the GPU when `SOC_GPU` is not defined (`make lint`) |
 
 It draws into the framebuffer the SoC already has (`docs/SOC.md`, "Video"):
@@ -302,9 +305,11 @@ make of it:
 - **The processor's side is not a fast software rasteriser.** It is the
   reference model, written to be read, visiting every pixel of every
   triangle's box. Code written for the processor (spans, no per-pixel
-  edge tests) would do better; `sw/demo` draws its flat cube that way.
-  Nobody has written one for these commands, so "32 times" compares the
-  GPU with a slow program, not with the best the processor could do.
+  edge tests) does better: the next section has such a rasteriser for
+  flat triangles without depth, and against it the GPU's drawing is 3.0
+  times faster, not 32. Nobody has written one for depth, shading and
+  textures, so for this scene "32 times" still compares the GPU with a
+  slow program, not with the best the processor could do.
 - 27 MHz for the GPU is an assumption. It has not been placed and routed.
 - One scene, one size of screen. The figures are from simulation.
 
@@ -312,6 +317,79 @@ make of it:
 
 The frame is the reference model's framebuffer, written by
 `scripts/gpu_bench.py --docs`; the gate checks that it is current.
+
+## The demo's cube and the game
+
+G1 asks for the cube demo and the game drawn by the GPU, each beside its
+processor-drawn self.
+
+**The cube** (`make gpu-demo`, `scripts/gpu_demo.py`, a step of `make
+gpu-soc-test`): `sw/gpudemo` draws four of the 32 cube pictures of
+`sw/demo` (with one, two and three faces showing), each three times:
+
+1. by the GPU, from a list: the background as one `BLIT`, every face that
+   is seen as two flat triangles;
+2. by the processor from the same list, with a rasteriser written for the
+   processor (`draw_list` in `sw/gpudemo/gpudemo.c`): for each row of a
+   triangle's box it gets, by one division an edge, the columns where the
+   three edge values are not negative, and fills them, straight to the
+   screen as the GPU does;
+3. by the demo's own code, which is compiled into the program untouched
+   (`sw/demo/demo.c`, the file the January kit's demo is built from): its
+   picture in memory, then the copy to the screen.
+
+Required: the first two pictures equal in every pixel (the program
+compares the screen, the script the RTL's video output), all twelve equal
+to the reference model's, and the third different from the GPU's only in
+the ways counted below. Clock cycles of the RTL run (the SoC the operating
+system uses, iterative multiplier):
+
+| Clock cycles per frame, mean of four | |
+|---|---|
+| building the list: the corners and triangle setup, by the processor | 21,738 |
+| drawing the list, GPU | 58,204 |
+| drawing the list, processor (spans) | 176,785 |
+| the demo's own way: picture in memory + copy to the screen | 254,381 + 96,007 |
+
+At 27 MHz: **337.7 frames per second with the GPU, 136.0 with the
+processor drawing the same list, 77.1 the demo's own way.** To read with
+care:
+
+- Most of what the GPU does here is the background: 19,200 of about
+  24,900 pixels a frame are the `BLIT`. The cube itself is one to three
+  faces. This is a small scene; the GPU's drawing is 3.0 times the
+  processor's on it.
+- The demo's own way is slower than the processor needs to be for two
+  reasons that have nothing to do with rasterising: it works the
+  background out again for every frame (a division a row, a dither a
+  pixel), and it draws into memory and copies, which costs 96,007 cycles
+  and buys a picture that never shows half-drawn. Ways 1 and 2 draw onto
+  the screen that is being shown.
+- **The demo's own cube is not the GPU's cube pixel for pixel.** Its rule
+  for an edge rounds each edge to the nearest pixel on both sides, the
+  GPU fills the pixels whose centres are inside (and gives a shared edge
+  to exactly one triangle). Over the four frames the demo's picture has
+  73 to 105 pixels of face where the GPU has background, and up to 82
+  pixels between two faces go to the other face; no pixel differs in any
+  other way (the program counts each kind, and `expected.txt` fixes the
+  numbers; over all 32 of the demo's frames, tried once by hand, the
+  third kind was 0 too). I looked for a way to make the GPU draw the
+  demo's rule exactly and did not find one that holds for thin triangles
+  with three edge functions; so "the same scene", not "the same pixels",
+  for way 3.
+- 27 MHz for the GPU is an assumption, as above.
+
+![The cube by the GPU and by the demo's own code](gpu-demo.png)
+
+The second of the four frames: left the GPU's, right the demo's own (the
+reference model's framebuffer, written by `scripts/gpu_demo.py --docs`;
+the gate checks that it is current).
+
+**The game** (`docs/OS.md`, "The game"): `lamps -g` draws every picture
+as a command list through the kernel's driver, and all 425 pictures of its
+two sessions must be, pixel for pixel, the pictures of the game drawn by
+the processor; on the RTL the session with the GPU takes 204,051 clock
+cycles a picture fewer.
 
 ## How big
 
@@ -328,15 +406,16 @@ block RAMs) with little block RAM to spare; that has not been tried, and
 the SoC would also need the RAM for the lists. No clock frequency is
 known.
 
-## Still to do for G1
+## What G1 leaves undone
 
-1. A driver in the operating system. **The GPU reads physical memory**: a
-   list from a user program must be checked or built by the kernel, or a
-   texture address reads anybody's memory. And the kernel's console must
-   not be made to wait a million cycles for a pixel.
-2. The cube demo (`sw/demo`) and the game (`lamps`) through it. (Frames
-   per second with and without the GPU exist for the benchmark's scene,
-   above, not for those two.)
-3. Place and route for a target it fits, for a clock frequency.
-4. Random command lists on the SoC as well (they run on the GPU alone
+1. In the browser demo through the C model: with roadmap S6, which is the
+   backup builder's.
+2. Place and route for a target it fits, for a clock frequency.
+3. Random command lists on the SoC as well (they run on the GPU alone
    only), and a measurement of how the two hold each other up.
+4. Triangle setup in the hardware, perspective-correct textures, a
+   software rasteriser for depth, shading and textures to compare the
+   benchmark's scene with ("How fast").
+5. In the operating system: textures larger than one page, and a wait
+   for the GPU that does not hold the whole machine (`docs/OS.md`, "The
+   GPU").

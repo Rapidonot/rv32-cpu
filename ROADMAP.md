@@ -465,7 +465,7 @@ touched the OS).
   *Done when:* frames dumped from simulation are checked against stored
   references, and a capture is in `docs/` and the README.
 
-- [ ] **G1 - A GPU.** A graphics unit written for this project, beside the
+- [x] **G1 - A GPU.** A graphics unit written for this project, beside the
   CPU in the SoC: triangle rasterisation with a depth buffer, flat and
   Gouraud shading, texture mapping, plus 2D fills and copies, driven through
   a command list in memory. A C model of it is the reference, compared
@@ -517,15 +517,26 @@ touched the OS).
     check`: 425 pictures on the reference model, 51 also on the RTL, where
     the difference in clock cycles is printed). 6 injected bugs
     (`g_lampsgpu_`).
-  - [ ] The cube demo (`sw/demo`) drawn through it, beside its
-    processor-drawn self.
-  - [ ] Through the C model in the browser demo: with S6.
-  - [ ] Not done, and what the ticks above do not mean. Triangle setup is
-    in the driver, not in the GPU, and is 80% of a frame's time with it.
-    Textures are not perspective-correct. The processor-alone side of the
-    benchmark is the reference model's C, not a rasteriser written for
-    speed. Random command lists run on the GPU alone, not in the SoC.
-    Nothing is known about its clock frequency.
+  - [x] The cube demo's cube drawn through it, beside its
+    processor-drawn selves: `sw/gpudemo`, `make gpu-demo` (in `make
+    gpu-soc-test`, in `make check`; `docs/GPU.md`, "The demo's cube and
+    the game"). Four of the demo's frames by the GPU, by a span
+    rasteriser on the processor from the same list (equal pixel for
+    pixel, required), and by the demo's own code compiled in unchanged
+    (a different rule for edges: the pixels that differ are counted by
+    kind and the counts fixed). Frames per second for the three ways in
+    the README.
+  - [ ] Through the C model in the browser demo: with S6 (the backup
+    builder's item, which says the same). G1 is ticked without it.
+  - Not done, and what the ticks above do not mean. Triangle setup is
+    in the driver, not in the GPU, and is 80% of a frame's time with it
+    on the benchmark's scene. Textures are not perspective-correct. The
+    processor-alone side of the benchmark is the reference model's C; a
+    rasteriser written for speed exists only for flat triangles without
+    depth (`sw/gpudemo`). Random command lists run on the GPU alone, not
+    in the SoC. Nothing is known about its clock frequency. In the
+    operating system a texture must lie in one page and the kernel waits
+    for the GPU with interrupts off.
   *Done when:* directed scenes and randomly generated command lists give
   identical frames from the RTL and the C model on both simulators, injected
   bugs in the GPU are caught, and the README gives frames per second in

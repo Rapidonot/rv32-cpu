@@ -1,0 +1,2 @@
+include gpu/driver              # gpu_cmd.h: command lists and triangle setup
+include sw/demo                 # the demo itself (demo.c is included by gpudemo.c), plat.h
