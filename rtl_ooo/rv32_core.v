@@ -85,6 +85,13 @@
 `ifndef OOO_RETIRE_W
 `define OOO_RETIRE_W 4
 `endif
+// Reorder buffer entries, as a power of two. With 6 the buffer holds as
+// many instructions as there are physical registers, and the free list
+// can run out before the buffer is full: `make ooo` has such a build, for
+// the checks that never bind with the default sizes.
+`ifndef OOO_ROB_BITS
+`define OOO_ROB_BITS 5
+`endif
 
 module rv32_core #(
     parameter [31:0] RESET_PC = 32'h8000_0000,
@@ -97,7 +104,7 @@ module rv32_core #(
     parameter        TLB_ENTRIES = 16,
     // Reorder buffer entries (2^ROB_BITS), physical registers (2^PREG_BITS,
     // more than 32), issue queue entries.
-    parameter        ROB_BITS = 5,
+    parameter        ROB_BITS = `OOO_ROB_BITS,
     parameter        PREG_BITS = 6,
     parameter        IQ_SIZE = 16,
     // 1: a mispredicted branch or jump is acted on when it executes; 0:
