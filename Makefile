@@ -132,7 +132,7 @@ PSEEDS   ?= 0:200
 IVTOP    ?=
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: gpu-test gpu-mutants gpu-soc-test gpu-bench gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check
 	@echo "CHECK PASSED"
@@ -282,6 +282,14 @@ gpu-soc-test: ref sim-soc
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
 	python3 scripts/gpu_soc_test.py
 	python3 scripts/gpu_bench.py --docs --check
+
+# Not a check: yosys synth_gowin cell counts for the GPU alone, without
+# place and route (so no clock frequency, and the counts are before packing).
+gpu-synth-stat:
+	@mkdir -p $(BUILD)/synth
+	yosys -q -p "read_verilog soc/soc_gpu.v; synth_gowin -top soc_gpu; tee -o $(BUILD)/synth/gpu_stat.txt stat" \
+		> $(BUILD)/synth/gpu_yosys.log 2>&1 || (tail -20 $(BUILD)/synth/gpu_yosys.log; exit 1)
+	@python3 scripts/synth_summary.py $(BUILD)/synth/gpu_stat.txt "the GPU alone (soc/soc_gpu.v)"
 
 # The same scene by the GPU and by the processor alone, and the cycles each
 # takes (scripts/gpu_bench.py, sw/gpubench); also the last step of
