@@ -59,12 +59,12 @@ CHECKS = [("isa", "isa"), ("directed", "directed-verilator"), ("random", "random
           ("stall", "stall-verilator")]
 
 
-def parse(path):
+def parse(path, default_file="rtl/rv32_core.v"):
     mutants, cur = [], None
     for raw in path.read_text().splitlines():
         if raw.startswith("== "):
             name, _, desc = raw[3:].partition(":")
-            cur = {"name": name.strip(), "desc": desc.strip(), "file": "rtl/rv32_core.v"}
+            cur = {"name": name.strip(), "desc": desc.strip(), "file": default_file}
             mutants.append(cur)
         elif raw.startswith("@") and cur:
             cur["file"] = raw[1:].strip()
@@ -91,10 +91,14 @@ def main():
                          "survivors are reported, not an error")
     ap.add_argument("--lua", action="store_true",
                     help="like --os, but the only check is `make lua-rtl`: Lua's tests on the mutated RTL")
+    ap.add_argument("--ooo", action="store_true",
+                    help="the mutants of the out-of-order core (tests/ooo_mutants.txt, in rtl_ooo/), "
+                         "judged by that core's checks (`make ooo`'s parts)")
     ap.add_argument("-j", "--jobs", type=int, default=2, help="mutants tested in parallel")
     a = ap.parse_args()
-    mutants = [m for m in parse(ROOT / "tests/mutants.txt")
-               if a.only in m["name"] and re.search(a.match, m["name"])]
+    listed = (parse(ROOT / "tests/ooo_mutants.txt", "rtl_ooo/rv32_core.v") if a.ooo
+              else parse(ROOT / "tests/mutants.txt"))
+    mutants = [m for m in listed if a.only in m["name"] and re.search(a.match, m["name"])]
     # Every mutant must still apply: each of its fragments exactly once in
     # its file. RTL changes break that silently otherwise (it has happened:
     # PROGRESS.md, 2026-12-06, third run). --check does only this; it is
@@ -108,7 +112,8 @@ def main():
         sys.exit(1 if stale or not mutants else 0)
     if stale:
         sys.exit("error: update tests/mutants.txt first (the meaning of each mutant must stay the same)")
-    base = ROOT / ("build/mutants_lua" if a.lua else "build/mutants_os" if a.os else "build/mutants")
+    base = ROOT / ("build/mutants_lua" if a.lua else "build/mutants_os" if a.os else
+                   "build/mutants_ooo" if a.ooo else "build/mutants")
     def one(m):
         """Returns (status, message) with status CAUGHT, SURVIVED or BROKEN."""
         work = base / m["name"]
@@ -116,6 +121,8 @@ def main():
         shutil.copytree(ROOT / "rtl", work / "rtl")
         shutil.copytree(ROOT / "soc", work / "soc")
         shutil.copytree(ROOT / "gpu/rtl", work / "gpu/rtl")
+        if a.ooo:
+            shutil.copytree(ROOT / "rtl_ooo", work / "rtl_ooo")
         target = work / m["file"]
         text = target.read_text()
         bad = [old for old, _ in m.get("edits", []) if text.count(old) != 1]
@@ -143,16 +150,27 @@ def main():
         if m["name"].startswith("s_"):
             # Logic that exists only with SUPERVISOR = 1: no other build has it.
             checks = [("smode", "smode-verilator")]
+        if a.ooo:
+            # The out-of-order core: its build takes the place of the
+            # pipeline's in the same goals (OOO=1 below). Not the board:
+            # the board designs are the pipeline's. The benchmarks are
+            # held to that core's own budgets.
+            checks = CHECKS + [("mulslow", "mulslow"), ("norvc", "norvc"), ("smode", "smode-verilator"),
+                               ("soc", "soc-test"), ("bench", "ooo-bench")]
+            if m["name"].startswith("s_"):
+                checks = [("smode", "smode-verilator")]
         if a.os:
             checks = [("os", "os-verilator")]
         if a.lua:
             checks = [("lua", "lua-rtl")]
         for label, goal in checks:
-            if (label, goal) in EXTRA and caught and not m["name"].endswith(BASELINE):
+            later = (label, goal) in EXTRA or (a.ooo and (label, goal) not in CHECKS)
+            if later and caught and not m["name"].endswith(BASELINE):
                 break
             r = subprocess.run(["make", "-C", str(ROOT), goal, f"RTL_DIR={work / 'rtl'}",
                                 f"SOC_DIR={work / 'soc'}", f"GPU_DIR={work / 'gpu/rtl'}",
-                                f"BUILD={work / 'build'}", f"SEEDS={a.seeds}", "OS_MAX_CYCLES=120000000"],
+                                f"BUILD={work / 'build'}", f"SEEDS={a.seeds}", "OS_MAX_CYCLES=120000000"] +
+                               (["OOO=1", f"OOO_DIR={work / 'rtl_ooo'}"] if a.ooo else []),
                                env=env, capture_output=True, text=True)
             # Traces are most of what a check leaves behind (hundreds of MB
             # per mutant) and nobody reads them once it has been judged.
@@ -180,7 +198,7 @@ def main():
     # their one check and no other.)
     gpu_only = bool(mutants) and all(m["name"].startswith("socgpu_") for m in mutants)
     status, msg = one({"name": "socgpu_" + BASELINE if gpu_only else BASELINE, "desc": "the RTL as it is",
-                       "file": "rtl/rv32_core.v"})
+                       "file": "rtl_ooo/rv32_core.v" if a.ooo else "rtl/rv32_core.v"})
     if status != "SURVIVED":
         sys.exit(f"error: the unchanged RTL does not pass in the mutant machinery: {status} {msg}\n"
                  f"       (logs in {base / BASELINE}); no mutant result would mean anything")

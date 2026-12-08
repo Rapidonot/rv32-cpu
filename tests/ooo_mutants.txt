@@ -1,0 +1,220 @@
+# Deliberate bugs in the out-of-order core (rtl_ooo/rv32_core.v), used to
+# prove that its checks can fail. `make ooo-mutants`
+# (scripts/run_mutants.py --ooo) applies each one to a copy of rtl_ooo/,
+# builds the simulators from it with OOO=1, and requires one of that core's
+# checks to fail: the official tests with traces compared, the directed
+# tests, the random programs, the same with bus wait states, then the
+# builds with the iterative multipliers and without C, the supervisor
+# build, the programs on the SoC and the benchmarks' budgets. A mutant
+# nobody catches is a hole in the tests: fix the tests, never delete the
+# mutant. A name that starts with s_ is in logic only the supervisor build
+# uses and is tried on that alone.
+#
+# Format as in tests/mutants.txt: "== name: what the bug is", then pairs of
+# "-fragment that occurs exactly once in the file" and "+its replacement".
+
+# ----------------------------------------------------------------- renaming
+
+== o_rat_not_updated: a renamed register is still looked up under its old physical register
+-                    rat[id_rd]        <= new_preg;
++                    rat[id_rd]        <= rat[id_rd];
+
+== o_old_mapping_lost: an entry remembers its own register as the one its destination had before
+-                r_opreg[tail] <= rat[id_rd];
++                r_opreg[tail] <= new_preg;
+
+== o_frees_the_new_register: at retirement the register just written goes back to the free list
+-                        fl[fl_tail[PB-1:0]] <= r_opreg[head];
++                        fl[fl_tail[PB-1:0]] <= r_preg[head];
+
+== o_retired_table_stale: the retired rename table is not updated
+-                        crat[r_rd[head]] <= r_preg[head];
++                        crat[r_rd[head]] <= r_opreg[head];
+
+== o_flush_keeps_table: dropping everything younger leaves the rename table as it was
+-                    rat[i] <= crat[i];
++                    rat[i] <= rat[i];
+
+== o_flush_forgets_retiring: the instruction that retires in the cycle of a flush loses its register
+-                    rat[r_rd[head]] <= r_preg[head];
++                    rat[r_rd[head]] <= crat[r_rd[head]];
+
+== o_flush_free_list: after a flush the retiring instruction's register is handed out again
+-                fl_head <= fl_chead + {{PB{1'b0}}, c_ok && r_rdw[head]};
++                fl_head <= fl_chead;
+
+== o_ready_not_cleared: a register just handed out counts as already written
+-                    prf_rdy[new_preg] <= 1'b0;
++                    prf_rdy[new_preg] <= 1'b1;
+
+# ------------------------------------------------------------ the issue queue
+
+== o_ready_at_dispatch: an operand counts as ready the moment its reader is renamed
+-                q_r1[n[3:0]]  <= prf_rdy[id_ps1] || `WOKEN(id_ps1);
++                q_r1[n[3:0]]  <= 1'b1;
+
+== o_wakeup_missed: a result written in the cycle its reader is renamed does not wake it
+-                q_r2[n[3:0]]  <= prf_rdy[id_ps2] || `WOKEN(id_ps2);
++                q_r2[n[3:0]]  <= prf_rdy[id_ps2];
+
+== o_queue_overflows: the issue queue takes entries when it is full
+-    wire iq_full = iq_n == IQ_SIZE[4:0];
++    wire iq_full = 1'b0;
+
+== o_buffer_overflows: the reorder buffer takes entries when it is full
+-    assign dispatch = id_valid && !flush && !halt && !rob_full && !(id_dest && fl_empty) &&
++    assign dispatch = id_valid && !flush && !halt && !(id_dest && fl_empty) &&
+
+== o_retires_unfinished: an instruction retires before it has executed
+-    wire h_plain  = h_v && !r_trap[head] && !h_simple && r_done[head] &&
++    wire h_plain  = h_v && !r_trap[head] && !h_simple &&
+
+== o_muldiv_writes_x0: a multiply or divide whose destination is x0 writes a register all the same
+-    assign w_md   = md_finish && !flush && r_rdw[md_rob];
++    assign w_md   = md_finish && !flush;
+
+# ------------------------------------------------- mispredicted branches
+
+== o_early_target: the fetch restarts behind the branch instead of at its target
+-    assign f_flush_pc = flush ? flush_pc : a_npc;
++    assign f_flush_pc = flush ? flush_pc : a_pc4;
+
+== o_early_queue_kept: entries younger than a mispredicted branch stay in the issue queue
+-                       !(early && younger(q_rob[i], head, a_age));
++                       !(1'b0 && younger(q_rob[i], head, a_age));
+
+== o_early_buffer_kept: entries younger than a mispredicted branch stay in the reorder buffer
+-                tail  <= a_rob + {{(RB-1){1'b0}}, 1'b1};
++                tail  <= tail;
+
+== o_early_no_undo: the renaming of dropped entries is not undone
+-                        rat[r_rd[u_idx]] <= r_opreg[u_idx];
++                        rat[r_rd[u_idx]] <= rat[r_rd[u_idx]];
+
+== o_early_registers_lost: the registers of dropped entries do not return to the free list
+-                fl_head <= fl_head - undone;
++                fl_head <= fl_head;
+
+== o_early_load_survives: a speculative read behind a mispredicted branch still delivers
+-                if ((ld_state != LD_IDLE && !sp_rsp && younger(ld_rob, head, a_age)) ||
++                if ((1'b0) ||
+
+== o_early_muldiv_survives: a multiply or divide behind a mispredicted branch still delivers
+-    wire          md_cancel = early && md_busy && younger(md_rob, head, a_age);
++    wire          md_cancel = 1'b0;
+
+== o_early_halt_kept: after a mispredicted branch the front end stays stopped by a dropped instruction
+-                halt  <= 1'b0;
++                halt  <= halt;
+
+# ------------------------------------------------------- loads and stores
+
+== o_load_past_unknown_store: a load goes to the bus past an older store whose address is not known
+-    wire m_bus    = m_load && m_easy && !o_unknown && !o_hit && ld_state == LD_IDLE;
++    wire m_bus    = m_load && m_easy && !o_hit && ld_state == LD_IDLE;
+
+== o_load_past_matching_store: a load goes to the bus although an older store to its bytes is waiting
+-    wire m_bus    = m_load && m_easy && !o_unknown && !o_hit && ld_state == LD_IDLE;
++    wire m_bus    = m_load && m_easy && !o_unknown && !o_covers && ld_state == LD_IDLE;
+
+== o_forward_partial: a store that covers only part of a load's bytes is forwarded whole
+-    wire          o_covers = o_hit && (o_lanes & m_lanes8[3:0]) == m_lanes8[3:0];
++    wire          o_covers = o_hit;
+
+== o_forward_oldest: of several older stores to the same bytes the oldest is forwarded
+-                else if (r_store[o_idx] && r_pword[o_idx] == d_pword && (r_lanes[o_idx] & m_lanes8[3:0]) != 4'd0) begin
++                else if (!o_hit && r_store[o_idx] && r_pword[o_idx] == d_pword && (r_lanes[o_idx] & m_lanes8[3:0]) != 4'd0) begin
+
+== o_forward_unshifted: forwarded data is not moved down to the load's byte
+-    wire [31:0] fwd_raw = lanes_down(m_addr[1:0], o_data);
++    wire [31:0] fwd_raw = lanes_down(2'd0, o_data);
+
+== o_speculative_device_read: a load is made speculatively outside the memory region
+-    wire          m_easy  = m_one && d_good && !pmp_d_deny && m_inspec;
++    wire          m_easy  = m_one && d_good && !pmp_d_deny;
+
+== o_speculative_two_words: a load across two words is made speculatively, as one
+-    wire          m_one   = m_lanes8[7:4] == 4'b0000;
++    wire          m_one   = 1'b1;
+
+== o_killed_load_delivers: a speculative read that was dropped still writes its register
+-    wire        ld_back = sp_rsp && !ld_kill && !flush;
++    wire        ld_back = sp_rsp;
+
+== o_load_error_ignored: a bus error on a speculative read is not a trap
+-                        r_exc[ld_rob]    <= 1'b1;
++                        r_exc[ld_rob]    <= 1'b0;
+
+== o_store_known_without_pmp: a store that PMP forbids is written from its captured address
+-                r_sknown[m_rob] <= m_one && d_good && !pmp_d_deny;
++                r_sknown[m_rob] <= m_one && d_good;
+
+== o_store_ahead_twice: a store sent to the bus a cycle early is sent again at the head
+-                hs      <= (hd_fire && p_req) ? HS_W1 : HS_IDLE;
++                hs      <= HS_IDLE;
+
+== o_store_ahead_of_unknown: the store behind the head is sent ahead although it was never captured
+-                           r_cap[nx] && r_sknown[nx];
++                           1'b1;
+
+# ---------------------------------------------------------------- the bus
+
+== o_bus_two_requests: a request is offered while an answer is outstanding
+-    wire        bus_free = !bus_wait || dbus_rsp_valid;
++    wire        bus_free = 1'b1;
+
+== o_bus_request_changes: a request that was not accepted is not held
+-            held <= dbus_req_valid && !dbus_req_ready;
++            held <= 1'b0;
+
+== o_bus_answer_misrouted: every answer on the bus is taken for the retiring instruction's
+-                bus_owner <= req_who;
++                bus_owner <= B_HEAD;
+
+# --------------------------------------------------------- retirement
+
+== o_interrupt_after_request: an interrupt is taken on an instruction whose bus request is already offered
+-    wire        irq_now  = h_v && irq_pending && hs == HS_IDLE && !(held && held_who == B_HEAD);
++    wire        irq_now  = h_v && irq_pending && hs == HS_IDLE;
+
+== o_trap_keeps_younger: a trap does not drop the instructions behind it
+-    assign flush   = c_trap || do_csr || do_mret || do_sret || do_sfence || do_fencei || c_misp;
++    assign flush   = do_csr || do_mret || do_sret || do_sfence || do_fencei || c_misp;
+
+== o_sc_always_stores: SC.W stores without a reservation
+-    wire        h_sc_fail = r_sc[head] && !(resv_valid && resv_word == h_addr[31:2]);
++    wire        h_sc_fail = 1'b0;
+
+== o_lr_no_reservation: LR.W makes no reservation
+-                        resv_valid <= 1'b1;
++                        resv_valid <= 1'b0;
+
+== o_amo_returns_new: an AMO returns what the second answer on the bus carries
+-    wire [31:0] load_lo  = (hs == HS_W2) ? first_rdata : dbus_rsp_rdata;
++    wire [31:0] load_lo  = dbus_rsp_rdata;
+
+== o_operand_not_reported: the retire port reports zero for the first source register
+-                wb_rs1v <= h_a;
++                wb_rs1v <= 32'd0;
+
+== o_csr_result_lost: a CSR instruction's old value is not written to its register
+-    assign w_hd   = c_ok && (h_fsm_wr || (do_csr && r_rdw[head]));
++    assign w_hd   = c_ok && (h_fsm_wr);
+
+# ------------------------------------- paging (the supervisor build only)
+
+== s_o_walk_fault_kind: a page-table walk that fails for a data address is always an access fault
+-                walk_pf <= mmu_fault_page;
++                walk_pf <= 1'b0;
+
+== s_o_store_checked_as_load: a captured store is checked against the page's read permission
+-    wire        x_write  = h_asking ? (h_store || r_amo[head]) : s_write;
++    wire        x_write  = h_asking ? (h_store || r_amo[head]) : 1'b0;
+
+== s_o_speculative_no_permission: a speculative load ignores the page's permissions
+-    wire        d_good   = !d_xlate || (d_hit && d_perm_ok && d_ppn[21:20] == 2'b00);
++    wire        d_good   = !d_xlate || (d_hit && d_ppn[21:20] == 2'b00);
+
+== s_o_forward_virtual: stores and loads are matched by their virtual word
+-                r_pword[m_rob]  <= d_pword;
++                r_pword[m_rob]  <= m_addr[31:2];

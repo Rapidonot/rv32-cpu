@@ -6,6 +6,8 @@
 #         small-c  the same, programs compiled to compressed code (rv32imac)
 #         fast     single-cycle multiplier (MUL_FAST=1), rv32im code
 #         fast-c   the same with compressed code
+#         ooo      the out-of-order core (rtl_ooo/, 'make ooo'), iterative multiplier, rv32im code
+#         ooo-fast the same with the single-cycle multiplier
 # cycles: Dhrystone: the 500 timed runs; CoreMark: its "Total ticks" (40
 #         iterations); the others: their measured region.
 #
@@ -64,3 +66,26 @@ fast-c   towers          3984   # measured 3971 with word-aligned jump targets; 
 fast-c   vvadd           2471   # measured 2423
 fast-c   memcpy         20453   # measured 20052
 fast-c   spmv          875362   # measured 858199 with word-aligned jump targets; budget kept from before
+
+# The out-of-order core (roadmap X1), fourteenth run.
+ooo      dhrystone     243818   # measured 239037
+ooo      coremark    14028420   # measured 13753352
+ooo      median          5211   # measured 5108
+ooo      multiply       24294   # measured 23817
+ooo      qsort         139354   # measured 136621
+ooo      rsort         174596   # measured 171172
+ooo      towers          4256   # measured 4172
+ooo      vvadd           2471   # measured 2422
+ooo      memcpy         20453   # measured 20051
+ooo      spmv         1049572   # measured 1028992
+
+ooo-fast dhrystone     243818   # measured 239037
+ooo-fast coremark    13773175   # measured 13503112
+ooo-fast median          5211   # measured 5108
+ooo-fast multiply       24294   # measured 23817
+ooo-fast qsort         139354   # measured 136621
+ooo-fast rsort         174596   # measured 171172
+ooo-fast towers          4256   # measured 4172
+ooo-fast vvadd           2471   # measured 2422
+ooo-fast memcpy         20453   # measured 20051
+ooo-fast spmv          878641   # measured 861412

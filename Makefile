@@ -150,7 +150,7 @@ VFLAGS   += -GOOO=1
 override IVTOP += -Ptb_iverilog.OOO=1
 endif
 
-.PHONY: gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: ooo ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check
 	@echo "CHECK PASSED"
@@ -503,6 +503,40 @@ mulslow:
 # the default build, four bits per cycle in 'mulslow', one bit here.
 norvc:
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/norvc RVC=0 VEXTRA="-GMUL_FAST=0 -GMUL_BITS=1" isa directed-verilator random-verilator
+
+# Roadmap X1: the out-of-order core (rtl_ooo/, docs/OOO.md) through what
+# the pipeline goes through, in build directories of its own under
+# $(BUILD)/ooo: the official tests with traces compared, the directed
+# tests, the random programs with interrupts and the coverage of their
+# traces, all of it again with bus wait states, on both simulators; the
+# builds with the iterative multipliers and without C; the supervisor
+# build (the `v` environment, paging, the TLB of two entries); the C
+# programs on the SoC; the benchmarks against budgets of its own
+# (tests/perf_budget.txt, ooo and ooo-fast); and the operating system's
+# kernel tests and sessions on the SoC built with it.
+OOO_MAKE = $(MAKE) --no-print-directory OOO=1 BUILD=$(BUILD)/ooo
+ooo:
+	$(OOO_MAKE) isa isa-iverilog directed random coverage stall
+	$(OOO_MAKE) mulslow norvc
+	$(OOO_MAKE) smode
+	$(OOO_MAKE) soc-test
+	$(OOO_MAKE) ooo-bench
+	$(OOO_MAKE) ooo-os
+
+# (Called with OOO=1, by the above.)
+ooo-bench: sim-soc
+	python3 scripts/bench.py --config ooo --label "out-of-order core, iterative multiplier"
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/soc_mulfast VEXTRA=-GMUL_FAST=1 sim-soc
+	python3 scripts/bench.py --config ooo-fast --sim-dir $(BUILD)/soc_mulfast/sim_soc --label "out-of-order core, single-cycle multiplier"
+
+# Not in check: every deliberate bug in tests/ooo_mutants.txt, injected
+# into a copy of the out-of-order core, must make one of its checks fail.
+ooo-mutants:
+	python3 scripts/run_mutants.py --ooo --first
+
+ooo-os: ref os-verilator
+	python3 scripts/os_session.py --on verilator
+	python3 scripts/os_gfx.py --on verilator
 
 # The core with supervisor and user modes and paging (SUPERVISOR=1), in its
 # own build directory. With SMODE=1 the scripts add rv32si and the `v`
