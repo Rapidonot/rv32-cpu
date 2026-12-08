@@ -3,9 +3,265 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-08 - twelfth scheduled run: S5 done (the console drawn on the framebuffer, the video device for programs, an original game; every picture compared between the reference model and the RTL's video output), and the allocator gives memory back, so Lua's whole suite runs on the 64 MiB machine; 42 more injected bugs
 
+**State:** M0 to M10, K1, S0 to S4 done; **S5 done by its "Done when"
+line**: `make gfx-test` (in `make os-check` and so in `make check`) boots
+the system, types at it, and compares every picture it produces with a
+stored one, from the reference model's framebuffer and from the RTL's
+video signals as a monitor would see them; captures are in `docs/` and the
+README. Also done, left over from S4: the C library's allocator returns
+memory to the kernel, and with that `locals.lua`, `cstack.lua` and
+`all.lua` pass on the 64 MiB machine (README "Needs owner" 5 of the last
+run is closed). Next is G1 (the GPU). **Nothing has been on a board or a
+monitor.**
 
+**The gate, exactly.** On arrival: one whole `make check` on the tree as
+the eleventh run left it, **green in one invocation** (84 minutes beside
+my own work on the same four processors); that is the uninterrupted run
+the last entry owed. At the end: one whole `make check` on the merged
+tree (70 minutes) passed every stage up to and including `gfx-test`, and
+**failed in the last one, `lua-test`**, on two of Lua's 31 files:
+`sort.lua` and `heavy.lua`. Neither is Lua misbehaving. Both print things
+that depend on the allocator: `sort.lua` prints how long its sorts took
+(the system's clock counts instructions, and the new allocator takes a
+few thousand fewer or more), and `heavy.lua` prints how far it got before
+memory ran out, which is now twice as far ("(1 M)(2 M)", a string of 2
+MiB instead of 1) because a growing block no longer needs room for two
+copies of itself. Both still end with "OK" and status 0. I regenerated
+those two expected files (the script refuses to write one from a run that
+does not end in status 0; the diff is eight lines and is in this run's
+commits) and ran `make lua-test` again on the final tree: 31 of 31 files on the reference model, 6 of 6 on the RTL, both Lua sessions on both (five and a half minutes). There
+was no time for a third whole gate before the lock runs out. So: every
+stage has passed on the code as committed, the last one in a second
+invocation after a change to two expected files and nothing else. The
+next run's gate on arrival will be the first whole one on this tree.
+That stored outputs contain timings at all is a weakness of S4's test
+that this run found and did not fix: `sort.expected` will break again
+with any change to the library that moves an instruction.
 
+Read these first:
+
+**1. What "a terminal drawn in pixels" is here: 20 lines of 40 characters,
+and crude.** The framebuffer is 160 x 120 (the board's), so the font is
+3 x 5 pixels in cells of 4 x 6 (`os/include/font3x5.h`, drawn for this
+project). It can be read; it is not pleasant (`docs/os-console.png`). Input
+is still the UART: the screen has no keyboard. I did not make the
+simulated framebuffer larger to get a nicer terminal, because the board's
+is this size.
+
+**2. The game has never been played by a person.** `lamps`
+(LAMPLIGHTER, `docs/OS.md`, "The game") is original: light every street
+of a town with a few lamps while shades come through the dark. I wrote
+the rules, three levels, and a planner (`os/tests/lampshost.c --auto`)
+that sets a lamp wherever it lights the most; the planner's keys clear
+all three levels, and the supply of lamps is its count plus one. So the
+levels are solvable. Whether it is fun, or hard, nobody knows. It is turn
+by turn with no clock in it, on purpose: that is what makes every one of
+its pictures testable.
+
+**3. The stored pictures of the console are right because I looked at
+them, not because a second implementation agrees.** The reference model
+and the RTL agreeing shows the kernel computes the same on both and that
+the RTL's video path shows what is in the framebuffer; it does not show
+that a 'Q' looks like a Q. Two pictures (`fbtest paint`) are also
+computed by the script from a formula, and the game's rules are checked
+on the host on small towns worked out by hand; the rest rests on stored
+files written by `--update` and read by me as PNGs.
+
+**4. Six of the first mutants survived, and each was a hole in the new
+tests** (below, "Injected bugs"). One of them showed something worse
+than a hole: with `fork` treating the device's pages as memory, the
+kernel read the page reference count of an address outside its table and
+happened to get a value that did no harm. `kref` and `krefcount` now
+stop the kernel on a page that is not memory, as `kfree` always did.
+
+**5. Typing faster than the kernel draws loses bytes.** The first
+session on the reference model hung: the model typed a character every
+300 instructions, the kernel needed about a thousand to draw the echo,
+and after 64 characters the firmware's buffer was full and the Enter was
+dropped. That is the documented behaviour of the buffer, but it made me
+cut the drawing to 24 pixel writes a character and 8 for the cursor, and
+the picture sessions type at the UART's real speed on the model too
+(`+uart_gap=2340`). On the RTL a scroll of a full screen takes longer
+than 64 bytes take to arrive; nothing tests typing through one.
+
+**6. One expected file of an S3 session changed**: `shell.expected` says
+"29 programs" where it said 26, because `/bin` has three more (`fbcon`,
+`fbtest`, `lamps`). Nothing else in it moved.
+
+**7. The allocator** (`os/libc/malloc.c`). Two changes: a free block of
+512 KiB or more at the end of the heap goes back to the kernel but for
+128 KiB (negative `sbrk`; not if somebody else has moved the break), and
+`realloc` enlarges a block at the end of the heap where it is, with more
+from the kernel, instead of moving it. The second is what Lua's tests
+needed: a stack that doubles to 16 MB left every earlier copy behind as a
+hole. A third, found by the host test: after somebody else left the break
+unaligned, a new region did not end at the break and could be neither
+continued nor returned; the break is aligned first now. Three checks of
+S3's `libtest` and one of `mallochost.c` asserted that the break does
+*not* move after everything is freed; they assert the new behaviour now
+(the break comes down, the kernel has its pages again, what is kept
+serves the next request). That is a changed contract, not a weakened
+test, but it is a test I edited and you should know.
+
+**8. No RTL changed** (`rtl/`, `soc/`, `fpga/`, `january/` are as the
+ninth run left them), so the kit needs no rebuild.
+
+### What was done
+
+- **The reference model has the video device** (`ref/rv32_ref.c`): the
+  framebuffer (one word a pixel, four bits), `SIZE`, the palette, bus
+  errors after the last pixel and between the registers, as
+  `soc/soc_video.v`; `FRAME` and `STATUS` from its count of instructions.
+  `+frames=<prefix>` writes the framebuffer and palette at every form
+  feed, which is when the testbench records a frame. `+video=0` leaves
+  the device out; `+uart_gap=<n>` sets the typing speed.
+- **The kernel** (`os/kernel/fbcon.c`, 206 lines): the terminal (text
+  kept in cells, drawn from them; scrolling redraws only cells that
+  change; wrap, tab, backspace, the editor's escape sequences, reverse
+  video, a cursor); `consctl(CONS_FB)` and `CONS_SIZE`; control-L at the
+  console repaints and sends a form feed; `fbmap()` maps the device's
+  pages into the caller (`vm.c` knows such pages: not counted, not
+  copy-on-write, never freed); `kprobe` reads a register that may not be
+  there (the trap handler steps over the failed load).
+- **Userland**: `fbcon on|off`; init switches it on if `/etc/fbcon`
+  exists; the editor takes the console's size and its ^L sends the form
+  feed; `fbtest` (the tests' program); `lamps`.
+- **The game** (`os/bin/lamps.c` 231 lines, `lamps_logic.h` 200): rules
+  apart from drawing, so the host can run them.
+- **The tests** (`scripts/os_gfx.py`, `os/tests/gfx`, `make gfx-test`):
+  five sessions, 437 pictures on the reference model, 63 on the RTL;
+  `docs/OS.md`, "Pictures", says what each covers.
+- **The allocator** (point 7), `scripts/os_lua_test.py` without its
+  256 MiB machine, `make lua-test-full` on 64 MiB.
+
+### Mistakes of mine on the way
+
+- The first `$` of the font was wrong twice: once ugly, once because I
+  typed its hex value by hand (0x3bde for octal 36736, which is 0x3dde).
+- The title page of the game wrote its last line below the screen, past
+  the end of the picture's buffer. Seen in the PNG (the line was
+  missing); `text()` now refuses a line that does not fit.
+- My first "walk onto a shade" session did not walk onto one: the shade
+  stepped onto me a move earlier. The mutant for that rule survived and
+  told me. It is tested on the host now, on a town of one street.
+- The rules self-test failed when first run, on two expectations I had
+  worked out wrongly by hand (where a wall stops you); the other
+  twenty-odd were right as written.
+- A long shell command that wrote several files was refused by the
+  session's own safety check (it could not parse it); I redid it with
+  smaller steps. Nothing was lost.
+
+### Injected bugs
+
+`tests/os_mutants.txt` has 216 now: 38 new ones for graphics and the game
+(`g_`, judged by `scripts/os_gfx.py` on the reference model) and 4 for
+the allocator (`u_libc_`, judged by the sessions). Every one of the 42
+was run and is caught. On the way:
+
+- **Survived at first, tests added** (six of the graphics ones):
+  - `g_erase_line_late` (erase to end of line leaves the character under
+    the cursor): the editor's ^L, which is what takes the picture, clears
+    the screen first and wiped the evidence. The console session now
+    `cat`s a file of escape sequences (`os/tests/gfx/console.disk`).
+  - `g_probe_resumes_wrong` (the failed probe resumes one instruction too
+    far): skipping the next instruction happened to change nothing. A
+    breakpoint now stands behind the probe's load, where a wrong step
+    lands.
+  - `g_fork_cow_device`: see point 4 above; the page counts now refuse a
+    page that is not memory, and the mutant stops the kernel.
+  - `g_shade_never_catches`, `g_walk_onto_shade`, `g_lamps_unlimited`,
+    `g_arrow_keys`: my first game session was caught the other way round,
+    never ran out of lamps and used the arrow keys only against walls.
+    The session was rewritten, and the rules are now also checked one by
+    one on the host on small towns (`lampshost --rules`).
+- **Withdrawn, and the hole it leaves:** I drafted a mutant in which the
+  game does not switch the console's drawing off while it has the screen.
+  Nothing prints during the game in a session whose keys are typed one at
+  a time, so no picture differs, and I found no test of it that does not
+  depend on timing. It was never committed. That line of `lamps.c` and
+  the same line of `fbtest.c` are untested.
+- **Allocator:** `u_libc_malloc_gives_all_back` and
+  `u_libc_realloc_moves_last_block` survived the first version of
+  `libtest`'s new checks (the block it grew still fitted in free space the
+  heap happened to have); it now grows to 2.5 MB and asks what is kept.
+- One older mutant (`fork_shares_memory`) had to be ported to a changed
+  line of `vm.c`; `--check` says all 216 apply. **The 49 kernel and
+  firmware mutants and the 90 older userland ones were not rerun in this
+  run**, although `vm.c`, `kalloc.c`, `trap.c`, `console.c` and
+  `malloc.c` changed: the six older allocator ones were (6 of 6 caught),
+  the rest not. A full `make os-mutants` is due.
+
+One bug injected by hand into the RTL to show the new comparison sees the
+RTL at all: `soc/soc_video.v` made to drop bit 0 of pixels written above
+address 16384 (the bottom of the screen). `os_gfx.py --on verilator`:
+console pictures 2 to 4 and every picture of the game failed ("got (170,
+85, 0), expected (170, 170, 170)"). Reverted; the simulator rebuilt; the
+sessions pass again.
+
+### Evidence
+
+From the final `make check` (the log is not kept in the repo; rerun the
+commands):
+
+```
+make gfx-test
+lamps: the rules on small towns: ok (host)
+lamps: 3 of 3 levels cleared by the given keys, 369 moves (host)
+OS pictures boot (reference model): as expected, 5 pictures, 6874897 instructions
+OS pictures console (reference model): as expected, 7 pictures, 8057966 instructions
+OS pictures lamps (reference model): as expected, 51 pictures, 17553280 instructions
+OS pictures lamps_all (reference model): as expected, 374 pictures, 137400807 instructions
+OS pictures novideo (reference model): as expected, 0 pictures, 2199404 instructions
+OS pictures boot (RTL, Verilator): as expected, 5 pictures, 26488893 clock cycles
+OS pictures console (RTL, Verilator): as expected, 7 pictures, 34608219 clock cycles
+OS pictures lamps (RTL, Verilator): as expected, 51 pictures, 75310660 clock cycles
+docs: os-console.png, os-editor.png, os-lamps.png, os-lamps.gif are what the reference model draws
+
+OS ktest (reference model): output as expected, 21 tests ok, image 131360 bytes, 29013088 instructions
+OS ktest (RTL, Verilator): output as expected, 21 tests ok, image 131360 bytes, 32810475 clock cycles
+OS mutants: all 216 apply
+malloc on the host: 900,000 random operations twice over, the edges, out of memory, 400,000 blocks alive, memory given back and a last block grown in place: ok (19764047 bytes of heap, 1046 calls of sbrk)
+```
+
+The seven sessions at the shell: as expected on the reference model
+(97,269,658 instructions together) and on the RTL (225,064,913 clock
+cycles); the filesystem's tests on both. `locals.lua` (586,406,168
+instructions) and `cstack.lua` (456,115,588) on the 64 MiB machine.
+`make lua-test-full` (not in the gate), run once on the allocator's
+branch before the merge: "Lua suite, all.lua as its authors run it: 26
+files announced (reference model): as expected, 4571887263 instructions",
+on the 64 MiB machine, seven minutes.
+
+Mutants: the `g_` ones in four runs of `scripts/os_mutants.py --only ...`
+as the tests were completed (26 of 31, then 16 of 22, 9 of 10, 12 of 12
+and 2 of 2 on the ones changed or added in between; every one caught in
+its last run); the allocator's 12 of 12 after the two survivors.
+
+### Not done, and what I would do next
+
+- **A full `make os-mutants`** (above) and the still outstanding full
+  `make mutants` over the RTL.
+- **G1, the GPU**, is next in the roadmap. S5's game draws with the
+  processor; G1 asks for it to use the GPU too, with the same scenes
+  drawn both ways.
+- The screen has no keyboard; input is the UART. Nothing can be done
+  about that on this board short of a USB host.
+- Typing through a full-screen scroll on the RTL (point 5) is not tested
+  and probably loses bytes. A larger buffer in the firmware, or scrolling
+  by moving the picture's start if the video device got such a register,
+  would be the fixes; the second is an RTL change and means rebuilding
+  the kit.
+- The kernel's probe for the video device has run on the reference model
+  only: the testbench's SoC always has the device.
+- The whole game runs on the reference model only; the RTL plays 50 keys.
+- Lua is not on the standard disk (S6 should put it there); `main.lua`
+  still cannot run (the shell lacks `VAR=value command` and
+  here-documents); the shell still lacks control-Z, functions, `case`.
+- The board designs' timing margin (ninth run, README "Needs owner" 3).
+- Branches `claude/wip-graphics` and `claude/wip-alloc` are merged and
+  hold nothing that `claude/dev` lacks.
 
 ## 2026-12-07 - eleventh scheduled run: S4 done (Lua 5.4.7, unmodified, passes all 31 files of its own test suite inside the system; a program written in the editor, saved and run; a new allocator, an environment, and a shell crash found on the way)
 
