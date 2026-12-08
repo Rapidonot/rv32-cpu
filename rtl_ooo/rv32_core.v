@@ -63,6 +63,11 @@
 `ifndef OOO_BP_IND
 `define OOO_BP_IND 1
 `endif
+// 1: the core's own fetch unit with its instruction cache
+// (rtl_ooo/ooo_fetch.v); 0: the pipeline's (rtl/rv32_fetch.v).
+`ifndef OOO_FETCH
+`define OOO_FETCH 1
+`endif
 // How many instructions may retire in one cycle (1 to 8).
 `ifndef OOO_RETIRE_W
 `define OOO_RETIRE_W 4
@@ -97,6 +102,10 @@ module rv32_core #(
     // several"). The retire port shows the first; the others are on
     // wbx_*, for testbenches.
     parameter        RETIRE_W = `OOO_RETIRE_W,
+    // The front end (docs/OOO.md, "The front end"): the core's own fetch
+    // unit with a cache of 2^IC_BITS lines of 32 bytes, or the pipeline's.
+    parameter        OWN_FETCH = `OOO_FETCH,
+    parameter        IC_BITS = 9,
     parameter        GH = 64,
     // Where a load may be made before it is known to retire: physical
     // addresses a with (a & SPEC_MASK) == SPEC_BASE. That must be memory:
@@ -281,27 +290,71 @@ module rv32_core #(
     wire [31:0] id_target;
     wire        dispatch;
 
-    rv32_fetch #(.RESET_PC(RESET_PC), .RVC(RVC)) fetch (
-        .clk       (clk),
-        .rst       (rst),
-        .flush     (f_flush),
-        .flush_pc  (f_flush_pc),
-        .redirect  (id_pred),
-        .redirect_pc (id_target),
-        .req_valid (fq_valid),
-        .req_ready (fq_ready),
-        .req_addr  (fq_addr),
-        .rsp_valid (fr_valid),
-        .rsp_err   (fr_err),
-        .rsp_rdata (fr_rdata),
-        .rsp_word  (if_rsp_word),
-        .out_valid (if_valid),
-        .out_ready (dispatch),
-        .out_pc    (id_pc),
-        .out_insn  (id_raw),
-        .out_err   (id_fetch_err),
-        .out_err2  (id_fetch_err2)
-    );
+    wire ic_clear;
+    generate
+        if (OWN_FETCH != 0) begin : own_fetch
+            // Four are cut from the buffer; the core takes the first.
+            wire [3:0]   o_valid, o_err, o_err2;
+            wire [127:0] o_pc, o_insn;
+            ooo_fetch #(.RESET_PC(RESET_PC), .RVC(RVC), .FW(4), .IC_BITS(IC_BITS)) fetch (
+                .clk         (clk),
+                .rst         (rst),
+                .flush       (f_flush),
+                .hold        (flush),
+                .flush_pc    (f_flush_pc),
+                .redirect    (id_pred),
+                .redirect_pc (id_target),
+                .take        ({2'd0, dispatch}),
+                .ic_clear    (ic_clear),
+                .priv        (priv),
+                .req_valid   (fq_valid),
+                .req_ready   (fq_ready),
+                .req_addr    (fq_addr),
+                .rsp_valid   (fr_valid),
+                .rsp_err     (fr_err),
+                .rsp_rdata   (fr_rdata),
+                .rsp_word    (if_rsp_word),
+                .out_valid   (o_valid),
+                .out_pc      (o_pc),
+                .out_insn    (o_insn),
+                .out_err     (o_err),
+                .out_err2    (o_err2)
+            );
+            assign if_valid      = o_valid[0];
+            assign id_pc         = o_pc[31:0];
+            assign id_raw        = o_insn[31:0];
+            assign id_fetch_err  = o_err[0];
+            assign id_fetch_err2 = o_err2[0];
+            /* verilator lint_off UNUSEDSIGNAL */
+            wire unused_f = &{1'b0, o_valid[3:1], o_err[3:1], o_err2[3:1], o_pc[127:32], o_insn[127:32], 1'b0};
+            /* verilator lint_on UNUSEDSIGNAL */
+        end else begin : their_fetch
+        rv32_fetch #(.RESET_PC(RESET_PC), .RVC(RVC)) fetch (
+            .clk       (clk),
+            .rst       (rst),
+            .flush     (f_flush),
+            .flush_pc  (f_flush_pc),
+            .redirect  (id_pred),
+            .redirect_pc (id_target),
+            .req_valid (fq_valid),
+            .req_ready (fq_ready),
+            .req_addr  (fq_addr),
+            .rsp_valid (fr_valid),
+            .rsp_err   (fr_err),
+            .rsp_rdata (fr_rdata),
+            .rsp_word  (if_rsp_word),
+            .out_valid (if_valid),
+            .out_ready (dispatch),
+            .out_pc    (id_pc),
+            .out_insn  (id_raw),
+            .out_err   (id_fetch_err),
+            .out_err2  (id_fetch_err2)
+        );
+            /* verilator lint_off UNUSEDSIGNAL */
+            wire unused_f = &{1'b0, ic_clear, 1'b0};
+            /* verilator lint_on UNUSEDSIGNAL */
+        end
+    endgenerate
 
     generate
         if (!S) begin : fbus_plain
@@ -898,6 +951,10 @@ module rv32_core #(
     wire [31:0] c_rd_val = w_hd ? w_hd_v : prf[r_preg[head]];
 
     assign mmu_flush = do_sfence || (csr_wen && h_insn[31:20] == 12'h180);
+    // Whatever decides whether or how an address can be fetched has
+    // changed, or the instructions themselves may have (FENCE.I): the
+    // instruction cache starts again.
+    assign ic_clear  = mmu_flush || do_fencei || (csr_wen && csr_is_pmp);
 
     // =================================================================
     // Execute: loads, speculatively; stores, captured
