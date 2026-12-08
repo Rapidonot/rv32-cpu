@@ -17,7 +17,7 @@ make os-check        # kernel tests, filesystem tests, sessions: on the referenc
 make os-test         # only the sessions at the shell
 make gfx-test        # the console on the framebuffer and programs that draw: pictures compared
 make lua-test        # Lua's own test suite and sessions with Lua, inside the system
-make os-mutants      # 123 deliberate bugs, each must make those tests fail
+make os-mutants      # 216 deliberate bugs, each must make those tests fail
 scripts/run_os.py -v # boot the kernel's test suite on the reference model and show the console
 scripts/os_session.py -v --only shell   # boot the system, type a session at its shell, show the console
 ```
