@@ -94,15 +94,15 @@ struct lamps {
 
 static const int lamp_dx[4] = { 0, -1, 1, 0 }, lamp_dy[4] = { -1, 0, 0, 1 };
 
-static void lamps_load(struct lamps *g, int level) {
-    g->level = level;
+/* A town from its map: GH rows of GW characters. */
+static void lamps_load_map(struct lamps *g, const char *const map[GH], int supply) {
     g->state = L_PLAY;
     g->nshades = 0;
-    g->left = lamp_supply[level];
+    g->left = supply;
     g->dark = 0;
     for (int y = 0; y < GH; y++)
         for (int x = 0; x < GW; x++) {
-            char c = lamp_levels[level][y][x];
+            char c = map[y][x];
             g->wall[y][x] = c == '#' ? 1 : c == ' ' ? 2 : 0;
             g->lit[y][x] = g->lamp[y][x] = 0;
             if (!g->wall[y][x]) g->dark++;
@@ -111,6 +111,11 @@ static void lamps_load(struct lamps *g, int level) {
                 g->sx[g->nshades] = x; g->sy[g->nshades] = y; g->alive[g->nshades++] = 1;
             }
         }
+}
+
+static void lamps_load(struct lamps *g, int level) {
+    g->level = level;
+    lamps_load_map(g, lamp_levels[level], lamp_supply[level]);
 }
 
 static void lamps_start(struct lamps *g) {

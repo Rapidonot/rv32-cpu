@@ -548,9 +548,13 @@ recording one whole frame can take two.
 
 The game's sessions have too many pictures to store: every picture's
 colours are hashed into `NAME.sums` (the model's and the RTL's must both
-match), and a few named in `NAME.keep` are kept whole. `make lamps-host`
-(in `make gfx-test`) compiles the rules for the host and requires the keys
-in `os/tests/lamps_solution.txt` to clear all three levels.
+match), and a few named in `NAME.keep` are kept whole. Before its sessions the script compiles the
+game's rules for the host (`os/tests/lampshost.c`; `make lamps-host` does
+only this) and checks each rule on a town small enough to work out by
+hand (a lamp's reach, walls, a shade's step, waiting at the light,
+stepping onto you, being walked onto, dying in new light, two shades and
+one cell, lamps running out), and that the keys in
+`os/tests/lamps_solution.txt` clear all three levels.
 
 The stored pictures were written by `--update` from the reference model
 and looked at (`--png` writes them as pictures); the console's are right

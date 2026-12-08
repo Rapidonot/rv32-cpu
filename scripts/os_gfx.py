@@ -35,6 +35,11 @@ is left out on the RTL, whose testbench always has the device.
 NAME.refonly leaves a session out on the RTL because it is long (the whole
 game: a picture per key, a million clock cycles each).
 
+Before the sessions on the reference model, the game's rules are compiled
+for the host (os/tests/lampshost.c) and checked there: each rule on a small
+town, and the keys of os/tests/lamps_solution.txt must clear every level
+(--host does only this).
+
 A session with a file NAME.keep (picture numbers) has too many pictures to
 store: only those named are kept whole, and NAME.sums has a hash of the
 colours of every one, which both the model's and the RTL's must match.
@@ -203,6 +208,29 @@ def disk_for(name, hexf, base, gfx=None):
     return run_os.build_disk(hexf, os_session.DISK_BLOCKS, extra, tests=False)
 
 
+def host_game():
+    """The game's rules on the host (os/tests/lampshost.c): each rule on a
+    small town, and the stored keys must clear every level. A list of
+    problems."""
+    import subprocess
+    out = run_os.OUTDIR
+    out.mkdir(parents=True, exist_ok=True)
+    exe = out / "lampshost"
+    r = subprocess.run(["cc", "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror", "-o", str(exe),
+                        str(run_os.OS / "tests/lampshost.c")], capture_output=True, text=True)
+    if r.returncode:
+        return ["os/tests/lampshost.c does not compile: " + r.stderr[-300:]]
+    problems = []
+    solution = (run_os.OS / "tests/lamps_solution.txt").read_text().split()
+    for args in (["--rules"], ["--check"] + solution):
+        r = subprocess.run([str(exe)] + args, capture_output=True, text=True)
+        if r.returncode:
+            problems += [l for l in r.stdout.splitlines() if l][:4] or [f"lampshost {args[0]} failed"]
+        else:
+            print(r.stdout.strip() + " (host)")
+    return problems
+
+
 # The pictures in docs/ and the README: file, session, picture number.
 DOCS = [("os-console.png", "console", 0), ("os-editor.png", "boot", 1), ("os-lamps.png", "lamps_all", 150)]
 DOCS_GIF = ("os-lamps.gif", "lamps_all", range(1, 79))   # the first level, from the first step to the last lamp
@@ -248,10 +276,21 @@ def main():
     ap.add_argument("--png")
     ap.add_argument("--docs", action="store_true", help="write the pictures of docs/ (DOCS) from a run on the model")
     ap.add_argument("--check", action="store_true", help="with --docs: compare instead of writing")
+    ap.add_argument("--host", action="store_true", help="only the game's rules on the host")
     ap.add_argument("-v", action="store_true")
     a = ap.parse_args()
     if a.update and a.on != "ref":
         sys.exit("error: --update takes its pictures from the reference model")
+    host_failed = 0
+    if a.host or (a.on == "ref" and not a.docs):
+        problems = host_game()
+        if problems:
+            host_failed = 1
+            print("The game's rules on the host: FAILED")
+            for p in problems:
+                print("  " + p)
+        if a.host:
+            sys.exit(host_failed)
     try:
         hexf, base = build()
     except run_os.BuildError as e:
@@ -264,7 +303,7 @@ def main():
     if not names:
         sys.exit("error: no sessions")
     what = {"ref": "reference model", "verilator": "RTL, Verilator"}[a.on]
-    failed = 0
+    failed = host_failed
     for name in names:
         if a.on != "ref" and ((GFX / f"{name}.novideo").exists() or (GFX / f"{name}.refonly").exists()):
             continue        # the testbench's SoC always has the device; or the session is too long for it

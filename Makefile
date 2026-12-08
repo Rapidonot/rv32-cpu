@@ -123,7 +123,7 @@ PSEEDS   ?= 0:200
 IVTOP    ?=
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: gfx-test lamps-hostlua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test os-check
 	@echo "CHECK PASSED"
@@ -241,19 +241,18 @@ os-test: ref fp-host malloc-host
 # the picture is compared with a stored one: the reference model's
 # framebuffer and palette, and what a monitor sees on the RTL's video
 # signals in the next whole frame.
-gfx-test: ref lamps-host
+gfx-test: ref
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
 	python3 scripts/os_gfx.py
 	python3 scripts/os_gfx.py --on verilator
 	python3 scripts/os_gfx.py --docs --check
 
-# The game's rules compiled for the host: the keys in
-# os/tests/lamps_solution.txt (one line per level, found by the planner in
-# os/tests/lampshost.c) must clear every level with the lamps it gives.
+# The game's rules compiled for the host (os/tests/lampshost.c): each rule
+# on a small town, and the keys in os/tests/lamps_solution.txt (one line
+# per level, found by that file's planner) must clear every level with the
+# lamps it gives. scripts/os_gfx.py does this before its sessions too.
 lamps-host:
-	@mkdir -p $(BUILD)/os
-	cc -std=c99 -O2 -Wall -Wextra -Werror -o $(BUILD)/os/lampshost os/tests/lampshost.c
-	$(BUILD)/os/lampshost --check `cat os/tests/lamps_solution.txt`
+	python3 scripts/os_gfx.py --host
 
 # Roadmap S4 (scripts/os_lua_test.py): Lua, compiled from its unmodified
 # source in third_party/lua against os/libc, runs the Lua team's own test
