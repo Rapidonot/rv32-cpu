@@ -130,7 +130,11 @@ def run_program(name, sim="verilator", max_cycles=5_000_000, sim_dir=None, march
         cmd = [str((sim_dir or isa.BUILD / "sim_soc") / "Vtb_soc")] + args
     else:
         cmd = ["vvp", "-n", str(vvp or isa.BUILD / "sim_soc_iverilog/tb.vvp")] + args
-    r = subprocess.run(cmd, capture_output=True, timeout=900)
+    # (The limit is against a simulator that hangs, nothing else: what a
+    # program may take is max_cycles. The out-of-order core at four wide
+    # simulates at a thousand or so clock cycles a second on Icarus Verilog,
+    # and sw/strtest is 1.1 million of them.)
+    r = subprocess.run(cmd, capture_output=True, timeout=3000)
     lines = r.stdout.decode("latin-1").splitlines(keepends=True)
     result = next((l.strip() for l in lines if l.startswith("RESULT ")), "RESULT NONE")
     # The program's output is everything before the RESULT line (simulators
