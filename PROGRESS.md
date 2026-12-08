@@ -97,16 +97,22 @@ machine doing nothing else as far as their notes say; I have no reason
 to doubt them, and no proof.
 
 **5. The 48 bugs of X1 on the changed core.** Run again in full
-through the mutant runner, alone on the machine apart from the end of
-the gate (`scripts/run_mutants.py --ooo --first -j 1`), after the
+through the mutant runner (`scripts/run_mutants.py --ooo --first -j 1`),
+with the end of the gate and one run of the wide core beside it and no
+check timing out, after the
 unchanged core passed every check in the same machinery: **48 of 48
 caught**, split as before (30 by the official tests, 4 by the directed
 tests, 5 by the random programs, 5 only with wait states, 4 by the
 supervisor build). The five new ones are
-item 3; when this was written the runner had confirmed the one the
-directed tests catch and was still on the four that only cost time
-(each passes every check before the benchmarks, about ten minutes), so
-what item 3 says of those is from applying each by hand.
+item 3; the runner confirmed two of them
+(`o_wrong_target_unnoticed` by the directed tests,
+`o_history_not_restored` by the benchmarks) and then reported the third
+as BROKEN, not caught: the SoC programs' Icarus run had timed out,
+because I had started another job beside it. That is item 4's fix doing
+its work, and my mistake twice in one run. I stopped the runner there;
+for `o_trained_backwards`, `o_returns_not_predicted` and the survivor,
+what item 3 says is from applying each by hand and running `make
+ooo-bench` on it.
 
 **6. What the wide core is, and what it has passed** (branch
 `claude/wip-ooo-wide`; `claude/wip-ooo-wide2` is the same commits and
@@ -125,12 +131,27 @@ registers of the core by name and treats each as it treats the port.
 tests (68), the random programs, all three with wait states, the
 supervisor build with paging (146 official, 67 directed, 200 + 200
 random, with wait states and with a TLB of two entries), the build
-without C; the benchmarks with verified results; the operating system's
-21 kernel tests (24,232,983 clock cycles; 31,473,775 on the core here),
-its 7 sessions and 115 pictures. **Not run there:** anything on Icarus,
-the coverage check, the build with the slow multipliers, the SoC
-programs, the injected bugs (83 in its list, 30 of them new and never
-run, 7 ported and not run since), `make check`. The memory side is X1's
+without C, the build with the slow multiplier and no prediction; on
+Icarus the official, directed and random tests without wait states; the
+coverage check; the benchmarks with verified results and budgets
+measured for it; the operating system's 21 kernel tests (24,232,983
+clock cycles; 31,473,775 on the core here), its 7 sessions and 115
+pictures. **Failed there, and it blocks the merge:** `make soc-test`.
+Every program passes on Verilator, and `hello` and `echo` on Icarus;
+`strtest` on Icarus ran into the script's 15-minute limit. Not a wrong
+result: the wide core simulates at about 1,200 clock cycles a second on
+Icarus, and that program needs 1.1 million. The limit is in
+`scripts/run_soc.py`, which the January kit's rule covers, so the core's
+RTL has to become cheaper for Icarus (its combinational blocks read
+whole arrays, which Icarus evaluates again at every change of any
+element) or the kit's programs have to be collected again after a
+change to the script. **Not run there:** Icarus with wait states and
+the supervisor build on Icarus, the injected bugs through the runner (83
+in its list, 30 of them new, 7 ported and not run since; I started them
+at the end and stopped, for the reason in item 5), `make check`. One
+thing is known about its bugs: `o_return_stack_not_restored`, which
+survives here, is caught there by `calls`' budget, applied by hand
+(188,284 cycles against a budget of 187,965: by 0.2%). The memory side is X1's
 still (one load, one store, one bus request at a time), which is what
 now limits it: `memcpy` gained nothing from the third ALU.
 
@@ -170,11 +191,12 @@ On `claude/wip-ooo-wide`: `rtl_ooo/ooo_fetch.v` (new),
 
 ### Next
 
-1. Merge `claude/dev` into `claude/wip-ooo-wide` (this run's last
-   commits: `calls`, the runner, the documents), then on that branch:
-   `make ooo` whole, measure `calls`, run its 83 injected bugs alone on
-   the machine, write `docs/OOO.md`'s first half for the wide core, the
-   gate, merge.
+1. On `claude/wip-ooo-wide` (which has `claude/dev` merged in up to
+   this run's documents): make the wide core fast enough on Icarus for
+   `make soc-test` (item 6); then `make ooo` whole, its 83 injected bugs
+   through the runner **with nothing else running**, `docs/OOO.md`'s
+   first half rewritten for the wide core, the gate alone on the
+   machine, merge.
 2. Then the memory side: `docs/OOO.md`, "X4: the plan", has the order.
 
 

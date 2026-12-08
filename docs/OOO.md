@@ -351,9 +351,10 @@ pipeline.
 
 **On the branch `claude/wip-ooo-wide`, not here** (measured there in the
 sixteenth run; the official, directed, random, wait-state, supervisor
-and no-C suites pass on Verilator, and the operating system's 21 kernel
-tests in 24,232,983 clock cycles; Icarus, the SoC programs, the
-sessions, the injected bugs and the whole gate have not been run on it):
+and no-C suites pass on Verilator, the first three on Icarus, and the
+operating system's kernel tests, sessions and pictures; `make soc-test`
+fails there on Icarus's speed, and the injected bugs and the whole gate
+have not been run on it):
 with the core's own fetch unit and instruction cache, four instructions
 renamed and retired a cycle and three ALUs, **Dhrystone 256.8 cycles a
 run (0.59 cycles per instruction, 2.216 DMIPS/MHz) and CoreMark 218,868
@@ -524,16 +525,23 @@ side.
 **What is still to do before that branch can be merged** (next run,
 first thing):
 
-1. Run what has not been run on it: Icarus, the SoC programs, the OS
-   sessions and pictures (`make ooo` as a whole), then the whole gate.
-2. Its injected bugs: 83 are in its `tests/ooo_mutants.txt` (the 53 here,
+1. **`make soc-test` fails on it**: `strtest` on Icarus runs into the
+   15-minute limit of `scripts/run_soc.py`. The wide core simulates at
+   about 1,200 clock cycles a second on Icarus (the program needs 1.1
+   million; on Verilator it passes, as do `hello` and `echo` on both).
+   Its combinational blocks read whole arrays, which Icarus evaluates
+   again at every change of any element; that is where to look. The
+   script itself is under the January kit's rule.
+2. Run what has not been run on it: Icarus with wait states, the
+   supervisor build on Icarus (`make ooo` as a whole), then the whole
+   gate, alone on the machine.
+3. Its injected bugs: 83 are in its `tests/ooo_mutants.txt` (the 53 here,
    9 for retiring several, 21 for renaming several, the other ALUs and
-   the fetch unit). **None of the 30 new ones has been run**, and the 7
-   that had to be ported to the rewritten rename lines have not been run
-   since.
-3. `tests/perf_budget.txt` there is measured for the wide core; the
-   benchmark `calls` and the runner's fix from this branch have to be
-   merged in, and `calls` measured.
+   the fetch unit). **None of the 30 new ones has been through the
+   runner**, and the 7 that had to be ported to the rewritten rename
+   lines have not been run since. (`o_return_stack_not_restored`, the
+   survivor here, is caught there by `calls`' budget: 188,284 cycles
+   against 187,965, applied by hand.)
 4. Documents: this file there still describes the one-wide core in its
    first half.
 
