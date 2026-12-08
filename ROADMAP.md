@@ -510,8 +510,15 @@ touched the OS).
     are. 15 injected bugs (`g_gpu_` in `tests/os_mutants.txt`). Limits: a
     texture must lie in one page (64 x 64); the kernel waits for the GPU
     with interrupts off.
-  - [ ] The cube demo (`sw/demo`) and the S5 game drawn through it, each
-    beside its processor-drawn self.
+  - [x] The S5 game drawn through it, beside its processor-drawn self:
+    `lamps -g` (`docs/OS.md`, "The game"). Every picture of the sessions
+    `lamps_gpu` and `lamps_all_gpu` must be the picture the
+    processor-drawn game shows at the same key (`make gfx-test`, in `make
+    check`: 425 pictures on the reference model, 51 also on the RTL, where
+    the difference in clock cycles is printed). 6 injected bugs
+    (`g_lampsgpu_`).
+  - [ ] The cube demo (`sw/demo`) drawn through it, beside its
+    processor-drawn self.
   - [ ] Through the C model in the browser demo: with S6.
   - [ ] Not done, and what the ticks above do not mean. Triangle setup is
     in the driver, not in the GPU, and is 80% of a frame's time with it.

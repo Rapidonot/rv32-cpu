@@ -7,6 +7,8 @@
  *   r                             start the level again
  *   q                             leave
  *
+ *   lamps -g                      the same game, drawn by the GPU
+ *
  * The town is 20 x 13 cells of 8 x 8 pixels; below it two lines of text in
  * the system's font. The picture is built in memory and only the pixels
  * that changed are written to the device (fbmap). After every key the
@@ -14,14 +16,23 @@
  * terminal ignores it, and the tests take their pictures then. There is no
  * clock in the game, so the same keys always give the same pictures.
  *
+ * With -g nothing is built in memory: every picture is a command list for
+ * the GPU (the system call gpu; gpu_cmd.h), drawn from scratch: a fill for
+ * the night, a picture of 8 x 8 for every cell of ground or wall, pictures
+ * with a key colour for the lamps and the people, and one of 3 x 5 with a
+ * key for every letter. The pictures must be the same, pixel for pixel,
+ * as without -g: the tests type the same keys at both and compare.
+ *
  * The console's drawing on the framebuffer is switched off while the game
  * has the screen and back on (an empty screen) when it leaves.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include "font3x5.h"
 #include "lamps_logic.h"
+#include "gpu_cmd.h"
 
 #define W 160
 #define H 120
@@ -80,7 +91,23 @@ static const char *const pic_wall[8] = {
 static unsigned char next[W * H], shown[W * H];
 static volatile unsigned *pix;
 
+/* With -g: the list being built, and what its pictures are made from.
+ * Colour 0 is the key: no picture and no letter has it. */
+static int      with_gpu;
+static int      fb_was, mode_was;       /* the console as the game found it */
+static uint32_t list_words[6000];
+static gpu_list list = { list_words, 0, 6000 };
+static int      list_full;
+static uint8_t  tile[4][64];            /* lamp, you, shade, wall */
+static uint8_t  ground[2][64];          /* dark, lit: with their cobbles */
+static uint8_t  letter[2][95][15];      /* in C_TEXT and in C_TITLE */
+
 static void fill(int x0, int y0, int w, int h, int c) {
+    if (with_gpu) {
+        list_full |= !gpu_fill(&list, GPU_FILL_COLOUR, (unsigned)x0, (unsigned)y0, (unsigned)(x0 + w - 1),
+                               (unsigned)(y0 + h - 1), (unsigned)c, 0);
+        return;
+    }
     for (int y = y0; y < y0 + h; y++) memset(next + y * W + x0, c, (size_t)w);
 }
 
@@ -98,7 +125,35 @@ static int colour_of(char c) {
     return -1;
 }
 
+static const char *const *const tiles[4] = { pic_lamp, pic_you, pic_shade, pic_wall };
+
+/* What the GPU's pictures are: the same letters-per-pixel and the same
+ * font, as bytes, with the key colour where nothing is drawn. */
+static void gpu_pictures(void) {
+    for (int t = 0; t < 4; t++)
+        for (int i = 0; i < 64; i++) {
+            int c = colour_of(tiles[t][i / 8][i % 8]);
+            tile[t][i] = (uint8_t)(c < 0 ? 0 : c);
+        }
+    memset(ground[0], C_DARK, 64);
+    memset(ground[1], C_LIT, 64);
+    ground[0][2 * 8 + 5] = ground[0][6 * 8 + 1] = C_DARK2;
+    ground[1][2 * 8 + 5] = ground[1][6 * 8 + 1] = C_LIT2;
+    for (int ch = 0; ch < 95; ch++)
+        for (int i = 0; i < 15; i++) {
+            int on = font3x5[ch] >> (14 - i) & 1;
+            letter[0][ch][i] = (uint8_t)(on ? C_TEXT : 0);
+            letter[1][ch][i] = (uint8_t)(on ? C_TITLE : 0);
+        }
+}
+
 static void picture(int cx, int cy, const char *const rows[8]) {
+    if (with_gpu) {
+        int t = 0;
+        while (tiles[t] != rows) t++;
+        list_full |= !gpu_blit(&list, (uint32_t)tile[t], (unsigned)(cx * CELL), (unsigned)(cy * CELL), 8, 8, 0);
+        return;
+    }
     for (int y = 0; y < 8; y++)
         for (int x = 0; x < 8; x++) {
             int c = colour_of(rows[y][x]);
@@ -110,6 +165,12 @@ static void text(int x, int y, const char *s, int colour) {
     if (y < 0 || y + 5 > H) return;
     for (; *s && x + 3 <= W; s++, x += FONT_W) {
         if (*s < 32 || *s > 126 || x < 0) continue;
+        if (with_gpu) {
+            if (*s != ' ')
+                list_full |= !gpu_blit(&list, (uint32_t)letter[colour == C_TITLE][*s - 32], (unsigned)x, (unsigned)y,
+                                       3, 5, 0);
+            continue;
+        }
         unsigned bits = font3x5[*s - 32];
         for (int r = 0; r < 5; r++)
             for (int c = 0; c < 3; c++)
@@ -123,7 +184,16 @@ static void centred(int y, const char *s, int colour) {
 
 /* Write what changed, then say the picture is complete. */
 static void show(void) {
-    for (int i = 0; i < W * H; i++)
+    if (with_gpu) {
+        if (list_full || gpu(list_words, list.n) < 0) {
+            consctl(CONS_SETMODE, mode_was);
+            if (fb_was == 1) consctl(CONS_FB, 1);
+            fprintf(stderr, "lamps: the GPU did not take the picture\n");
+            exit(1);
+        }
+        list.n = 0;
+    }
+    for (int i = 0; with_gpu == 0 && i < W * H; i++)
         if (next[i] != shown[i]) { pix[i] = next[i]; shown[i] = next[i]; }
     putchar('\f');
     fflush(stdout);
@@ -136,10 +206,15 @@ static void draw_town(const struct lamps *g, const char *message) {
         for (int x = 0; x < GW; x++) {
             if (g->wall[y][x] == 2) continue;
             if (g->wall[y][x]) { picture(x, y, pic_wall); continue; }
-            fill(x * CELL, y * CELL, CELL, CELL, g->lit[y][x] ? C_LIT : C_DARK);
-            /* Cobbles: two stones a cell. */
-            next[(y * CELL + 2) * W + x * CELL + 5] = next[(y * CELL + 6) * W + x * CELL + 1] =
-                g->lit[y][x] ? C_LIT2 : C_DARK2;
+            if (with_gpu) {
+                list_full |= !gpu_blit(&list, (uint32_t)ground[g->lit[y][x] != 0], (unsigned)(x * CELL),
+                                       (unsigned)(y * CELL), 8, 8, -1);
+            } else {
+                fill(x * CELL, y * CELL, CELL, CELL, g->lit[y][x] ? C_LIT : C_DARK);
+                /* Cobbles: two stones a cell. */
+                next[(y * CELL + 2) * W + x * CELL + 5] = next[(y * CELL + 6) * W + x * CELL + 1] =
+                    g->lit[y][x] ? C_LIT2 : C_DARK2;
+            }
             if (g->lamp[y][x]) picture(x, y, pic_lamp);
         }
     for (int i = 0; i < g->nshades; i++)
@@ -166,7 +241,7 @@ static int key(void) {
     return c == 'A' ? 'k' : c == 'B' ? 'j' : c == 'C' ? 'l' : c == 'D' ? 'h' : 0;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     static struct lamps g;
     static const char *const title[] = {
         "The town is dark. Light it.",
@@ -184,8 +259,14 @@ int main(void) {
     pix = fbmap();
     if (pix == (void *)-1) { fprintf(stderr, "lamps: this machine has no video device\n"); return 1; }
     if (!isatty(0)) { fprintf(stderr, "lamps: needs the console\n"); return 1; }
+    if (argc > 1) {
+        if (strcmp(argv[1], "-g") != 0) { fprintf(stderr, "usage: lamps [-g]\n"); return 2; }
+        if (gpu(list_words, 0) != 0) { fprintf(stderr, "lamps: this machine has no GPU\n"); return 1; }
+        with_gpu = 1;
+        gpu_pictures();
+    }
     volatile unsigned *reg = (volatile unsigned *)FB_UREG;
-    int was = consctl(CONS_FB, 0), mode = consctl(CONS_GETMODE, 0);
+    int was = fb_was = consctl(CONS_FB, 0), mode = mode_was = consctl(CONS_GETMODE, 0);
     consctl(CONS_SETMODE, CONS_RAW);
     for (int i = 0; i < 16; i++) reg[16 + i] = palette[i];
     memset(shown, 0xff, sizeof shown);

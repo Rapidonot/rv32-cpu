@@ -1,0 +1,57 @@
+## The game drawn by the GPU (lamps -g), with the keys of the session
+## lamps: every picture must be that session's (lamps_gpu.same).
+fbcon on
+lamps -g
+x^.
+x^.
+l^.
+l^.
+l^.
+l^.
+j^.
+j^.
+l^.
+l^.
+j^.
+j^.
+l^.
+x^.
+l^.
+l^.
+l^.
+l^.
+j^.
+j^.
+l^.
+l^.
+l^.
+x^.
+^[[B^.
+^[[A^.
+^[[C^.
+^[[D^.
+k^.
+r^.
+x^.
+l^.
+x^.
+l^.
+x^.
+l^.
+x^.
+l^.
+x^.
+j^.
+x^.
+j^.
+x^.
+h^.
+x^.
+h^.
+x^.
+j^.
+x^.
+q^.
+fbcon
+^L^.
+exit

@@ -1124,6 +1124,40 @@
 -int fbcon_size(void) { return on ? ROWS << 8 | COLS : 24 << 8 | 80; }
 +int fbcon_size(void) { return 24 << 8 | 80; }
 
+# The game drawn by the GPU (lamps -g; fourteenth run): judged by the
+# sessions lamps_gpu and lamps_all_gpu, whose pictures must be those of
+# the game drawn by the processor.
+
+== g_lampsgpu_no_key: the GPU's pictures of lamps and people cover the ground behind them
+@os/bin/lamps.c
+-        list_full |= !gpu_blit(&list, (uint32_t)tile[t], (unsigned)(cx * CELL), (unsigned)(cy * CELL), 8, 8, 0);
++        list_full |= !gpu_blit(&list, (uint32_t)tile[t], (unsigned)(cx * CELL), (unsigned)(cy * CELL), 8, 8, -1);
+
+== g_lampsgpu_cobbles: lit ground has no cobbles when the GPU draws it
+@os/bin/lamps.c
+-    ground[1][2 * 8 + 5] = ground[1][6 * 8 + 1] = C_LIT2;
++    ground[1][2 * 8 + 5] = ground[1][6 * 8 + 1] = C_LIT;
+
+== g_lampsgpu_one_ink: the GPU draws every line of text in one colour
+@os/bin/lamps.c
+-                list_full |= !gpu_blit(&list, (uint32_t)letter[colour == C_TITLE][*s - 32], (unsigned)x, (unsigned)y,
++                list_full |= !gpu_blit(&list, (uint32_t)letter[0][*s - 32], (unsigned)x, (unsigned)y,
+
+== g_lampsgpu_letter_rows: the GPU's letters are four rows high
+@os/bin/lamps.c
+-                                       3, 5, 0);
++                                       3, 4, 0);
+
+== g_lampsgpu_list_kept: each picture's list is added to the one before
+@os/bin/lamps.c
+-        list.n = 0;
++        list.n = list.n;
+
+== g_lampsgpu_fill_short: the GPU's fills are a pixel short each way
+@os/bin/lamps.c
+-        list_full |= !gpu_fill(&list, GPU_FILL_COLOUR, (unsigned)x0, (unsigned)y0, (unsigned)(x0 + w - 1),
++        list_full |= !gpu_fill(&list, GPU_FILL_COLOUR, (unsigned)x0, (unsigned)y0, (unsigned)(x0 + w - 2),
+
 # The game (os/bin/lamps.c, lamps_logic.h): judged by its pictures too.
 
 == g_lamp_range: a lamp lights one step less

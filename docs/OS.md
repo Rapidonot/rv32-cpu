@@ -17,7 +17,7 @@ make os-check        # kernel tests, filesystem tests, sessions: on the referenc
 make os-test         # only the sessions at the shell
 make gfx-test        # the console on the framebuffer and programs that draw: pictures compared
 make lua-test        # Lua's own test suite and sessions with Lua, inside the system
-make os-mutants      # 231 deliberate bugs, each must make those tests fail
+make os-mutants      # 237 deliberate bugs, each must make those tests fail
 scripts/run_os.py -v # boot the kernel's test suite on the reference model and show the console
 scripts/os_session.py -v --only shell   # boot the system, type a session at its shell, show the console
 ```
@@ -460,6 +460,26 @@ the tests typing that planner's keys. The supply of lamps is the
 planner's count plus one, so the levels are known to be solvable, not
 known to be hard.
 
+**`lamps -g` is the same game drawn by the GPU** ("The GPU" above).
+Without `-g` the game builds each picture in memory and writes the pixels
+that changed to the device. With it nothing is built in memory: each
+picture is a command list, drawn from scratch: one fill for the night, a
+picture of 8 x 8 for every cell of ground or wall, pictures with a key
+colour for lamps and people, one of 3 x 5 with a key for every letter
+(about 300 to 400 commands). The pictures have to be the same pixel for
+pixel, and the tests hold them to that: the sessions `lamps_gpu` and
+`lamps_all_gpu` type the keys of `lamps` and `lamps_all` and every one of
+their pictures must be the other session's (425 pictures on the reference
+model, 51 of them also from the RTL's video signals). On the RTL the
+session with the GPU needs 10,406,603 clock cycles fewer than the one
+without for the same 51 pictures, 204,051 a picture (`make gfx-test`
+prints it). Read that for what it is: the two sessions differ only in the
+drawing, so it is the difference between the two ways of drawing, not
+either one's time; the processor's way redraws everything in memory and
+compares 19,200 pixels a picture, which is not the fastest it could do
+for a picture where little changes; and the GPU's way goes through the
+kernel, which copies and checks every command.
+
 The kernel finds out whether the machine has the device by reading its
 size register with the trap handler told to expect a bus error (`kprobe`,
 `os/kernel/trap.c`). Only the 160 x 120 device is used.
@@ -610,6 +630,8 @@ recording one whole frame can take two.
 | `console` | the terminal switched on by hand; every character of the font; a line that wraps; tabs; backspace; `ls /bin` scrolling the screen; control-L after a program scribbled on the screen and changed a colour; off (a line that must not be drawn); on again (an empty screen) |
 | `boot` | `/etc/fbcon` on the disk: the terminal from the start. The editor at the screen's size, with its reverse-video status line. `fbtest paint`: a program takes the screen, draws, and a child made by `fork` draws on the same screen; these two pictures are also computed by the script from the formula. Memory free before and after a program that mapped the device; the words after the last pixel and between the registers end a program |
 | `lamps` | the game, a little: the title, nine steps into the dark until the shade has you, the level again, a lamp, `r`, a step into a wall (nothing happens), arrow keys, `q`; then the console has the screen back. 19 pictures, on the model and on the RTL |
+| `lamps_gpu` | `lamps -g`, the game drawn by the GPU, with the keys of `lamps`. It stores no pictures: each of its 51 must be the picture `lamps` has at that place (`lamps_gpu.same`), which the processor drew. On the model and on the RTL, where the script also prints how many clock cycles the two sessions differ by |
+| `lamps_all_gpu` | the same for the whole game: 374 pictures that must be those of `lamps_all`. Reference model only |
 | `lamps_all` | the whole game with the planner's keys: three levels cleared, the last page, 374 pictures, 369 moves. Reference model only: on the RTL each key costs a million clock cycles |
 | `gpu` | the GPU through the kernel's driver (`gputest`). **Drawn and read back by the program**, which computes what it can: a picture of 100 x 50 from heap pages that were touched in reverse order, so that neighbours are not neighbours in physical memory, starting five bytes before a page ends; one of 300 x 20 of which 50 columns are on the screen; one whose rows below the screen are past the end of the heap; arrows with a key colour, from read-only memory and from a copy that a page boundary cuts in a row; two shaded triangles with depth that pass through each other, and one whose texture's texels are compared one by one; a copy; 400 fills in one list, more than a page of the kernel's; twelve whole-screen copies, more than a time slice. The numbers of pixels the GPU reports are in the expected output. One picture, on the model and on the RTL. **Refused**, each leaving the screen as it was: pictures and textures in the kernel, at the kernel's address for a device, nowhere, past the end of the stack, in the video device's pages, at the top of the address space; a texture across two pages and one of two pages; commands 5 and 255; a `FILL` of three words and a `TRI` of 25; lists in the kernel, nowhere, past the stack, of 65,537 words, of 2^32 - 1. Then `free`: no page is lost |
 | `novideo` | the reference model without the device (`+video=0`): `/etc/fbcon`, `fbcon`, `fbtest` and `gputest` say so and nothing breaks. Not run on the RTL, whose testbench always has the device |
@@ -630,7 +652,8 @@ because someone read them, not because a second implementation agrees.
 The RTL and the model agreeing says the kernel computes the same on both,
 not that the font is pretty. Mutants whose names start with `g_`
 (`tests/os_mutants.txt`) are judged by these sessions, on the reference
-model: 53 of them, 15 in the GPU's driver (`g_gpu_`). The reference
+model: 59 of them, 15 in the GPU's driver (`g_gpu_`) and 6 in the game's
+drawing with the GPU (`g_lampsgpu_`). The reference
 model's GPU is never busy, so a driver that does not wait for it is not
 among them; that bug was put in by hand once and the session on the RTL
 caught it (PROGRESS.md, fourteenth run).

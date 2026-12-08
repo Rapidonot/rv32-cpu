@@ -40,6 +40,9 @@ for the host (os/tests/lampshost.c) and checked there: each rule on a small
 town, and the keys of os/tests/lamps_solution.txt must clear every level
 (--host does only this).
 
+A session with a file NAME.same (another session's name) stores no
+pictures: its pictures must be that session's, one for one.
+
 A session with a file NAME.keep (picture numbers) has too many pictures to
 store: only those named are kept whole, and NAME.sums has a hash of the
 colours of every one, which both the model's and the RTL's must match.
@@ -137,8 +140,14 @@ def run_gfx(name, hexf, disk, on, update=False, verbose=False, png=None, gfx=Non
     # too many pictures to keep (a game: one per key), NAME.sums with a
     # hash of every picture's colours, and only the pictures NAME.keep
     # names kept whole.
+    # NAME.same names another session whose pictures this one's must be,
+    # one for one (the game drawn by the GPU and by the processor):
+    # nothing is stored for NAME itself but its console output.
+    same = gfx / f"{name}.same"
+    if same.exists():
+        name = same.read_text().strip()
     keep, sumf = gfx / f"{name}.keep", gfx / f"{name}.sums"
-    if update:
+    if update and not same.exists():
         for s in gfx.glob(f"{name}.[0-9]*.fb"):
             s.unlink()
         wanted = {int(x) for x in keep.read_text().split()} if keep.exists() else set(range(len(files)))
@@ -304,6 +313,7 @@ def main():
         sys.exit("error: no sessions")
     what = {"ref": "reference model", "verilator": "RTL, Verilator"}[a.on]
     failed = host_failed
+    took = {}
     for name in names:
         if a.on != "ref" and ((GFX / f"{name}.novideo").exists() or (GFX / f"{name}.refonly").exists()):
             continue        # the testbench's SoC always has the device; or the session is too long for it
@@ -314,8 +324,19 @@ def main():
             for p in problems[:8]:
                 print("  " + p)
         else:
+            # On the RTL, a session whose pictures are another's: how the
+            # two compare in time. Both type the same keys with the same
+            # pauses, so the difference is the drawing. (On the reference
+            # model the GPU takes no time: nothing to compare.)
+            took[name] = cycles
+            other = (GFX / f"{name}.same").read_text().strip() if (GFX / f"{name}.same").exists() else None
+            versus = ""
+            if a.on != "ref" and other in took and n:
+                d = int(took[other]) - int(cycles)
+                versus = (f"; the same pictures as {other}, in {abs(d)} clock cycles {'fewer' if d >= 0 else 'more'} "
+                          f"({abs(d) // n} a picture)")
             print(f"OS pictures {name} ({what}): {'written' if a.update else 'as expected'}, {n} pictures, "
-                  f"{cycles} {'instructions' if a.on == 'ref' else 'clock cycles'}")
+                  f"{cycles} {'instructions' if a.on == 'ref' else 'clock cycles'}{versus}")
     sys.exit(1 if failed else 0)
 
 
