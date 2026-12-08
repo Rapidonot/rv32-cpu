@@ -172,6 +172,38 @@ behind a store of some of its bytes that is not yet written) and
 budgets see: `tests/perf_budget.txt` was lowered to what the core with
 the cache takes.
 
+### Stores: the address first
+
+*(Eighteenth run. On the branch `claude/wip-ooo-stores`, not on
+`claude/dev`: it has passed the official, directed and random tests on
+Verilator, with and without wait states, and nothing else yet.)*
+
+A store used to wait in the issue queue until both its registers were
+there, and until then nothing was known about it: every load behind it
+waited, whatever its address. In CoreMark a load at the memory port was
+waiting for such a store in 1.9 of 19.5 million cycles, and while it
+waited it kept the port from everything behind it.
+
+Now a store goes to the memory port as soon as its address register is
+there. Its word and byte lanes are kept (`r_aknown`; `r_aok` if it is
+one word, translated and permitted), and it stays in the queue, marked
+(`q_ad`), until its data register is there; the data is then taken
+without the port (the oldest such store a cycle). A load behind it:
+
+- goes ahead if the store's bytes are not its own;
+- waits if they are and the data is not there yet (the store counts as
+  one that covers none of the load's bytes);
+- is served from the store, as before, once the data is there;
+- waits, as before, behind a store whose address is not known or is not
+  one plain word (and behind an AMO or SC).
+
+`tests/directed/ooo_store_split.S`: stores of every size and place whose
+data waits for a divide with loads right behind them, the same with the
+address late, a store over two words, a load that takes bytes from two
+stores. Six injected bugs (`st_*`); five are caught by the official or
+directed tests, tried by hand; the sixth (`st_address_waits_for_data`,
+the old behaviour) changes no result and is the budgets' to catch.
+
 ## Branch prediction
 
 Roadmap X4's first step (sixteenth run). Predictions are made where the
@@ -728,6 +760,37 @@ cycle). CoreMark at 100 iterations.
 | **+ a third ALU** | the default | **256.8** | **218,868** | **yes: against the one-wide core, Dhrystone 41% fewer cycles, CoreMark 33%** |
 | the same, one retired a cycle | `OOO_RETIRE_W=1` | 432.3 | 319,792 | (shows that retiring several is what the rest stands on) |
 | two renamed, two ALUs, two retired | `OOO_DISPATCH_W=2 OOO_MORE_ALUS=1 OOO_RETIRE_W=2` | 292.7 | 238,037 | (for comparison) |
+
+**The memory side** (eighteenth run). Memory answers in the next cycle;
+the bus carries one word a request.
+
+| step | switches | Dhrystone | CoreMark | kept |
+|---|---|---|---|---|
+| the wide core as above | `OOO_DCACHE=0` | 256.8 | 218,868 | |
+| **+ a data cache** ("The data cache") | the default on `claude/dev` | **235.9** | **194,491** | **yes: Dhrystone 8% fewer cycles, CoreMark 11%; `towers` 31%, `rsort` 29%, `qsort` 22%, `median` 16%; `memcpy`, `vvadd`, `multiply` nothing** |
+| + a store's address before its data ("Stores: the address first") | on `claude/wip-ooo-stores` | 235.8 | 189,542 | to be merged when it has been through the gate: CoreMark 2.5%, `rsort` 20% (86,638 to 69,527 cycles), `vvadd` 28% (2,136 to 1,542) |
+| a larger window on top of that: reorder buffer 64, issue queue 32 | `-DOOO_ROB_BITS=6 -DOOO_IQ_SIZE=32` (the queue's size is a switch only on that branch) | 221.9 | 194,121 (before the stores' change) | not as a default: CoreMark 0.2%, Dhrystone 6%, `calls` 6%; with 128 physical registers as well Dhrystone was 227.9, and with 64 registers and the queue left at 16 it was 241.9, worse than the default. Nothing here says the window is what is short |
+| reorder buffer 128, 256 registers, issue queue 64 | `-DOOO_ROB_BITS=7 -DOOO_PREG_BITS=8 -DOOO_IQ_SIZE=64`, Verilator with `--unroll-count 512` | 221.9 | 192,360 (before the stores' change) | no: `spmv` 9%, CoreMark 1% |
+
+With the single-cycle multiplier: the data cache 232.9 and 151,266
+(2.444 DMIPS/MHz, 6.611 CoreMark/MHz); with the stores' change 232.8
+and 149,386.
+
+**Where the cycles go now** (counters in a copy of the core, on the core
+with the data cache; CoreMark, 19.5 million cycles): four instructions
+were renamed in 13% of the cycles, none in 21%, one in 33%. A group was
+cut short because the reorder buffer or the issue queue had no room in
+44% of all cycles, because the fetch unit had no more in 17%, behind a
+jump predicted taken in 14% and behind a branch predicted not taken in
+12%. Making the buffer and the queue larger did not change that (the
+rows above): the back end is not short of room but of something that
+drains it. Two instructions for the memory port were ready at once in
+25% of the cycles; the multiplier does one multiplication at a time,
+eight cycles each (with the single-cycle one CoreMark takes 22% fewer
+cycles). Mispredicted branches are few (675 an iteration). So, in the
+order I would try them: a second load a cycle (the port needs a second
+translation and PMP check); more than one multiplication under way; a
+group that does not end at a branch predicted not taken.
 
 What the wide core is: "The front end", "Renaming several" and
 "Retiring several" above. Loads, stores, the multiplier and the data bus
