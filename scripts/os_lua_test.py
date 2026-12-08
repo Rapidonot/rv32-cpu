@@ -23,9 +23,7 @@ suite     The Lua team's test suite (third_party/lua/testes), file by file.
           which this script refuses to write unless the run ended with
           "status 0" (--update), and the disk must be consistent
           afterwards. On the reference model: every file, on a machine
-          with 64 MiB of RAM and an 8 MiB disk (two of them with 256 MiB:
-          SPAN below says which, why, and what that does and does not
-          mean). On the RTL (--on verilator): the files of
+          with 64 MiB of RAM and an 8 MiB disk. On the RTL (--on verilator): the files of
           RTL_SUITE, on the SoC as the other OS tests simulate it (4 MiB,
           2 MiB disk, only that file and two modules in /t), against the same expected
           files.
@@ -74,19 +72,14 @@ BIG_DISK = 8192
 SUITE = ["main", "gc", "db", "calls", "strings", "literals", "tpack", "attrib", "gengc", "locals", "constructs",
          "code", "cstack", "nextvar", "pm", "utf8", "api", "events", "vararg", "closure", "coroutine", "goto",
          "errors", "math", "sort", "bitwise", "verybig", "files", "bwcoercion", "heavy", "big"]
-# Two files get a machine with 256 MiB instead of 64. Both make Lua's own
-# stack overflow on purpose (it grows to 1,000,000 slots, 16 MB, with some
-# 300,000 call records beside it) several times over, in the main thread
-# and in coroutines. The kernel cannot manage more than 64 MiB of pages
-# whatever the machine has (MAX_RAM, os/kernel), and these tests do not
-# touch more than that: what they need is a heap that may *span* more than
-# 64 MiB, and the kernel lets a heap span as much as the machine's RAM
-# (sbrk). The C library never gives memory back to the kernel, so the span
-# only grows. With 64 MiB Lua reports "not enough memory" where the tests
-# want "stack overflow". So these two pass on a kernel with 64 MiB of
-# pages that promises 256 MiB of heap, and that is all the extra RAM does.
-SPAN = []
-SPAN_RAM = 256 << 20
+# Two files, locals and cstack, make Lua's own stack overflow on purpose
+# (it grows to 1,000,000 slots, 16 MB, with some 300,000 call records
+# beside it) several times over. Until the twelfth run they needed a
+# machine that promised 256 MiB of heap: the C library never gave memory
+# back, so the heap's span only grew, and the kernel refuses a span larger
+# than RAM. The allocator now returns the end of the heap to the kernel
+# and enlarges a last block in place (os/libc/malloc.c), and every file
+# runs on the 64 MiB machine.
 # On the RTL: files short enough for Verilator whose output does not depend
 # on the size of the machine or on its clock.
 RTL_SUITE = ["goto", "bitwise", "events", "strings", "vararg", "tpack"]
@@ -112,10 +105,10 @@ def make_disk(hexf, elf, blocks, name, files):
     return disk
 
 
-def run_suite_file(name, on, hexf, elf, update, verbose, span=None):
+def run_suite_file(name, on, hexf, elf, update, verbose):
     if on == "ref":
         files = {"/t": None, **{f"/t/{f.name}": f.read_bytes() for f in sorted(TESTES.glob("*.lua"))}}
-        hexf, ram = (span, SPAN_RAM) if name in SPAN else (hexf, BIG_RAM)
+        ram = BIG_RAM
         disk = make_disk(hexf, elf, BIG_DISK, name, files)
     else:
         # Only that file, and the two modules the suite's files load.
@@ -181,9 +174,8 @@ def main():
     if "suite" in parts:
         names = [n for n in (SUITE if a.on == "ref" else RTL_SUITE) if not only or n in only]
         hexf = big if a.on == "ref" else small
-        span = run_os.build("init", ram=SPAN_RAM)[0] if a.on == "ref" and set(names) & set(SPAN) else None
         with cf.ThreadPoolExecutor(a.j) as ex:
-            for name, problems, cycles in ex.map(lambda n: run_suite_file(n, a.on, hexf, elf, a.update, a.v, span),
+            for name, problems, cycles in ex.map(lambda n: run_suite_file(n, a.on, hexf, elf, a.update, a.v),
                                                  names):
                 report("suite", name + ".lua", problems, cycles)
         if not only and not a.update:
@@ -206,11 +198,11 @@ def main():
         if a.on != "ref":
             sys.exit("error: --part all is for the reference model")
         files = {"/t": None, **{f"/t/{f.name}": f.read_bytes() for f in sorted(TESTES.glob("*.lua"))}}
-        big = run_os.build("init", ram=SPAN_RAM)[0]
+        big = run_os.build("init", ram=BIG_RAM)[0]
         disk = make_disk(big, elf, BIG_DISK, "all", files)
         typed = os_session.typed_text(suite_text("all", "_U=true"))
         dout = big.parent / "lua_all_after.img"
-        result, output = run_os.run(big, "ref", typed, SUITE_MAX * 2, SPAN_RAM, disk, dout, idle=os_session.IDLE,
+        result, output = run_os.run(big, "ref", typed, SUITE_MAX * 2, BIG_RAM, disk, dout, idle=os_session.IDLE,
                                     prompts="$", idle_unasked=os_session.IDLE_UNASKED, timeout=4 * 3600)
         shown = os_session.visible(output)
         (big.parent / "lua_all.out").write_text(shown)

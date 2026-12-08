@@ -201,8 +201,8 @@ static void t_malloc(void) {
      * again, then all freed from the end: what a call costs must not
      * depend on how many blocks there are (the session has a limit of
      * instructions, and walking every block at every call exceeds it),
-     * and afterwards the heap is one piece that a single large block fits
-     * into without more from the kernel. */
+     * and afterwards the heap is one piece again, most of which has gone
+     * back to the kernel. */
     enum { M = 20000 };
     static void **many;
     many = malloc(M * sizeof *many);
@@ -211,20 +211,39 @@ static void t_malloc(void) {
     for (int i = 0; i < M; i += 2) { CHECK(*(int *)many[i] == i); free(many[i]); }
     CHECK(__malloc_check() == 0);
     for (int i = 0; i < M; i += 2) { many[i] = malloc(8 + (size_t)(i % 4) * 8); CHECK(many[i]); *(int *)many[i] = i; }
+    char *peak = sbrk(0);
+    int pages = freemem();
     for (int i = M - 1; i >= 0; i--) { CHECK(*(int *)many[i] == i); free(many[i]); }
     free(many);
     CHECK(__malloc_check() == 0);
-    void *top = sbrk(0);
+    /* The break came down by most of what the blocks took, and the kernel
+     * has the pages again. */
+    CHECK((char *)sbrk(0) < peak - 300000 && freemem() > pages + 70);
     char *whole = malloc(M * 20);
-    CHECK(whole && sbrk(0) == top);
+    CHECK(whole);
+    void *top = sbrk(0);
     /* realloc in place: shrinking never moves, and the space given back
-     * is taken again when the block grows. */
+     * is taken again when the block grows. (The break may come down in
+     * between: free space at the end goes back to the kernel.) */
     char *same = realloc(whole, 100);
     char *tail = malloc(M * 10);                            /* fits in what the shrinking gave back */
-    CHECK(same == whole && tail > whole && tail < whole + M * 20 && sbrk(0) == top);
+    CHECK(same == whole && tail > whole && tail < whole + M * 20 && (char *)sbrk(0) <= (char *)top);
     free(tail);
-    CHECK(realloc(same, M * 10) == whole && sbrk(0) == top);
+    CHECK(realloc(same, M * 10) == whole && (char *)sbrk(0) <= (char *)top);
+    /* The last block of the heap grows where it is, however often: a
+     * megabyte in the end, and the break moved by about that, not by the
+     * sum of the sizes on the way. */
+    top = sbrk(0);
+    whole = realloc(whole, 300000);
+    char *first = whole;
+    for (size_t n = 400000; whole && n <= 1000000; n += 100000) {
+        whole[n - 100001] = (char)(n / 100000);
+        whole = realloc(whole, n);
+    }
+    CHECK(whole == first && whole[299999] == 4 && whole[899999] == 10);
+    CHECK((char *)sbrk(0) > (char *)top + 500000 && (char *)sbrk(0) < (char *)top + 1300000);
     free(whole);
+    CHECK((char *)sbrk(0) < (char *)top + 200000);
     CHECK(__malloc_check() == 0);
     int *z = calloc(100, sizeof(int));
     CHECK(z);
