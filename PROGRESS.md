@@ -33,6 +33,18 @@ kit's two manifests were committed while it ran, before it reached the
 stage that reads them. After it, only `README.md`, `PROGRESS.md`,
 `ROADMAP.md` and `docs/GPU.md` changed, and `RUNLOCK` went.
 
+**The owner's sixth note (below) arrived while this run was working.** I
+saw it when my last push was refused, at 07:24 UTC, and merged it then:
+only `CLAUDE.md`, `ROADMAP.md` and `PROGRESS.md` came with it, so the gate
+above still stands for the code. By the new plan G1 is the main builder's
+and comes first, which is what this run did, so nothing here goes against
+it. Two things it asks for that this run did **not** do: there was no
+`REQUESTS.md` to read at the start (there is none in the repository now
+either), and the README's milestone counts now name X4 and X5 but I have
+not reread the new roadmap text beyond its headings; the next run should
+start by reading "From here on" in ROADMAP.md and CLAUDE.md's "Two tracks"
+in full.
+
 Read these first:
 
 **1. Triangle setup is in the driver, and it is most of a frame.** The
@@ -268,6 +280,17 @@ Every one of the 74 was run on the final RTL and is caught. On the way:
 - Rerun `video_pixel_3bit` (point 8).
 - Still due from earlier runs: a full `make os-mutants` and a full `make
   mutants` over the RTL; the board designs' timing margin.
+
+## 2026-12-08 - sixth note from the owner (not a scheduled run)
+
+The plan from here on is two tracks that never run at once (ROADMAP.md,
+"From here on"; CLAUDE.md, "Two tracks"). Main builder: G1, then the
+out-of-order core as three rungs (X1 basic, X4 wide and modern, X5
+multi-core). Backup builder: upkeep, S6 (browser), L1 (Linux), S7 (board),
+X3 (chip layout), X2 (C compiler), without touching the design; requests
+for design changes go in `REQUESTS.md`. The four-day condition on X1 is
+gone. The board is no longer the goal. The README's milestone counts need
+X4 and X5. Only ROADMAP.md, CLAUDE.md and this file changed.
 
 ## 2026-12-08 - twelfth scheduled run: S5 done (the console drawn on the framebuffer, the video device for programs, an original game; every picture compared between the reference model and the RTL's video output), and the allocator gives memory back, so Lua's whole suite runs on the 64 MiB machine; 42 more injected bugs
 
