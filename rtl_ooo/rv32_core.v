@@ -702,7 +702,7 @@ module rv32_core #(
                 if (s_jal[gk] || s_jalr[gk] || s_branch[gk]) begin
                     kc = gk[1:0];
                     c_v = 1'b1;
-                    g_open = 1'b0;
+                    g_open = 1'b0;      // one prediction a cycle
                 end
                 if (s_athead[gk])
                     g_open = 1'b0;
