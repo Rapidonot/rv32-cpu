@@ -3,7 +3,7 @@ CoreMark Size    : 666
 Total ticks      : <n>
 Total time (secs): <n>
 Iterations/Sec   : <n>
-Iterations       : 40
+Iterations       : 100
 Compiler version : GCC13.2.0
 Compiler flags   : -O2 -march=rv32im_zicsr -mabi=ilp32 (sw/coremark/build.txt)
 Memory location  : STATIC
@@ -11,6 +11,6 @@ seedcrc          : 0xe9f5
 [0]crclist       : 0xe714
 [0]crcmatrix     : 0x1fd7
 [0]crcstate      : 0x8e3a
-[0]crcfinal      : 0x65c5
+[0]crcfinal      : 0x988c
 Correct operation validated. See README.md for run and reporting rules.
 [exit 0]

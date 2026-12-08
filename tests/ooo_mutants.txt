@@ -16,12 +16,12 @@
 # ----------------------------------------------------------------- renaming
 
 == o_rat_not_updated: a renamed register is still looked up under its old physical register
--                    rat[id_rd]        <= new_preg;
-+                    rat[id_rd]        <= rat[id_rd];
+-                        rat[s_rd[5*i +: 5]]        <= n_np[PB*i +: PB];
++                        rat[s_rd[5*i +: 5]]        <= rat[s_rd[5*i +: 5]];
 
 == o_old_mapping_lost: an entry remembers its own register as the one its destination had before
--                r_opreg[tail] <= rat[id_rd];
-+                r_opreg[tail] <= new_preg;
+-                    r_opreg[dt]  <= n_op[PB*i +: PB];
++                    r_opreg[dt]  <= n_np[PB*i +: PB];
 
 == o_frees_the_new_register: at retirement the register just written goes back to the free list
 -                        fl[fl_tail[PB-1:0]] <= r_opreg[head];
@@ -44,26 +44,26 @@
 +                fl_head <= fl_chead;
 
 == o_ready_not_cleared: a register just handed out counts as already written
--                    prf_rdy[new_preg] <= 1'b0;
-+                    prf_rdy[new_preg] <= 1'b1;
+-                        prf_rdy[n_np[PB*i +: PB]]  <= 1'b0;
++                        prf_rdy[n_np[PB*i +: PB]]  <= 1'b1;
 
 # ------------------------------------------------------------ the issue queue
 
 == o_ready_at_dispatch: an operand counts as ready the moment its reader is renamed
--                q_r1[n[3:0]]  <= prf_rdy[id_ps1] || `WOKEN(id_ps1);
-+                q_r1[n[3:0]]  <= 1'b1;
+-                    q_r1[n[3:0]]  <= !n_in1[i] && (prf_rdy[n_ps1[PB*i +: PB]] || `WOKEN(n_ps1[PB*i +: PB]));
++                    q_r1[n[3:0]]  <= 1'b1;
 
 == o_wakeup_missed: a result written in the cycle its reader is renamed does not wake it
--                q_r2[n[3:0]]  <= prf_rdy[id_ps2] || `WOKEN(id_ps2);
-+                q_r2[n[3:0]]  <= prf_rdy[id_ps2];
+-                    q_r2[n[3:0]]  <= !n_in2[i] && (prf_rdy[n_ps2[PB*i +: PB]] || `WOKEN(n_ps2[PB*i +: PB]));
++                    q_r2[n[3:0]]  <= !n_in2[i] && prf_rdy[n_ps2[PB*i +: PB]];
 
 == o_queue_overflows: the issue queue takes entries when it is full
--    wire iq_full = iq_n == IQ_SIZE[4:0];
-+    wire iq_full = 1'b0;
+-                          (s_athead[gk] || iq_n + {2'd0, iq} < IQ_SIZE[4:0]);
++                          1'b1;
 
 == o_buffer_overflows: the reorder buffer takes entries when it is full
--    assign dispatch = id_valid && !flush && !halt && !rob_full && !(id_dest && fl_empty) &&
-+    assign dispatch = id_valid && !flush && !halt && !(id_dest && fl_empty) &&
+-                          count + {{(RB-2){1'b0}}, n} < NR[RB:0] &&
++                          1'b1 &&
 
 == o_retires_unfinished: an instruction retires before it has executed
 -    wire h_plain  = h_v && !r_trap[head] && !h_simple && r_done[head] &&
@@ -233,17 +233,14 @@
 +                ghr    <= ghr;
 
 == o_trained_backwards: the predictor is trained with the opposite of what the branch did
--    assign bp_u_taken  = r_tk[head];
-+    assign bp_u_taken  = !r_tk[head];
+-    assign bp_u_taken  = r_tk[tr_idx];
++    assign bp_u_taken  = !r_tk[tr_idx];
 
-# KNOWN SURVIVOR (sixteenth run, 2026-12-08): nothing catches the next
-# one, so `make ooo-mutants` fails on it until something does. It costs
-# 1.2% on the benchmark written for it (sw/calls: 227,175 cycles against
-# 224,546), inside the budgets' 2%, and nothing measurable elsewhere. On
-# this core, which renames one instruction a cycle, a return stack left
-# displaced mostly puts itself right: the returns fetched wrongly because
-# of it pop the stack back. It is left here, unfixed and uncaught, to be
-# tried again when the core is wide (docs/OOO.md, "Injected bugs").
+# (The next one survived everything on the core that renamed one
+# instruction a cycle: docs/OOO.md, "Injected bugs". sw/calls was written
+# for it. On the wide core that benchmark's budget catches it, by little:
+# 188,284 cycles against a budget of 187,965, applied by hand in the
+# sixteenth run. It has not been through the runner on this core.)
 == o_return_stack_not_restored: after a mispredicted branch the return stack keeps the calls and returns of the dropped instructions
 -                ras_sp <= r_rsp[a_rob];
 +                ras_sp <= ras_sp;
@@ -251,3 +248,139 @@
 == o_returns_not_predicted: the return stack is never used
 -    wire       id_ret_ok  = id_pop && ras_v[ras_top];
 +    wire       id_ret_ok  = 1'b0 && id_pop && ras_v[ras_top];
+
+# -------------------------------------------------- retiring several a cycle
+
+== o_wide_mapping_lost: the retired rename table is updated by the first instruction retiring in a cycle only
+-                            crat[r_rd[head + i[RB-1:0]]] <= r_preg[head + i[RB-1:0]];
++                            crat[r_rd[head + i[RB-1:0]]] <= crat[r_rd[head + i[RB-1:0]]];
+
+== o_wide_freed_on_top: the registers freed in one cycle all go to the same place in the free list
+-                            fl[fl_tail[PB-1:0] + fl_n[PB-1:0]] <= r_opreg[head + i[RB-1:0]];
++                            fl[fl_tail[PB-1:0]] <= r_opreg[head + i[RB-1:0]];
+
+== o_wide_past_unfinished: an instruction behind the head retires with it before it has executed
+-        plain_at = !r_trap[x] && r_done[x] && !r_exc[x] && !r_misp[x] &&
++        plain_at = !r_trap[x] && !r_exc[x] && !r_misp[x] &&
+
+== o_wide_past_trap: an instruction that traps retires behind the head as if it did not
+-        plain_at = !r_trap[x] && r_done[x] && !r_exc[x] && !r_misp[x] &&
++        plain_at = r_done[x] && !r_misp[x] &&
+
+== o_wide_counted_once: minstret counts one instruction for a cycle in which several retire
+-        .instr_commit (n_ok),
++        .instr_commit ({3'd0, c_ok}),
+
+== o_wide_operand_report: the instructions behind the first report rs2's value as rs1's
+-                    wbx_rs1v[32*i +: 32]   <= prf[r_ps1[head + i[RB-1:0]]];
++                    wbx_rs1v[32*i +: 32]   <= prf[r_ps2[head + i[RB-1:0]]];
+
+== o_wide_count_after_branch: when a mispredicted branch drops what is behind it, the entries left are counted as if one had retired
+-                count <= {1'b0, a_age} + {{RB{1'b0}}, 1'b1} - n_ret_w[RB:0];
++                count <= {1'b0, a_age} + {{RB{1'b0}}, 1'b1} - {{RB{1'b0}}, commit};
+
+== o_wide_behind_dropper: instructions retire in the same cycle behind one that drops them
+-        x_open  = c_ok && !flush && !irq_pending;
++        x_open  = c_ok && !irq_pending;
+
+== o_wide_store_sent_for_wrong: the store sent to the bus a cycle ahead is the one behind the head, whatever else retires
+-    wire [RB-1:0] nx     = head + {{(RB-1){1'b0}}, 1'b1} + x_n_w[RB-1:0];
++    wire [RB-1:0] nx     = head + {{(RB-1){1'b0}}, 1'b1};
+
+# ---------------------------------------------------- renaming several a cycle
+
+== o_group_source_stale: an instruction that reads what an earlier one of its group writes gets the register's old mapping
+-                    assign p1 = h1 ? ren[rj-1].np : by[rj-1].p1;
++                    assign p1 = by[rj-1].p1;
+
+== o_group_source_ready: an operand written by an earlier instruction of the same group counts as ready at once
+-                    q_r2[n[3:0]]  <= !n_in2[i] && (prf_rdy[n_ps2[PB*i +: PB]] || `WOKEN(n_ps2[PB*i +: PB]));
++                    q_r2[n[3:0]]  <= (prf_rdy[n_ps2[PB*i +: PB]] || `WOKEN(n_ps2[PB*i +: PB]));
+
+== o_group_old_mapping: of two instructions of a group that write the same register, the second remembers the mapping from before the group
+-                    assign po = ho ? ren[rj-1].np : by[rj-1].po;
++                    assign po = by[rj-1].po;
+
+== o_group_same_register: every instruction of a group is given the same free register
+-            wire [PB-1:0] np = fl[fl_head[PB-1:0] + {{(PB-3){1'b0}}, n_d}];
++            wire [PB-1:0] np = fl[fl_head[PB-1:0]];
+
+== o_group_free_list_short: the free list's head moves by one however many registers a group took
+-            fl_head <= fl_head + {{(PB-2){1'b0}}, g_dst};
++            fl_head <= fl_head + {{PB{1'b0}}, g_dst != 3'd0};
+
+== o_group_no_free_check: a group takes registers the free list does not have
+-                          (!s_dest[gk] || {{(PB-2){1'b0}}, dst} < fl_free) &&
++                          1'b1 &&
+
+== o_group_past_jump: a group does not end at its branch or jump
+-                assign open = grp[gk-1].take && !grp[gk-1].ctl && !s_athead[gk-1];
++                assign open = grp[gk-1].take && !s_athead[gk-1];
+
+== o_group_takes_special: an instruction that must be done at the head is renamed behind others of a group as an ordinary one
+-            assign s_ok[gs]     = !(f_err[gs] || x_illegal || (x_c && x_c_illegal) || x_ecall || x_ebreak ||
++            assign s_ok[gs]     = !(f_err[gs] || x_illegal || (x_c && x_c_illegal) ||
+
+== o_group_prediction_misplaced: the prediction made for a group's jump is recorded for its first instruction
+-                    r_pnpc[dt]   <= (c_v && kc == i[1:0] && id_pred) ? {id_target[31:1], 1'b0}
++                    r_pnpc[dt]   <= (c_v && i == 0 && id_pred) ? {id_target[31:1], 1'b0}
+
+# ------------------------------------------------------------ the other ALUs
+
+== o_alu2_not_woken: results of the other ALUs do not wake waiting instructions
+-                (x[0] && px[PB-1:0] == p) || (x[1] && px[2*PB-1:PB] == p);
++                1'b0;
+
+== o_alu2_takes_branch: the other ALUs take branches and jumps, which they cannot do
+-            if (q_v[si] && q_r1[si] && q_r2[si] && q_k[si] == K_ALU && !q_ctl) begin
++            if (q_v[si] && q_r1[si] && q_r2[si] && q_k[si] == K_ALU) begin
+
+== o_alu2_stays_queued: an instruction an other ALU has executed stays in the issue queue
+-                       !(sel_x_v[0] && sel_x[4:0] == i[4:0]) && !(sel_x_v[1] && sel_x[9:5] == i[4:0]) &&
++                       !(sel_x_v[0] && sel_x[4:0] == i[4:0]) &&
+
+== o_alu2_auipc: AUIPC on the other ALUs adds the immediate to nothing
+-            assign w_x_v[32*ga +: 32]  = r_lui[rob] ? r_imm[rob] : r_auipc[rob] ? r_pc[rob] + r_imm[rob] : y;
++            assign w_x_v[32*ga +: 32]  = (r_lui[rob] || r_auipc[rob]) ? r_imm[rob] : y;
+
+# -------------------------------------------- the fetch unit and its cache
+
+== f_cache_any_mode: a word fetched in one privilege mode is handed out in another
+@rtl_ooo/ooo_fetch.v
+-    wire [TW-1:0] f2_want = {f2_priv, f2_word[29:IC_BITS+3]};
++    wire [TW-1:0] f2_want = {f2_tag[TW-1:TW-2], f2_word[29:IC_BITS+3]};
+
+== f_cache_keeps_errors: a word that could not be fetched is kept in the cache as if it had been
+@rtl_ooo/ooo_fetch.v
+-    assign wr      = arriving && !rsp_err && !restart && !ic_clear;
++    assign wr      = arriving && !restart && !ic_clear;
+
+== f_cache_never_cleared: FENCE.I and changes to translation and protection leave the cache as it is
+@rtl_ooo/ooo_fetch.v
+-        if (rst || ic_clear) begin
++        if (rst) begin
+
+== f_cache_line_mixed: a word put into a line that belonged to another address leaves the other words valid
+@rtl_ooo/ooo_fetch.v
+-            ic_wv[{p_line, 3'd0} +: 8] <= (ic_tag[p_line] == p_tag ? ic_wv[{p_line, 3'd0} +: 8] : 8'd0) |
++            ic_wv[{p_line, 3'd0} +: 8] <= ic_wv[{p_line, 3'd0} +: 8] |
+
+== f_skip_forgotten: after a jump to the upper half of a word the lower half is handed over too
+@rtl_ooo/ooo_fetch.v
+-                f2_skip <= restart ? restart_odd : fskip;
++                f2_skip <= 1'b0;
+
+== f_killed_answer_used: the answer to a request made before a flush is taken as an instruction of the new path
+@rtl_ooo/ooo_fetch.v
+-    wire arriving = pending && rsp_valid && !pending_kill;
++    wire arriving = pending && rsp_valid;
+
+== f_take_ignored: the buffer moves on by one instruction however many were taken
+@rtl_ooo/ooo_fetch.v
+-            if (u[2:0] < take && !flush)
++            if (u[2:0] < take && !flush && u == 0)
+
+== f_lookup_past_line: a lookup counts words beyond the end of its line as found
+@rtl_ooo/ooo_fetch.v
+-    wire [2:0]  look_n  = (to_end > 4'd4) ? 3'd4 : to_end[2:0];
++    wire [2:0]  look_n  = 3'd4;

@@ -493,6 +493,64 @@ module tb_top (
     // branch that happens to go the same way, a store whose data is never
     // read back). `shadow` is filled from retired writes only; a register
     // counts once it has been written.
+    //
+    // The out-of-order core retires several instructions in a cycle: the
+    // first on the retire port, the others, which are only ever of the
+    // simplest kind (no trap, no bus request at retirement, no CSR), on
+    // dut.wbx_* (slot s is the instruction s behind the first). They are
+    // taken in order: the trace gets a line for each, and an operand is
+    // compared with what the instructions before it in the same cycle
+    // wrote, if any did.
+`ifdef TB_OOO
+`ifndef OOO_RETIRE_W
+`define OOO_RETIRE_W 4
+`endif
+    localparam XW = `OOO_RETIRE_W;
+    wire [XW-1:0]    x_valid  = dut.wbx_valid & ~{{(XW-1){1'b0}}, 1'b1};
+    wire [XW-1:0]    x_wen    = dut.wbx_wen;
+    wire [XW-1:0]    x_ld     = dut.wbx_ld;
+    wire [32*XW-1:0] x_pc     = dut.wbx_pc;
+    wire [32*XW-1:0] x_insn   = dut.wbx_insn;
+    wire [32*XW-1:0] x_npc    = dut.wbx_npc;
+    wire [32*XW-1:0] x_result = dut.wbx_result;
+    wire [32*XW-1:0] x_rs1v   = dut.wbx_rs1v;
+    wire [32*XW-1:0] x_rs2v   = dut.wbx_rs2v;
+    wire [32*XW-1:0] x_addr   = dut.wbx_addr;
+    wire [32*XW-1:0] x_rdata  = dut.wbx_rdata;
+    wire [5*XW-1:0]  x_rd     = dut.wbx_rd;
+    wire [5*XW-1:0]  x_rs1    = dut.wbx_rs1;
+    wire [5*XW-1:0]  x_rs2    = dut.wbx_rs2;
+    wire [4*XW-1:0]  x_mask   = dut.wbx_mask;
+`else
+    localparam XW = 1;
+    wire [XW-1:0]    x_valid  = 1'b0;
+`endif
+    // How many of them in this cycle. (Nothing after the store that ends
+    // the run: the reference model stops there.)
+    reg  [3:0] xn;
+    integer    xk;
+    always @* begin
+        xn = 4'd0;
+        for (xk = 1; xk < XW; xk = xk + 1)
+            if (x_valid[xk] && !tohost_w)
+                xn = xn + 4'd1;
+    end
+`ifdef TB_OOO
+    // Slots are filled in order behind an instruction that retired
+    // without a trap.
+    reg        x_order_bad;
+    always @* begin
+        x_order_bad = 1'b0;
+        for (xk = 1; xk < XW; xk = xk + 1)
+            if (x_valid[xk] && (xk == 1 ? !(rvfi_valid && !rvfi_trap) : !x_valid[xk - 1]))
+                x_order_bad = 1'b1;
+    end
+    // Their operands.
+    reg        x_bad, x_exp_ok;
+    reg [31:0] x_bad_pc, x_exp, x_v;
+    reg [4:0]  x_r;
+    integer    xo, xm;
+`endif
     reg [31:0] shadow [1:31];
     reg [31:1] shadow_ok;
     wire rs1_bad = rvfi_valid && !rvfi_trap &&
@@ -504,9 +562,20 @@ module tb_top (
     always @(posedge clk) begin
         if (rst) begin
             shadow_ok <= 31'd0;
-        end else if (rvfi_valid && rvfi_rd_addr != 5'd0) begin
-            shadow[rvfi_rd_addr]    <= rvfi_rd_wdata;
-            shadow_ok[rvfi_rd_addr] <= 1'b1;
+        end else begin
+            if (rvfi_valid && rvfi_rd_addr != 5'd0) begin
+                shadow[rvfi_rd_addr]    <= rvfi_rd_wdata;
+                shadow_ok[rvfi_rd_addr] <= 1'b1;
+            end
+`ifdef TB_OOO
+            // (In order: of two that write the same register, the later.)
+            for (xk = 1; xk < XW; xk = xk + 1) begin
+                if (x_valid[xk] && x_wen[xk]) begin
+                    shadow[x_rd[5*xk +: 5]]    <= x_result[32*xk +: 32];
+                    shadow_ok[x_rd[5*xk +: 5]] <= 1'b1;
+                end
+            end
+`endif
         end
     end
 
@@ -525,9 +594,9 @@ module tb_top (
             if (irqlog_fd != 0) begin
                 if (irq_retire)
                     $fwrite(irqlog_fd, "T %0d\n", lines);
-                if (raised[0]) $fwrite(irqlog_fd, "R %0d 0\n", lines + {63'd0, rvfi_valid});
-                if (raised[1]) $fwrite(irqlog_fd, "R %0d 1\n", lines + {63'd0, rvfi_valid});
-                if (raised[2]) $fwrite(irqlog_fd, "R %0d 2\n", lines + {63'd0, rvfi_valid});
+                if (raised[0]) $fwrite(irqlog_fd, "R %0d 0\n", lines + {63'd0, rvfi_valid} + {60'd0, xn});
+                if (raised[1]) $fwrite(irqlog_fd, "R %0d 1\n", lines + {63'd0, rvfi_valid} + {60'd0, xn});
+                if (raised[2]) $fwrite(irqlog_fd, "R %0d 2\n", lines + {63'd0, rvfi_valid} + {60'd0, xn});
             end
             if (rvfi_valid) begin
                 lines <= lines + 1;
@@ -541,6 +610,54 @@ module tb_top (
                             rvfi_trap, rvfi_cause, rvfi_tval,
                             rvfi_csr_wen, rvfi_csr_addr, rvfi_csr_wdata);
             end
+`ifdef TB_OOO
+            if (xn != 4'd0) begin
+                lines <= lines + 64'd1 + {60'd0, xn};
+                insns <= insns + 64'd1 + {60'd0, xn};
+            end
+            x_bad    = 1'b0;
+            x_bad_pc = 32'd0;
+            for (xk = 1; xk < XW; xk = xk + 1) begin
+                if (x_valid[xk] && !tohost_w) begin
+                    if (trace_fd != 0)
+                        $fwrite(trace_fd, "%08x %08x %02x %08x %08x %x %x %08x %08x %08x %x %08x %08x %x %03x %08x\n",
+                                x_pc[32*xk +: 32], x_insn[32*xk +: 32],
+                                x_wen[xk] ? x_rd[5*xk +: 5] : 5'd0, x_wen[xk] ? x_result[32*xk +: 32] : 32'd0,
+                                x_ld[xk] ? x_addr[32*xk +: 32] : 32'd0, x_ld[xk] ? x_mask[4*xk +: 4] : 4'd0, 4'd0,
+                                x_ld[xk] ? x_rdata[32*xk +: 32] : 32'd0, 32'd0, x_npc[32*xk +: 32],
+                                1'b0, 32'd0, 32'd0, 1'b0, 12'd0, 32'd0);
+                    for (xo = 0; xo < 2; xo = xo + 1) begin
+                        x_r = (xo == 0) ? x_rs1[5*xk +: 5] : x_rs2[5*xk +: 5];
+                        x_v = (xo == 0) ? x_rs1v[32*xk +: 32] : x_rs2v[32*xk +: 32];
+                        x_exp_ok = x_r != 5'd0 && shadow_ok[x_r == 5'd0 ? 5'd1 : x_r];
+                        x_exp    = shadow[x_r == 5'd0 ? 5'd1 : x_r];
+                        if (rvfi_rd_addr != 5'd0 && rvfi_rd_addr == x_r) begin
+                            x_exp_ok = 1'b1;
+                            x_exp    = rvfi_rd_wdata;
+                        end
+                        for (xm = 1; xm < xk; xm = xm + 1) begin
+                            if (x_wen[xm] && x_rd[5*xm +: 5] == x_r) begin
+                                x_exp_ok = 1'b1;
+                                x_exp    = x_result[32*xm +: 32];
+                            end
+                        end
+                        if (x_r == 5'd0 ? x_v != 32'd0 : (x_exp_ok && x_v != x_exp)) begin
+                            x_bad    = 1'b1;
+                            x_bad_pc = x_pc[32*xk +: 32];
+                        end
+                    end
+                end
+            end
+            if (x_bad) begin
+                $display("RESULT ERROR operand reported at retirement is not the value last written to it pc=%08x cycles=%0d (not the first to retire in its cycle)",
+                         x_bad_pc, cycles);
+                $finish;
+            end
+            if (x_order_bad) begin
+                $display("RESULT ERROR instructions retired in one cycle behind nothing, or behind a trap cycles=%0d", cycles);
+                $finish;
+            end
+`endif
 
             if (rs1_bad || rs2_bad) begin
                 $display("RESULT ERROR operand x%0d reported at retirement is not the value last written to it pc=%08x cycles=%0d",
