@@ -106,6 +106,72 @@ its write is put on the bus in the same cycle, a cycle early, so that
 stores one after another retire one a cycle. A store that is on the bus
 cannot be interrupted, so this is not done while an interrupt is waiting.
 
+### The data cache
+
+`rtl_ooo/ooo_dcache.v` (eighteenth run; `OOO_DCACHE=0` leaves it out,
+`DC_BITS` is its size). 512 lines of eight words, direct-mapped, a valid
+bit for every word, addressed by physical word: the instruction cache's
+shape. It holds words of plain memory only, the region in which the core
+may read before it knows that a load retires (`SPEC_BASE`/`SPEC_MASK`).
+
+A load that is ready, whose address is one word, translated and
+permitted, and that no older store in the reorder buffer touches, looks
+there first. If the word is there, the load has its value in that cycle,
+as it has from an older store that covers it, and nothing goes to the
+bus. If not, it reads the word from the bus as before, and the answer is
+kept.
+
+**It is a copy, never the only place a value is.** Every store still
+goes to the bus when it retires, exactly as before (write-through). So
+memory is always right, and what reads memory without asking the cache
+(the page-table walker, the fetch unit, the testbench that compares
+memory with the reference model's) needs no care. What has to hold is
+the other direction, that a word in the cache equals memory's for every
+load that may look at it:
+
+- A word comes in from the answer to a speculative read (also when the
+  load it was read for has been dropped: it is memory's word all the
+  same), or from a store of all four bytes.
+- Every write the bus accepts changes the cache's word too, if it is
+  there, in the bytes written. The store is still in the reorder buffer
+  until its answer comes, so a load behind it is held to it by the
+  buffer's own search, and the loads before it have retired.
+- A read's answer that arrives in the cycle in which a write to the same
+  word is accepted is older than that write and is not kept. This
+  happens: a read on a mispredicted path, slow to be accepted and slow
+  to be answered, and at the branch's real target a store to that word,
+  which reaches the head of the buffer and gets the bus in the very
+  cycle the answer frees it. `ooo_dcache_race` makes it happen (with
+  wait states).
+- A write answered with an error empties the cache: nobody knows here
+  what memory did with it.
+
+Nothing else writes the memory this region is: in the SoC, RAM at
+`0x8000_0000` is written through the core's data bus and by nothing
+else (the GPU and the video device have the framebuffer, which is not
+RAM; the disk is a device). A system with a second writer of RAM (a
+second core: X5) needs more than this.
+
+**What it is not, yet.** There is no refill of a line: the bus carries
+one word a request, and a miss costs what a load cost before. So a word
+is fast the second time it is read, or the first time if it was written
+whole, and a loop that reads fresh memory (`memcpy`, `vvadd`) gains
+nothing: those two are now held by the bus itself, one request a cycle
+for a loop that needs a read and a write per word. And a hit in the
+cycle the address is formed is generous: caches of real cores take two
+to four cycles from address to data. The figures say what this design
+does per clock cycle, not how long its cycle would be.
+
+**Tests.** `tests/directed/ooo_dcache.S` (stores of some bytes of a
+cached word read back after they retired; two addresses that share a
+line, 16, 8, 4 and 2 KiB apart; an address in memory's region where no
+memory is, stored to and loaded from again and again; a load right
+behind a store of some of its bytes that is not yet written) and
+`ooo_dcache_race.S` (above; 224 cases). Fourteen injected bugs
+("Injected bugs"). That the cache does anything at all only the
+budgets see: `tests/perf_budget.txt` was lowered to what the core with
+the cache takes.
+
 ## Branch prediction
 
 Roadmap X4's first step (sixteenth run). Predictions are made where the

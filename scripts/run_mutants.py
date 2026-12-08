@@ -161,7 +161,7 @@ def main():
             # the board designs are the pipeline's. The benchmarks are
             # held to that core's own budgets.
             checks = CHECKS + [("mulslow", "mulslow"), ("norvc", "norvc"), ("smode", "smode-verilator"),
-                               ("soc", "soc-test"), ("bench", "ooo-bench")]
+                               ("rob64", "ooo-rob64"), ("soc", "soc-test"), ("bench", "ooo-bench")]
             if m["name"].startswith("s_"):
                 checks = [("smode", "smode-verilator")]
         if a.os:
