@@ -43,6 +43,10 @@
 #   make gpu-test  the GPU (gpu/, docs/GPU.md) alone against its reference
 #                model in C: scenes and random command lists, every pixel
 #                and every depth equal, on both simulators
+#   make gpu-soc-test  the GPU in the SoC: sw/gputest's output and pictures
+#                on the RTL against the reference model; then gpu-bench
+#   make gpu-bench  sw/gpubench: a scene drawn by the GPU and by the
+#                processor alone, the pictures compared, the cycles printed
 #   make gpu-mutants  not in check: every deliberate bug in
 #                tests/gpu_mutants.txt must make gpu-test's cases differ
 #   make os-mutants  not in check: every deliberate bug in
@@ -128,7 +132,7 @@ PSEEDS   ?= 0:200
 IVTOP    ?=
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: gpu-test gpu-mutants gpu-soc-test gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: gpu-test gpu-mutants gpu-soc-test gpu-bench gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check
 	@echo "CHECK PASSED"
@@ -277,6 +281,14 @@ gpu-mutants:
 gpu-soc-test: ref sim-soc
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
 	python3 scripts/gpu_soc_test.py
+	python3 scripts/gpu_bench.py --docs --check
+
+# The same scene by the GPU and by the processor alone, and the cycles each
+# takes (scripts/gpu_bench.py, sw/gpubench); also the last step of
+# gpu-soc-test.
+gpu-bench: ref
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
+	python3 scripts/gpu_bench.py --docs --check
 
 # The game's rules compiled for the host (os/tests/lampshost.c): each rule
 # on a small town, and the keys in os/tests/lamps_solution.txt (one line

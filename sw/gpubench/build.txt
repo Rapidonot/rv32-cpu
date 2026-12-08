@@ -1,0 +1,3 @@
+include gpu/driver              # gpu_cmd.h: command lists and triangle setup
+include gpu/model               # the reference model, compiled for the processor:
+src gpu/model/gpu_model.c       # "the same scene drawn by the CPU alone"
