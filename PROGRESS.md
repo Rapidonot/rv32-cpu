@@ -3,6 +3,251 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-08 - fifteenth scheduled run: X1 finished: the out-of-order core is on `claude/dev`, in `make check`, all 48 injected bugs caught, its figures and size in the README. One instruction wide: a little ahead of the pipeline per cycle, seven times its size
+
+**State:** M0 to M10, K1, S0 to S5, G1 and now **X1 done**. The
+out-of-order core (`rtl_ooo/rv32_core.v`, `docs/OOO.md`) was merged from
+`claude/wip-ooo` after one whole gate with it inside. **X4 (the wide
+core) is not begun.** `REQUESTS.md` does not exist; nothing was asked of
+the main builder. **Nothing has been on a board or a monitor.**
+
+**The gate, exactly.**
+
+- **On arrival** (the fourteenth run's tree): `make check` in a checkout
+  of its own **stopped at `make formal` after about 18 minutes**, with
+  everything before it passed: "build/formal/riscv-formal is not
+  riscv-formal at c992aa61...; run scripts/setup.sh". That was mine, not
+  the tree's: `scripts/setup.sh` fetches riscv-formal into the checkout
+  it is run in, and I ran the gate in another. I copied it over and ran
+  the stages that were left by name in the same checkout (`make formal
+  board-gate january-test gpu-test gpu-soc-test os-check`): **all
+  passed** (66 minutes, beside the other gate). So the arrival gate is
+  green, in two invocations, not one.
+- **On this run's work** (commit `a32f2cb` on `claude/wip-ooo`:
+  `claude/dev` merged in, the new directed test, the testbench's switch
+  as a define, `make ooo` in `make check`): **green in one invocation**,
+  111 minutes on four processors with the arrival gate's second half, the
+  injected bugs and two syntheses running beside it. After it, only
+  these changed: `docs/`, `README.md`, `ROADMAP.md`, `PROGRESS.md`, and a
+  make target that is not in the gate with its script (`make
+  ooo-synth-stat`, `scripts/synth_lut6.py`).
+
+Read these first:
+
+**1. X1 is ticked. What "done" rests on.** `make ooo` (in the gate): the
+out-of-order core through the official tests, the directed tests, the
+random programs with interrupts and the coverage check, all again with
+bus wait states, on both simulators; the two other multipliers and the
+build without C; the supervisor build with the `v` environment and
+paging on both simulators and with a TLB of two entries; the C programs
+on the SoC; the benchmarks; and the operating system on it (21 kernel
+tests, 7 sessions, 115 pictures). 48 of 48 injected bugs caught, run in
+full on the core as it is. Figures and size in the README, beside the
+pipeline's and beside four other projects' published ones. **Not done
+on this core, and the roadmap's "everything the pipeline passes" could
+be read to want them:** the formal checks (they run on the pipeline
+only; not tried on this core), Lua's test suite, and anything on a
+netlist. If you read X1 as needing those, untick it; they are listed in
+`docs/OOO.md`, "Left open after X1".
+
+**2. It is not much faster, and it is big.** Dhrystone 1.191 DMIPS/MHz
+against the pipeline's 1.176 (1.188 with the single-cycle multiplier);
+CoreMark 2.908 iterations/s per MHz against 2.541 (2.962 against 2.885).
+The operating system's kernel tests: 32,741,141 clock cycles against
+32,805,161. One instruction a cycle is renamed and retired, so one cycle
+per instruction is its floor, and the pipeline already sits at 1.12.
+Size, both through the same generic mapping to six-input LUTs: 76,743
+LUTs and 15,296 flip-flops against 10,605 and 2,806. That is every
+memory as flip-flops and nothing placed or routed; it is a count for
+comparing the two, not a fit. X1 asked for exactly this core; whether
+out-of-order execution pays is what X4 has to show.
+
+**3. A test was changed for this core** (said in the run before; it is
+on `claude/dev` now, so again): the testbench's rule that every read on
+the data bus belongs to an instruction that retires is, with `OOO=1`,
+kept for every write and for every read the core does not mark as
+speculative; a marked read outside RAM ends the run with an error. For
+the pipeline nothing changed. `docs/OOO.md` has the rule and what it can
+no longer see.
+
+**4. The bug that had survived is caught, but only on a slow bus.**
+`o_early_load_survives` (a speculative read that a mispredicted branch
+should have cancelled still delivers). The new directed test
+`ooo_wrong_path_load` has 168 cases of a load behind a mispredicted
+branch. My first version of it (60 cases) did not catch the bug at all:
+the branch and the read went out in the same cycle every time, which is
+the case the core cancels by another path. With the load's address
+computed before the branch's operand, the read goes out up to six
+cycles ahead, and the bug shows with bus wait states (five seeds tried,
+all five; the gate uses one). **Without wait states it never shows:** the
+answer is back before the target's first instruction is renamed. I did
+not find a program that makes it show on a fast bus and believe there
+is none, which is reasoning, not a result.
+
+**5. The pipeline did not build on the branch as I found it.** The
+testbench's `OOO` was a parameter, with the two names inside the core
+that only the out-of-order core has in a `generate` branch. Verilator
+5.020 looks those names up even when the branch is not taken, so `make
+sim` without `OOO=1` failed ("Can't find definition of
+'dbus_req_spec'"). The fourteenth run's notes say "for the pipeline
+nothing changes"; on that branch it had evidently not been built again
+after the change. It is a define now (`TB_OOO`, given by `make OOO=1`).
+Nothing of this was ever on `claude/dev`.
+
+**6. Found by synthesis and left as it is:** yosys reports two drivers
+on one register of the out-of-order core. It is the loop variable `i`,
+used in a combinational block and in the clocked block. Nothing reads it
+outside the loops; Verilator's lint and both simulators accept it. I did
+not change the RTL after the gate had run on it. First thing at the next
+change to that file.
+
+**7. `make check` is longer.** `make ooo` repeats for the second core
+most of what the pipeline's stages do. 111 minutes in this run with other
+work beside it; the fourteenth run measured 65 minutes for the gate
+without it and alone. Nobody has measured the new gate alone.
+
+### What was done
+
+- `tests/directed/ooo_wrong_path_load.S` (runs on both cores).
+- `tb/tb_top.v`, `tb/tb_iverilog.v`, `Makefile`: `TB_OOO` as a define.
+- `Makefile`: `ooo` in `check`; `mutants-apply` also checks that the 48
+  apply; `ooo-synth-stat` with `scripts/synth_lut6.py`.
+- `docs/OOO.md` rewritten to what was run; `docs/ARCHITECTURE.md` points
+  to it; README; ROADMAP (X1 ticked).
+- `claude/wip-ooo` merged into `claude/dev`.
+
+### Evidence
+
+From the final `make check` (rerun the commands; the log is not kept):
+
+```
+Mutants: 48 of 48 apply to the RTL as it is
+--- make ooo (the out-of-order core) ---
+ISA tests (verilator vs ref, traces compared): 78 passed, 0 failed, 0 skipped, 78 total
+ISA tests (iverilog vs ref, traces compared): 78 passed, 0 failed, 0 skipped, 78 total
+Directed tests (verilator vs ref): 67 of 67 passed (5 more are for a core without C, 6 more are for a core with S and U modes)
+Directed tests (iverilog vs ref): 67 of 67 passed (5 more are for a core without C, 6 more are for a core with S and U modes)
+Random difftest (verilator vs ref): 200 of 200 seeds match, 585156 instructions compared, 15552 interrupts taken
+Random difftest (iverilog vs ref): 200 of 200 seeds match, 585156 instructions compared, 15552 interrupts taken
+Coverage: every bin that is not waived was hit
+ISA tests (verilator vs ref, traces compared, random bus stalls): 78 passed, 0 failed, 0 skipped, 78 total
+Directed tests (verilator vs ref, random bus stalls): 67 of 67 passed (5 more are for a core without C, 6 more are for a core with S and U modes)
+Random difftest (verilator vs ref, random bus stalls): 200 of 200 seeds match, 708338 instructions compared, 24424 interrupts taken
+ISA tests (iverilog vs ref, traces compared, random bus stalls): 78 passed, 0 failed, 0 skipped, 78 total
+Directed tests (iverilog vs ref, random bus stalls): 67 of 67 passed (5 more are for a core without C, 6 more are for a core with S and U modes)
+Random difftest (iverilog vs ref, random bus stalls): 200 of 200 seeds match, 708338 instructions compared, 24424 interrupts taken
+ISA tests (verilator vs ref, traces compared): 78 passed, 0 failed, 0 skipped, 78 total
+Directed tests (verilator vs ref): 67 of 67 passed (5 more are for a core without C, 6 more are for a core with S and U modes)
+Random difftest (verilator vs ref): 200 of 200 seeds match, 592267 instructions compared, 16022 interrupts taken
+ISA tests (verilator vs ref, traces compared, core without C): 77 passed, 0 failed, 0 skipped, 77 total
+Directed tests (verilator vs ref, core without C): 69 of 69 passed (4 more are for a core with C, 5 more are for a core with S and U modes)
+Random difftest (verilator vs ref, core without C): 200 of 200 seeds match, 599292 instructions compared, 19143 interrupts taken
+ISA tests (verilator vs ref, traces compared, core with S and U modes): 146 passed, 0 failed, 0 skipped, 146 total
+Directed tests (verilator vs ref, core with S and U modes): 66 of 66 passed (5 more are for a core without C, 7 more are for a core without S and U modes)
+Random paging difftest (verilator vs ref, core with S and U modes): 200 of 200 seeds match, 1870978 instructions compared, 34435 interrupts taken
+Random paging difftest (verilator vs ref, random bus stalls, core with S and U modes): 200 of 200 seeds match, 2441015 instructions compared, 62078 interrupts taken
+ISA tests (verilator vs ref, traces compared, core with S and U modes): 146 passed, 0 failed, 0 skipped, 146 total
+Directed tests (verilator vs ref, core with S and U modes): 66 of 66 passed (5 more are for a core without C, 7 more are for a core without S and U modes)
+Random paging difftest (verilator vs ref, core with S and U modes): 200 of 200 seeds match, 1891801 instructions compared, 35435 interrupts taken
+Random paging difftest (verilator vs ref, random bus stalls, core with S and U modes): 200 of 200 seeds match, 2477755 instructions compared, 63860 interrupts taken
+ISA tests (iverilog vs ref, traces compared, core with S and U modes): 146 passed, 0 failed, 0 skipped, 146 total
+Directed tests (iverilog vs ref, core with S and U modes): 66 of 66 passed (5 more are for a core without C, 7 more are for a core without S and U modes)
+Random difftest (verilator vs ref, core with S and U modes): 200 of 200 seeds match, 651422 instructions compared, 18430 interrupts taken
+Random paging difftest (iverilog vs ref, core with S and U modes): 200 of 200 seeds match, 1870978 instructions compared, 34435 interrupts taken
+Random paging difftest (iverilog vs ref, random bus stalls, core with S and U modes): 200 of 200 seeds match, 2441015 instructions compared, 62078 interrupts taken
+ISA tests (verilator vs ref, traces compared, random bus stalls, core with S and U modes): 146 passed, 0 failed, 0 skipped, 146 total
+Directed tests (verilator vs ref, random bus stalls, core with S and U modes): 66 of 66 passed (5 more are for a core without C, 7 more are for a core without S and U modes)
+Random difftest (verilator vs ref, random bus stalls, core with S and U modes): 200 of 200 seeds match, 794485 instructions compared, 28192 interrupts taken
+Dhrystone (out-of-order core, iterative multiplier): 500 runs, output verified; 478.1 cycles and 432.1 instructions per run (1.11 cycles per instruction); 2092 Dhrystones/s per MHz = 1.191 DMIPS/MHz; program 6201 bytes
+CoreMark (out-of-order core, iterative multiplier): 40 iterations in simulation, output verified; 343834 cycles per iteration = 2.908 iterations/s per MHz (not a reportable CoreMark score: the run is too short); program 11216 bytes
+Dhrystone (out-of-order core, single-cycle multiplier): 500 runs, output verified; 478.1 cycles and 432.1 instructions per run (1.11 cycles per instruction); 2092 Dhrystones/s per MHz = 1.191 DMIPS/MHz; program 6201 bytes
+CoreMark (out-of-order core, single-cycle multiplier): 40 iterations in simulation, output verified; 337578 cycles per iteration = 2.962 iterations/s per MHz (not a reportable CoreMark score: the run is too short); program 11216 bytes
+OS ktest (RTL, Verilator): output as expected, 21 tests ok, image 132792 bytes, 32741141 clock cycles
+OS session shell (RTL, Verilator): as expected, 1638 characters typed, 35754721 clock cycles
+OS pictures lamps (RTL, Verilator): as expected, 51 pictures, 75845628 clock cycles
+OS pictures lamps_gpu (RTL, Verilator): as expected, 51 pictures, 65364937 clock cycles; the same pictures as lamps, in 10480691 clock cycles fewer (205503 a picture)
+ISA tests (ref): 78 passed, 0 failed, 0 skipped, 78 total
+ISA tests (verilator vs ref, traces compared): 78 passed, 0 failed, 0 skipped, 78 total
+  (and the SoC programs, the other sessions and pictures: all as expected)
+--- the pipeline, as before ---
+Directed tests (verilator vs ref): 67 of 67 passed (5 more are for a core without C, 6 more are for a core with S and U modes)
+Random difftest (verilator vs ref): 200 of 200 seeds match, 588334 instructions compared, 15776 interrupts taken
+Directed tests (verilator vs ref): 67 of 67 passed (5 more are for a core without C, 6 more are for a core with S and U modes)
+Random difftest (verilator vs ref): 200 of 200 seeds match, 601275 instructions compared, 16719 interrupts taken
+Dhrystone (iterative multiplier, MUL_FAST=0): 500 runs, output verified; 484.1 cycles and 432.1 instructions per run (1.12 cycles per instruction); 2066 Dhrystones/s per MHz = 1.176 DMIPS/MHz; program 6201 bytes
+CoreMark (iterative multiplier, MUL_FAST=0): 40 iterations in simulation, output verified; 393584 cycles per iteration = 2.541 iterations/s per MHz (not a reportable CoreMark score: the run is too short); program 11216 bytes
+Formal (riscv-formal c992aa61, ABC bmc3): 67 of 67 checks passed (62 instruction checks, 5 consistency checks); 62 of 62 instructions shown to be reachable; 604 s
+January kit, prebuilt files: 8 bitstreams (built from commit 731fd6b) and 6 programs (from 731fd6b) match their manifests, and nothing they are built from has changed since
+OS ktest (RTL, Verilator): output as expected, 21 tests ok, image 132792 bytes, 32805161 clock cycles
+OS ktest (reference model): output as expected, 21 tests ok, image 132792 bytes, 29013261 instructions
+OS session shell (reference model): as expected, 1638 characters typed, 20446442 instructions
+OS session shell (RTL, Verilator): as expected, 1638 characters typed, 36367058 clock cycles
+Lua's test suite (reference model): 31 of 31 files as expected
+Lua's test suite (RTL, Verilator): 6 of 6 files as expected
+CHECK PASSED
+```
+
+`make ooo-mutants` (`scripts/run_mutants.py --ooo --first`):
+
+```
+  baseline: the unchanged RTL passes every check here
+Mutants: 48 of 48 caught, 0 survived, 0 broken
+```
+
+(30 by `isa`, 4 by `directed`, 5 by `random`, 5 by `stall`, 4 by
+`smode`.) Before it, the one that had survived, alone: "CAUGHT
+o_early_load_survives by stall".
+
+`make ooo-synth-stat`:
+
+```
+Size, pipeline (yosys synth and abc -lut 6; PMP_ENTRIES=4, MUL_FAST=1; memories as flip-flops, no RAM, carry or multiplier cells): 10605 LUT6 cells, 2806 flip-flops
+Size, out-of-order core (yosys synth and abc -lut 6; PMP_ENTRIES=4, MUL_FAST=1; memories as flip-flops, no RAM, carry or multiplier cells): 76743 LUT6 cells, 15296 flip-flops
+```
+
+### Injected bugs
+
+- The 48 of `tests/ooo_mutants.txt`, above: 48 of 48.
+- By hand, before the machinery: the core with `o_early_load_survives`
+  built in a copy, the new test run on it with wait-state seeds 0 to 5.
+  Seed 0 (no wait states): passes, so not caught. Seeds 1 to 5: fails
+  each time ("rd_wdata dut=bad00002 ref=0000008e", or the testbench's
+  "operand x29 reported at retirement is not the value last written to
+  it"). The unchanged core passes all six.
+- No new mutants were written in this run.
+
+### Mistakes of mine on the way
+
+- The arrival gate in a checkout without riscv-formal (above): 18
+  minutes to find out, and no "green in one invocation" on arrival.
+- The first version of the new test, which could not catch what it was
+  written for (point 4). I found out because I ran the mutant on it
+  before believing it.
+- I started `make ooo` alone, then stopped it after a few minutes to run
+  the whole gate with `make ooo` inside instead; no result came from the
+  one I stopped.
+- `make synth-stat OOO=1` with the packaged yosys was killed at 13.8 GB.
+  My second attempt, under a memory limit to protect the gates, did not
+  run yosys at all (I wrapped it in `/usr/bin/time`, which this machine
+  does not have, and filtered the error away); I noticed from the log's
+  date. Then the newer yosys that the board flow uses: four minutes.
+
+### Next
+
+X4, the wide core (ROADMAP). Before any of it: the shared loop variable
+in `rtl_ooo/rv32_core.v` (point 6). Then, as I see it from this run's
+figures and not yet from any experiment: the core is at 1.11 cycles per
+instruction with a floor of 1.00, so nothing but width can move it; the
+front end is the pipeline's `rv32_fetch`, one instruction at a time with
+static prediction and every JALR mispredicted, and that has to be
+replaced first (several instructions a cycle, a branch target buffer and
+a return stack), because a wider back end behind this front end would
+have nothing to work on. X4 also wants caches in front of a memory with
+a realistic latency; today's memory answers in the next cycle, which
+flatters both cores, and the comparison should be redone on the slower
+memory before and after each step.
+
+
 ## 2026-12-08 - fourteenth scheduled run: G1 finished: a driver for the GPU in the operating system (the kernel checks and translates every list), the game and the demo's cube drawn by the GPU beside their processor-drawn selves. X1 begun on a branch: an out-of-order core that passes the pipeline's tests and boots the OS, not yet in the gate
 
 **State:** M0 to M10, K1, S0 to S5 and now **G1 done** (its one open

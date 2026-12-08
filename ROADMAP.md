@@ -566,7 +566,7 @@ beside published figures for other open cores (with the source of each
 figure cited); never a figure that was not measured here presented as this
 core's.
 
-- [ ] **X1 - Out-of-order core, basic.** A second core, `rtl_ooo/`, behind
+- [x] **X1 - Out-of-order core, basic.** A second core, `rtl_ooo/`, behind
   the same bus and trace interfaces and the same privileged architecture
   (machine, supervisor and user modes, Sv32): register renaming, a reorder
   buffer, issue queues, a load/store queue with store-to-load forwarding,
@@ -578,6 +578,10 @@ core's.
   reference model with interrupts, paging and bus stalls, on both
   simulators), injected bugs in it are caught, it boots this project's OS
   and runs the OS tests, and its figures are in the README.
+  *Done 2026-12-08 (fifteenth run):* `rtl_ooo/rv32_core.v`, `make ooo` in
+  `make check`, 48 of 48 injected bugs caught, figures and size in the
+  README and `docs/OOO.md`. One instruction wide. Not run on it: the
+  formal checks, Lua, a netlist (`docs/OOO.md`, "Left open after X1").
 
 - [ ] **X4 - Out-of-order core, wide and modern.** Make it a design of the
   kind current cores are: at least four instructions fetched, renamed and
