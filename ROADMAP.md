@@ -489,10 +489,7 @@ touched the OS).
   and Dhrystone figures are in the README beside the pipeline's. A partial
   result must be labelled as partial, with what passes and what does not.
 
-- [ ] **X2 - Own C compiler (if time remains).** A C compiler written for
-  this project targeting the CPU, good enough to build programs for the OS.
-
-- [ ] **X3 - Chip layout (last).** Take the pipeline SoC through an
+- [ ] **X3 - Chip layout.** Take the pipeline SoC through an
   open-source ASIC flow (OpenROAD/OpenLane or equivalent) on an open
   process (SkyWater 130 nm, GF180 or IHP 130 nm) to a layout: synthesis,
   floorplan, placement, clock tree, routing, timing and design-rule
@@ -504,3 +501,6 @@ touched the OS).
   cell count, achieved clock frequency and remaining violations (stated
   honestly, zero or not), and `docs/CHIP.md` explains what a fabrication
   submission would still need.
+
+- [ ] **X2 - Own C compiler (last, if time remains).** A C compiler written for
+  this project targeting the CPU, good enough to build programs for the OS.
