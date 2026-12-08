@@ -293,7 +293,7 @@ static void frame_dump(void) {
 
 static uint64_t mtime64(void) { return (uint64_t)mtime[1] << 32 | mtime[0]; }
 
-/* The GPU (gpu/rtl/gpu.v, docs/GPU.md): gpu/model/gpu_model.c behind its
+/* The GPU (gpu/rtl/gpu.v in the SoC, docs/GPU.md): gpu/model/gpu_model.c behind its
  * four registers. A list is drawn the moment it is started: here the GPU
  * is never seen busy, and never stopped. It draws into the video device's
  * framebuffer and reads RAM, nothing else. */

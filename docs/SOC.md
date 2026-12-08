@@ -16,7 +16,7 @@ its second variant adds the framebuffer and an HDMI output.
 | `0x1002_0000` | 4 bytes | size of the disk in bytes, read only; 0 if there is none | in `soc/rv32_soc.v` |
 | `0x2000_0000` | 4 bytes per pixel | framebuffer, only if `VIDEO` = 1 | `soc/soc_video.v` |
 | `0x2002_0000` | 128 bytes | video registers and palette, only if `VIDEO` = 1 | `soc/soc_video.v` |
-| `0x2004_0000` | 16 bytes | the GPU's registers, only if `GPU` = 1 (simulation only) | `gpu/rtl/gpu.v` |
+| `0x2004_0000` | 16 bytes | the GPU's registers, only if compiled with `SOC_GPU` (simulation only) | `gpu/rtl/gpu.v` |
 | `0x3000_0000` | up to 64 MiB | the disk's contents, only if `DISK` = 1: a memory outside the SoC | ports `disk_*` of `soc/rv32_soc.v` |
 | `0x8000_0000` | `RAM_WORDS` x 4 bytes | RAM; the core starts executing here unless there is a boot ROM | `soc/soc_ram.v` |
 
@@ -131,8 +131,14 @@ Turning them into a DVI signal is the board's business
 
 ### GPU, `0x2004_0000`
 
-Only with the parameter `GPU` = 1, which needs `VIDEO` = 1: the simulation
-testbench `tb/tb_soc.v` has it, the board designs do not. `docs/GPU.md`
+Only if the SoC is compiled with the macro `SOC_GPU` defined (and with
+`VIDEO` = 1): the simulation testbench `tb/tb_soc.v` is, the board designs
+are not. It is a macro and not a parameter so that a build without it
+reads exactly the source it read before the GPU existed: a parameter set
+to 0 left the logic the same but made synthesis and place and route come
+out differently for the board (thirteenth run: one fallback design missed
+its timing that way). `scripts/soc_gpu_inert.py`, in `make lint`, checks
+that nothing of the GPU is outside the macro. `docs/GPU.md`
 describes the unit and its commands.
 
 | Address | | |
@@ -174,7 +180,7 @@ output and its pictures.
 The core's two buses (`docs/ARCHITECTURE.md`, "Bus protocol") go straight to
 the devices. Everything is always ready and answers in the cycle after the
 request, which is block-RAM timing; so the SoC never makes the core wait
-(with one exception that exists only with `GPU` = 1: a request for a pixel
+(with one exception that exists only with the GPU: a request for a pixel
 while the GPU draws, above).
 The instruction bus reaches RAM and, if there is one, the boot ROM; the
 data bus does not reach the ROM (a load from it is an access fault).
@@ -223,7 +229,6 @@ contents read from two hex files that `scripts/build_boot.py` writes from
 | `VIDEO` | 0 | 1: the framebuffer and video timing exist. The clock must then be the pixel clock of the video mode |
 | `FB_W`, `FB_H`, `FB_AW`, `FB_SCALE` | 160, 120, 15, 4 | framebuffer size, address bits (`FB_W` x `FB_H` <= 2^`FB_AW`, at most 15), and how many screen pixels a pixel is wide and high |
 | `H_ACTIVE`, `H_FP`, `H_SYNC`, `H_BP`, `V_ACTIVE`, `V_FP`, `V_SYNC`, `V_BP` | 720, 16, 62, 60, 480, 9, 6, 30 | the video mode: picture, front porch, sync pulse, back porch, in pixels and lines |
-| `GPU` | 0 | 1: the GPU of `gpu/rtl/gpu.v` (above; `docs/GPU.md`), with `VIDEO` = 1. Simulation only: it has not been synthesized |
 | `BOOT_LO`, `BOOT_HI` | `build/boot/boot_lo.hex`, `boot_hi.hex` | the ROM's contents, low and high 16 bits of each word; relative to where the simulator or yosys is started, which is the repository root |
 
 The core parameters default to the small configuration, which is the one

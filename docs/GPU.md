@@ -5,7 +5,8 @@ rectangles and draws triangles with a depth buffer, flat or Gouraud
 shading and textures, from a list of commands in memory.
 
 **State (thirteenth run): the unit exists, is verified on its own, and is
-in the SoC behind the parameter `GPU` (simulation only), where a program
+in the SoC when it is compiled with the macro `SOC_GPU` (the simulation
+testbench is; nothing for the board is), where a program
 on the bare machine draws with it. The operating system has no driver, the
 demo and the game do not use it, nothing is measured, and it has not been
 synthesized.** What is here:
@@ -45,13 +46,13 @@ a ramp that the program has put in the palette.
   all the clipping a set-up triangle needs; the driver must keep corners
   within 500 pixels of the screen, or the edge functions overflow), no
   blending, no anti-aliasing, no filtering, one texel format.
-- **It is slow by design**: one state machine, one pixel at a time, one
-  clock cycle for a pixel outside a triangle or of a fill, two for a pixel
-  drawn, three with a depth test, more with a texture (each texel is a
-  read on the memory bus). Whether that beats the processor drawing the
-  same scene is what G1's "frames per second with and without" will say
-  once it is in the SoC. Nothing has been measured yet.
-- It has not been synthesized. No size and no clock frequency are known.
+- **It is simple rather than fast**: one state machine, one pixel at a
+  time, one clock cycle for a pixel outside a triangle or of a fill, two
+  for a pixel drawn, three with a depth test, more with a texture (each
+  texel is a read on the memory bus). "How fast" below has what that
+  comes to against the processor.
+- It has been through synthesis for cell counts only ("How big"): no
+  place and route, no clock frequency.
 
 ## Registers
 
@@ -244,7 +245,7 @@ model above, and on the RTL of the SoC, compiled with and without
 compressed code and on the SoC the operating system uses. The program's
 output must be `sw/gputest/expected.txt` on both, and the four pictures
 recorded from the RTL's video signals must equal the reference model's
-framebuffer. Ten bugs in how the GPU is connected (`tests/mutants.txt`,
+framebuffer. Eleven bugs in how the GPU is connected (`tests/mutants.txt`,
 the `socgpu_` ones, run by `scripts/run_mutants.py --match ^socgpu_`) must
 each make it fail.
 
@@ -258,14 +259,72 @@ alone starts the depth buffer and framebuffer at 0 as the model does;
 hardware does not. On the reference model the GPU is never busy, so a
 program's waiting loops are only exercised on the RTL.
 
+## How fast
+
+`make gpu-bench` (`scripts/gpu_bench.py`, the last step of `make
+gpu-soc-test`): `sw/gpubench` draws four frames of a scene, a lit cube
+turning over a textured floor, 84 triangles of which 66 reach the screen,
+all with the depth test. Each frame is drawn twice from the same command
+list: by the GPU, and by the processor alone, which runs the reference
+model's C on the list into a picture in RAM and copies that to the screen.
+The script requires the two pictures of each frame to be equal (and equal
+to the reference model's), then prints the clock cycles of the RTL run,
+on the SoC the operating system uses (the core with the iterative
+multiplier, as on the board):
+
+| Clock cycles per frame, mean of four | |
+|---|---|
+| building the list: triangle setup by the processor, needed either way | 376,361 |
+| drawing, GPU | 93,392 |
+| drawing, processor: the model's C, then the copy to the screen | 2,904,173 + 96,004 |
+
+At the SoC's 27 MHz that is **57.5 frames per second with the GPU and 8.0
+without**: 7.2 times as many. Drawing alone is 32 times faster. What to
+make of it:
+
+- **With the GPU, 80% of a frame is the processor setting up triangles**
+  (4,500 cycles a triangle: 64-bit multiplications and divisions on a core
+  whose multiplier does four bits a cycle). Triangle setup in the GPU
+  would be the next real gain; a faster multiplier in the core the cheap
+  one.
+- **The processor's side is not a fast software rasteriser.** It is the
+  reference model, written to be read, visiting every pixel of every
+  triangle's box. Code written for the processor (spans, no per-pixel
+  edge tests) would do better; `sw/demo` draws its flat cube that way.
+  Nobody has written one for these commands, so "32 times" compares the
+  GPU with a slow program, not with the best the processor could do.
+- 27 MHz for the GPU is an assumption. It has not been placed and routed.
+- One scene, one size of screen. The figures are from simulation.
+
+![The benchmark's third frame](gpu-bench.png)
+
+The frame is the reference model's framebuffer, written by
+`scripts/gpu_bench.py --docs`; the gate checks that it is current.
+
+## How big
+
+`make gpu-synth-stat` (not in the gate): yosys `synth_gowin` on the GPU
+alone gives 3,310 LUT cells (1,192 of them LUT1), 875 wide-mux cells, 992
+carry cells, 1,385 flip-flops and **19 block RAMs** (the depth buffer:
+19,200 words of 16 bits). These are cell counts before place and route,
+not a fit. They are enough to say where it does not fit: **not on the Tang
+Nano 9K beside the SoC with HDMI**, which already uses 23 of 26 block RAMs
+and 78% of the LUT sites. By the same counts the SoC with HDMI and the GPU
+together would need about 42 block RAMs and somewhat over 10,000 LUT
+sites, which is within a Gowin GW2A-18 (Tang Nano 20K: 20,736 LUT4, 46
+block RAMs) with little block RAM to spare; that has not been tried, and
+the SoC would also need the RAM for the lists. No clock frequency is
+known.
+
 ## Still to do for G1
 
 1. A driver in the operating system. **The GPU reads physical memory**: a
    list from a user program must be checked or built by the kernel, or a
    texture address reads anybody's memory. And the kernel's console must
    not be made to wait a million cycles for a pixel.
-2. The cube demo and the game through it, and the same scenes by the
-   processor alone; frames per second of both in the README.
-3. Synthesis for a size and a statement of which FPGA it fits.
+2. The cube demo (`sw/demo`) and the game (`lamps`) through it. (Frames
+   per second with and without the GPU exist for the benchmark's scene,
+   above, not for those two.)
+3. Place and route for a target it fits, for a clock frequency.
 4. Random command lists on the SoC as well (they run on the GPU alone
    only), and a measurement of how the two hold each other up.

@@ -474,6 +474,42 @@ touched the OS).
   comparison. It need not fit the Tang Nano 9K: report its size and state
   which FPGA it would fit; include it in the browser demo (S6) through the
   C model.
+  Steps (added by the agent; the Done-when line is unchanged):
+  - [x] The unit by itself (`gpu/rtl/gpu.v`, `docs/GPU.md`): fills, copies
+    within the framebuffer, blits from memory, and triangles with a depth
+    buffer, flat or Gouraud shading with ordered dither, and textures,
+    from a command list; errors and a stop. Its reference model in C
+    (`gpu/model/`). `make gpu-test`, in `make check`: ten scenes and 40
+    cases of random command lists, with and without wait states on its
+    memory bus, every pixel and every depth compared, on Verilator; the
+    scenes and four random cases on Icarus; 14 checks of the model
+    against expectations computed another way. 63 injected bugs
+    (`tests/gpu_mutants.txt`, `make gpu-mutants`).
+  - [x] `gpu/driver/gpu_cmd.h`: command lists from C, with triangle setup
+    (which the GPU leaves to the driver).
+  - [x] In the SoC, beside the processor, when compiled with `SOC_GPU`
+    (the simulation testbench; no board design), and in the reference
+    model of the machine. `sw/gputest` and `make gpu-soc-test`, in `make
+    check`: its output and four pictures from the RTL's video signals
+    against the reference model. 11 injected bugs in the connection
+    (`tests/mutants.txt`, `socgpu_`).
+  - [x] Frames per second with and without it, for one scene: `make
+    gpu-bench` (`sw/gpubench`), in the gate; the figures are in the README
+    and `docs/GPU.md`, "How fast".
+  - [x] Its size by yosys cell counts and which FPGA that points to
+    (`make gpu-synth-stat`, `docs/GPU.md`, "How big"). Not placed and
+    routed.
+  - [ ] A driver in the operating system (the GPU reads physical memory:
+    lists from user programs have to be checked by the kernel).
+  - [ ] The cube demo (`sw/demo`) and the S5 game drawn through it, each
+    beside its processor-drawn self.
+  - [ ] Through the C model in the browser demo: with S6.
+  - [ ] Not done, and what the ticks above do not mean. Triangle setup is
+    in the driver, not in the GPU, and is 80% of a frame's time with it.
+    Textures are not perspective-correct. The processor-alone side of the
+    benchmark is the reference model's C, not a rasteriser written for
+    speed. Random command lists run on the GPU alone, not in the SoC.
+    Nothing is known about its clock frequency.
   *Done when:* directed scenes and randomly generated command lists give
   identical frames from the RTL and the C model on both simulators, injected
   bugs in the GPU are caught, and the README gives frames per second in
