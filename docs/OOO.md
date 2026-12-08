@@ -20,7 +20,7 @@ instructions execute as their operands arrive.
 
 | | |
 |---|---|
-| front end | `rv32_fetch`, the translation of the fetch address, `rv32_decode` and the static prediction of the pipeline (JAL and backward branches taken), unchanged |
+| front end | `rv32_fetch`, the translation of the fetch address and `rv32_decode` of the pipeline, unchanged; prediction at decode by `ooo_bpred.v`, a return stack and, where those know nothing, the pipeline's static rule ("Branch prediction" below) |
 | rename | 32 registers onto 64 physical ones (`rat`, a free list that is a ring); an entry in the reorder buffer (`rob`, 32); for most instructions an entry in the issue queue (16, kept in order of age) |
 | execute | out of the issue queue, the oldest ready entry of each kind: ALU, branches and jumps in one cycle; multiply and divide in `rv32_muldiv`, one at a time; loads and stores below |
 | retire | at the head of the reorder buffer, in order; the retire port (`rvfi_*`) one cycle later, as in the pipeline |
@@ -95,6 +95,59 @@ instruction at the head retires in this cycle and such a store is next,
 its write is put on the bus in the same cycle, a cycle early, so that
 stores one after another retire one a cycle. A store that is on the bus
 cannot be interrupted, so this is not done while an interrupt is waiting.
+
+## Branch prediction
+
+Roadmap X4's first step (sixteenth run). Predictions are made where the
+pipeline makes its static one: at decode, by telling the fetch unit to
+continue elsewhere (`redirect`). So a jump predicted taken still costs
+the words fetched behind it; a branch target buffer that redirects the
+fetch before decode belongs to the wide front end, which does not exist
+yet.
+
+| what | how | switch |
+|---|---|---|
+| direction of a conditional branch | TAGE (`rtl_ooo/ooo_bpred.v`): 4,096 two-bit counters indexed by the address, and four tables of 1,024 entries (9-bit tag, 3-bit counter, 2-bit useful count) indexed by the address hashed with the last 5, 11, 24 and 52 branch outcomes. The longest history that has an entry for this branch decides, unless that entry is new and unproven. Where nothing has been learnt yet: backward taken, as before | `BP_TAGE` |
+| target of a return (JALR through `ra` or `t0`, by the specification's table of hints) | a stack of 16 return addresses, pushed by calls at decode | `BP_RAS` |
+| target of any other JALR | a table of 512 targets, tagged, indexed by the address and the last 8 branch outcomes | `BP_IND` |
+
+All sizes are parameters. Each part can be left out of a build with
+`VEXTRA=-DOOO_BP_TAGE=0` (and `_RAS`, `_IND`); with all three out the
+core is cycle for cycle the core of X1 (measured: the same counts).
+
+**What is speculative and how it is put back.** The history (`ghr`, 64
+bits) is shifted at decode with the predicted direction, and the return
+stack is pushed and popped at decode. Every reorder-buffer entry keeps
+the history before it and the stack's top after it. When a mispredicted
+branch or jump executes (`early`), both are set to what that instruction
+left; when everything is dropped at retirement (`flush`), to what the
+retired instructions left (`cghr`, `cras_sp`). The stack's *contents*
+are not put back: what dropped calls wrote stays, which can cost a wrong
+guess later.
+
+**Training** is at retirement, in order, with the retired history, so no
+dropped instruction ever trains anything. The tables are read again for
+it; they have no reset (they start as zeros and survive a reset), so
+that they can be memories.
+
+**A wrong guess is found** by comparing where the instruction really
+goes (`a_npc`) with where the fetch was sent after it (`r_pnpc`, kept
+per entry). That replaces X1's comparison of directions, which could not
+see a wrong target.
+
+**What checks it.** A predictor cannot produce a wrong result if the
+check above is right, so there are two kinds of test. For the check:
+the directed test `ooo_predict` (recursion deeper than the stack, a
+function returning somewhere else, alternating call sites, two routines
+swapping through both link registers, an indirect jump with a
+pseudo-random target, branches by pattern and by pseudo-random bits),
+compared with the reference model as every test is, and the injected bug
+`o_wrong_target_unnoticed`. For the predictor doing its job: the cycle
+budgets of `make ooo-bench` (`tests/perf_budget.txt`, lowered to this
+run's measurements plus 2%), and four injected bugs that cost only time
+(`o_history_not_restored`, `o_trained_backwards`,
+`o_return_stack_not_restored`, `o_returns_not_predicted`). What caught
+which is under "Injected bugs".
 
 ## What the testbench no longer requires of this core
 

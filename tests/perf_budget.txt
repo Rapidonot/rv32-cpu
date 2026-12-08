@@ -68,24 +68,24 @@ fast-c   memcpy         20453   # measured 20052
 fast-c   spmv          875362   # measured 858199 with word-aligned jump targets; budget kept from before
 
 # The out-of-order core (roadmap X1), fourteenth run.
-ooo      dhrystone     243818   # measured 239037
-ooo      coremark    14028420   # measured 13753352
-ooo      median          5211   # measured 5108
-ooo      multiply       24294   # measured 23817
-ooo      qsort         139354   # measured 136621
-ooo      rsort         174596   # measured 171172
-ooo      towers          4256   # measured 4172
-ooo      vvadd           2471   # measured 2422
-ooo      memcpy         20453   # measured 20051
-ooo      spmv         1049572   # measured 1028992
+ooo      dhrystone     220410   # measured 216089
+ooo      coremark    13342545   # measured 13080927
+ooo      median          5029   # measured 4931
+ooo      multiply       21942   # measured 21512
+ooo      qsort         138066   # measured 135359
+ooo      rsort         174588   # measured 171165
+ooo      towers          4185   # measured 4103
+ooo      vvadd           2469   # measured 2421
+ooo      memcpy         20449   # measured 20049
+ooo      spmv          931370   # measured 913108
 
-ooo-fast dhrystone     243818   # measured 239037
-ooo-fast coremark    13773175   # measured 13503112
-ooo-fast median          5211   # measured 5108
-ooo-fast multiply       24294   # measured 23817
-ooo-fast qsort         139354   # measured 136621
-ooo-fast rsort         174596   # measured 171172
-ooo-fast towers          4256   # measured 4172
-ooo-fast vvadd           2471   # measured 2422
-ooo-fast memcpy         20453   # measured 20051
-ooo-fast spmv          878641   # measured 861412
+ooo-fast dhrystone     220408   # measured 216087
+ooo-fast coremark    13061323   # measured 12805219
+ooo-fast median          5029   # measured 4931
+ooo-fast multiply       21942   # measured 21512
+ooo-fast qsort         138066   # measured 135359
+ooo-fast rsort         174588   # measured 171165
+ooo-fast towers          4185   # measured 4103
+ooo-fast vvadd           2469   # measured 2421
+ooo-fast memcpy         20449   # measured 20049
+ooo-fast spmv          826140   # measured 809942

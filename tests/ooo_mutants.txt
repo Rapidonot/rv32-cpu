@@ -218,3 +218,28 @@
 == s_o_forward_virtual: stores and loads are matched by their virtual word
 -                r_pword[m_rob]  <= d_pword;
 +                r_pword[m_rob]  <= m_addr[31:2];
+
+# --------------------------------------------------------------- prediction
+# (rtl_ooo/ooo_bpred.v and its use in the core. The first is a wrong
+# result; the others cost only time, and it is the benchmarks' budgets
+# that must notice.)
+
+== o_wrong_target_unnoticed: a jump that went where it was not predicted to go is found out only if the direction was wrong too
+-    wire        a_wrong   = a_npc != r_pnpc[a_rob];     // the fetch went elsewhere
++    wire        a_wrong   = a_jump != (r_pnpc[a_rob] != a_pc4);
+
+== o_history_not_restored: after a mispredicted branch the history keeps the outcomes of the dropped branches
+-                ghr    <= a_branch ? {r_ghr[a_rob][GH-2:0], a_taken} : r_ghr[a_rob];
++                ghr    <= ghr;
+
+== o_trained_backwards: the predictor is trained with the opposite of what the branch did
+-    assign bp_u_taken  = r_tk[head];
++    assign bp_u_taken  = !r_tk[head];
+
+== o_return_stack_not_restored: after a mispredicted branch the return stack keeps the calls and returns of the dropped instructions
+-                ras_sp <= r_rsp[a_rob];
++                ras_sp <= ras_sp;
+
+== o_returns_not_predicted: the return stack is never used
+-    wire       id_ret_ok  = id_pop && ras_v[ras_top];
++    wire       id_ret_ok  = 1'b0 && id_pop && ras_v[ras_top];

@@ -50,6 +50,20 @@
 // completed and its answer dropped.
 `default_nettype none
 
+// The parts of the branch predictor (docs/OOO.md, "Branch prediction") can
+// be left out one by one from the command line, to measure what each
+// gains: -DOOO_BP_TAGE=0 and so on. (Not parameters of the testbenches,
+// which the pipeline shares.)
+`ifndef OOO_BP_TAGE
+`define OOO_BP_TAGE 1
+`endif
+`ifndef OOO_BP_RAS
+`define OOO_BP_RAS 1
+`endif
+`ifndef OOO_BP_IND
+`define OOO_BP_IND 1
+`endif
+
 module rv32_core #(
     parameter [31:0] RESET_PC = 32'h8000_0000,
     parameter        PMP_ENTRIES = 4,
@@ -67,6 +81,15 @@ module rv32_core #(
     // 1: a mispredicted branch or jump is acted on when it executes; 0:
     // when it retires.
     parameter        EARLY = 1,
+    // Branch prediction beyond the pipeline's static rule (all of it only
+    // if BPRED is on): the direction of branches by TAGE, returns by a
+    // stack of 2^RAS_BITS return addresses, other indirect jumps by a
+    // table of targets. GH bits of branch history are kept.
+    parameter        BP_TAGE = `OOO_BP_TAGE,
+    parameter        BP_RAS  = `OOO_BP_RAS,
+    parameter        BP_IND  = `OOO_BP_IND,
+    parameter        RAS_BITS = 4,
+    parameter        GH = 64,
     // Where a load may be made before it is known to retire: physical
     // addresses a with (a & SPEC_MASK) == SPEC_BASE. That must be memory:
     // reading it changes nothing.
@@ -175,7 +198,11 @@ module rv32_core #(
     reg [31:0]   r_mdata [0:NR-1];      // load: what was read, moved down; store: the word's lanes
     reg [NR-1:0] r_rdw;                 // writes a physical register
     reg [NR-1:0] r_done;
-    reg [NR-1:0] r_pred;                // predicted taken at decode
+    reg [31:0]   r_pnpc  [0:NR-1];      // where the fetch went after it (the prediction)
+    reg [GH-1:0] r_ghr   [0:NR-1];      // the branch history before it
+    reg [RAS_BITS-1:0] r_rsp [0:NR-1];  // the return stack's top after it
+    reg [NR-1:0] r_tk;                  // a branch: taken (known once done)
+    reg [NR-1:0] r_ret;                 // a JALR predicted by the return stack
     reg [NR-1:0] r_misp;                // went the other way
     reg [NR-1:0] r_trap;                // traps, known at decode
     reg [NR-1:0] r_err2;
@@ -384,9 +411,62 @@ module rv32_core #(
 
     wire       id_no_exec = id_fetch_err;
     wire       id_trap    = id_no_exec || id_illegal || id_is_ecall || id_is_ebreak;
+    // ---- prediction (docs/OOO.md, "Branch prediction")
+    // The history of branch outcomes and the return stack, as the
+    // instructions renamed so far leave them (ghr, ras_sp) and as the
+    // retired ones do (cghr, cras_sp).
+    localparam NRAS = 1 << RAS_BITS;
+    reg  [GH-1:0]       ghr, cghr;
+    reg  [RAS_BITS-1:0] ras_sp, cras_sp;
+    reg  [31:0]         ras [0:NRAS-1];
+    reg  [NRAS-1:0]     ras_v;
+    wire        bp_known, bp_taken, bp_ind_hit;
+    wire [31:0] bp_ind_target;
+    wire        bp_u_valid, bp_u_taken, bp_u_ind;
+    wire [31:0] bp_u_pc, bp_u_target;
+    generate
+        if (BPRED != 0 && (BP_TAGE != 0 || BP_IND != 0)) begin : bp
+            ooo_bpred #(.GH(GH)) bpred (
+                .clk          (clk),
+                .p_pc         (id_pc),
+                .p_ghr        (ghr),
+                .p_known      (bp_known),
+                .p_taken      (bp_taken),
+                .p_ind_hit    (bp_ind_hit),
+                .p_ind_target (bp_ind_target),
+                .u_valid      (bp_u_valid),
+                .u_taken      (bp_u_taken),
+                .u_ind_valid  (bp_u_ind),
+                .u_ind_target (bp_u_target),
+                .u_pc         (bp_u_pc),
+                .u_ghr        (cghr)
+            );
+        end else begin : no_bp
+            assign bp_known      = 1'b0;
+            assign bp_taken      = 1'b0;
+            assign bp_ind_hit    = 1'b0;
+            assign bp_ind_target = 32'd0;
+        end
+    endgenerate
+    // Calls and returns, by the registers the calling convention uses
+    // (the unprivileged specification's table of hints for JALR).
+    wire       id_rd_link  = id_rd == 5'd1 || id_rd == 5'd5;
+    wire       id_rs1_link = id_rs1 == 5'd1 || id_rs1 == 5'd5;
+    wire       id_push = (BPRED != 0) && (BP_RAS != 0) && !id_trap && (id_is_jal || id_is_jalr) && id_rd_link;
+    wire       id_pop  = (BPRED != 0) && (BP_RAS != 0) && !id_trap && id_is_jalr && id_rs1_link &&
+                         !(id_rd_link && id_rd == id_rs1);
+    wire [RAS_BITS-1:0] ras_top = ras_sp - {{(RAS_BITS-1){1'b0}}, 1'b1};
+    wire       id_ret_ok  = id_pop && ras_v[ras_top];
+    wire       id_ind_ok  = (BP_IND != 0) && id_is_jalr && !id_pop && bp_ind_hit;
+    // The direction of a branch: the tables', if they know it; else
+    // backward taken, as in the pipeline.
+    wire       id_dir     = ((BP_TAGE != 0) && bp_known) ? bp_taken : id_imm[31];
     assign     id_pred    = (BPRED != 0) && id_valid && !id_trap &&
-                            (id_is_jal || (id_is_branch && id_imm[31]));
-    assign     id_target  = id_pc + id_imm;
+                            (id_is_jal || (id_is_branch && id_dir) || id_ret_ok || id_ind_ok);
+    assign     id_target  = id_ret_ok ? ras[ras_top] : id_ind_ok ? bp_ind_target : id_pc + id_imm;
+    wire [31:0] id_pc_next = id_pc + (id_is_c ? 32'd2 : 32'd4);
+    wire [RAS_BITS-1:0] ras_sp_after = ras_sp + {{(RAS_BITS-1){1'b0}}, id_push && !id_pop} -
+                                                {{(RAS_BITS-1){1'b0}}, id_pop && !id_push};
     wire       id_fetch_pf = S && (id_fetch_err2 ? id_raw[16] : id_raw[0]);
     wire [3:0] id_cause = id_no_exec   ? (id_fetch_pf ? CAUSE_FETCH_PAGE : CAUSE_FETCH_ACCESS) :
                           id_illegal   ? CAUSE_ILLEGAL :
@@ -501,7 +581,8 @@ module rv32_core #(
     // it is about to trap itself, and not in a cycle in which something
     // older drops everything anyway.)
     wire [RB-1:0] a_age   = a_rob - head;
-    wire        early     = (EARLY != 0) && go_alu && !flush && (a_jump != r_pred[a_rob]) && !a_jump_mis;
+    wire        a_wrong   = a_npc != r_pnpc[a_rob];     // the fetch went elsewhere
+    wire        early     = (EARLY != 0) && go_alu && !flush && a_wrong && !a_jump_mis;
     // Entry x of the buffer is younger than that branch.
     function younger;
         input [RB-1:0] x;
@@ -991,6 +1072,16 @@ module rv32_core #(
         .satp_ppn     (satp_ppn)
     );
 
+    // Training the predictor: with each branch and each indirect jump
+    // that is not a return, as it retires.
+    wire h_cond = h_plain && r_branch[head];
+    assign bp_u_valid  = c_ok && h_cond;
+    assign bp_u_taken  = r_tk[head];
+    assign bp_u_ind    = c_ok && h_plain && r_jalr[head] && !r_ret[head];
+    assign bp_u_pc     = h_pc;
+    assign bp_u_target = r_npc[head];
+    wire [GH-1:0] cghr_next = h_cond ? {cghr[GH-2:0], r_tk[head]} : cghr;
+
     // =================================================================
     // The retire port, one cycle after retirement (as the pipeline's WB)
     // =================================================================
@@ -1077,6 +1168,11 @@ module rv32_core #(
             q_v      <= {IQ_SIZE{1'b0}};
             iq_n     <= 5'd0;
             halt     <= 1'b0;
+            ghr      <= {GH{1'b0}};
+            cghr     <= {GH{1'b0}};
+            ras_sp   <= {RAS_BITS{1'b0}};
+            cras_sp  <= {RAS_BITS{1'b0}};
+            ras_v    <= {NRAS{1'b0}};
             md_busy  <= 1'b0;
             bus_wait <= 1'b0;
             held     <= 1'b0;
@@ -1114,7 +1210,8 @@ module rv32_core #(
                 r_npc[a_rob]  <= a_npc;
                 // (Acted on at once, if early: then there is nothing left
                 // to do when it retires.)
-                r_misp[a_rob] <= (a_jump != r_pred[a_rob]) && !early;
+                r_misp[a_rob] <= a_wrong && !early;
+                r_tk[a_rob]   <= a_taken;
                 if (a_jump_mis) begin
                     r_exc[a_rob]    <= 1'b1;
                     r_ecause[a_rob] <= CAUSE_FETCH_MISALIGNED;
@@ -1220,7 +1317,7 @@ module rv32_core #(
                 r_pc[tail]    <= id_pc;
                 r_insn[tail]  <= id_insn;
                 r_imm[tail]   <= id_imm;
-                r_npc[tail]   <= id_pc + (id_is_c ? 32'd2 : 32'd4);
+                r_npc[tail]   <= id_pc_next;
                 r_rd[tail]    <= id_rd;
                 r_rs1[tail]   <= id_s1;
                 r_rs2[tail]   <= id_s2;
@@ -1232,7 +1329,19 @@ module rv32_core #(
                 r_cause[tail] <= id_cause;
                 r_rdw[tail]   <= id_dest;
                 r_done[tail]  <= 1'b0;
-                r_pred[tail]  <= id_pred;
+                r_pnpc[tail]  <= id_pred ? {id_target[31:1], 1'b0} : id_pc_next;
+                r_ghr[tail]   <= ghr;
+                r_rsp[tail]   <= ras_sp_after;
+                r_ret[tail]   <= id_pop;
+                if (id_is_branch && !id_trap)
+                    ghr <= {ghr[GH-2:0], id_dir};
+                // A return and a call in one (rd and rs1 both link
+                // registers, and different): the top is replaced.
+                if (id_push) begin
+                    ras[id_pop ? ras_top : ras_sp]   <= id_pc_next;
+                    ras_v[id_pop ? ras_top : ras_sp] <= 1'b1;
+                end
+                ras_sp <= ras_sp_after;
                 r_misp[tail]  <= 1'b0;
                 r_trap[tail]  <= id_trap;
                 r_err2[tail]  <= id_fetch_err2;
@@ -1332,6 +1441,8 @@ module rv32_core #(
                     wb_pword2 <= (hs == HS_W1 || hs == HS_W2) ? req_pword : d_pword;
                 end
                 if (c_ok) begin
+                    cghr    <= cghr_next;
+                    cras_sp <= r_rsp[head];
                     if (r_lr[head]) begin
                         resv_valid <= 1'b1;
                         resv_word  <= h_addr[31:2];
@@ -1353,6 +1464,11 @@ module rv32_core #(
                 tail  <= a_rob + {{(RB-1){1'b0}}, 1'b1};
                 count <= {1'b0, a_age} + {{RB{1'b0}}, 1'b1} - {{RB{1'b0}}, commit};
                 halt  <= 1'b0;
+                // The history and the return stack as that instruction
+                // left them (what younger ones wrote into the stack stays:
+                // a wrong guess later, no more).
+                ghr    <= a_branch ? {r_ghr[a_rob][GH-2:0], a_taken} : r_ghr[a_rob];
+                ras_sp <= r_rsp[a_rob];
                 // Undo the renaming of each entry that goes, the youngest
                 // first, so that for a register renamed more than once the
                 // oldest of them has the last word.
@@ -1385,6 +1501,8 @@ module rv32_core #(
                 q_v     <= {IQ_SIZE{1'b0}};
                 iq_n    <= 5'd0;
                 halt    <= 1'b0;
+                ghr     <= c_ok ? cghr_next : cghr;
+                ras_sp  <= c_ok ? r_rsp[head] : cras_sp;
                 md_busy <= 1'b0;
                 // (Also a read that goes out in this very cycle.)
                 if ((ld_state != LD_IDLE && !sp_rsp) || m_sent)
@@ -1398,7 +1516,8 @@ module rv32_core #(
     // values that are only partly used).
     /* verilator lint_off UNUSEDSIGNAL */
     wire unused = &{1'b0, irq_any, dbus_req_spec, wb_spec, sel_alu[4], sel_md[4], sel_mem[4], a_insn[31:2], m_wdata8[63:32],
-                    a_rs1_imm[0], ptw_fire, ptw_rsp, 1'b0};
+                    a_rs1_imm[0], ptw_fire, ptw_rsp,
+                    bp_u_valid, bp_u_taken, bp_u_ind, bp_u_pc, bp_u_target, bp_known, bp_taken, 1'b0};
     /* verilator lint_on UNUSEDSIGNAL */
 endmodule
 
