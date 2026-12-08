@@ -1121,3 +1121,25 @@
 @os/bin/lamps.c
 -    return c == 'A' ? 'k' : c == 'B' ? 'j' : c == 'C' ? 'l' : c == 'D' ? 'h' : 0;
 +    return c == 'A' ? 'k' : c == 'B' ? 'k' : c == 'C' ? 'l' : c == 'D' ? 'h' : 0;
+
+# The allocator gives memory back (twelfth run); judged by libtest like those above.
+
+== u_libc_malloc_never_gives_back: a large free block at the end of the heap stays with the process
+@os/libc/malloc.c
+-    if (NEXT(b) == end_marker) trim(b);
++    if (NEXT(b) == end_marker && !b) trim(b);
+
+== u_libc_malloc_gives_all_back: nothing is kept at the end of the heap when memory goes back
+@os/libc/malloc.c
+-    size_t give = (size - TRIM_KEEP) & ~(size_t)4095;
++    size_t give = (size - MIN) & ~(size_t)4095;
+
+== u_libc_realloc_moves_last_block: the last block of the heap is moved when it grows
+@os/libc/malloc.c
+-        } else if (grow_at_end(b, need)) {
++        } else if (!b && grow_at_end(b, need)) {
+
+== u_libc_grow_at_end_size: a last block grown in place forgets its old size
+@os/libc/malloc.c
+-    b->size = (SIZE(b) + SIZE(more)) | USED;
++    b->size = SIZE(more) | USED;

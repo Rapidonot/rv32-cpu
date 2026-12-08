@@ -19,6 +19,14 @@
  * Lua's own tests, which keep hundreds of thousands of blocks alive, did
  * not finish.)
  *
+ * Memory goes back to the kernel too: when the free block at the end of
+ * the heap has grown to TRIM_AT bytes, all of it but TRIM_KEEP is
+ * returned with a negative sbrk. And a block at the end of the heap that
+ * realloc is to enlarge grows where it is, with more from the kernel,
+ * instead of moving. Without these two a program that keeps enlarging one
+ * big block (Lua's stack, in Lua's own tests) leaves every earlier copy
+ * behind as a hole, and the heap's span grows far beyond what is in use.
+ *
  * The region sbrk gives is closed by an end marker, a header of size 0
  * that counts as in use. If the next sbrk continues where the last ended,
  * the marker becomes the header of the new space; if somebody else has
@@ -45,6 +53,10 @@ struct freeblock { struct block h; struct freeblock *next, *before; };
 #define NEXT(b) ((struct block *)(void *)((char *)(b) + SIZE(b)))
 #define PREV(b) ((struct block *)(void *)((char *)(b) - (b)->prev))
 #define MAXREQ  ((size_t)0x7fffff00u)
+
+#define MAX_CHUNK ((size_t)256 << 10)                  /* the most grow() asks for beyond what is needed */
+#define TRIM_AT   ((size_t)512 << 10)                  /* more than MAX_CHUNK: what was just asked for is not sent back */
+#define TRIM_KEEP ((size_t)128 << 10)
 
 #define NSMALL  64                                      /* lists of one size each: MIN, MIN + ALIGN, ... */
 #define NBINS   128
@@ -99,6 +111,19 @@ static int next_bin(int i) {
     return -1;
 }
 
+/* The free block b, in no list, ends the heap: if it is large, give most
+ * of it back to the kernel. Not if somebody else has moved the break. */
+static void trim(struct block *b) {
+    size_t size = SIZE(b);
+    if (size < TRIM_AT || (char *)sbrk(0) != (char *)(end_marker + 1)) return;
+    size_t give = (size - TRIM_KEEP) & ~(size_t)4095;
+    if (sbrk(-(int)give) == (void *)-1) return;
+    b->size = size - give;
+    end_marker = NEXT(b);
+    end_marker->size = USED;
+    heap_total -= give;
+}
+
 /* A free block that is in no list: join it with free neighbours and put
  * the result into its list. */
 static void release(struct block *b) {
@@ -110,6 +135,7 @@ static void release(struct block *b) {
         p->size += b->size;
         b = p;
     }
+    if (NEXT(b) == end_marker) trim(b);
     NEXT(b)->prev = b->size;
     insert(b);
 }
@@ -140,10 +166,15 @@ static struct block *grow(size_t need) {
      * is, so that a growing heap does not mean a system call per block. */
     size_t chunk = heap_total / 8;
     if (chunk < 4096) chunk = 4096;
-    if (chunk > (1u << 20)) chunk = 1u << 20;
+    if (chunk > MAX_CHUNK) chunk = MAX_CHUNK;
     size_t want = need + HDR + ALIGN;                   /* room for a new end marker, and for aligning */
     if (want < chunk) want = chunk;
     want = (want + 4095) & ~(size_t)4095;
+    /* Somebody else may have left the break unaligned. Align it first, so
+     * that a region always ends exactly at the break: only then can it be
+     * continued, and given back. */
+    uintptr_t at = (uintptr_t)sbrk(0);
+    if (at & (ALIGN - 1)) sbrk((int)(ALIGN - (at & (ALIGN - 1))));
     char *p = sbrk((int)want);
     if (p == (char *)-1 && want > need + HDR + ALIGN) {
         want = need + HDR + ALIGN;                      /* what is left may still do */
@@ -221,6 +252,27 @@ void *calloc(size_t n, size_t size) {
     return p;
 }
 
+/* The used block b is to become at least need bytes. If it is the last of
+ * the heap, or only a free block lies between it and the end, get what is
+ * missing from the kernel and add it: 1 if that was done. */
+static int grow_at_end(struct block *b, size_t need) {
+    struct block *after = NEXT(b);
+    size_t have = SIZE(b);
+    if (after != end_marker) {
+        if ((after->size & USED) || NEXT(after) != end_marker) return 0;
+        have += SIZE(after);
+    }
+    /* grow() joins what it gets with a free block that ended the heap, so
+     * what it returns starts right after b, unless the break was moved
+     * behind our back: then it is somewhere else and of no use here. */
+    struct block *more = grow(need - have);
+    if (!more) return 0;
+    if (more != after) { release(more); return 0; }
+    b->size = (SIZE(b) + SIZE(more)) | USED;
+    NEXT(b)->prev = SIZE(b);
+    return 1;
+}
+
 /* In place if the block is large enough already or the block after it is
  * free and makes it so; what is then too much is given back. */
 void *realloc(void *p, size_t n) {
@@ -235,6 +287,8 @@ void *realloc(void *p, size_t n) {
             size += SIZE(after);
             b->size = size | USED;
             NEXT(b)->prev = size;
+        } else if (grow_at_end(b, need)) {
+            size = SIZE(b);
         } else {
             void *q = malloc(n);
             if (!q) return 0;
