@@ -25,7 +25,7 @@ my own work on the same four processors). That is the first whole gate on
 that tree, which the last entry owed. At the end: one whole `make check`
 on this run's tree, with the GPU's three new stages in it (`gpu-test`,
 `gpu-soc-test` with `gpu-bench`) and the operating system's tests running
-on a SoC that now contains the GPU: **GATE_RESULT**. Two things about that
+on a SoC that now contains the GPU: **green in one invocation** (104 minutes). Two things about that
 run of the gate, so that you know exactly what it covered: it started
 while `make january` was still doing its last netlist simulations in the
 same directory (they share no files with the gate's early stages), and the
@@ -250,6 +250,9 @@ Every one of the 74 was run on the final RTL and is caught. On the way:
 - The first `make january` in a second checkout failed in a second
   because that checkout had no FPGA tools under `build/`;
   `scripts/setup.sh` there fixed it.
+- The run took about three hours and a quarter instead of three: the last
+  gate ended at 07:23 UTC and I waited for it rather than leave the SoC
+  work on a branch.
 - I ran `git checkout -- .` in the second checkout without need. It was
   clean at that moment; nothing was lost.
 
