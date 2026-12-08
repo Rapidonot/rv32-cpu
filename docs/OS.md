@@ -517,8 +517,13 @@ the host against a simulated `sbrk` and does 900,000 random allocations,
 frees and reallocations twice over with every byte of every block
 checked and the allocator's own rules checked as it goes
 (`__malloc_check`), runs out of memory and recovers, has the break moved
-behind its back, and keeps 400,000 blocks alive at once. Inside the
-system `libtest` does the same in small, with 20,000 blocks.
+behind its back, keeps 400,000 blocks alive at once, and sees memory
+go back: a free block of 512 KiB or more at the end of the heap is
+returned to the kernel but for 128 KiB (negative `sbrk`), not if somebody
+else has moved the break; and a block at the end of the heap that
+`realloc` enlarges grows where it is. Inside the system `libtest` does
+the same in small, with 20,000 blocks, and watches the break and the
+kernel's count of free pages.
 
 ### Pictures
 
@@ -588,25 +593,23 @@ consuming tests") are the suite's own switches; its user mode sets both.
   db calls strings literals tpack attrib gengc locals constructs code
   cstack nextvar pm utf8 api events vararg closure coroutine goto errors
   math sort bitwise verybig files` (the 28 that `all.lua` runs, in its
-  order) and `bwcoercion`, `heavy` and `big`, which it does not run. 29 of
-  them on a machine with 64 MiB of RAM and an 8 MiB disk.
-- **`locals.lua` and `cstack.lua` on a machine with 256 MiB**, and what
-  that means needs saying. Both make Lua's stack overflow on purpose,
-  several times, in the main thread and in coroutines: each time it grows
-  to its limit of 1,000,000 slots (16 MB) with some 300,000 call records
-  beside it. The kernel cannot manage more than 64 MiB of pages whatever
-  the machine has (`MAX_RAM`), and these tests do not touch more than
-  that. What they need is a heap that may *span* more than 64 MiB: the C
-  library never gives memory back to the kernel, so the heap's span only
-  grows, and the kernel lets a heap span as much as the machine's RAM.
-  With 64 MiB Lua answers "not enough memory" where the tests want "stack
-  overflow". So: they pass on a kernel with 64 MiB of pages that promises
-  256 MiB of heap. An allocator that returned memory, or reused it
-  better, would let them pass on the 64 MiB machine; that is not done.
+  order) and `bwcoercion`, `heavy` and `big`, which it does not run, all
+  on a machine with 64 MiB of RAM and an 8 MiB disk.
+- **`locals.lua` and `cstack.lua` needed more until the twelfth run.**
+  Both make Lua's stack overflow on purpose, several times, in the main
+  thread and in coroutines: each time it grows to its limit of 1,000,000
+  slots (16 MB) with some 300,000 call records beside it. The C library
+  never gave memory back to the kernel, so the heap's *span* only grew,
+  and the kernel refuses a heap that spans more than the machine's RAM:
+  Lua answered "not enough memory" where the tests want "stack overflow",
+  and the two files were run on a machine that promised 256 MiB of heap.
+  The allocator now returns the free end of the heap to the kernel and
+  enlarges a block at the end of the heap where it is (`os/libc/malloc.c`),
+  and both pass on the 64 MiB machine like the rest.
 - **`all.lua`**, the suite as its authors run it in one go (`lua -e
-  '_U=true' all.lua`), is `make lua-test-full`, on the same 256 MiB
-  machine, and is not in the gate. PROGRESS.md (eleventh run) has what it
-  did when it was run.
+  '_U=true' all.lua`), is `make lua-test-full`, on the same 64 MiB
+  machine, and is not in the gate (seven minutes). It ends with "final OK
+  !!!"; PROGRESS.md (twelfth run) has the run.
 - **On the RTL** (the OS's SoC in Verilator, 4 MiB of RAM, 2 MiB disk):
   six of the files, `goto bitwise events strings vararg tpack`, chosen
   because they are short and print nothing that depends on the machine's

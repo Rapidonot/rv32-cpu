@@ -419,11 +419,11 @@ touched the OS).
   - [x] `make lua-test-full`: `testes/all.lua`, the suite as its authors
     run it in one go, in its user mode, on the reference model: "final OK
     !!!". Not in the gate (docs/OS.md, "Lua").
-  - [ ] Not done, and what "pass" does not mean. Two of the 31 files
-    (`locals.lua`, `cstack.lua`) and `all.lua` need a machine that
-    promises 256 MiB of heap, although the kernel never has more than 64
-    MiB of pages and they touch less: the allocator does not give memory
-    back, so the heap's span only grows. The suite's own switches skip
+  - [x] Twelfth run: the allocator gives memory back to the kernel and
+    enlarges a last block in place, and with that `locals.lua`,
+    `cstack.lua` and `all.lua` run on the 64 MiB machine like the rest
+    (until then they needed one that promised 256 MiB of heap).
+  - [ ] Not done, and what "pass" does not mean. The suite's own switches skip
     everything that needs the Lua team's instrumented interpreter
     (`api.lua` and `code.lua` whole, blocks in ten other files),
     `main.lua` (needs a Unix shell's syntax), `big.lua`, and the
