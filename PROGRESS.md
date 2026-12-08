@@ -3,6 +3,293 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-08 - fourteenth scheduled run: G1 finished: a driver for the GPU in the operating system (the kernel checks and translates every list), the game and the demo's cube drawn by the GPU beside their processor-drawn selves. X1 begun on a branch: an out-of-order core that passes the pipeline's tests and boots the OS, not yet in the gate
+
+**State:** M0 to M10, K1, S0 to S5 and now **G1 done** (its one open
+step, the GPU in the browser demo, belongs to S6 and is the backup
+builder's). **X1 is begun and is not on `claude/dev`**: the out-of-order
+core is on the branch `claude/wip-ooo`, where it passes the official
+tests, the directed tests, the random programs and the supervisor suites,
+boots the operating system, and is about level with the pipeline per
+clock cycle; what X1 still needs is listed at the end. **Nothing has been
+on a board or a monitor.**
+
+**The gate, exactly.** On arrival: one whole `make check` on the tree as
+the thirteenth run left it (plus the owner's sixth note, which changed
+only text): **green in one invocation** (93 minutes, beside my other
+work). At the end, two attempts:
+
+- On commit `492222a` (the driver, the game, the cube): **red.** After 68
+  minutes it stopped in `make os-test`: "OS session shell (reference
+  model): FAILED, line 76: got '30 programs, 40 and 1 and 14 and -6',
+  expected '29 programs'". The shell's session counts the programs in
+  `/bin`, and I had added one (`gputest`). I had started `make os-check`
+  on the driver early in the run, which would have shown it, and then
+  stopped it with two other jobs when the machine was overloaded (below).
+  Everything before that stage had passed; the stages after it (the
+  sessions on the RTL, the pictures, Lua) had not run.
+- On commit `8a232f0` (the stored count corrected to 30, and one fix to
+  the driver, point 9): **green in one invocation** (65 minutes, with nothing else running).
+
+Each gate ran in a checkout of its own (`git worktree`), so that I could
+work in another meanwhile; the checkouts share nothing but the git
+objects. After the last, only `README.md` and `PROGRESS.md` changed, and
+`RUNLOCK` went. Two more gates that I had started earlier, on the driver
+alone and on the driver with the game, **I stopped myself** when four
+gates at once made the machine crawl; they had not failed and they prove
+nothing.
+
+Read these first:
+
+**1. What the kernel does with a program's GPU list, and what it cannot
+do.** The GPU reads physical memory, unchecked: a list is wherever its
+register points, and a `BLIT` or a texture turns the bytes at any address
+into pixels that every program can read back. So programs never reach its
+registers. They call `gpu(list, nwords)`, and the kernel writes the list
+the GPU sees: every command is copied into a page of the kernel's; a
+picture's address is looked up in the caller's page table and the `BLIT`
+is cut into one for each run of rows inside one page (the caller's pages
+are not neighbours in physical memory); a texture's address is looked up
+too. Two limits come from that and are the driver's, not the GPU's: **a
+texture must lie within one page** (64 x 64 texels at most), because a
+texel's address cannot be cut up like a picture's rows and the kernel has
+no memory that is contiguous over several pages; and **the kernel waits
+for the GPU with interrupts off**, like all of this kernel, so a single
+huge `COPY` is ten time slices in which nothing else runs and the clock's
+ticks are lost. `docs/OS.md`, "The GPU", has all of it.
+
+**2. The game by the GPU is the game by the processor, pixel for pixel,
+and that is checked, not hoped.** `lamps -g` draws every picture as a
+list (a fill, a picture of 8 x 8 for every cell, keyed pictures for lamps
+and people, one of 3 x 5 for every letter). Its two sessions store no
+pictures: each of their 425 pictures must be the picture the old session
+has at the same key (`NAME.same`, new in `scripts/os_gfx.py`). They were,
+the first time the program ran. On the RTL the session with the GPU needs
+10,322,310 clock cycles fewer for the same 51 pictures, 202,398 a
+picture. That is the difference between two ways of drawing, not a time
+for either, and the processor's way is not its best: it redraws
+everything in memory and compares 19,200 pixels a picture.
+
+**3. The demo's cube is drawn three ways, and only two of them are the
+same picture.** `sw/gpudemo` (`make gpu-demo`): by the GPU from a list;
+by the processor from the same list with a span rasteriser written for
+it, **which must and does give the GPU's picture in every pixel**; and by
+the demo's own code, compiled in untouched (`sw/demo/demo.c`, which the
+January kit is built from: I did not want to touch it). Clock cycles per
+frame on the RTL: 21,738 to build the list, then 58,204 for the GPU or
+176,785 for the processor to draw it; the demo's own way 254,381 plus
+96,007 to copy its picture to the screen. At 27 MHz: 337.7, 136.0 and
+77.1 frames per second. **The demo's own cube is not the GPU's cube pixel
+for pixel**: the demo rounds each edge to the nearest pixel on both
+sides, the GPU fills the pixels whose centres are inside. Its faces have
+73 to 105 pixels more, and up to 82 pixels between two faces go to the
+other face; nothing else differs (the program counts each kind, the test
+fixes the counts, and I ran all 32 of the demo's frames once by hand: no
+other kind of difference in any). I looked for a way to make the GPU draw
+the demo's rule exactly and gave it up on paper, without building it:
+shifting each edge function by half a pixel gives the demo's rule for one
+edge, but a face is two triangles, and near a corner where the diagonal
+meets an edge at a small angle the shifted triangle reaches outside the
+shifted face. So for the demo's own way the claim is "the same scene",
+and for the other two "the same pixels".
+
+**4. This answers half of the thirteenth run's second question.** That
+run compared the GPU with its own reference model running on the
+processor (32 times) and said nobody had written a rasteriser for the
+processor. There is one now, for flat triangles without depth, and
+against it the GPU's drawing is **3.0 times** faster on the cube, not 32.
+For depth, shading and textures there is still only the model.
+
+**5. G1 is ticked with one step open:** "through the C model in the
+browser demo: with S6". S6 is the backup builder's and says the same from
+its side. If you would rather G1 stayed open until then, untick it; the
+main builder goes on to X1 either way, as the roadmap orders.
+
+**6. X1: there is an out-of-order core, and a test was changed for it.**
+`rtl_ooo/rv32_core.v` on the branch `claude/wip-ooo` (1,400 lines; the
+same module name and ports as the pipeline, so `make ... OOO=1` swaps one
+file; the CSRs, MMU, PMP, fetch, decode, ALU and multiplier are the
+pipeline's own modules, unchanged). Renaming onto 64 physical registers,
+a reorder buffer of 32, an issue queue of 16, loads made speculatively
+with store-to-load forwarding, everything that cannot be taken back done
+at retirement by logic that is the pipeline's EX and MEM again. One
+instruction wide. `docs/OOO.md` on that branch describes it.
+**The test that changed:** `tb/tb_top.v` requires every request on the
+data bus to belong to an instruction that retires. A core that reads
+memory before it knows the load will retire cannot pass that. With the
+testbench's new parameter `OOO` the rule is kept for every write and for
+every read the core does not mark as speculative, dropped for reads it
+marks, and a marked read outside RAM is an error. For the pipeline
+nothing changes. I think that is what the roadmap's "speculative loads"
+needs and not a weakened test, but it is your rule, so it is here and in
+`docs/OOO.md` in plain words. Nothing of this is on `claude/dev`.
+
+**7. What that core passed, and when.** All on `claude/wip-ooo`, each a command in `docs/OOO.md` there. On the
+core as it was before the last three changes (early recovery, the early
+store write, the registers' reset): the supervisor build's 146 official
+tests, 65 directed tests and 200 random paging programs with and without
+bus wait states, also with a TLB of two entries, on Verilator; and the
+operating system's 21 kernel tests on the SoC. On the core as it is: the
+78 official tests and the 66 directed tests on both simulators, the 200
+random programs with and without wait states on Verilator, Dhrystone and
+CoreMark with verified output. `make ooo` as one command was started
+twice and never finished: the first time it stopped at a real fault
+(`misaligned_ram_end` hung on Icarus and passed on Verilator: a branch
+executed on a register nothing had written, before the trap that would
+have written it; every physical register is reset now), the second time I
+stopped it to give the processors to the gate. Before I stopped it, it
+had passed, without a failure, the default build's stages on both
+simulators with the coverage check, both iterative multipliers, the
+build without C, the supervisor build's stages (44 lines of "passed" or
+"match" in its log), and had begun the programs on the SoC. **So the
+final core has not been through the rest of the SoC programs, the
+benchmarks' budgets as a check, or the OS; and no log of a complete
+`make ooo` exists.** Per clock cycle (SoC, iterative multiplier, `make
+ooo-bench`): Dhrystone 478.1 cycles a run, 1.11 cycles per instruction,
+1.191 DMIPS/MHz, against the pipeline's 484.1, 1.12 and 1.176; CoreMark
+343,834 cycles an iteration against 393,584. It is one instruction wide
+and cannot go below one cycle per instruction.
+
+**8. README figures that were stale when I arrived.** The README gave the
+Icarus smoke run as 454,115 clock cycles and the filesystem's stress run
+as 28,778,271 instructions and 32,670,794 clock cycles; the arrival gate,
+on the thirteenth run's tree, printed 460,266, 29,003,896 and 32,932,825.
+The operating-system row's figures are now all from this run's final
+gate.
+
+**9. A wart in the driver that I found by reading it after it was
+written, and fixed.** A `BLIT` of width 0 divided by zero where the kernel
+cuts a picture into rows per page. On this processor that does not trap,
+and nothing was drawn or leaked, but it is undefined behaviour in C, and
+an empty picture at an unreadable address was refused although nothing
+of it would be read. `gputest refuse` now asks for pictures of no width
+and of no height at bad addresses and requires them to draw nothing and
+succeed; on the kernel as it was the session fails ("pictures off the
+screen: -1").
+
+### What was done
+
+- **The driver** (`os/kernel/gpu.c`, 193 lines; system call 32, `gpu`, in
+  `ulib` and the C library). `os/bin/gputest.c`, the session
+  `os/tests/gfx/gpu`, and `gputest` lines in the session for a machine
+  without the device.
+- **The game** (`os/bin/lamps.c`, `-g`), the sessions `lamps_gpu` and
+  `lamps_all_gpu`, `NAME.same` and the cycle comparison in
+  `scripts/os_gfx.py`.
+- **The cube** (`sw/gpudemo`, `scripts/gpu_demo.py`, `make gpu-demo`, a
+  step of `make gpu-soc-test`; `docs/gpu-demo.png`).
+- `docs/OS.md` ("The GPU", the game, the pictures' table), `docs/GPU.md`
+  ("The demo's cube and the game", "What G1 leaves undone"), ROADMAP.
+- On `claude/wip-ooo`: the out-of-order core, `make ooo`, `make
+  ooo-mutants` (`scripts/run_mutants.py --ooo`), `tests/ooo_mutants.txt`
+  (48), budgets for its benchmarks, `docs/OOO.md`.
+
+### Evidence
+
+From the final `make check` (the log is not kept in the repo; rerun the
+commands):
+
+```
+Formal (riscv-formal c992aa61, ABC bmc3): 67 of 67 checks passed (62 instruction checks, 5 consistency checks); 62 of 62 instructions shown to be reachable; 377 s
+January kit, prebuilt files: 8 bitstreams (built from commit 731fd6b) and 6 programs (from 731fd6b) match their manifests, and nothing they are built from has changed since
+GPU demo (sw/gpudemo, 10984 bytes, RTL in Verilator): the program's output as expected on the RTL and on the reference model; 12 pictures from the RTL's video output equal to the model's framebuffer; each frame's picture by the GPU equal to the processor's from the same list; the demo's own cube has 73 to 105 pixels more at the 
+    building the list (the corners, triangle setup; the processor): 21738
+    drawing the list, GPU:                                           58204
+    drawing the list, processor (spans, straight to the screen):     176785
+    the demo's own way: its picture in memory + copy to the screen:  254381 + 96007
+  at 27 MHz that is 337.7 frames per second with the GPU, 136.0 with the processor drawing the same list, 77.1 the demo's own way. Drawing alone, the GPU is 3.0 times the processor on the same list; with the GPU, 27% of a frame is the processor building the list.
+OS ktest (RTL, Verilator): output as expected, 21 tests ok, image 132792 bytes, 32805161 clock cycles
+OS mutants: all 237 apply
+OS ktest (reference model): output as expected, 21 tests ok, image 132792 bytes, 29013261 instructions
+OS session shell (reference model): as expected, 1638 characters typed, 20446442 instructions
+OS session shell (RTL, Verilator): as expected, 1638 characters typed, 36367058 clock cycles
+OS pictures gpu (reference model): as expected, 1 pictures, 6081960 instructions
+OS pictures lamps (reference model): as expected, 51 pictures, 17751418 instructions
+OS pictures lamps_all_gpu (reference model): as expected, 374 pictures, 56164749 instructions
+OS pictures lamps_gpu (reference model): as expected, 51 pictures, 7373595 instructions
+OS pictures gpu (RTL, Verilator): as expected, 1 pictures, 14589211 clock cycles
+OS pictures lamps (RTL, Verilator): as expected, 51 pictures, 75522122 clock cycles
+OS pictures lamps_gpu (RTL, Verilator): as expected, 51 pictures, 65199812 clock cycles; the same pictures as lamps, in 10322310 clock cycles fewer (202398 a picture)
+Lua's test suite (reference model): 31 of 31 files as expected
+Lua's test suite (RTL, Verilator): 6 of 6 files as expected
+CHECK PASSED
+```
+
+### Injected bugs
+
+- **21 in the operating system** (`tests/os_mutants.txt`: 15 in the
+  driver, `g_gpu_`; 6 in the game's drawing with the GPU, `g_lampsgpu_`),
+  each run on the final code of its part: **21 of 21 caught**
+  (`scripts/os_mutants.py --only g_gpu`, `--only g_lampsgpu`). One
+  survived at first: `g_gpu_blit_key_lost` (the pieces of a picture that
+  a page boundary cuts lose its key colour): the only keyed picture in
+  the test was 7 bytes wide and in one page. The test now also draws a
+  copy of it that a page boundary cuts in its third row.
+- A test that I made harder before I ran its mutant:
+  `g_gpu_blit_next_page_assumed` (the kernel takes a picture's pages to
+  follow each other in physical memory). The kernel hands pages out in
+  the order they are touched, so a program that fills its picture front
+  to back would probably get neighbours and the bug would not show.
+  `gputest` touches the heap's pages last page first. I did not try the
+  mutant without that, so "would not show" is my reasoning, not a result.
+- **By hand, on the RTL** (the reference model's GPU is never busy, so no
+  mutant on the model can show it): the driver without its wait for the
+  GPU. `scripts/os_gfx.py --on verilator --only gpu` on a copy of `os/`
+  with the wait removed: "clear: 0 pixels" where 37,296 were expected,
+  and 5,479 pixels of the picture wrong. Caught.
+- **By hand, in `sw/gpudemo`:** the span rasteriser rounding a left edge
+  down instead of up (101 pixels differ from the GPU's picture); a row
+  with a negative, non-growing edge value filled all the same (14
+  pixels); a face drawn one shade lighter by the GPU (2,762 pixels of
+  another face against the demo's own). Each made `scripts/gpu_demo.py`
+  fail; each was reverted.
+- **Not checked by any mutant:** that the kernel refuses a device's pages
+  as a picture's source and a command number above 4. With either check
+  removed the GPU itself answers with its error bit and the call fails
+  the same way, so no test can tell; the checks stay because the kernel
+  should not lean on the device for them. And that the kernel gives the
+  processor up between two pages of a long list: nothing observes it.
+- The out-of-order core's 48: run once (`scripts/run_mutants.py --ooo
+  --first`, after the unchanged core passed every check in the same
+  machinery): **47 of 48 caught, one survived.** `o_early_load_survives`:
+  a speculative read still on the bus when a mispredicted branch drops
+  its load is not cancelled, and its answer is written to a register that
+  may belong to another instruction by then. No test has a load behind a
+  mispredicted branch whose answer comes late enough. That is a hole, and
+  X1 is not done until a test catches it. No test was added in this run.
+
+### Mistakes of mine on the way
+
+- I ran four gates at once on four processors (arrival, driver, driver
+  and game, everything) and then stopped two of them. The gate uses all
+  four processors in many of its stages; two at once is the most that
+  makes sense. No result came from the two I stopped.
+- `gputest` first computed "a picture that runs past the heap" from
+  `sbrk(0)`; `printf` allocates, so the page after the heap was no longer
+  after it by the time it was used. It now uses the page after the
+  stack, which does not move.
+- The out-of-order core's first run failed four of 78 official tests:
+  a multiply whose destination is x0 wrote the physical register that
+  the next instruction was about to be given. That bug is now mutant
+  `o_muldiv_writes_x0`.
+- My first "early recovery" for mispredicted branches turned the fetch
+  round at once but stopped renaming until the branch retired. It gained
+  exactly nothing (Dhrystone 595.1 cycles a run before and after):
+  `docs/OOO.md` has the table. The second version undoes the renaming.
+- I remembered VexRiscv's published figure as 1.44 DMIPS/MHz; its README
+  says 1.38. `docs/OOO.md` (on the branch) has what four projects publish,
+  each read today from the project's own README.
+
+### Next
+
+X1, from `claude/wip-ooo` (`docs/OOO.md`, "Still to do for X1"): `make
+ooo` green as one command; every one of the 48 injected bugs caught, with
+tests added for survivors; the supervisor suites, the OS and Icarus again
+on the final RTL; `make ooo` into `make check` (it will lengthen the gate:
+measure first, then choose what of it the gate runs); the core's size by
+yosys cell counts; the README's figures beside the pipeline's and beside
+the four published ones; then merge to `claude/dev` after one whole gate.
+
 ## 2026-12-08 - thirteenth scheduled run: G1 begun: a GPU (fills, copies, blits, triangles with depth, Gouraud shading and textures) with a reference model in C, compared pixel for pixel alone and in the SoC; 57.5 frames per second with it against 8.0 without on one scene; 74 injected bugs. Not finished: no driver in the operating system, the demo and the game do not use it
 
 **State:** M0 to M10, K1, S0 to S5 done. **G1 is open: five of its eight
