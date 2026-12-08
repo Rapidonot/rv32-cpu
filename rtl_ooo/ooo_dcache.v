@@ -1,0 +1,113 @@
+// rtl_ooo/ooo_dcache.v - the out-of-order core's data cache (roadmap X4;
+// docs/OOO.md, "The data cache").
+//
+// 2^DC_BITS lines of eight words, direct-mapped, each word with its own
+// valid bit, addressed by physical word: the instruction cache's shape
+// (ooo_fetch.v). It holds copies of words of plain memory, the region in
+// which the core may read ahead of retirement (SPEC_BASE/SPEC_MASK), and
+// nothing else.
+//
+// It is a copy and never the only place a value is: every store still
+// goes to the bus when it retires, as before (write-through). So memory
+// is always right, and whatever reads it without asking here (the page
+// table walker, the fetch unit, a device that shows it) needs no care.
+// What must hold is the other direction: a word that is here equals
+// memory's, for every load that may look at it. Three things keep that:
+//
+//   - a word comes in from an answer to a read on the bus (fill), or
+//     from a write of all four lanes (w_alloc);
+//   - every write that the bus accepts changes the word here too, if it
+//     is here (the lanes written; the instruction is still in the reorder
+//     buffer until the answer, so loads behind it are held to it by the
+//     buffer's own search, and loads before it have retired);
+//   - a read's answer that arrives in the cycle in which a write to the
+//     same word is accepted is older than that write and is not kept.
+//
+// And if a write is answered with an error, nobody knows what memory did
+// with it: the cache is emptied (clear).
+//
+// A lookup is answered in the same cycle, like the search for an older
+// store in the buffer whose place in the cycle it shares.
+`default_nettype none
+
+module ooo_dcache #(
+    parameter DC_BITS = 9               // 2^DC_BITS lines of 32 bytes
+) (
+    input  wire        clk,
+    input  wire        rst,
+    input  wire        clear,
+    // lookup
+    input  wire [29:0] l_word,
+    output wire        l_hit,
+    output wire [31:0] l_data,
+    // a word read from memory
+    input  wire        f_en,
+    input  wire [29:0] f_word,
+    input  wire [31:0] f_data,
+    // a write accepted by the bus; w_alloc: the word may be kept here
+    input  wire        w_en,
+    input  wire        w_alloc,
+    input  wire [29:0] w_word,
+    input  wire [3:0]  w_strb,
+    input  wire [31:0] w_data
+);
+    localparam NL = 1 << DC_BITS;
+    localparam TW = 27 - DC_BITS;       // a tag: the rest of the word address
+
+    reg [31:0]     dc_data [0:8*NL-1];
+    reg [TW-1:0]   dc_tag  [0:NL-1];
+    reg [8*NL-1:0] dc_wv;               // which words of each line are there
+
+    integer n;
+    initial begin
+        // (Tags and data are only ever read where dc_wv says a word is
+        // there; this is for simulators that would otherwise compare
+        // unknown values.)
+        for (n = 0; n < NL; n = n + 1)
+            dc_tag[n] = {TW{1'b0}};
+        dc_wv = {(8*NL){1'b0}};
+    end
+
+    wire [DC_BITS-1:0] l_line = l_word[DC_BITS+2:3];
+    assign l_hit  = dc_wv[l_word[DC_BITS+2:0]] && dc_tag[l_line] == l_word[29:DC_BITS+3];
+    assign l_data = dc_data[l_word[DC_BITS+2:0]];
+
+    wire [DC_BITS-1:0] f_line = f_word[DC_BITS+2:3];
+    wire [TW-1:0]      f_tag  = f_word[29:DC_BITS+3];
+    wire [DC_BITS-1:0] w_line = w_word[DC_BITS+2:3];
+    wire [TW-1:0]      w_tag  = w_word[29:DC_BITS+3];
+    wire [31:0]        w_bits = {{8{w_strb[3]}}, {8{w_strb[2]}}, {8{w_strb[1]}}, {8{w_strb[0]}}};
+    wire               w_here = dc_wv[w_word[DC_BITS+2:0]] && dc_tag[w_line] == w_tag;
+    // The answer is older than a write accepted in the same cycle.
+    wire               f_keep = f_en && !(w_en && w_word == f_word);
+    // A word comes in by a write only if all of it is written.
+    wire               w_new  = w_en && !w_here && w_alloc && w_strb == 4'b1111;
+    // (The two never put words into one line in one cycle with different
+    // tags: then the later statement below has the line, and the earlier
+    // one's word is not marked.)
+    wire               both   = f_keep && w_new && f_line == w_line;
+
+    always @(posedge clk) begin
+        if (rst || clear) begin
+            dc_wv <= {(8*NL){1'b0}};
+        end else begin
+            if (f_keep && !(both && f_tag != w_tag)) begin
+                dc_data[f_word[DC_BITS+2:0]] <= f_data;
+                dc_tag[f_line] <= f_tag;
+                dc_wv[{f_line, 3'd0} +: 8] <= (dc_tag[f_line] == f_tag ? dc_wv[{f_line, 3'd0} +: 8] : 8'd0) |
+                                              (8'd1 << f_word[2:0]);
+            end
+            if (w_en && w_here)
+                dc_data[w_word[DC_BITS+2:0]] <= (dc_data[w_word[DC_BITS+2:0]] & ~w_bits) | (w_data & w_bits);
+            if (w_new) begin
+                dc_data[w_word[DC_BITS+2:0]] <= w_data;
+                dc_tag[w_line] <= w_tag;
+                dc_wv[{w_line, 3'd0} +: 8] <= (dc_tag[w_line] == w_tag ? dc_wv[{w_line, 3'd0} +: 8] : 8'd0) |
+                                              (8'd1 << w_word[2:0]) |
+                                              ((both && f_tag == w_tag) ? (8'd1 << f_word[2:0]) : 8'd0);
+            end
+        end
+    end
+endmodule
+
+`default_nettype wire

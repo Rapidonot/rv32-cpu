@@ -85,6 +85,11 @@
 `ifndef OOO_RETIRE_W
 `define OOO_RETIRE_W 4
 `endif
+// 1: loads look in the data cache (rtl_ooo/ooo_dcache.v) before they go
+// to the bus.
+`ifndef OOO_DCACHE
+`define OOO_DCACHE 1
+`endif
 // Reorder buffer entries, as a power of two. With 6 the buffer holds as
 // many instructions as there are physical registers, and the free list
 // can run out before the buffer is full: `make ooo` has such a build, for
@@ -132,6 +137,10 @@ module rv32_core #(
     // jumps (0 to 2).
     parameter        MORE_ALUS = `OOO_MORE_ALUS,
     parameter        IC_BITS = 9,
+    // The data cache (docs/OOO.md, "The data cache"): 2^DC_BITS lines of
+    // 32 bytes, or none.
+    parameter        DCACHE = `OOO_DCACHE,
+    parameter        DC_BITS = 9,
     parameter        GH = 64,
     // Where a load may be made before it is known to retire: physical
     // addresses a with (a & SPEC_MASK) == SPEC_BASE. That must be memory:
@@ -1312,6 +1321,43 @@ module rv32_core #(
     end
     wire          o_covers = o_hit && (o_lanes & m_lanes8[3:0]) == m_lanes8[3:0];
 
+    // The data cache: the word, if it is there. Asked only when no older
+    // store in the buffer touches the load's bytes; what the buffer's
+    // stores have not written yet is not in the cache either.
+    wire          dc_hit;
+    wire [31:0]   dc_word;
+    wire          dc_fill;              // a speculative read's answer: a word of memory
+    reg  [29:0]   ld_pword;
+    generate
+        if (DCACHE != 0) begin : dcache
+            ooo_dcache #(.DC_BITS(DC_BITS)) dc (
+                .clk     (clk),
+                .rst     (rst),
+                // A write answered with an error: what memory holds now
+                // is not known here.
+                .clear   (hd_rsp && dbus_rsp_err),
+                .l_word  (d_pword),
+                .l_hit   (dc_hit),
+                .l_data  (dc_word),
+                // (Also if the load it was read for has been dropped.)
+                .f_en    (dc_fill),
+                .f_word  (ld_pword),
+                .f_data  (dbus_rsp_rdata),
+                .w_en    (bus_fire && dbus_req_wstrb != 4'b0000),
+                .w_alloc ((dbus_req_addr & SPEC_MASK) == SPEC_BASE),
+                .w_word  (dbus_req_addr[31:2]),
+                .w_strb  (dbus_req_wstrb),
+                .w_data  (dbus_req_wdata)
+            );
+        end else begin : no_dcache
+            assign dc_hit  = 1'b0;
+            assign dc_word = 32'd0;
+            /* verilator lint_off UNUSEDSIGNAL */
+            wire unused_dc = &{1'b0, dc_fill, ld_pword, 1'b0};
+            /* verilator lint_on UNUSEDSIGNAL */
+        end
+    endgenerate
+
     // One speculative read on the bus at a time.
     localparam [1:0] LD_IDLE = 2'd0, LD_REQ = 2'd1, LD_WAIT = 2'd2;
     reg  [1:0]    ld_state;
@@ -1323,8 +1369,9 @@ module rv32_core #(
 
     wire m_load   = m_turn && m_is_ld;
     wire m_slow   = m_load && !m_easy;                              // to be done at retirement
-    wire m_fwd    = m_load && m_easy && !o_unknown && o_covers;     // from the store
-    wire m_bus    = m_load && m_easy && !o_unknown && !o_hit && ld_state == LD_IDLE;
+    wire m_cached = m_load && m_easy && !o_unknown && !o_hit && dc_hit;    // from the cache
+    wire m_fwd    = (m_load && m_easy && !o_unknown && o_covers) || m_cached;     // from the store, or the cache
+    wire m_bus    = m_load && m_easy && !o_unknown && !o_hit && !dc_hit && ld_state == LD_IDLE;
     assign sp_req      = m_bus;
     assign sp_req_addr = {d_pword, 2'b00};
     wire m_sent   = m_bus && sp_offer;                              // on the bus, or offered to it
@@ -1343,9 +1390,10 @@ module rv32_core #(
             endcase
         end
     endfunction
-    wire [31:0] fwd_raw = lanes_down(m_addr[1:0], o_data);
+    wire [31:0] fwd_raw = lanes_down(m_addr[1:0], m_cached ? dc_word : o_data);
     wire [31:0] ld_raw  = lanes_down(ld_off, dbus_rsp_rdata);
     wire        ld_back = sp_rsp && !ld_kill && !flush;
+    assign      dc_fill = sp_rsp && !dbus_rsp_err;
     // One result a cycle from this side: an answer from the bus comes
     // first, and a load that could be served from a store waits a cycle.
     wire        m_fwd_go = m_fwd && !ld_back;
@@ -1739,6 +1787,7 @@ module rv32_core #(
                 ld_off   <= m_addr[1:0];
                 ld_f3    <= m_f3;
                 ld_addr  <= m_addr;
+                ld_pword <= d_pword;
                 r_maddr[m_rob] <= m_addr;
                 r_pword[m_rob] <= d_pword;
             end
