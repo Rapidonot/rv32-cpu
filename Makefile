@@ -115,7 +115,10 @@ RTL      := $(wildcard $(RTL_DIR)/*.v)
 # (-DTB_OOO) that reads of memory may now be speculative.
 OOO      ?= 0
 OOO_DIR  ?= rtl_ooo
-OOO_RTL  := $(wildcard $(OOO_DIR)/*.v) $(filter-out $(RTL_DIR)/rv32_core.v,$(wildcard $(RTL_DIR)/*.v))
+# Its CSR file is the pipeline's with a retirement count instead of a bit,
+# made by the build (scripts/ooo_csr.py says why).
+OOO_CSR  := $(BUILD)/ooo_gen/rv32_csr.v
+OOO_RTL  := $(wildcard $(OOO_DIR)/*.v) $(OOO_CSR) $(filter-out $(RTL_DIR)/rv32_core.v $(RTL_DIR)/rv32_csr.v,$(wildcard $(RTL_DIR)/*.v))
 ifeq ($(OOO),1)
 RTL      := $(OOO_RTL)
 endif
@@ -152,10 +155,13 @@ endif
 
 .PHONY: ooo ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
+$(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
+	python3 scripts/ooo_csr.py $< $@
+
 check: lint mutants-apply ooo isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check
 	@echo "CHECK PASSED"
 
-lint:
+lint: $(OOO_CSR)
 	verilator --lint-only -Wall --top-module rv32_core $(RTL)
 	verilator --lint-only -Wall -GRVC=0 --top-module rv32_core $(RTL)
 	verilator --lint-only -Wall -GBPRED=0 --top-module rv32_core $(RTL)
@@ -526,7 +532,7 @@ ooo:
 # Not in check (five minutes of yosys): how large the two cores are in
 # six-input LUTs and flip-flops, mapped the same way (scripts/synth_lut6.py
 # says what that does and does not mean).
-ooo-synth-stat:
+ooo-synth-stat: $(OOO_CSR)
 	python3 scripts/synth_lut6.py "pipeline" $(BUILD)/synth6 $(wildcard $(RTL_DIR)/*.v)
 	python3 scripts/synth_lut6.py "out-of-order core" $(BUILD)/ooo/synth6 $(OOO_RTL)
 

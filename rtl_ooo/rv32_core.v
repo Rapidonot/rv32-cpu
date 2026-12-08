@@ -63,6 +63,10 @@
 `ifndef OOO_BP_IND
 `define OOO_BP_IND 1
 `endif
+// How many instructions may retire in one cycle (1 to 8).
+`ifndef OOO_RETIRE_W
+`define OOO_RETIRE_W 4
+`endif
 
 module rv32_core #(
     parameter [31:0] RESET_PC = 32'h8000_0000,
@@ -89,6 +93,10 @@ module rv32_core #(
     parameter        BP_RAS  = `OOO_BP_RAS,
     parameter        BP_IND  = `OOO_BP_IND,
     parameter        RAS_BITS = 4,
+    // Instructions retired in one cycle, at most (docs/OOO.md, "Retiring
+    // several"). The retire port shows the first; the others are on
+    // wbx_*, for testbenches.
+    parameter        RETIRE_W = `OOO_RETIRE_W,
     parameter        GH = 64,
     // Where a load may be made before it is known to retire: physical
     // addresses a with (a & SPEC_MASK) == SPEC_BASE. That must be memory:
@@ -149,6 +157,7 @@ module rv32_core #(
     localparam NP = 1 << PREG_BITS;
     localparam RB = ROB_BITS;
     localparam PB = PREG_BITS;
+    localparam RW = RETIRE_W;
 
     localparam [3:0] CAUSE_FETCH_MISALIGNED = 4'd0,
                      CAUSE_FETCH_ACCESS     = 4'd1,
@@ -768,8 +777,14 @@ module rv32_core #(
     wire        c_ok;
     wire        a_req    = h_cand && !irq_now && !h_mem_exc && !h_miss && !mmu_busy;
     wire        k_req    = h_memop && h_known && hs == HS_IDLE && !irq_now;
-    wire [RB-1:0] nx     = head + {{(RB-1){1'b0}}, 1'b1};
-    wire        n_known  = count > {{RB{1'b0}}, 1'b1} && !r_trap[nx] && r_store[nx] && !r_sc[nx] &&
+    // (The entry that will be at the head: behind everything that
+    // retires in this cycle, x_n of them besides the head itself.)
+    reg  [3:0]  x_n;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [RB+3:0] x_n_w  = {{RB{1'b0}}, x_n};           // as wide as a count of entries, and wider
+    /* verilator lint_on UNUSEDSIGNAL */
+    wire [RB-1:0] nx     = head + {{(RB-1){1'b0}}, 1'b1} + x_n_w[RB-1:0];
+    wire        n_known  = count > x_n_w[RB:0] + {{RB{1'b0}}, 1'b1} && !r_trap[nx] && r_store[nx] && !r_sc[nx] &&
                            r_cap[nx] && r_sknown[nx];
     wire        p_req    = c_ok && !flush && n_known && !irq_pending;
     wire [3:0]  a_wstrb  = h_amo_write ? 4'b1111 :
@@ -798,6 +813,14 @@ module rv32_core #(
             default: h_load_raw = {load_hi[23:0], load_lo[31:24]};
         endcase
     end
+    function [3:0] lanes_of;
+        input [1:0] f;
+        lanes_of = (f == 2'b00) ? 4'b0001 : (f == 2'b01) ? 4'b0011 : 4'b1111;
+    endfunction
+    function [31:0] bytes_of;
+        input [3:0] m;
+        bytes_of = {{8{m[3]}}, {8{m[2]}}, {8{m[1]}}, {8{m[0]}}};
+    endfunction
     function [31:0] extend;
         input [2:0]  f3;
         input [31:0] raw;
@@ -1043,7 +1066,7 @@ module rv32_core #(
         .rdata        (csr_rdata_m),
         .wen          (csr_wen),
         .wdata        (csr_wdata),
-        .instr_commit (c_ok),
+        .instr_commit (n_ok),
         .trap_take    (c_trap),
         .trap_epc     (h_pc),
         .trap_interrupt (c_irq),
@@ -1074,13 +1097,79 @@ module rv32_core #(
 
     // Training the predictor: with each branch and each indirect jump
     // that is not a return, as it retires.
-    wire h_cond = h_plain && r_branch[head];
-    assign bp_u_valid  = c_ok && h_cond;
-    assign bp_u_taken  = r_tk[head];
-    assign bp_u_ind    = c_ok && h_plain && r_jalr[head] && !r_ret[head];
-    assign bp_u_pc     = h_pc;
-    assign bp_u_target = r_npc[head];
-    wire [GH-1:0] cghr_next = h_cond ? {cghr[GH-2:0], r_tk[head]} : cghr;
+    // (At most one of them in a cycle: tr_idx, below.)
+    reg           tr_used;
+    reg  [RB-1:0] tr_idx;
+    wire tr_cond = tr_used && r_branch[tr_idx];
+    assign bp_u_valid  = c_ok && tr_cond;
+    assign bp_u_taken  = r_tk[tr_idx];
+    assign bp_u_ind    = c_ok && tr_used && !r_branch[tr_idx];
+    assign bp_u_pc     = r_pc[tr_idx];
+    assign bp_u_target = r_npc[tr_idx];
+    wire [GH-1:0] cghr_next = tr_cond ? {cghr[GH-2:0], r_tk[tr_idx]} : cghr;
+
+    // =================================================================
+    // Retiring several (docs/OOO.md): behind the head, up to RW - 1 more
+    // entries retire in the same cycle if each is of the simplest kind:
+    // executed, nothing left to do, nothing to report. Everything else
+    // (stores, loads still to be made, CSR instructions, traps, anything
+    // that drops what is behind it) retires as the head, as before.
+    // =================================================================
+    function plain_at;
+        input [RB-1:0] x;
+        plain_at = !r_trap[x] && r_done[x] && !r_exc[x] && !r_misp[x] &&
+                   !(r_csr[x] || r_mret[x] || r_sret[x] || r_sfence[x] || r_fencei[x] || r_wfi[x]) &&
+                   !(r_store[x] || r_sc[x] || r_lr[x] || r_amo[x]) && !(r_load[x] && r_slow[x]);
+    endfunction
+    // The predictor is trained by one instruction a cycle.
+    function trains;
+        input [RB-1:0] x;
+        trains = r_branch[x] || (r_jalr[x] && !r_ret[x]);
+    endfunction
+    reg  [RW-1:0] x_go;                 // bit s: the entry s behind the head retires too (bit 0 is not used)
+    reg           x_open;
+    reg  [RB-1:0] x_idx;
+    reg  [RB:0]   x_cnt;
+    integer       s;
+    always @* begin
+        x_go    = {RW{1'b0}};
+        x_n     = 4'd0;
+        x_cnt   = {{RB{1'b0}}, 1'b1};       // with the head
+        // Not behind a head that drops everything, and not while an
+        // interrupt waits: that is taken on the head, alone.
+        x_open  = c_ok && !flush && !irq_pending;
+        tr_used = h_plain && trains(head);
+        tr_idx  = head;
+        x_idx   = head;
+        for (s = 1; s < RW; s = s + 1) begin
+            x_idx = head + s[RB-1:0];
+            if (x_open && x_cnt < count && plain_at(x_idx) &&
+                !(trains(x_idx) && tr_used)) begin
+                x_go[s] = 1'b1;
+                x_n     = x_n + 4'd1;
+                x_cnt   = x_cnt + 1'b1;
+                if (trains(x_idx)) begin
+                    tr_used = 1'b1;
+                    tr_idx  = x_idx;
+                end
+            end else begin
+                x_open = 1'b0;
+            end
+        end
+    end
+    wire [3:0]    n_ok   = {3'd0, c_ok} + x_n;          // retire without trapping
+    wire [3:0]    n_ret  = {3'd0, commit} + x_n;        // leave the buffer
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [RB+3:0] n_ret_w = {{RB{1'b0}}, n_ret};
+    /* verilator lint_on UNUSEDSIGNAL */
+    wire [RB-1:0] x_last = head + x_n_w[RB-1:0];        // the last of them
+    // The retire port's other slots (slot s is the entry s behind the
+    // head), read by testbenches as dut.wbx_*.
+    reg [RW-1:0]    wbx_valid, wbx_wen, wbx_ld;
+    reg [32*RW-1:0] wbx_pc, wbx_insn, wbx_npc, wbx_result, wbx_rs1v, wbx_rs2v, wbx_addr, wbx_rdata;
+    reg [5*RW-1:0]  wbx_rd, wbx_rs1, wbx_rs2;
+    reg [4*RW-1:0]  wbx_mask;
+    reg [PB:0]      fl_n;               // registers freed so far in this cycle
 
     // =================================================================
     // The retire port, one cycle after retirement (as the pipeline's WB)
@@ -1183,6 +1272,7 @@ module rv32_core #(
             ld_state <= LD_IDLE;
             ld_kill  <= 1'b0;
             wb_valid <= 1'b0;
+            wbx_valid <= {RW{1'b0}};
         end else begin
             // ---------------- the data bus
             held <= dbus_req_valid && !dbus_req_ready;
@@ -1401,7 +1491,7 @@ module rv32_core #(
                 hs      <= (hd_fire && p_req) ? HS_W1 : HS_IDLE;
                 walk_pf <= 1'b0;
                 walk_af <= 1'b0;
-                head    <= head_next;
+                head    <= head + n_ret_w[RB-1:0];
                 wb_pc   <= h_pc;
                 wb_insn <= h_insn;
                 wb_npc  <= c_npc;
@@ -1442,27 +1532,62 @@ module rv32_core #(
                 end
                 if (c_ok) begin
                     cghr    <= cghr_next;
-                    cras_sp <= r_rsp[head];
+                    cras_sp <= r_rsp[x_last];
                     if (r_lr[head]) begin
                         resv_valid <= 1'b1;
                         resv_word  <= h_addr[31:2];
                     end else if (r_sc[head]) begin
                         resv_valid <= 1'b0;
                     end
+                    // The registers that the retiring instructions'
+                    // destinations had before are free again; in order,
+                    // so that of two that write the same register the
+                    // later one's mapping stays.
+                    /* verilator lint_off BLKSEQ */
+                    fl_n = {(PB+1){1'b0}};
                     if (r_rdw[head]) begin
                         crat[r_rd[head]] <= r_preg[head];
                         fl[fl_tail[PB-1:0]] <= r_opreg[head];
-                        fl_tail  <= fl_tail + 1'b1;
-                        fl_chead <= fl_chead + 1'b1;
+                        fl_n = fl_n + 1'b1;
                     end
+                    for (i = 1; i < RW; i = i + 1) begin
+                        if (x_go[i] && r_rdw[head + i[RB-1:0]]) begin
+                            crat[r_rd[head + i[RB-1:0]]] <= r_preg[head + i[RB-1:0]];
+                            fl[fl_tail[PB-1:0] + fl_n[PB-1:0]] <= r_opreg[head + i[RB-1:0]];
+                            fl_n = fl_n + 1'b1;
+                        end
+                    end
+                    /* verilator lint_on BLKSEQ */
+                    fl_tail  <= fl_tail + fl_n;
+                    fl_chead <= fl_chead + fl_n;
                 end
             end
-            count <= count + {{RB{1'b0}}, dispatch} - {{RB{1'b0}}, commit};
+            wbx_valid <= x_go;
+            for (i = 1; i < RW; i = i + 1) begin
+                if (x_go[i]) begin
+                    wbx_pc[32*i +: 32]     <= r_pc[head + i[RB-1:0]];
+                    wbx_insn[32*i +: 32]   <= r_insn[head + i[RB-1:0]];
+                    wbx_npc[32*i +: 32]    <= r_npc[head + i[RB-1:0]];
+                    wbx_rs1[5*i +: 5]      <= r_rs1[head + i[RB-1:0]];
+                    wbx_rs2[5*i +: 5]      <= r_rs2[head + i[RB-1:0]];
+                    wbx_rs1v[32*i +: 32]   <= prf[r_ps1[head + i[RB-1:0]]];
+                    wbx_rs2v[32*i +: 32]   <= prf[r_ps2[head + i[RB-1:0]]];
+                    wbx_rd[5*i +: 5]       <= r_rd[head + i[RB-1:0]];
+                    wbx_wen[i]             <= r_rdw[head + i[RB-1:0]];
+                    wbx_result[32*i +: 32] <= prf[r_preg[head + i[RB-1:0]]];
+                    // (A load among them was made before, and kept.)
+                    wbx_ld[i]              <= r_load[head + i[RB-1:0]];
+                    wbx_addr[32*i +: 32]   <= r_maddr[head + i[RB-1:0]];
+                    wbx_mask[4*i +: 4]     <= lanes_of(r_f3[head + i[RB-1:0]][1:0]);
+                    wbx_rdata[32*i +: 32]  <= r_mdata[head + i[RB-1:0]] & bytes_of(lanes_of(r_f3[head + i[RB-1:0]][1:0]));
+                end
+            end
+            count <= count + {{RB{1'b0}}, dispatch} - n_ret_w[RB:0];
 
             // ---------------- dropping what is younger than a mispredicted branch
             if (early) begin
                 tail  <= a_rob + {{(RB-1){1'b0}}, 1'b1};
-                count <= {1'b0, a_age} + {{RB{1'b0}}, 1'b1} - {{RB{1'b0}}, commit};
+                count <= {1'b0, a_age} + {{RB{1'b0}}, 1'b1} - n_ret_w[RB:0];
                 halt  <= 1'b0;
                 // The history and the return stack as that instruction
                 // left them (what younger ones wrote into the stack stays:
@@ -1515,7 +1640,8 @@ module rv32_core #(
     // Nothing here reads these (they are for testbenches, or parts of
     // values that are only partly used).
     /* verilator lint_off UNUSEDSIGNAL */
-    wire unused = &{1'b0, irq_any, dbus_req_spec, wb_spec, sel_alu[4], sel_md[4], sel_mem[4], a_insn[31:2], m_wdata8[63:32],
+    wire unused = &{1'b0, irq_any, dbus_req_spec, wb_spec, wbx_valid, wbx_wen, wbx_ld, wbx_pc, wbx_insn, wbx_npc, wbx_result,
+                    wbx_rs1v, wbx_rs2v, wbx_addr, wbx_rdata, wbx_rd, wbx_rs1, wbx_rs2, wbx_mask, x_go[0], sel_alu[4], sel_md[4], sel_mem[4], a_insn[31:2], m_wdata8[63:32],
                     a_rs1_imm[0], ptw_fire, ptw_rsp,
                     bp_u_valid, bp_u_taken, bp_u_ind, bp_u_pc, bp_u_target, bp_known, bp_taken, 1'b0};
     /* verilator lint_on UNUSEDSIGNAL */

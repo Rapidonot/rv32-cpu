@@ -233,8 +233,8 @@
 +                ghr    <= ghr;
 
 == o_trained_backwards: the predictor is trained with the opposite of what the branch did
--    assign bp_u_taken  = r_tk[head];
-+    assign bp_u_taken  = !r_tk[head];
+-    assign bp_u_taken  = r_tk[tr_idx];
++    assign bp_u_taken  = !r_tk[tr_idx];
 
 == o_return_stack_not_restored: after a mispredicted branch the return stack keeps the calls and returns of the dropped instructions
 -                ras_sp <= r_rsp[a_rob];
@@ -243,3 +243,41 @@
 == o_returns_not_predicted: the return stack is never used
 -    wire       id_ret_ok  = id_pop && ras_v[ras_top];
 +    wire       id_ret_ok  = 1'b0 && id_pop && ras_v[ras_top];
+
+# -------------------------------------------------- retiring several a cycle
+
+== o_wide_mapping_lost: the retired rename table is updated by the first instruction retiring in a cycle only
+-                            crat[r_rd[head + i[RB-1:0]]] <= r_preg[head + i[RB-1:0]];
++                            crat[r_rd[head + i[RB-1:0]]] <= crat[r_rd[head + i[RB-1:0]]];
+
+== o_wide_freed_on_top: the registers freed in one cycle all go to the same place in the free list
+-                            fl[fl_tail[PB-1:0] + fl_n[PB-1:0]] <= r_opreg[head + i[RB-1:0]];
++                            fl[fl_tail[PB-1:0]] <= r_opreg[head + i[RB-1:0]];
+
+== o_wide_past_unfinished: an instruction behind the head retires with it before it has executed
+-        plain_at = !r_trap[x] && r_done[x] && !r_exc[x] && !r_misp[x] &&
++        plain_at = !r_trap[x] && !r_exc[x] && !r_misp[x] &&
+
+== o_wide_past_trap: an instruction that traps retires behind the head as if it did not
+-        plain_at = !r_trap[x] && r_done[x] && !r_exc[x] && !r_misp[x] &&
++        plain_at = r_done[x] && !r_misp[x] &&
+
+== o_wide_counted_once: minstret counts one instruction for a cycle in which several retire
+-        .instr_commit (n_ok),
++        .instr_commit ({3'd0, c_ok}),
+
+== o_wide_operand_report: the instructions behind the first report rs2's value as rs1's
+-                    wbx_rs1v[32*i +: 32]   <= prf[r_ps1[head + i[RB-1:0]]];
++                    wbx_rs1v[32*i +: 32]   <= prf[r_ps2[head + i[RB-1:0]]];
+
+== o_wide_count_after_branch: when a mispredicted branch drops what is behind it, the entries left are counted as if one had retired
+-                count <= {1'b0, a_age} + {{RB{1'b0}}, 1'b1} - n_ret_w[RB:0];
++                count <= {1'b0, a_age} + {{RB{1'b0}}, 1'b1} - {{RB{1'b0}}, commit};
+
+== o_wide_behind_dropper: instructions retire in the same cycle behind one that drops them
+-        x_open  = c_ok && !flush && !irq_pending;
++        x_open  = c_ok && !irq_pending;
+
+== o_wide_store_sent_for_wrong: the store sent to the bus a cycle ahead is the one behind the head, whatever else retires
+-    wire [RB-1:0] nx     = head + {{(RB-1){1'b0}}, 1'b1} + x_n_w[RB-1:0];
++    wire [RB-1:0] nx     = head + {{(RB-1){1'b0}}, 1'b1};

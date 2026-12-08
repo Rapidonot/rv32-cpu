@@ -149,6 +149,49 @@ run's measurements plus 2%), and four injected bugs that cost only time
 `o_return_stack_not_restored`, `o_returns_not_predicted`). What caught
 which is under "Injected bugs".
 
+## Retiring several
+
+Roadmap X4's second step (sixteenth run). Up to `RETIRE_W` (4)
+instructions leave the reorder buffer in one cycle. The head retires as
+it always did, whatever it is. Behind it, in the same cycle, retire as
+many of the next entries as are of the simplest kind: executed, with
+nothing left to do and nothing to report (so: no store, no load still to
+be made, no LR, SC or AMO, no CSR instruction or return, no trap, no
+misprediction left for retirement). The group ends at the first entry
+that is not, or
+
+- behind a head that drops what follows it, or traps;
+- while an interrupt is waiting (it is taken on a head, alone);
+- at a second instruction that trains the predictor (one conditional
+  branch or indirect jump a cycle: the predictor has one training port).
+
+A store that is known and next behind the group is still sent to the
+bus a cycle ahead, as before.
+
+**By itself this gains nothing to speak of**: one instruction a cycle
+is still all that is renamed, so more than one retires only after the
+head has kept others waiting. It is here first because everything wider
+needs it, and because it changes what the testbench must be able to
+read.
+
+**The retire port.** The ports (`rvfi_*`) show the first instruction to
+retire in a cycle, as before, so nothing that takes either core had to
+change. The others are in registers of the core, `wbx_*`, slot *s* for
+the instruction *s* behind the first, which `tb/tb_top.v` reads by name
+when built with `TB_OOO`: it writes a trace line for each, in order,
+counts them, checks the operands each reports against what was last
+retired into those registers (by an earlier cycle or by an earlier slot
+of the same one), and stops the run if a slot is filled behind nothing
+or behind a trap.
+
+**minstret.** `rtl/rv32_csr.v` counts one instruction a cycle, and
+`rtl/` is not to change for this core (the board designs and the
+January kit are built from it). The build therefore derives this core's
+CSR file from the pipeline's: `scripts/ooo_csr.py` replaces the one-bit
+`instr_commit` by a count, into `$(BUILD)/ooo_gen/rv32_csr.v`, and
+fails if `rtl/rv32_csr.v` no longer has exactly the two fragments it
+replaces. Everything else in the CSR file remains the pipeline's.
+
 ## What the testbench no longer requires of this core
 
 `tb/tb_top.v` checks that every request on the data bus belongs to an
