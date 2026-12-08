@@ -769,7 +769,7 @@ the bus carries one word a request.
 | the wide core as above | `OOO_DCACHE=0` | 256.8 | 218,868 | |
 | **+ a data cache** ("The data cache") | the default on `claude/dev` | **235.9** | **194,491** | **yes: Dhrystone 8% fewer cycles, CoreMark 11%; `towers` 31%, `rsort` 29%, `qsort` 22%, `median` 16%; `memcpy`, `vvadd`, `multiply` nothing** |
 | + a store's address before its data ("Stores: the address first") | on `claude/wip-ooo-stores` | 235.8 | 189,542 | to be merged when it has been through the gate: CoreMark 2.5%, `rsort` 20% (86,638 to 69,527 cycles), `vvadd` 28% (2,136 to 1,542) |
-| a larger window on top of that: reorder buffer 64, issue queue 32 | `-DOOO_ROB_BITS=6 -DOOO_IQ_SIZE=32` (the queue's size is a switch only on that branch) | 221.9 | 194,121 (before the stores' change) | not as a default: CoreMark 0.2%, Dhrystone 6%, `calls` 6%; with 128 physical registers as well Dhrystone was 227.9, and with 64 registers and the queue left at 16 it was 241.9, worse than the default. Nothing here says the window is what is short |
+| a larger window on top of that: reorder buffer 64, issue queue 32 | `-DOOO_ROB_BITS=6 -DOOO_IQ_SIZE=32` (the queue's size is a switch only on that branch) | 221.9 | 194,121 (before the stores' change) | not as a default: CoreMark 0.2%, Dhrystone 6%, `calls` 6%; with 128 physical registers as well Dhrystone was 227.9, and with those and the queue left at 16 it was 241.9, worse than the default. Nothing here says the window is what is short |
 | reorder buffer 128, 256 registers, issue queue 64 | `-DOOO_ROB_BITS=7 -DOOO_PREG_BITS=8 -DOOO_IQ_SIZE=64`, Verilator with `--unroll-count 512` | 221.9 | 192,360 (before the stores' change) | no: `spmv` 9%, CoreMark 1% |
 
 With the single-cycle multiplier: the data cache 232.9 and 151,266
@@ -786,7 +786,7 @@ jump predicted taken in 14% and behind a branch predicted not taken in
 rows above): the back end is not short of room but of something that
 drains it. Two instructions for the memory port were ready at once in
 25% of the cycles; the multiplier does one multiplication at a time,
-eight cycles each (with the single-cycle one CoreMark takes 22% fewer
+over several cycles (with the single-cycle one CoreMark takes 22% fewer
 cycles). Mispredicted branches are few (675 an iteration). So, in the
 order I would try them: a second load a cycle (the port needs a second
 translation and PMP check); more than one multiplication under way; a
