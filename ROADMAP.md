@@ -567,10 +567,19 @@ January kit, the docs and the README figures current.
   *Done when:* `make linux-boot` boots to a shell prompt and runs commands,
   on the reference model and on the RTL.
 
-- [ ] **S7 - Board build.** A cut-down configuration that runs on the Tang
-  Nano 9K: a controller for the in-package PSRAM, and whichever of the
-  above fits (without paging if it must be). Add it to the January kit as
-  a further ladder step with honest notes on what is left out.
+- [ ] **S7 - Board build (a demo, kept simple).** The owner wants only this
+  from the board: a cut-down version of the system that boots on the Tang
+  Nano 9K and can be shown to someone. Use the existing board core and SoC
+  as they are (machine mode, no paging) and what fits in block RAM: a small
+  monitor or shell over the UART with a handful of commands and one or two
+  small programs, and the picture demo on HDMI if it fits. A PSRAM
+  controller is not required; do not build one for this. The backup
+  builder may add a new board configuration and its programs under
+  `fpga/`, `sw/` and `january/` for this item, without changing the core
+  or the existing designs. Add it to the January kit as a further ladder
+  step, with honest notes on what the full OS has that this does not.
+  *Done when:* it passes in simulation as RTL and as synthesized netlist,
+  fits and meets timing, and its bitstream is in `january/`.
 
 - [ ] **X3 - Chip layout.** Take the pipeline SoC through an
   open-source ASIC flow (OpenROAD/OpenLane or equivalent) on an open
