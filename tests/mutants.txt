@@ -1460,8 +1460,8 @@
 
 == video_pixel_3bit: a pixel keeps only three bits
 @soc/soc_video.v
--if (fb_we) fb[cpu_addr] <= wdata[3:0];
-+if (fb_we) fb[cpu_addr] <= {1'b0, wdata[2:0]};
+-if (fb_we) fb[cpu_addr] <= cpu_wdata;
++if (fb_we) fb[cpu_addr] <= {1'b0, cpu_wdata[2:0]};
 
 == video_extra_pixel: the word after the last pixel answers without an error
 @soc/soc_video.v
@@ -1746,3 +1746,62 @@
 == s_walker_never_killed: no flush of the pipeline ever stops the page-table walker
 -.kill       (mem_flush),
 +.kill       (1'b0),
+
+# ------------------------------------------------ the GPU in the SoC (G1)
+# Tried on 'make gpu-soc-test' alone (sw/gputest on the RTL against the
+# reference model). The GPU by itself: tests/gpu_mutants.txt.
+
+== socgpu_no_stall: the processor's pixel accesses do not wait for a busy GPU
+@soc/rv32_soc.v
+-assign      d_stall  = GPU != 0 && gpu_busy && d_pix;
++assign      d_stall  = 1'b0;
+
+== socgpu_grant_over_cpu: the GPU takes the RAM port in a cycle the processor uses it
+@soc/rv32_soc.v
+-wire        g_gnt    = GPU != 0 && g_valid && !g_ready && !d_fire;
++wire        g_gnt    = GPU != 0 && g_valid && !g_ready;
+
+== socgpu_grant_twice: the GPU's request is granted again in the cycle it is answered
+@soc/rv32_soc.v
+-wire        g_gnt    = GPU != 0 && g_valid && !g_ready && !d_fire;
++wire        g_gnt    = GPU != 0 && g_valid && !d_fire;
+
+== socgpu_error_dropped: the GPU is not told that an address is not RAM
+@soc/rv32_soc.v
+-g_err          <= !g_in_ram;
++g_err          <= 1'b0;
+
+== socgpu_strobes_kept: a waiting store's strobes reach the RAM with the GPU's address
+@soc/rv32_soc.v
+-wire [3:0]        ram_b_wstrb = g_gnt ? 4'b0000 : dbus_req_wstrb;
++wire [3:0]        ram_b_wstrb = dbus_req_wstrb;
+
+== socgpu_cpu_data_to_fb: the GPU's pixels carry the processor's write data
+@soc/soc_video.v
+-wire [3:0]       cpu_wdata = g_en ? g_wdata : wdata[3:0];
++wire [3:0]       cpu_wdata = wdata[3:0];
+
+== socgpu_cpu_addr_to_fb: the GPU's pixels go to the processor's address
+@soc/soc_video.v
+-wire [FB_AW-1:0] cpu_addr  = g_en ? g_addr : addr[FB_AW-1:0];
++wire [FB_AW-1:0] cpu_addr  = addr[FB_AW-1:0];
+
+== socgpu_ctrl_any_byte: a write to any byte of CTRL is taken as a write of its low byte
+@soc/soc_gpu.v
+-wire reg_wr   = reg_sel && reg_wstrb[0];
++wire reg_wr   = reg_sel && |reg_wstrb;
+
+== socgpu_list_byte_lane: the second byte of LIST is written with the first byte's strobe
+@soc/soc_gpu.v
+-if (reg_wstrb[1]) list[15:8]  <= reg_wdata[15:8];
++if (reg_wstrb[0]) list[15:8]  <= reg_wdata[15:8];
+
+== socgpu_regs_shifted: the GPU's registers answer with their neighbour's value
+@soc/rv32_soc.v
+-.reg_addr  (dbus_req_addr[3:2]),
++.reg_addr  (dbus_req_addr[3:2] ^ {1'b0, !dbus_req_wstrb[0]}),
+
+== socgpu_stall_everything: every request waits for a busy GPU
+@soc/rv32_soc.v
+-assign      d_stall  = GPU != 0 && gpu_busy && d_pix;
++assign      d_stall  = GPU != 0 && gpu_busy;

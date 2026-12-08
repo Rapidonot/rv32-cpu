@@ -1,4 +1,4 @@
-// gpu.v - a small graphics unit: fills, copies, and triangles with a depth
+// soc_gpu.v - a small graphics unit: fills, copies, and triangles with a depth
 // buffer, shading and textures, from a command list in memory.
 //
 // docs/GPU.md describes the commands; gpu/model/gpu_model.c is the
@@ -23,7 +23,7 @@
 // state machine, one pixel at a time, one to four cycles a pixel.
 `default_nettype none
 
-module gpu #(
+module soc_gpu #(
     parameter FB_W  = 160,
     parameter FB_H  = 120,
     parameter FB_AW = 15            // FB_W * FB_H <= 2**FB_AW
@@ -31,10 +31,11 @@ module gpu #(
     input  wire             clk,
     input  wire             rst,
     // Registers (word index): 0 CTRL, 1 LIST, 2 PC, 3 COUNT. A write takes
-    // effect at the clock edge; reads are combinational.
+    // effect at the clock edge; reads are combinational. CTRL is written by
+    // its low byte; LIST byte by byte.
     input  wire             reg_sel,
     input  wire [1:0]       reg_addr,
-    input  wire             reg_we,
+    input  wire [3:0]       reg_wstrb,
     input  wire [31:0]      reg_wdata,
     output reg  [31:0]      reg_rdata,
     // Memory, read only.
@@ -205,7 +206,7 @@ module gpu #(
 
     // ---------------------------------------------------------- registers
     assign busy = state != S_IDLE;
-    wire reg_wr   = reg_sel && reg_we;
+    wire reg_wr   = reg_sel && reg_wstrb[0];
     wire do_start = reg_wr && reg_addr == 2'd0 && reg_wdata[0] && !busy && !reg_wdata[1];
     wire do_stop  = reg_wr && reg_addr == 2'd0 && reg_wdata[1] && busy;
 
@@ -241,8 +242,12 @@ module gpu #(
             count   <= 32'd0;
             widx    <= 5'd0;
         end else begin
-            if (reg_wr && reg_addr == 2'd1)
-                list <= {reg_wdata[31:2], 2'b00};
+            if (reg_sel && reg_addr == 2'd1) begin
+                if (reg_wstrb[0]) list[7:0]   <= {reg_wdata[7:2], 2'b00};
+                if (reg_wstrb[1]) list[15:8]  <= reg_wdata[15:8];
+                if (reg_wstrb[2]) list[23:16] <= reg_wdata[23:16];
+                if (reg_wstrb[3]) list[31:24] <= reg_wdata[31:24];
+            end
             if (fb_we)
                 count <= count + 32'd1;
 

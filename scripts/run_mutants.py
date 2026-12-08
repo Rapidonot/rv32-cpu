@@ -19,7 +19,9 @@ then on the C programs that run on the whole SoC (`make
 soc-test`) and on the board design with its bootloader (`make board-test`).
 A mutant of a file under soc/ is tried on those last two and on the video
 device's test (`make video-test`) only: the other checks do not contain the
-SoC. Prints which caught it. Exits
+SoC. A mutant whose name starts with socgpu_ is in how the GPU sits in the
+SoC and is tried on `make gpu-soc-test` alone (the GPU by itself has its own
+mutants: tests/gpu_mutants.txt, `make gpu-mutants`). Prints which caught it. Exits
 non-zero if a mutant survives them all,
 or if a mutant no longer applies (the RTL changed; update tests/mutants.txt).
 rtl/ itself is never modified.
@@ -134,6 +136,9 @@ def main():
         checks = CHECKS + EXTRA
         if m["file"].startswith("soc/"):
             checks = [("soc", "soc-test"), ("video", "video-test"), ("board", "board-test")]
+        if m["name"].startswith("socgpu_"):
+            # How the GPU sits in the SoC: only this check has a GPU that draws.
+            checks = [("gpusoc", "gpu-soc-test")]
         if m["name"].startswith("s_"):
             # Logic that exists only with SUPERVISOR = 1: no other build has it.
             checks = [("smode", "smode-verilator")]
@@ -142,7 +147,7 @@ def main():
         if a.lua:
             checks = [("lua", "lua-rtl")]
         for label, goal in checks:
-            if (label, goal) in EXTRA and caught and m["name"] != BASELINE:
+            if (label, goal) in EXTRA and caught and not m["name"].endswith(BASELINE):
                 break
             r = subprocess.run(["make", "-C", str(ROOT), goal, f"RTL_DIR={work / 'rtl'}",
                                 f"SOC_DIR={work / 'soc'}",
@@ -161,7 +166,7 @@ def main():
                     return "BROKEN", f"'{goal}' hit an infrastructure error: {sign} (see {work}/{label}.log)"
             if r.returncode != 0:
                 # A mutant that does not even build proves nothing.
-                if not any(sign in r.stdout for sign in ("passed", "seeds match", "SoC program", "Dhrystone", "Board, ", "Video test", "OS ktest", "Lua s")):
+                if not any(sign in r.stdout for sign in ("passed", "seeds match", "SoC program", "Dhrystone", "Board, ", "Video test", "OS ktest", "Lua s", "GPU in the SoC")):
                     return "BROKEN", f"'{goal}' did not run (see {work}/{label}.log)"
                 caught.append(label)
                 if a.first:
@@ -170,7 +175,11 @@ def main():
             return "CAUGHT", f"by {', '.join(caught):30} ({m['desc']})"
         return "SURVIVED", f"({m['desc']})"
 
-    status, msg = one({"name": BASELINE, "desc": "the RTL as it is", "file": "rtl/rv32_core.v"})
+    # (When only socgpu_ mutants are asked for, the baseline goes through
+    # their one check and no other.)
+    gpu_only = bool(mutants) and all(m["name"].startswith("socgpu_") for m in mutants)
+    status, msg = one({"name": "socgpu_" + BASELINE if gpu_only else BASELINE, "desc": "the RTL as it is",
+                       "file": "rtl/rv32_core.v"})
     if status != "SURVIVED":
         sys.exit(f"error: the unchanged RTL does not pass in the mutant machinery: {status} {msg}\n"
                  f"       (logs in {base / BASELINE}); no mutant result would mean anything")

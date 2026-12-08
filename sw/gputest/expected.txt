@@ -1,0 +1,13 @@
+registers: ctrl 0 list 0 count 0
+fills, blits, copies: ctrl 0, 29896 pixels
+triangles: ctrl 0, 34439 pixels
+beside the GPU: sum 6e0b0ae0, size 7800a0, pixel 9, ctrl 0, 34176 pixels
+list at the UART: ctrl 2 pc 10000000
+list register: 0
+not a command: ctrl 2 pc +4
+blit from nowhere: ctrl 2, 0 pixels
+list register after two bytes: abfc, the rest kept
+after writes beside CTRL's low byte: ctrl 2
+faults: 2
+after a stop: ctrl 0, 25347 pixels
+[exit 0]

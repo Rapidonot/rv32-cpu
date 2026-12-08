@@ -1,12 +1,12 @@
-# Deliberate bugs in the GPU (gpu/rtl/gpu.v), to prove that 'make gpu-test'
+# Deliberate bugs in the GPU (soc/soc_gpu.v), to prove that 'make gpu-test'
 # can fail. 'make gpu-mutants' (scripts/gpu_test.py --mutants) applies each
-# to a copy of gpu/rtl, builds the testbench from the copy and requires at
+# to a copy of soc/soc_gpu.v, builds the testbench from the copy and requires at
 # least one case to differ from the reference model. A mutant nobody
 # catches is a hole in the tests: fix the tests, never delete the mutant.
 #
 # Format as tests/mutants.txt:
 #   == <name>: <what the bug is>
-#   -<a line fragment that occurs exactly once in gpu/rtl/gpu.v>
+#   -<a line fragment that occurs exactly once in soc/soc_gpu.v>
 #   +<its replacement>
 
 # ------------------------------------------------------------------- lists
@@ -36,16 +36,16 @@
 +if (m_err)
 
 == gpu_list_low_bits: LIST keeps its two low bits
--list <= {reg_wdata[31:2], 2'b00};
-+list <= reg_wdata;
+-list[7:0]   <= {reg_wdata[7:2], 2'b00};
++list[7:0]   <= reg_wdata[7:0];
 
 == gpu_start_when_busy: writing start restarts a busy GPU
 -wire do_start = reg_wr && reg_addr == 2'd0 && reg_wdata[0] && !busy && !reg_wdata[1];
 +wire do_start = reg_wr && reg_addr == 2'd0 && reg_wdata[0] && !reg_wdata[1];
 
 == gpu_list_followed: a busy GPU follows a write to LIST
--if (reg_wr && reg_addr == 2'd1)
-+if (reg_wr && reg_addr == 2'd1) pc <= reg_wdata; if (reg_wr && reg_addr == 2'd1)
+-if (reg_sel && reg_addr == 2'd1) begin
++if (reg_sel && reg_addr == 2'd1) pc <= reg_wdata; if (reg_sel && reg_addr == 2'd1) begin
 
 == gpu_stop_ignored: stop does nothing
 -wire do_stop  = reg_wr && reg_addr == 2'd0 && reg_wdata[1] && busy;

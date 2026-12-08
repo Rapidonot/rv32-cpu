@@ -76,7 +76,9 @@
  * tb/tb_soc.v records a frame from the video signals; scripts/os_gfx.py
  * compares the two). FRAME and STATUS follow the count of instructions as
  * they follow the clock in the RTL: not comparable. +video=0 leaves the
- * device out. The image is a program for the SoC such as the operating
+ * device out. The GPU is there too (gpu/model/gpu_model.c behind the
+ * registers of soc/soc_gpu.v; +gpu=0 leaves it out): it draws a list at
+ * once, so a program never sees it busy here. The image is a program for the SoC such as the operating
  * system in os/. Time exists here: mtime counts executed instructions, the
  * timer interrupt is mtime >= mtimecmp, and an interrupt is taken as soon
  * as it is pending and enabled. WFI with nothing pending moves mtime
@@ -98,6 +100,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../gpu/model/gpu_model.h"
 
 #define RAM_BASE  0x80000000u
 #define RAM_WORDS (1u << 18)
@@ -289,6 +292,24 @@ static void frame_dump(void) {
 }
 
 static uint64_t mtime64(void) { return (uint64_t)mtime[1] << 32 | mtime[0]; }
+
+/* The GPU (soc/soc_gpu.v, docs/GPU.md): gpu/model/gpu_model.c behind its
+ * four registers. A list is drawn the moment it is started: here the GPU
+ * is never seen busy, and never stopped. It draws into the video device's
+ * framebuffer and reads RAM, nothing else. */
+#define GPU_ADDR 0x20040000u
+static int       gpu = 1;           /* +gpu= */
+static gpu_model gpu_m;
+static uint32_t  gpu_list;          /* LIST as written */
+static int in_gpu(uint32_t addr) { return soc && video && gpu && (uint32_t)(addr - GPU_ADDR) < 16; }
+static int gpu_read(void *ctx, uint32_t addr, uint32_t *data);
+static void gpu_start(void) {
+    gpu_m.read = gpu_read;
+    gpu_m.list = gpu_list;
+    memcpy(gpu_m.fb, fb_pix, sizeof fb_pix);
+    gpu_model_run(&gpu_m);
+    memcpy(fb_pix, gpu_m.fb, sizeof fb_pix);
+}
 
 /* +uart_idle: a line is waiting for silence. One that starts with "^~"
  * does not need a prompt before it. */
@@ -497,7 +518,13 @@ static int soc_special(uint32_t addr) {     /* registers that are not plain word
 }
 static int mapped(uint32_t addr) {
     return in_ram(addr) || dev_word(addr & ~3u) != NULL || soc_special(addr) || in_disk(addr) ||
-           in_fb(addr) || in_vreg(addr);
+           in_fb(addr) || in_vreg(addr) || in_gpu(addr);
+}
+static int gpu_read(void *ctx, uint32_t addr, uint32_t *data) {
+    (void)ctx;
+    if (!in_ram(addr)) return 1;
+    memcpy(data, ram + (addr - RAM_BASE), 4);      /* the host is little-endian, as everywhere here */
+    return 0;
 }
 
 /* ---- address translation (Sv32) ------------------------------------------ */
@@ -620,6 +647,16 @@ static uint32_t read_byte(uint32_t addr) {          /* addr is physical and mapp
         }
         return (w >> (8 * (addr & 3))) & 0xff;              /* the palette reads as 0 */
     }
+    if (in_gpu(addr)) {
+        uint32_t w = 0;
+        switch ((addr - GPU_ADDR) >> 2) {
+        case 0: w = gpu_m.ctrl; break;
+        case 1: w = gpu_list & ~3u; break;
+        case 2: w = gpu_m.pc; break;
+        case 3: w = gpu_m.count; break;
+        }
+        return (w >> (8 * (addr & 3))) & 0xff;
+    }
     if (soc_special(addr)) {
         uint32_t w = 0;
         if ((addr & ~3u) == DISK_SIZE_REG) w = disk_bytes;
@@ -658,6 +695,13 @@ static void write_byte(uint32_t addr, uint32_t v) { /* addr is mapped */
             *w = (*w & ~(0xffu << sh)) | ((v & 0xff) << sh);
             *w &= 0xfff;
         }
+        return;
+    }
+    if (in_gpu(addr)) {
+        uint32_t off = addr - GPU_ADDR;
+        int sh = 8 * (addr & 3);
+        if (off == 0 && (v & 3) == 1) gpu_start();          /* CTRL is its low byte */
+        if (off >= 4 && off < 8) gpu_list = (gpu_list & ~(0xffu << sh)) | ((v & 0xff) << sh);
         return;
     }
     if (soc_special(addr)) {
@@ -798,6 +842,8 @@ int main(int argc, char **argv) {
     if (typed) uart_typed = typed;
     const char *videoarg = arg_val(argc, argv, "+video=");
     if (videoarg) video = atoi(videoarg) != 0;
+    const char *gpuarg = arg_val(argc, argv, "+gpu=");
+    if (gpuarg) gpu = atoi(gpuarg) != 0;
     frames_prefix = arg_val(argc, argv, "+frames=");
     const char *gaparg = arg_val(argc, argv, "+uart_gap=");
     if (gaparg) UART_GAP = strtoull(gaparg, NULL, 10);

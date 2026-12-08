@@ -75,6 +75,7 @@ module tb_soc (
     parameter        DISK_WORDS  = 524288;  // 2 MiB
     parameter        DISK_AW     = 19;
     parameter        VMODE       = 0;
+    parameter        GPU         = 1;       // the GPU is there, as the video device is
 
     wire       uart_tx;
     reg        uart_rx;             // the line into the SoC, driven below
@@ -100,6 +101,7 @@ module tb_soc (
         .SUPERVISOR  (SUPERVISOR),
         .DISK        (1),
         .VIDEO       (1),
+        .GPU         (GPU),
         .FB_W        (VMODE == 0 ? 160 : 20),
         .FB_H        (VMODE == 0 ? 120 : 8),
         .FB_AW       (VMODE == 0 ? 15  : 8),

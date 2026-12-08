@@ -128,9 +128,9 @@ PSEEDS   ?= 0:200
 IVTOP    ?=
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: gpu-test gpu-mutants gpu-soc-test gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
-check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test os-check
+check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check
 	@echo "CHECK PASSED"
 
 lint:
@@ -158,8 +158,10 @@ lint:
 	@# (its Gowin cells come from this project's simulation models).
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 --top-module rv32_soc $(RTL) $(SOC)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 -DVIDEO_LINT --top-module tn9k_video_top $(FPGA_VIDEO) tb/gowin_video_sim.v $(RTL) $(SOC)
-	@# The GPU (roadmap G1), which is not in the SoC yet.
-	verilator --lint-only -Wall --top-module gpu gpu/rtl/gpu.v
+	@# The GPU (roadmap G1) alone, and the SoC with it.
+	verilator --lint-only -Wall --top-module soc_gpu soc/soc_gpu.v
+	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 -GGPU=1 --top-module rv32_soc $(RTL) $(SOC)
+	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 -GGPU=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(RTL) $(SOC)
 
 sim: $(BUILD)/sim/Vtb_top
 $(BUILD)/sim/Vtb_top: $(RTL) $(TB) tb/sim_main.cpp
@@ -269,6 +271,13 @@ gpu-test:
 gpu-mutants:
 	python3 scripts/gpu_test.py --mutants
 
+# The GPU in the SoC (scripts/gpu_soc_test.py): sw/gputest draws with it
+# beside the processor; its output and its pictures, from the RTL's video
+# signals, must be the reference model's.
+gpu-soc-test: ref sim-soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
+	python3 scripts/gpu_soc_test.py
+
 # The game's rules compiled for the host (os/tests/lampshost.c): each rule
 # on a small town, and the keys in os/tests/lamps_solution.txt (one line
 # per level, found by that file's planner) must clear every level with the
@@ -369,9 +378,9 @@ profile: sim-soc
 	python3 scripts/profile.py $(PROG)
 
 ref: $(BUILD)/ref/rv32_ref
-$(BUILD)/ref/rv32_ref: ref/rv32_ref.c
+$(BUILD)/ref/rv32_ref: ref/rv32_ref.c gpu/model/gpu_model.c gpu/model/gpu_model.h
 	@mkdir -p $(BUILD)/ref
-	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -o $@ $<
+	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -o $@ ref/rv32_ref.c gpu/model/gpu_model.c
 
 isa-ref: ref
 	python3 scripts/run_isa_tests.py --sim ref
