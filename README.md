@@ -49,6 +49,17 @@ The demo (`sw/demo`) as recorded from the simulated video output by
 Each frame is what a monitor on the SoC's video signals would show, reduced
 to the framebuffer's pixels. It has not run on hardware.
 
+![The game in the operating system: lamps lighting a town](docs/os-lamps.gif)
+![The console drawn on the framebuffer](docs/os-console.png)
+
+The operating system on the same framebuffer ([docs/OS.md](docs/OS.md),
+"Graphics"): the first level of its game, `lamps`, played by the keys of a
+planner, and its console as a terminal of 20 lines of 40 characters. These
+are the reference model's framebuffer, written by `scripts/os_gfx.py
+--docs`; `make gfx-test` requires them to be what the tree draws and
+compares the same sessions' pictures with the RTL's video output. Not seen
+on a monitor either.
+
 ## Try it
 
 ```
@@ -72,7 +83,8 @@ make synth         # the Tang Nano 9K bitstream and its size and timing report (
 | `make bench` | Dhrystone, CoreMark and eight smaller riscv-tests benchmarks on the simulated SoC, two multipliers, with and without compressed code: checks their results, prints cycle counts, DMIPS/MHz and CoreMark iterations/s per MHz, and fails if a cycle count exceeds its budget in `tests/perf_budget.txt` |
 | `make mulslow` | ISA, directed and random checks on the core built with the four-bit iterative multiplier and without branch prediction (`MUL_FAST=0 BPRED=0`) |
 | `make smode` | the core built with supervisor and user modes and Sv32 paging (`SUPERVISOR=1`), on both simulators: all ISA suites again plus `rv32si` and the official tests in the `v` environment (user mode under paging); the directed tests with those for supervisor mode; the random programs; 200 random paging programs in machine, supervisor and user mode with page faults of every kind and interrupts (`scripts/gen_random_s.py`), with and without bus wait states |
-| `make os-check` | the operating system ([docs/OS.md](docs/OS.md)): the kernel's test suite booted as the first process on the reference model's SoC and on the RTL of the SoC (Verilator), and a short session on Icarus; the console output must equal `os/tests/*.expected`; the filesystem's tests (restart, stress, power loss); `make os-test` and `make lua-test` |
+| `make os-check` | the operating system ([docs/OS.md](docs/OS.md)): the kernel's test suite booted as the first process on the reference model's SoC and on the RTL of the SoC (Verilator), and a short session on Icarus; the console output must equal `os/tests/*.expected`; the filesystem's tests (restart, stress, power loss); `make os-test`, `make gfx-test` and `make lua-test` |
+| `make gfx-test` | the console drawn on the framebuffer, the video device in a program's address space and the game: sessions typed at the booted system, every picture compared with a stored one, from the reference model's framebuffer and from the RTL's video signals (`scripts/os_gfx.py`); the game's rules on the host |
 | `make os-test` | sessions at the shell: the system boots from its disk, lines are typed at it (pipes, redirection, scripts, jobs, control-C, the editor), and the console output must equal `os/tests/sessions/*.expected`, on the reference model and on the RTL |
 | `make lua-test` | Lua's own test suite inside the operating system (31 files on the reference model, 6 on the RTL) and two sessions with Lua on the disk; `make lua-test-full` (not in the gate) runs `testes/all.lua` in one go on the reference model |
 | `make os-mutants` | not in the gate (well over an hour: the filesystem ones each run power cuts): each of the 174 bugs in `tests/os_mutants.txt` must make the kernel's tests, the filesystem's tests, the sessions or Lua's test suite fail |
@@ -106,14 +118,14 @@ them.
 | `soc/` | system on chip around it: RAM, boot ROM, UART, timer, GPIO, video ([docs/SOC.md](docs/SOC.md)) |
 | `fpga/tangnano9k/` | top levels and pin constraints for the Sipeed Tang Nano 9K, plain and with HDMI output, three fallback variants, and a diagnostic design ([docs/FPGA.md](docs/FPGA.md)) |
 | `january/` | the kit for the day the board arrives: [START_HERE.md](january/START_HERE.md), prebuilt bitstreams and programs with manifests, the bring-up ladder's designs and tests |
-| `os/` | the operating system: machine-mode firmware (`fw/`), kernel (`kernel/`), C library (`libc/`), shell, tools and editor (`bin/`), init and the kernel's tests (`user/`), expected console output and the typed sessions (`tests/`) ([docs/OS.md](docs/OS.md)) |
+| `os/` | the operating system: machine-mode firmware (`fw/`), kernel (`kernel/`), C library (`libc/`), shell, tools, editor and the game (`bin/`), init and the kernel's tests (`user/`), expected console output and the typed sessions (`tests/`) ([docs/OS.md](docs/OS.md)) |
 | `sw/` | C runtime (crt0, linker script, small libc), programs for the SoC, and the bootloader (`sw/boot`) |
 | `ref/` | reference model in C: the golden model the RTL is compared with; with `+soc=1` a model of the whole SoC that boots the operating system |
 | `tb/` | simulation testbenches (Verilator and Icarus) for the core, the SoC and the board designs; a frame recorder and a DVI receiver for the video output; simulation models of the Gowin block RAM, PLL, clock divider and serialiser cells |
 | `tests/` | ISA suite list, skip list (empty), directed tests, mutant lists (RTL; operating system), cycle budgets, coverage waivers, two header stubs for the `v` test environment |
 | `formal/` | riscv-formal wrapper and configuration for the core |
 | `scripts/` | setup, test runners, the two random program generators (instruction set; privilege and paging), trace comparison, coverage and statistics, formal runs, profiler, synthesis, video and demo checks, the January kit, `upload.py` for the board |
-| `docs/` | architecture of the core, memory map of the SoC, the operating system, what the formal checks prove, the FPGA builds, the demo's animation |
+| `docs/` | architecture of the core, memory map of the SoC, the operating system, what the formal checks prove, the FPGA builds, the demo's animation, pictures of the operating system's screen |
 | `third_party/riscv-tests/` | official test sources and test environments (`p`, and `v` for virtual memory), unmodified |
 | `third_party/coremark/` | CoreMark benchmark sources, unmodified |
 
