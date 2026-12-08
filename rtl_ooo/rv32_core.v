@@ -68,6 +68,11 @@
 `ifndef OOO_FETCH
 `define OOO_FETCH 1
 `endif
+// How many instructions may be renamed in one cycle (1 to 4; more than
+// one needs the core's own fetch unit).
+`ifndef OOO_DISPATCH_W
+`define OOO_DISPATCH_W 4
+`endif
 // How many instructions may retire in one cycle (1 to 8).
 `ifndef OOO_RETIRE_W
 `define OOO_RETIRE_W 4
@@ -105,6 +110,9 @@ module rv32_core #(
     // The front end (docs/OOO.md, "The front end"): the core's own fetch
     // unit with a cache of 2^IC_BITS lines of 32 bytes, or the pipeline's.
     parameter        OWN_FETCH = `OOO_FETCH,
+    // Instructions renamed in one cycle, at most (docs/OOO.md, "Renaming
+    // several").
+    parameter        DISPATCH_W = `OOO_DISPATCH_W,
     parameter        IC_BITS = 9,
     parameter        GH = 64,
     // Where a load may be made before it is known to retire: physical
@@ -192,7 +200,6 @@ module rv32_core #(
     // =================================================================
     reg [RB-1:0] head, tail;
     reg [RB:0]   count;
-    wire         rob_full  = count == NR[RB:0];
     wire         rob_empty = count == {(RB+1){1'b0}};
 
     reg [31:0]   r_pc    [0:NR-1];
@@ -246,7 +253,6 @@ module rv32_core #(
     // returns to when everything younger is dropped.
     reg [PB-1:0] fl [0:NP-1];
     reg [PB:0]   fl_head, fl_chead, fl_tail;
-    wire         fl_empty = fl_head == fl_tail;
 
     // =================================================================
     // Flush (decided at retirement, below)
@@ -291,11 +297,16 @@ module rv32_core #(
     wire        dispatch;
 
     wire ic_clear;
+    // Up to four instructions from the fetch unit, the oldest in slot 0.
+    wire [3:0]   f_valid, f_err;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [3:0]   f_err2;                // (slot 0's is id_fetch_err2)
+    /* verilator lint_on UNUSEDSIGNAL */
+    wire [127:0] f_pc, f_raw;
+    wire [2:0]   nd;                    // how many of them are renamed in this cycle
     generate
         if (OWN_FETCH != 0) begin : own_fetch
             // Four are cut from the buffer; the core takes the first.
-            wire [3:0]   o_valid, o_err, o_err2;
-            wire [127:0] o_pc, o_insn;
             ooo_fetch #(.RESET_PC(RESET_PC), .RVC(RVC), .FW(4), .IC_BITS(IC_BITS)) fetch (
                 .clk         (clk),
                 .rst         (rst),
@@ -304,7 +315,7 @@ module rv32_core #(
                 .flush_pc    (f_flush_pc),
                 .redirect    (id_pred),
                 .redirect_pc (id_target),
-                .take        ({2'd0, dispatch}),
+                .take        (nd),
                 .ic_clear    (ic_clear),
                 .priv        (priv),
                 .req_valid   (fq_valid),
@@ -314,21 +325,23 @@ module rv32_core #(
                 .rsp_err     (fr_err),
                 .rsp_rdata   (fr_rdata),
                 .rsp_word    (if_rsp_word),
-                .out_valid   (o_valid),
-                .out_pc      (o_pc),
-                .out_insn    (o_insn),
-                .out_err     (o_err),
-                .out_err2    (o_err2)
+                .out_valid   (f_valid),
+                .out_pc      (f_pc),
+                .out_insn    (f_raw),
+                .out_err     (f_err),
+                .out_err2    (f_err2)
             );
-            assign if_valid      = o_valid[0];
-            assign id_pc         = o_pc[31:0];
-            assign id_raw        = o_insn[31:0];
-            assign id_fetch_err  = o_err[0];
-            assign id_fetch_err2 = o_err2[0];
-            /* verilator lint_off UNUSEDSIGNAL */
-            wire unused_f = &{1'b0, o_valid[3:1], o_err[3:1], o_err2[3:1], o_pc[127:32], o_insn[127:32], 1'b0};
-            /* verilator lint_on UNUSEDSIGNAL */
+            assign if_valid      = f_valid[0];
+            assign id_pc         = f_pc[31:0];
+            assign id_raw        = f_raw[31:0];
+            assign id_fetch_err  = f_err[0];
+            assign id_fetch_err2 = f_err2[0];
         end else begin : their_fetch
+            assign f_valid = {3'd0, if_valid};
+            assign f_pc    = {96'd0, id_pc};
+            assign f_raw   = {96'd0, id_raw};
+            assign f_err   = {3'd0, id_fetch_err};
+            assign f_err2  = {3'd0, id_fetch_err2};
         rv32_fetch #(.RESET_PC(RESET_PC), .RVC(RVC)) fetch (
             .clk       (clk),
             .rst       (rst),
@@ -403,7 +416,6 @@ module rv32_core #(
         end
     endgenerate
 
-    wire        id_valid = if_valid;
     wire        id_is_c = (RVC != 0) && id_raw[1:0] != 2'b11;
     wire [31:0] id_expanded;
     wire        id_c_illegal;
@@ -490,7 +502,7 @@ module rv32_core #(
         if (BPRED != 0 && (BP_TAGE != 0 || BP_IND != 0)) begin : bp
             ooo_bpred #(.GH(GH)) bpred (
                 .clk          (clk),
-                .p_pc         (id_pc),
+                .p_pc         (c_pc),
                 .p_ghr        (ghr),
                 .p_known      (bp_known),
                 .p_taken      (bp_taken),
@@ -510,23 +522,32 @@ module rv32_core #(
             assign bp_ind_target = 32'd0;
         end
     endgenerate
+    // The one branch or jump of the group renamed in this cycle (c_v:
+    // there is one; it is in slot kc, the last of the group).
+    reg         c_v;
+    reg  [1:0]  kc;
+    wire [31:0] c_pc     = f_pc[{kc, 5'd0} +: 32];
+    wire [31:0] c_imm    = s_imm[{kc, 5'd0} +: 32];
+    wire [4:0]  c_rd     = s_rd[{1'b0, kc, 2'd0} + {3'd0, kc} +: 5];
+    wire [4:0]  c_rs1    = s_rs1raw[{1'b0, kc, 2'd0} + {3'd0, kc} +: 5];
+    wire        c_jal    = s_jal[kc], c_jalr = s_jalr[kc], c_branch = s_branch[kc];
+    wire [31:0] c_pc_next = c_pc + (s_c[kc] ? 32'd2 : 32'd4);
     // Calls and returns, by the registers the calling convention uses
     // (the unprivileged specification's table of hints for JALR).
-    wire       id_rd_link  = id_rd == 5'd1 || id_rd == 5'd5;
-    wire       id_rs1_link = id_rs1 == 5'd1 || id_rs1 == 5'd5;
-    wire       id_push = (BPRED != 0) && (BP_RAS != 0) && !id_trap && (id_is_jal || id_is_jalr) && id_rd_link;
-    wire       id_pop  = (BPRED != 0) && (BP_RAS != 0) && !id_trap && id_is_jalr && id_rs1_link &&
-                         !(id_rd_link && id_rd == id_rs1);
+    wire       id_rd_link  = c_rd == 5'd1 || c_rd == 5'd5;
+    wire       id_rs1_link = c_rs1 == 5'd1 || c_rs1 == 5'd5;
+    wire       id_push = (BPRED != 0) && (BP_RAS != 0) && c_v && (c_jal || c_jalr) && id_rd_link;
+    wire       id_pop  = (BPRED != 0) && (BP_RAS != 0) && c_v && c_jalr && id_rs1_link &&
+                         !(id_rd_link && c_rd == c_rs1);
     wire [RAS_BITS-1:0] ras_top = ras_sp - {{(RAS_BITS-1){1'b0}}, 1'b1};
     wire       id_ret_ok  = id_pop && ras_v[ras_top];
-    wire       id_ind_ok  = (BP_IND != 0) && id_is_jalr && !id_pop && bp_ind_hit;
+    wire       id_ind_ok  = (BP_IND != 0) && c_v && c_jalr && !id_pop && bp_ind_hit;
     // The direction of a branch: the tables', if they know it; else
     // backward taken, as in the pipeline.
-    wire       id_dir     = ((BP_TAGE != 0) && bp_known) ? bp_taken : id_imm[31];
-    assign     id_pred    = (BPRED != 0) && id_valid && !id_trap &&
-                            (id_is_jal || (id_is_branch && id_dir) || id_ret_ok || id_ind_ok);
-    assign     id_target  = id_ret_ok ? ras[ras_top] : id_ind_ok ? bp_ind_target : id_pc + id_imm;
-    wire [31:0] id_pc_next = id_pc + (id_is_c ? 32'd2 : 32'd4);
+    wire       id_dir     = ((BP_TAGE != 0) && bp_known) ? bp_taken : c_imm[31];
+    assign     id_pred    = (BPRED != 0) && c_v &&
+                            (c_jal || (c_branch && id_dir) || id_ret_ok || id_ind_ok);
+    assign     id_target  = id_ret_ok ? ras[ras_top] : id_ind_ok ? bp_ind_target : c_pc + c_imm;
     wire [RAS_BITS-1:0] ras_sp_after = ras_sp + {{(RAS_BITS-1){1'b0}}, id_push && !id_pop} -
                                                 {{(RAS_BITS-1){1'b0}}, id_pop && !id_push};
     wire       id_fetch_pf = S && (id_fetch_err2 ? id_raw[16] : id_raw[0]);
@@ -541,22 +562,186 @@ module rv32_core #(
     // ... and of those, the ones behind which nothing is of use, because
     // they drop everything younger when they retire:
     wire id_stops   = id_trap || id_is_csr || id_is_mret || id_is_sret || id_is_sfence || id_is_fencei;
-    wire [1:0] id_kind = id_is_muldiv ? K_MD : id_is_load ? K_LOAD : id_is_store ? K_STORE : K_ALU;
     wire id_dest    = !id_trap && id_rd_wen && id_rd != 5'd0;
     wire [4:0] id_s1 = (!id_trap && id_uses_rs1) ? id_rs1 : 5'd0;
     wire [4:0] id_s2 = (!id_trap && id_uses_rs2) ? id_rs2 : 5'd0;
+
+    // ---- the instructions behind the first (docs/OOO.md, "Renaming
+    // several"). Slots 1 to 3 are decoded like slot 0, and are renamed in
+    // the same cycle only if they are ordinary instructions: nothing that
+    // traps and nothing that is done at the head of the buffer. Anything
+    // else waits until it is in slot 0.
+    wire [3:0]   s_ok, s_c, s_dest, s_load, s_store, s_lui, s_auipc, s_jal, s_jalr, s_branch, s_aimm, s_aalt,
+                 s_md, s_athead;
+    wire [127:0] s_insn, s_imm;
+    wire [19:0]  s_rd, s_s1, s_s2, s_rs1raw;
+    wire [11:0]  s_f3;
+    assign s_ok[0]         = 1'b1;
+    assign s_c[0]          = id_is_c;
+    assign s_dest[0]       = id_dest;
+    assign s_load[0]       = id_is_load;
+    assign s_store[0]      = id_is_store;
+    assign s_lui[0]        = id_is_lui;
+    assign s_auipc[0]      = id_is_auipc;
+    assign s_jal[0]        = id_is_jal && !id_trap;
+    assign s_jalr[0]       = id_is_jalr && !id_trap;
+    assign s_branch[0]     = id_is_branch && !id_trap;
+    assign s_aimm[0]       = id_alu_imm;
+    assign s_aalt[0]       = id_alu_alt;
+    assign s_md[0]         = id_is_muldiv;
+    assign s_athead[0]     = id_at_head;
+    assign s_insn[31:0]    = id_insn;
+    assign s_imm[31:0]     = id_imm;
+    assign s_rd[4:0]       = id_rd;
+    assign s_s1[4:0]       = id_s1;
+    assign s_s2[4:0]       = id_s2;
+    assign s_rs1raw[4:0]   = id_rs1;
+    assign s_f3[2:0]       = id_funct3;
+    genvar gs;
+    generate
+        for (gs = 1; gs < 4; gs = gs + 1) begin : xdec
+            wire [31:0] x_raw = f_raw[32*gs +: 32];
+            wire        x_c   = (RVC != 0) && x_raw[1:0] != 2'b11;
+            wire [31:0] x_exp;
+            wire        x_c_illegal, x_illegal;
+            rv32_cexpand cexpand (
+                .c       (x_raw[15:0]),
+                .insn    (x_exp),
+                .illegal (x_c_illegal)
+            );
+            wire [31:0] x_dec = x_c ? x_exp : x_raw;
+            wire        x_csr, x_ecall, x_ebreak, x_mret, x_sret, x_wfi, x_sfence, x_fencei, x_lr, x_sc, x_amo;
+            wire        x_u1, x_u2, x_wen;
+            wire [4:0]  x_rs1, x_rs2, x_rd;
+            /* verilator lint_off UNUSEDSIGNAL */
+            wire        x_csrw, x_csri;     // (a CSR instruction is never taken here)
+            /* verilator lint_on UNUSEDSIGNAL */
+            rv32_decode #(.SUPERVISOR(SUPERVISOR)) decode (
+                .insn      (x_dec),
+                .csr_exists(1'b0),
+                .is_csr    (x_csr),
+                .csr_writes(x_csrw),
+                .csr_imm   (x_csri),
+                .is_ecall  (x_ecall),
+                .is_ebreak (x_ebreak),
+                .is_mret   (x_mret),
+                .is_sret   (x_sret),
+                .is_wfi    (x_wfi),
+                .is_sfence (x_sfence),
+                .illegal   (x_illegal),
+                .rs1       (x_rs1),
+                .rs2       (x_rs2),
+                .rd        (x_rd),
+                .uses_rs1  (x_u1),
+                .uses_rs2  (x_u2),
+                .rd_wen    (x_wen),
+                .imm       (s_imm[32*gs +: 32]),
+                .is_lui    (s_lui[gs]),
+                .is_auipc  (s_auipc[gs]),
+                .is_jal    (s_jal[gs]),
+                .is_jalr   (s_jalr[gs]),
+                .is_branch (s_branch[gs]),
+                .is_load   (s_load[gs]),
+                .is_store  (s_store[gs]),
+                .is_fencei (x_fencei),
+                .is_muldiv (s_md[gs]),
+                .is_lr     (x_lr),
+                .is_sc     (x_sc),
+                .is_amo    (x_amo),
+                .alu_imm   (s_aimm[gs]),
+                .alu_alt   (s_aalt[gs]),
+                .funct3    (s_f3[3*gs +: 3])
+            );
+            assign s_ok[gs]     = !(f_err[gs] || x_illegal || (x_c && x_c_illegal) || x_ecall || x_ebreak ||
+                                    x_csr || x_mret || x_sret || x_wfi || x_sfence || x_fencei ||
+                                    x_lr || x_sc || x_amo);
+            assign s_c[gs]      = x_c;
+            assign s_athead[gs] = 1'b0;
+            assign s_insn[32*gs +: 32]  = x_c ? {16'd0, x_raw[15:0]} : x_raw;
+            assign s_rd[5*gs +: 5]      = x_rd;
+            assign s_rs1raw[5*gs +: 5]  = x_rs1;
+            assign s_dest[gs]           = x_wen && x_rd != 5'd0;
+            assign s_s1[5*gs +: 5]      = x_u1 ? x_rs1 : 5'd0;
+            assign s_s2[5*gs +: 5]      = x_u2 ? x_rs2 : 5'd0;
+        end
+    endgenerate
 
     // After an instruction that will drop everything behind it, nothing
     // more is taken in until it has.
     reg  halt;
     reg  [4:0] iq_n;                    // entries in the issue queue
-    wire iq_full = iq_n == IQ_SIZE[4:0];
-    assign dispatch = id_valid && !flush && !halt && !rob_full && !(id_dest && fl_empty) &&
-                      !(!id_at_head && iq_full);
+    // The group: as many of the slots, from the first, as are there, may
+    // be taken, and have room: an entry in the buffer, a free register if
+    // one is written, an entry in the issue queue if one is needed. It
+    // ends behind a branch or jump (one prediction a cycle) and behind an
+    // instruction that is done at the head (always slot 0, alone).
+    wire [PB:0] fl_free = fl_tail - fl_head;
+    reg  [3:0]  go;
+    reg  [2:0]  g_n, g_dst, g_iq;
+    reg         g_open;
+    integer     gk;
+    always @* begin
+        go = 4'd0; g_n = 3'd0; g_dst = 3'd0; g_iq = 3'd0; kc = 2'd0; c_v = 1'b0;
+        g_open = !flush && !halt;
+        for (gk = 0; gk < 4; gk = gk + 1) begin
+            if (g_open && gk < DISPATCH_W && f_valid[gk] && s_ok[gk] &&
+                count + {{(RB-2){1'b0}}, g_n} < NR[RB:0] &&
+                (!s_dest[gk] || {{(PB-2){1'b0}}, g_dst} < fl_free) &&
+                (s_athead[gk] || iq_n + {2'd0, g_iq} < IQ_SIZE[4:0])) begin
+                go[gk] = 1'b1;
+                g_n    = g_n + 3'd1;
+                if (s_dest[gk])    g_dst = g_dst + 3'd1;
+                if (!s_athead[gk]) g_iq  = g_iq + 3'd1;
+                if (s_jal[gk] || s_jalr[gk] || s_branch[gk]) begin
+                    kc = gk[1:0];
+                    c_v = 1'b1;
+                    g_open = 1'b0;
+                end
+                if (s_athead[gk])
+                    g_open = 1'b0;
+            end else begin
+                g_open = 1'b0;
+            end
+        end
+    end
+    assign nd       = g_n;
+    assign dispatch = go[0];
 
-    wire [PB-1:0] new_preg = fl[fl_head[PB-1:0]];
-    wire [PB-1:0] id_ps1   = rat[id_s1];
-    wire [PB-1:0] id_ps2   = rat[id_s2];
+    // Renaming: sources from the table, or from an instruction earlier
+    // in the same group that writes that register (then not ready yet);
+    // destinations from the free list, in order.
+    reg  [4*PB-1:0] n_ps1, n_ps2, n_op, n_np;
+    reg  [3:0]      n_in1, n_in2;
+    reg  [2:0]      n_d;
+    integer         rk, rj;
+    always @* begin
+        n_d = 3'd0;
+        n_ps1 = {(4*PB){1'b0}}; n_ps2 = {(4*PB){1'b0}}; n_op = {(4*PB){1'b0}}; n_np = {(4*PB){1'b0}};
+        n_in1 = 4'd0; n_in2 = 4'd0;
+        for (rk = 0; rk < 4; rk = rk + 1) begin
+            n_np[PB*rk +: PB]  = fl[fl_head[PB-1:0] + {{(PB-3){1'b0}}, n_d}];
+            n_ps1[PB*rk +: PB] = rat[s_s1[5*rk +: 5]];
+            n_ps2[PB*rk +: PB] = rat[s_s2[5*rk +: 5]];
+            n_op[PB*rk +: PB]  = rat[s_rd[5*rk +: 5]];
+            for (rj = 0; rj < rk; rj = rj + 1) begin
+                if (s_dest[rj]) begin
+                    if (s_rd[5*rj +: 5] == s_s1[5*rk +: 5]) begin
+                        n_ps1[PB*rk +: PB] = n_np[PB*rj +: PB];
+                        n_in1[rk] = 1'b1;
+                    end
+                    if (s_rd[5*rj +: 5] == s_s2[5*rk +: 5]) begin
+                        n_ps2[PB*rk +: PB] = n_np[PB*rj +: PB];
+                        n_in2[rk] = 1'b1;
+                    end
+                    if (s_rd[5*rj +: 5] == s_rd[5*rk +: 5])
+                        n_op[PB*rk +: PB] = n_np[PB*rj +: PB];
+                end
+            end
+            if (s_dest[rk])
+                n_d = n_d + 3'd1;
+        end
+    end
+    reg [RB-1:0] dt;                    // the entry being filled
 
     // =================================================================
     // The issue queue: entries in order of age, the oldest at 0.
@@ -1281,7 +1466,6 @@ module rv32_core #(
     // ... and of the loop that undoes renaming.
     reg [PB:0]   undone;
     reg [RB-1:0] u_idx, u_age;
-    wire [RB-1:0] tail_next = tail + {{(RB-1){1'b0}}, 1'b1};
     wire [RB-1:0] head_next = head + {{(RB-1){1'b0}}, 1'b1};
 
     always @(posedge clk) begin
@@ -1443,15 +1627,17 @@ module rv32_core #(
                     n = n + 5'd1;
                 end
             end
-            if (dispatch && !id_at_head) begin
-                q_rob[n[3:0]] <= tail;
-                q_p1[n[3:0]]  <= id_ps1;
-                q_p2[n[3:0]]  <= id_ps2;
-                q_k[n[3:0]]   <= id_kind;
-                q_r1[n[3:0]]  <= prf_rdy[id_ps1] || `WOKEN(id_ps1);
-                q_r2[n[3:0]]  <= prf_rdy[id_ps2] || `WOKEN(id_ps2);
-                q_v[n[3:0]]   <= 1'b1;
-                n = n + 5'd1;
+            for (i = 0; i < 4; i = i + 1) begin
+                if (go[i] && !s_athead[i]) begin
+                    q_rob[n[3:0]] <= tail + i[RB-1:0];
+                    q_p1[n[3:0]]  <= n_ps1[PB*i +: PB];
+                    q_p2[n[3:0]]  <= n_ps2[PB*i +: PB];
+                    q_k[n[3:0]]   <= s_md[i] ? K_MD : s_load[i] ? K_LOAD : s_store[i] ? K_STORE : K_ALU;
+                    q_r1[n[3:0]]  <= !n_in1[i] && (prf_rdy[n_ps1[PB*i +: PB]] || `WOKEN(n_ps1[PB*i +: PB]));
+                    q_r2[n[3:0]]  <= !n_in2[i] && (prf_rdy[n_ps2[PB*i +: PB]] || `WOKEN(n_ps2[PB*i +: PB]));
+                    q_v[n[3:0]]   <= 1'b1;
+                    n = n + 5'd1;
+                end
             end
             /* verilator lint_on BLKSEQ */
             for (i = 0; i < IQ_SIZE; i = i + 1)
@@ -1460,71 +1646,82 @@ module rv32_core #(
             iq_n <= n;
 
             // ---------------- rename and dispatch
-            if (dispatch) begin
-                r_pc[tail]    <= id_pc;
-                r_insn[tail]  <= id_insn;
-                r_imm[tail]   <= id_imm;
-                r_npc[tail]   <= id_pc_next;
-                r_rd[tail]    <= id_rd;
-                r_rs1[tail]   <= id_s1;
-                r_rs2[tail]   <= id_s2;
-                r_ps1[tail]   <= id_ps1;
-                r_ps2[tail]   <= id_ps2;
-                r_preg[tail]  <= new_preg;
-                r_opreg[tail] <= rat[id_rd];
-                r_f3[tail]    <= id_funct3;
-                r_cause[tail] <= id_cause;
-                r_rdw[tail]   <= id_dest;
-                r_done[tail]  <= 1'b0;
-                r_pnpc[tail]  <= id_pred ? {id_target[31:1], 1'b0} : id_pc_next;
-                r_ghr[tail]   <= ghr;
-                r_rsp[tail]   <= ras_sp_after;
-                r_ret[tail]   <= id_pop;
-                if (id_is_branch && !id_trap)
-                    ghr <= {ghr[GH-2:0], id_dir};
-                // A return and a call in one (rd and rs1 both link
-                // registers, and different): the top is replaced.
-                if (id_push) begin
-                    ras[id_pop ? ras_top : ras_sp]   <= id_pc_next;
-                    ras_v[id_pop ? ras_top : ras_sp] <= 1'b1;
+            // (What only an instruction at the head can be, only slot 0
+            // can be.)
+            /* verilator lint_off BLKSEQ */
+            for (i = 0; i < 4; i = i + 1) begin
+                if (go[i]) begin
+                    dt = tail + i[RB-1:0];
+                    r_pc[dt]     <= f_pc[32*i +: 32];
+                    r_insn[dt]   <= s_insn[32*i +: 32];
+                    r_imm[dt]    <= s_imm[32*i +: 32];
+                    r_npc[dt]    <= f_pc[32*i +: 32] + (s_c[i] ? 32'd2 : 32'd4);
+                    r_rd[dt]     <= s_rd[5*i +: 5];
+                    r_rs1[dt]    <= s_s1[5*i +: 5];
+                    r_rs2[dt]    <= s_s2[5*i +: 5];
+                    r_ps1[dt]    <= n_ps1[PB*i +: PB];
+                    r_ps2[dt]    <= n_ps2[PB*i +: PB];
+                    r_preg[dt]   <= n_np[PB*i +: PB];
+                    r_opreg[dt]  <= n_op[PB*i +: PB];
+                    r_f3[dt]     <= s_f3[3*i +: 3];
+                    r_cause[dt]  <= (i == 0) ? id_cause : 4'd0;
+                    r_rdw[dt]    <= s_dest[i];
+                    r_done[dt]   <= 1'b0;
+                    // (The group's jump is its last instruction.)
+                    r_pnpc[dt]   <= (c_v && kc == i[1:0] && id_pred) ? {id_target[31:1], 1'b0}
+                                                                     : f_pc[32*i +: 32] + (s_c[i] ? 32'd2 : 32'd4);
+                    r_ghr[dt]    <= ghr;
+                    r_rsp[dt]    <= (c_v && kc == i[1:0]) ? ras_sp_after : ras_sp;
+                    r_ret[dt]    <= c_v && kc == i[1:0] && id_pop;
+                    r_misp[dt]   <= 1'b0;
+                    r_trap[dt]   <= (i == 0) && id_trap;
+                    r_err2[dt]   <= (i == 0) && id_fetch_err2;
+                    r_exc[dt]    <= 1'b0;
+                    r_load[dt]   <= s_load[i];
+                    r_store[dt]  <= s_store[i];
+                    r_lr[dt]     <= (i == 0) && id_is_lr;
+                    r_sc[dt]     <= (i == 0) && id_is_sc;
+                    r_amo[dt]    <= (i == 0) && id_is_amo;
+                    r_csr[dt]    <= (i == 0) && id_is_csr;
+                    r_csrw[dt]   <= (i == 0) && id_csr_writes;
+                    r_csri[dt]   <= (i == 0) && id_csr_imm;
+                    r_mret[dt]   <= (i == 0) && id_is_mret;
+                    r_sret[dt]   <= (i == 0) && id_is_sret;
+                    r_sfence[dt] <= (i == 0) && id_is_sfence;
+                    r_fencei[dt] <= (i == 0) && id_is_fencei;
+                    r_wfi[dt]    <= (i == 0) && id_is_wfi;
+                    r_lui[dt]    <= s_lui[i];
+                    r_auipc[dt]  <= s_auipc[i];
+                    r_jal[dt]    <= (i == 0) ? id_is_jal    : s_jal[i];
+                    r_jalr[dt]   <= (i == 0) ? id_is_jalr   : s_jalr[i];
+                    r_branch[dt] <= (i == 0) ? id_is_branch : s_branch[i];
+                    r_aimm[dt]   <= s_aimm[i];
+                    r_aalt[dt]   <= s_aalt[i];
+                    r_slow[dt]   <= 1'b0;
+                    r_cap[dt]    <= 1'b0;
+                    r_sknown[dt] <= 1'b0;
+                    // (In order: of two that write the same register, the
+                    // later one's mapping stays.)
+                    if (s_dest[i]) begin
+                        rat[s_rd[5*i +: 5]]        <= n_np[PB*i +: PB];
+                        prf_rdy[n_np[PB*i +: PB]]  <= 1'b0;
+                    end
                 end
-                ras_sp <= ras_sp_after;
-                r_misp[tail]  <= 1'b0;
-                r_trap[tail]  <= id_trap;
-                r_err2[tail]  <= id_fetch_err2;
-                r_exc[tail]   <= 1'b0;
-                r_load[tail]  <= id_is_load;
-                r_store[tail] <= id_is_store;
-                r_lr[tail]    <= id_is_lr;
-                r_sc[tail]    <= id_is_sc;
-                r_amo[tail]   <= id_is_amo;
-                r_csr[tail]   <= id_is_csr;
-                r_csrw[tail]  <= id_csr_writes;
-                r_csri[tail]  <= id_csr_imm;
-                r_mret[tail]  <= id_is_mret;
-                r_sret[tail]  <= id_is_sret;
-                r_sfence[tail] <= id_is_sfence;
-                r_fencei[tail] <= id_is_fencei;
-                r_wfi[tail]   <= id_is_wfi;
-                r_lui[tail]   <= id_is_lui;
-                r_auipc[tail] <= id_is_auipc;
-                r_jal[tail]   <= id_is_jal;
-                r_jalr[tail]  <= id_is_jalr;
-                r_branch[tail] <= id_is_branch;
-                r_aimm[tail]  <= id_alu_imm;
-                r_aalt[tail]  <= id_alu_alt;
-                r_slow[tail]  <= 1'b0;
-                r_cap[tail]   <= 1'b0;
-                r_sknown[tail] <= 1'b0;
-                tail <= tail_next;
-                if (id_dest) begin
-                    rat[id_rd]        <= new_preg;
-                    prf_rdy[new_preg] <= 1'b0;
-                    fl_head           <= fl_head + 1'b1;
-                end
-                if (id_stops)
-                    halt <= 1'b1;
             end
+            /* verilator lint_on BLKSEQ */
+            tail    <= tail + {{(RB-3){1'b0}}, nd};
+            fl_head <= fl_head + {{(PB-2){1'b0}}, g_dst};
+            if (c_v && c_branch)
+                ghr <= {ghr[GH-2:0], id_dir};
+            // A return and a call in one (rd and rs1 both link registers,
+            // and different): the top is replaced.
+            if (id_push) begin
+                ras[id_pop ? ras_top : ras_sp]   <= c_pc_next;
+                ras_v[id_pop ? ras_top : ras_sp] <= 1'b1;
+            end
+            ras_sp <= ras_sp_after;
+            if (go[0] && id_stops)
+                halt <= 1'b1;
 
             // ---------------- the head's memory operation
             if (h_wfault) begin
@@ -1639,7 +1836,7 @@ module rv32_core #(
                     wbx_rdata[32*i +: 32]  <= r_mdata[head + i[RB-1:0]] & bytes_of(lanes_of(r_f3[head + i[RB-1:0]][1:0]));
                 end
             end
-            count <= count + {{RB{1'b0}}, dispatch} - n_ret_w[RB:0];
+            count <= count + {{(RB-2){1'b0}}, nd} - n_ret_w[RB:0];
 
             // ---------------- dropping what is younger than a mispredicted branch
             if (early) begin
@@ -1700,7 +1897,7 @@ module rv32_core #(
     wire unused = &{1'b0, irq_any, dbus_req_spec, wb_spec, wbx_valid, wbx_wen, wbx_ld, wbx_pc, wbx_insn, wbx_npc, wbx_result,
                     wbx_rs1v, wbx_rs2v, wbx_addr, wbx_rdata, wbx_rd, wbx_rs1, wbx_rs2, wbx_mask, x_go[0], sel_alu[4], sel_md[4], sel_mem[4], a_insn[31:2], m_wdata8[63:32],
                     a_rs1_imm[0], ptw_fire, ptw_rsp,
-                    bp_u_valid, bp_u_taken, bp_u_ind, bp_u_pc, bp_u_target, bp_known, bp_taken, 1'b0};
+                    dispatch, id_pc, if_valid, bp_u_valid, bp_u_taken, bp_u_ind, bp_u_pc, bp_u_target, bp_known, bp_taken, 1'b0};
     /* verilator lint_on UNUSEDSIGNAL */
 endmodule
 
