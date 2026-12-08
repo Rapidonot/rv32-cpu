@@ -597,6 +597,16 @@ core's.
   *Done when:* all of X1's checks pass on it, a table in the README shows
   what each technique gained, and the memory model's latencies are stated
   beside every figure.
+  *Begun 2026-12-08 (sixteenth run), not done.* On `claude/dev`: branch
+  prediction (TAGE, return stack, indirect targets) in the one-wide
+  core. On the branch `claude/wip-ooo-wide`, passing the test suites on
+  Verilator and the OS but not yet through the gate: a fetch unit with
+  an instruction cache, four instructions renamed and retired a cycle,
+  three ALUs (Dhrystone 2.216 DMIPS/MHz, CoreMark 4.569 per MHz there).
+  Not begun: a branch target buffer, the larger window, everything on
+  the data side (data cache, second level, memory latency, prefetcher,
+  loads past unresolved stores), move elimination. `docs/OOO.md`, "X4:
+  the plan and what each step gained", has the table and the order.
 
 - [ ] **X5 - Multi-core.** Several cores (a parameter; test with 2 and 4)
   sharing memory: an interrupt controller with inter-processor interrupts,

@@ -3,6 +3,181 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-08 - sixteenth scheduled run: X4 begun. On `claude/dev`: branch prediction for the out-of-order core (Dhrystone at exactly one cycle per instruction). On a branch, not merged: the core four wide, 2.2 DMIPS/MHz and 4.6 CoreMark/MHz, through the test suites on Verilator and the operating system, not yet through the gate
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
+done.** `REQUESTS.md` does not exist; nothing was asked of the main
+builder. **Nothing has been on a board or a monitor.**
+
+Two different things came out of this run, and they are in two places:
+
+- **On `claude/dev`, through the gate:** branch prediction for the
+  out-of-order core (`rtl_ooo/ooo_bpred.v`: TAGE, a return stack,
+  indirect targets), a directed test, a benchmark, five injected bugs.
+- **On `claude/wip-ooo-wide`, not through the gate:** the same core
+  with a fetch unit and instruction cache of its own, four instructions
+  renamed and retired a cycle, three ALUs. It works as far as it was
+  tried, and it is the first thing here that is clearly faster than the
+  pipeline. It is on a branch because it has not had Icarus, the SoC
+  programs, its injected bugs or `make check`.
+
+Read these first:
+
+**1. The figures.** All from `scripts/bench.py` in simulation, per clock
+cycle, iterative multiplier, memory answering in the next cycle.
+
+| | Dhrystone, cycles a run | DMIPS/MHz | CoreMark, cycles an iteration | iterations/s per MHz |
+|---|---|---|---|---|
+| pipeline | 484.1 | 1.176 | 393,584 | 2.541 |
+| out-of-order, X1 (last run) | 478.1 | 1.191 | 343,834 | 2.908 |
+| + branch prediction (`claude/dev` now) | 432.2 | 1.317 | 327,023 | 3.058 |
+| four wide (the branch) | 256.8 | 2.216 | 218,868 | 4.569 |
+
+With the single-cycle multiplier the wide core has 2.251 and 5.582.
+`docs/OOO.md`, "X4: the plan and what each step gained", has every step
+with the switch that leaves it out: the return stack, the indirect
+table, TAGE; then the fetch unit, renaming four, the second and third
+ALU, retiring four. Two steps gained nothing by themselves and are
+needed by the others (retiring several; the fetch unit while one
+instruction is renamed), and the table says so.
+
+**2. The gate.** Neither the arrival gate nor this run's is one
+invocation of `make check`, and I say exactly what each was.
+
+- **On arrival** (the fifteenth run's tree): `make check` was started
+  and **was stopped by my own two-hour limit on background jobs inside
+  its last stage**, `os-check`, with every stage before it passed and
+  `os-check` passed as far as the filesystem tests on the RTL. It took
+  that long because I ran this run's checks beside it on the same four
+  processors. What it had not reached (`os-test`, `gfx-test`,
+  `lua-test`) was not run again on that tree; it passed on this run's
+  tree (below), and those stages read nothing that differs between the
+  two trees (the difference is `rtl_ooo/`, `tests/`, `sw/calls`,
+  `scripts/bench.py`, `scripts/run_mutants.py` and documents). So:
+  nothing red on arrival, and no single green invocation either.
+- **On this run's work** (the tree of commit `334164d` plus documents):
+  green, in two invocations side by side in one checkout: `make ooo`
+  (the out-of-order core's whole suite), and every other stage of `make
+  check` by name (`make lint mutants-apply isa-ref isa isa-iverilog
+  directed random coverage stall mulslow norvc smode soc-test video-test
+  demo-quick bench board-test formal board-gate january-test gpu-test
+  gpu-soc-test os-check`: 103 minutes). Three things were added to the
+  tree while those ran, and each was run afterwards: the directed test
+  `ooo_predict` missed `make ooo`'s first directed stage (it was in its
+  wait-state stage) and `make OOO=1 directed` was run again at the end
+  (68 of 68 on both simulators); `sw/calls` and its budgets arrived
+  before either `bench` stage ran and are in both; `make lint
+  mutants-apply` was run again after the last change to the mutant
+  list. After that only documents changed.
+- **A lesson about this machine:** four processors do not carry a gate,
+  a second gate, the mutant runner and experiments at once. Besides the
+  limit above, it produced item 4's false catches. The next run should
+  run the gate alone.
+
+**3. One injected bug is caught by nothing, and stays in the list.**
+`o_return_stack_not_restored`: after a mispredicted branch the return
+stack's top is left where the dropped calls and returns put it. I wrote
+a benchmark for it (`sw/calls`, now part of `make bench` and `make
+ooo-bench`); the bug costs 1.2% there, inside the budgets' 2%. On a
+core that renames one instruction a cycle a displaced stack mostly
+rights itself. `make ooo-mutants` therefore fails, on purpose, until
+something catches it; `tests/ooo_mutants.txt` says so at the bug. The
+other four predictor bugs are caught: one by the directed tests, three
+by the benchmarks' budgets (one of those, `o_history_not_restored`, by
+0.1% on CoreMark and 2% on `median`: thin).
+
+**4. The mutant runner counted a timeout as a catch.** With three other
+jobs on the machine, `scripts/run_soc.py` gave up waiting for Icarus
+(`subprocess.TimeoutExpired`) on a core with a bug that only costs time,
+the check failed, and the runner printed CAUGHT "by soc" for two bugs
+that the SoC programs cannot catch. I saw it because the catch made no
+sense. The runner now treats that as a failure of the machinery, as it
+did its other signs of one. Earlier runs' mutant results were got on a
+machine doing nothing else as far as their notes say; I have no reason
+to doubt them, and no proof.
+
+**5. The 48 bugs of X1 on the changed core.** Run again in full
+through the mutant runner, alone on the machine apart from the end of
+the gate (`scripts/run_mutants.py --ooo --first -j 1`), after the
+unchanged core passed every check in the same machinery: **48 of 48
+caught**, split as before (30 by the official tests, 4 by the directed
+tests, 5 by the random programs, 5 only with wait states, 4 by the
+supervisor build). The five new ones are
+item 3; when this was written the runner had confirmed the one the
+directed tests catch and was still on the four that only cost time
+(each passes every check before the benchmarks, about ten minutes), so
+what item 3 says of those is from applying each by hand.
+
+**6. What the wide core is, and what it has passed** (branch
+`claude/wip-ooo-wide`; `claude/wip-ooo-wide2` is the same commits and
+can be ignored). `rtl_ooo/ooo_fetch.v`: an instruction cache of 16 KiB
+in front of the old one-word fetch path, read four words a cycle.
+Decode, rename and dispatch of up to four instructions a cycle; a group
+ends at its first branch or jump; instructions that are done at the
+head of the buffer are taken only as the first of a group. Three ALUs.
+Up to four retired a cycle: the head as before, then only finished
+instructions with nothing left to do. minstret counts several through a
+CSR file that the build derives from `rtl/rv32_csr.v`
+(`scripts/ooo_csr.py`), because `rtl/` may not change without rebuilding
+the January kit. The testbench reads the extra retirements from
+registers of the core by name and treats each as it treats the port.
+**Passed there:** on Verilator the official tests (78), the directed
+tests (68), the random programs, all three with wait states, the
+supervisor build with paging (146 official, 67 directed, 200 + 200
+random, with wait states and with a TLB of two entries), the build
+without C; the benchmarks with verified results; the operating system's
+21 kernel tests (24,232,983 clock cycles; 31,473,775 on the core here),
+its 7 sessions and 115 pictures. **Not run there:** anything on Icarus,
+the coverage check, the build with the slow multipliers, the SoC
+programs, the injected bugs (83 in its list, 30 of them new and never
+run, 7 ported and not run since), `make check`. The memory side is X1's
+still (one load, one store, one bus request at a time), which is what
+now limits it: `memcpy` gained nothing from the third ALU.
+
+**7. CoreMark's own rule.** At 40 iterations the wide core finishes in
+under ten of CoreMark's seconds (the port calls a million cycles a
+second), and CoreMark then prints an error and no result. On the branch
+it runs 100 iterations on every configuration; the pipeline's figures
+did not move in the digits given (393,567 cycles an iteration for
+393,584). `claude/dev` still runs 40.
+
+**8. Not done that the last run named.** The loop variable shared
+between two blocks of the out-of-order core (yosys's warning) is as it
+was. The core's size was not measured again: the README's 76,743 LUTs
+are the core before the predictor.
+
+### What was done
+
+On `claude/dev`:
+
+- `rtl_ooo/ooo_bpred.v` (new), `rtl_ooo/rv32_core.v`: prediction at
+  decode, history and return stack with their repair, training at
+  retirement; a wrong guess is now found by comparing where the
+  instruction goes with where the fetch was sent, not directions.
+  Switches `OOO_BP_TAGE`, `OOO_BP_RAS`, `OOO_BP_IND`; with all three off
+  the cycle counts are X1's exactly.
+- `tests/directed/ooo_predict.S` (runs on both cores).
+- `sw/calls`, `scripts/bench.py`: the benchmark `calls`.
+- `tests/ooo_mutants.txt`: five bugs; `tests/perf_budget.txt`: the
+  out-of-order core's budgets lowered to this run's measurements.
+- `scripts/run_mutants.py`: a timeout is not a catch.
+- `docs/OOO.md`, README, ROADMAP.
+
+On `claude/wip-ooo-wide`: `rtl_ooo/ooo_fetch.v` (new),
+`rtl_ooo/rv32_core.v`, `scripts/ooo_csr.py` (new), `Makefile`,
+`tb/tb_top.v`, `sw/coremark`, `tests/ooo_mutants.txt`,
+`tests/perf_budget.txt`.
+
+### Next
+
+1. Merge `claude/dev` into `claude/wip-ooo-wide` (this run's last
+   commits: `calls`, the runner, the documents), then on that branch:
+   `make ooo` whole, measure `calls`, run its 83 injected bugs alone on
+   the machine, write `docs/OOO.md`'s first half for the wide core, the
+   gate, merge.
+2. Then the memory side: `docs/OOO.md`, "X4: the plan", has the order.
+
+
 ## 2026-12-08 - fifteenth scheduled run: X1 finished: the out-of-order core is on `claude/dev`, in `make check`, all 48 injected bugs caught, its figures and size in the README. One instruction wide: a little ahead of the pipeline per cycle, seven times its size
 
 **State:** M0 to M10, K1, S0 to S5, G1 and now **X1 done**. The

@@ -125,6 +125,21 @@ def main():
         print(f"  {name:9} result verified; {cycles:8} cycles, {instret:8} instructions, "
               f"{cycles / instret:.2f} cycles per instruction")
         budget(name, cycles)
+    # This project's own: sw/calls (calls and returns around branches that
+    # cannot be predicted; its source says why it exists).
+    for name in ("calls",):
+        result, output, _, problems = run_soc.run_program(
+            name, "verilator", max_cycles=50_000_000,
+            sim_dir=Path(a.sim_dir) if a.sim_dir else None, march=a.march)
+        m = re.search(r"^BENCH cycles=(\d+) instret=(\d+)$", output, re.M)
+        if problems or not m:
+            failed = True
+            print(f"  {name:9} FAILED: " + "; ".join(problems or ["no BENCH line"]).replace("\n", " "))
+            continue
+        cycles, instret = int(m.group(1)), int(m.group(2))
+        print(f"  {name:9} result verified; {cycles:8} cycles, {instret:8} instructions, "
+              f"{cycles / instret:.2f} cycles per instruction")
+        budget(name, cycles)
     for line in over:
         print(f"  OVER BUDGET ({a.config}) {line}")
     for name in budgets:

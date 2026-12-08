@@ -236,6 +236,11 @@
 -    assign bp_u_taken  = r_tk[tr_idx];
 +    assign bp_u_taken  = !r_tk[tr_idx];
 
+# (The next one survived everything on the core that renamed one
+# instruction a cycle: docs/OOO.md, "Injected bugs". sw/calls was written
+# for it. On the wide core that benchmark's budget catches it, by little:
+# 188,284 cycles against a budget of 187,965, applied by hand in the
+# sixteenth run. It has not been through the runner on this core.)
 == o_return_stack_not_restored: after a mispredicted branch the return stack keeps the calls and returns of the dropped instructions
 -                ras_sp <= r_rsp[a_rob];
 +                ras_sp <= ras_sp;
