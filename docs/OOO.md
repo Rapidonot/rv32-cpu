@@ -5,31 +5,35 @@ parameters of the pipeline (`rtl/rv32_core.v`) and the same module name,
 so that a build takes one file or the other and nothing else changes:
 `make ... OOO=1`.
 
-**State (sixteenth run): roadmap X1 is done; X4 (making it wide and
-modern) has its first step.** The core is on `claude/dev`; `make ooo`
-takes it through what the pipeline goes through and is part of `make
-check`; its figures and its size are below and in the README. X4 so
-far: branch prediction (TAGE, a return stack, indirect targets), on
-`claude/dev`; and, on the branch `claude/wip-ooo-wide` only, a core
-that fetches, renames and retires four instructions a cycle, which
-passes the test suites on Verilator and has not been through the gate.
-The core here still renames one instruction a cycle, so it cannot go
-below one cycle per instruction; "X4: the plan and what each step
-gained" has the figures of both and what is to do next. Nothing is
-known about its clock frequency, and it has not been placed or routed
-for any FPGA.
+**State (seventeenth run): roadmap X1 is done; X4 (making it wide and
+modern) has its front half.** `make ooo` takes the core through what the
+pipeline goes through and is part of `make check`. X4 so far: branch
+prediction (TAGE, a return stack, indirect targets); a fetch unit of
+its own with an instruction cache; four instructions renamed and four
+retired a cycle; three ALUs. Not begun: everything on the data side
+(loads, stores, the multiplier and the data bus are X1's, one of each
+at a time), a branch target buffer, a larger window. "X4: the plan and
+what each step gained" has the figures of every step and what is to do
+next; "Simulating it with Icarus Verilog" is about what the width cost
+there. Nothing is known about its clock frequency, and it has not been
+placed or routed for any FPGA.
 
 ## What it is
 
-One instruction a cycle is renamed and one retired; in between,
-instructions execute as their operands arrive.
+Up to four instructions a cycle are fetched, renamed and retired; in
+between, instructions execute as their operands arrive.
 
 | | |
 |---|---|
-| front end | `rv32_fetch`, the translation of the fetch address and `rv32_decode` of the pipeline, unchanged; prediction at decode by `ooo_bpred.v`, a return stack and, where those know nothing, the pipeline's static rule ("Branch prediction" below) |
-| rename | 32 registers onto 64 physical ones (`rat`, a free list that is a ring); an entry in the reorder buffer (`rob`, 32); for most instructions an entry in the issue queue (16, kept in order of age) |
-| execute | out of the issue queue, the oldest ready entry of each kind: ALU, branches and jumps in one cycle; multiply and divide in `rv32_muldiv`, one at a time; loads and stores below |
-| retire | at the head of the reorder buffer, in order; the retire port (`rvfi_*`) one cycle later, as in the pipeline |
+| front end | `ooo_fetch.v`: an instruction cache read four words a cycle, a buffer of 16-bit parcels, up to four instructions cut from its head a cycle ("The front end" below). The translation of the fetch address and `rv32_decode` are the pipeline's, the decoder four times. Prediction at decode by `ooo_bpred.v`, a return stack and, where those know nothing, the pipeline's static rule ("Branch prediction") |
+| rename | up to four a cycle ("Renaming several"): 32 registers onto 64 physical ones (`rat`, a free list that is a ring); an entry in the reorder buffer (`rob`, 32); for most instructions an entry in the issue queue (16, kept in order of age) |
+| execute | out of the issue queue, the oldest ready entries of each kind: three ALUs, the first of which also does branches and jumps and takes the oldest of those that is ready; multiply and divide in `rv32_muldiv`, one at a time; loads and stores below, one a cycle |
+| retire | at the head of the reorder buffer, in order, up to four a cycle ("Retiring several"); the retire port (`rvfi_*`) one cycle later, as in the pipeline, and the other three in `wbx_*` |
+
+Each width is a switch (`OOO_FETCH`, `OOO_DISPATCH_W`, `OOO_MORE_ALUS`,
+`OOO_RETIRE_W`, as `VEXTRA="-D..."`); with the pipeline's fetch unit,
+one renamed, one ALU and one retired, the core is the one-wide core of
+X1 with branch prediction.
 
 The rest of `rtl/` is used as it is: `rv32_csr`, `rv32_mmu`, `rv32_pmp`,
 `rv32_alu`, `rv32_muldiv`, `rv32_cexpand`. So the privileged architecture
@@ -108,8 +112,7 @@ Roadmap X4's first step (sixteenth run). Predictions are made where the
 pipeline makes its static one: at decode, by telling the fetch unit to
 continue elsewhere (`redirect`). So a jump predicted taken still costs
 the words fetched behind it; a branch target buffer that redirects the
-fetch before decode belongs to the wide front end, which does not exist
-yet.
+fetch before decode does not exist yet.
 
 | what | how | switch |
 |---|---|---|
@@ -155,9 +158,62 @@ run's measurements plus 2%), and four injected bugs that cost only time
 `o_return_stack_not_restored`, `o_returns_not_predicted`). What caught
 which is under "Injected bugs".
 
+## The front end
+
+Roadmap X4 (sixteenth run). `rtl_ooo/ooo_fetch.v` replaces the
+pipeline's `rv32_fetch` in this core (`OOO_FETCH=0` puts that back).
+
+- **An instruction cache**: 512 lines of eight words, direct-mapped, a
+  valid bit for each word, tagged with the address the fetch asked for
+  (virtual, if translation is on) and the privilege mode. Only words
+  fetched without an error are kept. It is emptied at FENCE.I,
+  SFENCE.VMA and writes to satp or the PMP registers (`ic_clear`). It is
+  read with a registered address, up to four words a cycle, never across
+  the end of a line.
+- **Misses** go word by word through the path the pipeline's fetch unit
+  uses, with its translation and PMP check, to the end of the line.
+- **A buffer of 32 parcels** of 16 bits takes what a lookup or the bus
+  brings. From its head, and from what arrives in the same cycle, up to
+  four instructions are cut, each one or two parcels, and offered to the
+  core with their addresses; the core says how many it took (`take`).
+- A redirection (a prediction at decode, a mispredicted branch, a trap)
+  empties the buffer and starts a lookup at the new address in the same
+  cycle. A request already on the bus is completed and its answer
+  dropped.
+
+There is no branch target buffer: a jump predicted taken costs the
+words fetched behind it, as in the pipeline.
+
+## Renaming several
+
+Roadmap X4 (sixteenth run). Up to `DISPATCH_W` (4) instructions are
+decoded, renamed and put into the reorder buffer in one cycle: as many
+of the fetch unit's four, from the first, as are there and have room (an
+entry in the reorder buffer, a free physical register if one is written,
+an entry in the issue queue if one is needed). The group ends
+
+- behind its first branch or jump: one prediction is made a cycle;
+- before anything that is not an ordinary instruction in slots 1 to 3:
+  what traps, and what is done at the head of the buffer (CSR
+  instructions, returns from traps, SFENCE.VMA, FENCE.I, WFI, LR, SC,
+  the AMOs), is only taken as the first of a group, where the logic of
+  X1 deals with it unchanged.
+
+Within a group an instruction that reads a register an earlier one of
+the group writes gets that instruction's new physical register, marked
+not ready; one that writes a register an earlier one writes remembers
+the earlier one's as the mapping to restore. Registers come off the
+free list in order. Undoing a group, in part or whole, is what undoing
+single instructions was: each entry of the reorder buffer knows what its
+destination had before.
+
+Three ALUs take the three oldest ready entries of their kind; only the
+first does branches and jumps, and it prefers the oldest of those to
+anything else, because a wrong guess is cheaper the sooner it is found.
+
 ## Retiring several
 
-Roadmap X4's second step (sixteenth run). Up to `RETIRE_W` (4)
+Roadmap X4 (sixteenth run). Up to `RETIRE_W` (4)
 instructions leave the reorder buffer in one cycle. The head retires as
 it always did, whatever it is. Behind it, in the same cycle, retire as
 many of the next entries as are of the simplest kind: executed, with
@@ -174,11 +230,10 @@ that is not, or
 A store that is known and next behind the group is still sent to the
 bus a cycle ahead, as before.
 
-**By itself this gains nothing to speak of**: one instruction a cycle
-is still all that is renamed, so more than one retires only after the
-head has kept others waiting. It is here first because everything wider
-needs it, and because it changes what the testbench must be able to
-read.
+**By itself this gains nothing to speak of**: while one instruction a
+cycle is all that is renamed, more than one retires only after the head
+has kept others waiting. Everything wider needs it, and it changes what
+the testbench must be able to read.
 
 **The retire port.** The ports (`rvfi_*`) show the first instruction to
 retire in a cycle, as before, so nothing that takes either core had to
@@ -197,6 +252,72 @@ CSR file from the pipeline's: `scripts/ooo_csr.py` replaces the one-bit
 `instr_commit` by a count, into `$(BUILD)/ooo_gen/rv32_csr.v`, and
 fails if `rtl/rv32_csr.v` no longer has exactly the two fragments it
 replaces. Everything else in the CSR file remains the pipeline's.
+
+## Simulating it with Icarus Verilog
+
+Every check runs on Verilator and on Icarus Verilog, and the wide core
+is slow on the second: in the SoC, 870 clock cycles a second as the
+sixteenth run left it and 1,120 now, where the pipeline does 13,000
+(40,000 cycles of `sw/strtest`, each timed with two other jobs on the
+machine). `sw/strtest` (1.1
+million cycles) ran into the 15 minutes `scripts/run_soc.py` allowed a
+simulation, which is what kept the wide core off `claude/dev` at the end
+of the sixteenth run. Seventeenth run: where the time goes was measured,
+part of it was removed without changing what the core does in any
+cycle, and the script's limit, which is only there against a hang, is
+now the 50 minutes the other runners have.
+
+**Measured** with callgrind on `vvp`, 2,500 clock cycles of `strtest`
+from reset in the SoC (thousand million instructions executed by the
+simulator; fewer is better), and by counting, in a copy of the core, how
+often each `always @*` block ran in 20,000 cycles:
+
+| | instructions (10^9) |
+|---|---|
+| the wide core as the sixteenth run left it | 33.55 |
+| the predictor's history folded piece by piece (`ooo_fold.v`), not bit by bit in a loop | 29.10 |
+| + empty slots and entries not asked every term | 27.98 |
+| + the fold as a chain of pieces instead of one reduction a bit | 26.66 |
+| **+ blocks give their results once, at their end** | **25.96** |
+
+That is 23% less. The benchmarks' cycle counts on Verilator are, to the
+cycle, the ones recorded before (`tests/perf_budget.txt`), which is the
+evidence that nothing but the writing changed.
+
+**What it was, and is.** Icarus runs an `always @*` block again
+whenever anything it reads changes, and evaluates every term of an
+expression. Three things cost:
+
+- *Loops over single bits.* The predictor folded up to 52 bits of
+  history onto 10, 9 and 8 bits for four tables, twice (lookup and
+  training), each bit a statement with a modulus: a seventh of all the
+  simulator did.
+- *Values shown half-made.* A block that builds its answer in a loop
+  (`g_n = g_n + 1`) shows each intermediate value to the logic behind
+  it. The fetch unit's block that cuts instructions from the buffer ran
+  12 times a clock cycle, because the count of instructions taken
+  (`take`) changed 12 times; with results given once, 4.4 times.
+- *Waves.* What remains. The four decoders' outputs arrive one after
+  another, and the blocks that read all of them, the one that forms
+  the group and the one that renames it, still run 13 and 11 times a
+  clock cycle. Renaming is the dearest of them (by my count of its
+  statements, about 130 reads of a variable a run).
+
+**Not done, in the order I would try them:** renaming written as
+continuous assignments (a chain of generate blocks, as `ooo_fold.v`
+is), so that only what changed is evaluated again; the fetch unit's
+four blocks made one, so that its outputs settle in one step instead of
+four; `flush` taken out of the block that cuts instructions (it only
+gates `out_valid`); the big `unused` sink at the end of
+`rv32_core.v`, which costs 8% by itself (measured by leaving it out:
+25.59 against 27.98), replaced by lint pragmas at the declarations. I
+could not get a profile by Verilog source line: this machine's `vvp`
+has no such thing and its source could not be fetched here, so each of
+these is a guess until it is measured as the table above was.
+
+The switches that leave parts out (`OOO_BP_TAGE=0`, `OOO_RETIRE_W=1`,
+...) do not measure this: a core that predicts worse or renames less
+has less to do in a cycle, and the simulator with it.
 
 ## What the testbench no longer requires of this core
 

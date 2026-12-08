@@ -7,15 +7,19 @@
 // uses unchanged. The privileged architecture is therefore the pipeline's
 // by construction: the same rv32_csr, rv32_mmu and rv32_pmp.
 //
-// One instruction a cycle is renamed and one retired; in between they
-// execute as their operands arrive.
+// Up to four instructions a cycle are renamed and up to four retired
+// (DISPATCH_W, RETIRE_W); in between they execute as their operands
+// arrive.
 //
-//   front     rv32_fetch, decode, static prediction, as in the pipeline
+//   front     ooo_fetch (an instruction cache, up to four instructions a
+//             cycle) or the pipeline's rv32_fetch (OWN_FETCH); the
+//             pipeline's decode, once for each; prediction by ooo_bpred
 //   rename    32 registers onto NP physical ones (rat, free list); an
 //             entry in the reorder buffer (rob); for most instructions an
 //             entry in the issue queue (iq)
 //   execute   out of the issue queue, oldest ready first of its kind:
-//               - ALU, branches and jumps: one cycle
+//               - ALU, branches and jumps: one cycle; 1 + MORE_ALUS
+//                 ALUs, the first of which does the branches and jumps
 //               - multiply and divide: rv32_muldiv, one at a time
 //               - loads: speculatively, if the address is in the TLB, is
 //                 allowed, and lies where reading has no side effect
@@ -310,7 +314,7 @@ module rv32_core #(
     wire [3:0]   f_err2;                // (slot 0's is id_fetch_err2)
     /* verilator lint_on UNUSEDSIGNAL */
     wire [127:0] f_pc, f_raw;
-    reg  [2:0]   nd;                    // how many of them are renamed in this cycle
+    wire [2:0]   nd;                    // how many of them are renamed in this cycle
     generate
         if (OWN_FETCH != 0) begin : own_fetch
             // Four are cut from the buffer; the core takes the first.
@@ -531,8 +535,8 @@ module rv32_core #(
     endgenerate
     // The one branch or jump of the group renamed in this cycle (c_v:
     // there is one; it is in slot kc, the last of the group).
-    reg         c_v;
-    reg  [1:0]  kc;
+    wire        c_v;
+    wire [1:0]  kc;
     wire [31:0] c_pc     = f_pc[{kc, 5'd0} +: 32];
     wire [31:0] c_imm    = s_imm[{kc, 5'd0} +: 32];
     wire [4:0]  c_rd     = s_rd[{1'b0, kc, 2'd0} + {3'd0, kc} +: 5];
@@ -683,92 +687,94 @@ module rv32_core #(
     // ends behind a branch or jump (one prediction a cycle) and behind an
     // instruction that is done at the head (always slot 0, alone).
     wire [PB:0] fl_free = fl_tail - fl_head;
-    reg  [3:0]  go;
-    reg  [2:0]  g_n, g_dst, g_iq;
-    reg         g_open;
-    integer     gk;
-    // (Each is given its value once, at the end: a store in the middle of the
-    // block would show the logic behind it a value that is not the answer,
-    // which costs an event-driven simulator the work of following it.)
-    // (The block's results go through variables of its own, the *_t, and
-    // are given to the signals other logic reads once, at its end. Stored
-    // in the middle of a loop, a value that is not yet the answer is shown
-    // to everything behind it, and an event-driven simulator follows it:
-    // Icarus Verilog ran the fetch unit's blocks three times as often.)
-    reg [3:0] go_t;
-    reg [1:0] kc_t;
-    reg c_v_t;
-    always @* begin
-        go_t = 4'd0; g_n = 3'd0; g_dst = 3'd0; g_iq = 3'd0; kc_t = 2'd0; c_v_t = 1'b0;
-        g_open = !flush && !halt;
-        for (gk = 0; gk < 4; gk = gk + 1) begin
-            // (Whether there is anything in the slot to take is asked
-            // first and alone: a simulator evaluates every term of an
-            // expression, and for an empty slot, or one past where the
-            // group stopped, the others need not be.)
-            if (!(g_open && gk < DISPATCH_W && f_valid[gk])) begin
-                g_open = 1'b0;
-            end else
-            if (s_ok[gk] &&
-                count + {{(RB-2){1'b0}}, g_n} < NR[RB:0] &&
-                (!s_dest[gk] || {{(PB-2){1'b0}}, g_dst} < fl_free) &&
-                (s_athead[gk] || iq_n + {2'd0, g_iq} < IQ_SIZE[4:0])) begin
-                go_t[gk] = 1'b1;
-                g_n    = g_n + 3'd1;
-                if (s_dest[gk])    g_dst = g_dst + 3'd1;
-                if (!s_athead[gk]) g_iq  = g_iq + 3'd1;
-                if (s_jal[gk] || s_jalr[gk] || s_branch[gk]) begin
-                    kc_t = gk[1:0];
-                    c_v_t = 1'b1;
-                    g_open = 1'b0;      // one prediction a cycle
-                end
-                if (s_athead[gk])
-                    g_open = 1'b0;
-            end else begin
-                g_open = 1'b0;
+    wire [3:0]  go;
+    wire [2:0]  g_dst;                  // registers the group takes
+    // (Slot after slot in continuous assignments, like the renaming
+    // below and for the same reason.)
+    genvar gk;
+    generate
+        for (gk = 0; gk < 4; gk = gk + 1) begin : grp
+            // As the slots before this one leave it: whether the group
+            // is still open, and what it has taken.
+            wire       open;
+            wire [2:0] n, dst, iq;
+            wire       take, ctl;       // it is taken; ... and is a branch or jump
+            if (gk == 0) begin : first
+                assign open = !flush && !halt;
+                assign n    = 3'd0;
+                assign dst  = 3'd0;
+                assign iq   = 3'd0;
+            end else begin : later
+                // (Behind a branch or jump: one prediction a cycle.)
+                assign open = grp[gk-1].take && !grp[gk-1].ctl && !s_athead[gk-1];
+                assign n    = grp[gk-1].n   + {2'd0, grp[gk-1].take};
+                assign dst  = grp[gk-1].dst + {2'd0, grp[gk-1].take && s_dest[gk-1]};
+                assign iq   = grp[gk-1].iq  + {2'd0, grp[gk-1].take && !s_athead[gk-1]};
             end
+            assign take = open && gk < DISPATCH_W && f_valid[gk] && s_ok[gk] &&
+                          count + {{(RB-2){1'b0}}, n} < NR[RB:0] &&
+                          (!s_dest[gk] || {{(PB-2){1'b0}}, dst} < fl_free) &&
+                          (s_athead[gk] || iq_n + {2'd0, iq} < IQ_SIZE[4:0]);
+            assign ctl  = take && (s_jal[gk] || s_jalr[gk] || s_branch[gk]);
         end
-        go  = go_t;
-        kc  = kc_t;
-        c_v = c_v_t;
-        nd  = g_n;
-    end
+    endgenerate
+    assign go    = {grp[3].take, grp[2].take, grp[1].take, grp[0].take};
+    assign nd    = grp[3].n   + {2'd0, grp[3].take};
+    assign g_dst = grp[3].dst + {2'd0, grp[3].take && s_dest[3]};
+    assign c_v   = grp[0].ctl || grp[1].ctl || grp[2].ctl || grp[3].ctl;
+    assign kc    = grp[1].ctl ? 2'd1 : grp[2].ctl ? 2'd2 : grp[3].ctl ? 2'd3 : 2'd0;
     assign dispatch = go[0];
 
     // Renaming: sources from the table, or from an instruction earlier
     // in the same group that writes that register (then not ready yet);
     // destinations from the free list, in order.
-    reg  [4*PB-1:0] n_ps1, n_ps2, n_op, n_np;
-    reg  [3:0]      n_in1, n_in2;
-    reg  [2:0]      n_d;
-    integer         rk, rj;
-    always @* begin
-        n_d = 3'd0;
-        n_ps1 = {(4*PB){1'b0}}; n_ps2 = {(4*PB){1'b0}}; n_op = {(4*PB){1'b0}}; n_np = {(4*PB){1'b0}};
-        n_in1 = 4'd0; n_in2 = 4'd0;
-        for (rk = 0; rk < 4; rk = rk + 1) begin
-            n_np[PB*rk +: PB]  = fl[fl_head[PB-1:0] + {{(PB-3){1'b0}}, n_d}];
-            n_ps1[PB*rk +: PB] = rat[s_s1[5*rk +: 5]];
-            n_ps2[PB*rk +: PB] = rat[s_s2[5*rk +: 5]];
-            n_op[PB*rk +: PB]  = rat[s_rd[5*rk +: 5]];
-            for (rj = 0; rj < rk; rj = rj + 1) begin
-                if (s_dest[rj]) begin
-                    if (s_rd[5*rj +: 5] == s_s1[5*rk +: 5]) begin
-                        n_ps1[PB*rk +: PB] = n_np[PB*rj +: PB];
-                        n_in1[rk] = 1'b1;
-                    end
-                    if (s_rd[5*rj +: 5] == s_s2[5*rk +: 5]) begin
-                        n_ps2[PB*rk +: PB] = n_np[PB*rj +: PB];
-                        n_in2[rk] = 1'b1;
-                    end
-                    if (s_rd[5*rj +: 5] == s_rd[5*rk +: 5])
-                        n_op[PB*rk +: PB] = n_np[PB*rj +: PB];
+    wire [4*PB-1:0] n_ps1, n_ps2, n_op, n_np;
+    wire [3:0]      n_in1, n_in2;
+    // (Continuous assignments, slot by slot and one earlier slot after
+    // another, and not a loop in a block: the decoders' outputs arrive
+    // one after another, and an event-driven simulator would run such a
+    // block whole for each of them.)
+    genvar rk, rj;
+    generate
+        for (rk = 0; rk < 4; rk = rk + 1) begin : ren
+            // Registers given to the slots before this one.
+            wire [2:0] n_d;
+            if (rk == 0) begin : first
+                assign n_d = 3'd0;
+            end else begin : later
+                assign n_d = ren[rk-1].n_d + {2'd0, s_dest[rk-1]};
+            end
+            wire [PB-1:0] np = fl[fl_head[PB-1:0] + {{(PB-3){1'b0}}, n_d}];
+            // by[j]: as the table and slots 0 to j - 1 have it; a later
+            // slot's word counts over an earlier one's.
+            for (rj = 0; rj <= rk; rj = rj + 1) begin : by
+                wire [PB-1:0] p1, p2, po;
+                wire          i1, i2;
+                if (rj == 0) begin : tab
+                    assign p1 = rat[s_s1[5*rk +: 5]];
+                    assign p2 = rat[s_s2[5*rk +: 5]];
+                    assign po = rat[s_rd[5*rk +: 5]];
+                    assign i1 = 1'b0;
+                    assign i2 = 1'b0;
+                end else begin : grp
+                    wire h1 = s_dest[rj-1] && s_rd[5*(rj-1) +: 5] == s_s1[5*rk +: 5];
+                    wire h2 = s_dest[rj-1] && s_rd[5*(rj-1) +: 5] == s_s2[5*rk +: 5];
+                    wire ho = s_dest[rj-1] && s_rd[5*(rj-1) +: 5] == s_rd[5*rk +: 5];
+                    assign p1 = h1 ? ren[rj-1].np : by[rj-1].p1;
+                    assign p2 = h2 ? ren[rj-1].np : by[rj-1].p2;
+                    assign po = ho ? ren[rj-1].np : by[rj-1].po;
+                    assign i1 = h1 || by[rj-1].i1;
+                    assign i2 = h2 || by[rj-1].i2;
                 end
             end
-            if (s_dest[rk])
-                n_d = n_d + 3'd1;
+            assign n_np[PB*rk +: PB]  = np;
+            assign n_ps1[PB*rk +: PB] = by[rk].p1;
+            assign n_ps2[PB*rk +: PB] = by[rk].p2;
+            assign n_op[PB*rk +: PB]  = by[rk].po;
+            assign n_in1[rk]          = by[rk].i1;
+            assign n_in2[rk]          = by[rk].i2;
         end
-    end
+    endgenerate
     reg [RB-1:0] dt;                    // the entry being filled
 
     // =================================================================
@@ -888,7 +894,7 @@ module rv32_core #(
     // Execute: ALU, branches, jumps
     // =================================================================
     wire [RB-1:0] a_rob = q_rob[sel_alu[3:0]];
-    wire [31:0]   a_insn = r_insn[a_rob];
+    wire [1:0]    a_insn = r_insn[a_rob][1:0];     // (all that is asked of it: is it compressed)
     wire [31:0]   a_pc  = r_pc[a_rob];
     wire [31:0]   a_imm = r_imm[a_rob];
     wire [31:0]   a_a   = prf[q_p1[sel_alu[3:0]]];
@@ -1254,7 +1260,7 @@ module rv32_core #(
     wire [2:0]    m_f3    = r_f3[m_rob];
     wire [3:0]    m_mask  = (m_f3[1:0] == 2'b00) ? 4'b0001 : (m_f3[1:0] == 2'b01) ? 4'b0011 : 4'b1111;
     wire [7:0]    m_lanes8 = {4'b0000, m_mask} << m_addr[1:0];
-    wire [63:0]   m_wdata8 = {32'd0, m_b} << {m_addr[1:0], 3'b000};
+    wire [31:0]   m_wdata8 = m_b << {m_addr[1:0], 3'b000};  // (one word: a store over two is not captured)
     wire          m_one   = m_lanes8[7:4] == 4'b0000;
     assign        s_word  = m_addr[31:2];
     assign        s_write = !m_is_ld;
@@ -1529,10 +1535,16 @@ module rv32_core #(
     wire [RB-1:0] x_last = head + x_n_w[RB-1:0];        // the last of them
     // The retire port's other slots (slot s is the entry s behind the
     // head), read by testbenches as dut.wbx_*.
+    // (Nothing in the core reads them, which the lint is told here and
+    // not by the sink at the end of the file: 1,200 bits that change in
+    // every cycle, gathered into one vector for nothing, were a twelfth
+    // of what Icarus Verilog did on this core.)
+    /* verilator lint_off UNUSEDSIGNAL */
     reg [RW-1:0]    wbx_valid, wbx_wen, wbx_ld;
     reg [32*RW-1:0] wbx_pc, wbx_insn, wbx_npc, wbx_result, wbx_rs1v, wbx_rs2v, wbx_addr, wbx_rdata;
     reg [5*RW-1:0]  wbx_rd, wbx_rs1, wbx_rs2;
     reg [4*RW-1:0]  wbx_mask;
+    /* verilator lint_on UNUSEDSIGNAL */
     reg [PB:0]      fl_n;               // registers freed so far in this cycle
 
     // =================================================================
@@ -2029,8 +2041,7 @@ module rv32_core #(
     // Nothing here reads these (they are for testbenches, or parts of
     // values that are only partly used).
     /* verilator lint_off UNUSEDSIGNAL */
-    wire unused = &{1'b0, irq_any, dbus_req_spec, wb_spec, wbx_valid, wbx_wen, wbx_ld, wbx_pc, wbx_insn, wbx_npc, wbx_result,
-                    wbx_rs1v, wbx_rs2v, wbx_addr, wbx_rdata, wbx_rd, wbx_rs1, wbx_rs2, wbx_mask, x_go[0], sel_x[4], sel_x[9], sel_alu[4], sel_md[4], sel_mem[4], a_insn[31:2], m_wdata8[63:32],
+    wire unused = &{1'b0, irq_any, dbus_req_spec, wb_spec, x_go[0], sel_x[4], sel_x[9], sel_alu[4], sel_md[4], sel_mem[4],
                     a_rs1_imm[0], ptw_fire, ptw_rsp,
                     dispatch, id_pc, if_valid, bp_u_valid, bp_u_taken, bp_u_ind, bp_u_pc, bp_u_target, bp_known, bp_taken, 1'b0};
     /* verilator lint_on UNUSEDSIGNAL */

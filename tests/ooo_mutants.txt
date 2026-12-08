@@ -58,12 +58,12 @@
 +                    q_r2[n[3:0]]  <= !n_in2[i] && prf_rdy[n_ps2[PB*i +: PB]];
 
 == o_queue_overflows: the issue queue takes entries when it is full
--                (s_athead[gk] || iq_n + {2'd0, g_iq} < IQ_SIZE[4:0])) begin
-+                1'b1) begin
+-                          (s_athead[gk] || iq_n + {2'd0, iq} < IQ_SIZE[4:0]);
++                          1'b1;
 
 == o_buffer_overflows: the reorder buffer takes entries when it is full
--                count + {{(RB-2){1'b0}}, g_n} < NR[RB:0] &&
-+                1'b1 &&
+-                          count + {{(RB-2){1'b0}}, n} < NR[RB:0] &&
++                          1'b1 &&
 
 == o_retires_unfinished: an instruction retires before it has executed
 -    wire h_plain  = h_v && !r_trap[head] && !h_simple && r_done[head] &&
@@ -290,32 +290,32 @@
 # ---------------------------------------------------- renaming several a cycle
 
 == o_group_source_stale: an instruction that reads what an earlier one of its group writes gets the register's old mapping
--                        n_ps1[PB*rk +: PB] = n_np[PB*rj +: PB];
-+                        n_ps1[PB*rk +: PB] = rat[s_s1[5*rk +: 5]];
+-                    assign p1 = h1 ? ren[rj-1].np : by[rj-1].p1;
++                    assign p1 = by[rj-1].p1;
 
 == o_group_source_ready: an operand written by an earlier instruction of the same group counts as ready at once
 -                    q_r2[n[3:0]]  <= !n_in2[i] && (prf_rdy[n_ps2[PB*i +: PB]] || `WOKEN(n_ps2[PB*i +: PB]));
 +                    q_r2[n[3:0]]  <= (prf_rdy[n_ps2[PB*i +: PB]] || `WOKEN(n_ps2[PB*i +: PB]));
 
 == o_group_old_mapping: of two instructions of a group that write the same register, the second remembers the mapping from before the group
--                        n_op[PB*rk +: PB] = n_np[PB*rj +: PB];
-+                        n_op[PB*rk +: PB] = rat[s_rd[5*rk +: 5]];
+-                    assign po = ho ? ren[rj-1].np : by[rj-1].po;
++                    assign po = by[rj-1].po;
 
 == o_group_same_register: every instruction of a group is given the same free register
--            n_np[PB*rk +: PB]  = fl[fl_head[PB-1:0] + {{(PB-3){1'b0}}, n_d}];
-+            n_np[PB*rk +: PB]  = fl[fl_head[PB-1:0]];
+-            wire [PB-1:0] np = fl[fl_head[PB-1:0] + {{(PB-3){1'b0}}, n_d}];
++            wire [PB-1:0] np = fl[fl_head[PB-1:0]];
 
 == o_group_free_list_short: the free list's head moves by one however many registers a group took
 -            fl_head <= fl_head + {{(PB-2){1'b0}}, g_dst};
 +            fl_head <= fl_head + {{PB{1'b0}}, g_dst != 3'd0};
 
 == o_group_no_free_check: a group takes registers the free list does not have
--                (!s_dest[gk] || {{(PB-2){1'b0}}, g_dst} < fl_free) &&
-+                1'b1 &&
+-                          (!s_dest[gk] || {{(PB-2){1'b0}}, dst} < fl_free) &&
++                          1'b1 &&
 
 == o_group_past_jump: a group does not end at its branch or jump
--                    g_open = 1'b0;      // one prediction a cycle
-+                    g_open = 1'b1;      // one prediction a cycle
+-                assign open = grp[gk-1].take && !grp[gk-1].ctl && !s_athead[gk-1];
++                assign open = grp[gk-1].take && !s_athead[gk-1];
 
 == o_group_takes_special: an instruction that must be done at the head is renamed behind others of a group as an ordinary one
 -            assign s_ok[gs]     = !(f_err[gs] || x_illegal || (x_c && x_c_illegal) || x_ecall || x_ebreak ||
@@ -377,8 +377,8 @@
 
 == f_take_ignored: the buffer moves on by one instruction however many were taken
 @rtl_ooo/ooo_fetch.v
--            if (u[2:0] < take)
-+            if (u[2:0] < take && u == 0)
+-            if (u[2:0] < take && !flush)
++            if (u[2:0] < take && !flush && u == 0)
 
 == f_lookup_past_line: a lookup counts words beyond the end of its line as found
 @rtl_ooo/ooo_fetch.v

@@ -227,9 +227,13 @@ module ooo_fetch #(
     reg [FW-1:0] out_err_t;
     reg [FW-1:0] out_err2_t;
     reg [4*FW-1:0] ends_t;
+    reg [FW-1:0] cut_valid;             // out_valid, but for flush
+    // (flush is not asked in this block, only behind it: it arrives late
+    // and more than once, and all it decides is whether what was cut is
+    // offered.)
     always @* begin
         pos    = 4'd0;
-        o_open = !flush;
+        o_open = 1'b1;
         for (k = 0; k < FW; k = k + 1) begin
             p0  = win[pos];
             p1  = win[pos + 4'd1];
@@ -249,13 +253,15 @@ module ooo_fetch #(
             out_err2_t[k]          = !p0[16];
             ends_t[4*k +: 4] = pos;
         end
-        out_valid = out_valid_t;
+        cut_valid = out_valid_t;
         out_pc = out_pc_t;
         out_insn = out_insn_t;
         out_err = out_err_t;
         out_err2 = out_err2_t;
         ends = ends_t;
     end
+    always @*
+        out_valid = flush ? {FW{1'b0}} : cut_valid;
     // Parcels of the `take` first instructions. (Apart from the above,
     // which the core's `take` itself depends on.)
     reg  [3:0]  used;
@@ -264,7 +270,7 @@ module ooo_fetch #(
     always @* begin
         used_t = 4'd0;
         for (u = 0; u < FW; u = u + 1)
-            if (u[2:0] < take)
+            if (u[2:0] < take && !flush)
                 used_t = ends[4*u +: 4];
         used = used_t;
     end
