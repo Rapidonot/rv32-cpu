@@ -114,8 +114,10 @@ RTL      := $(wildcard $(RTL_DIR)/*.v)
 # rtl/ as it is, so only the one file changes; the testbench is told
 # (-GOOO=1) that reads of memory may now be speculative.
 OOO      ?= 0
+OOO_DIR  ?= rtl_ooo
+OOO_RTL  := $(wildcard $(OOO_DIR)/*.v) $(filter-out $(RTL_DIR)/rv32_core.v,$(wildcard $(RTL_DIR)/*.v))
 ifeq ($(OOO),1)
-RTL      := $(wildcard rtl_ooo/*.v) $(filter-out $(RTL_DIR)/rv32_core.v,$(wildcard $(RTL_DIR)/*.v))
+RTL      := $(OOO_RTL)
 endif
 SOC_DIR  ?= soc
 SOC      := $(wildcard $(SOC_DIR)/*.v)
@@ -161,6 +163,10 @@ lint:
 	verilator --lint-only -Wall -GMUL_FAST=0 -GMUL_BITS=1 --top-module rv32_core $(RTL)
 	verilator --lint-only -Wall -GSUPERVISOR=1 --top-module rv32_core $(RTL)
 	verilator --lint-only -Wall -GSUPERVISOR=1 -GRVC=0 -GMUL_FAST=0 --top-module rv32_core $(RTL)
+	@# The out-of-order core (rtl_ooo/), with the rest of rtl/ as it uses it.
+	verilator --lint-only -Wall --top-module rv32_core $(OOO_RTL)
+	verilator --lint-only -Wall -GSUPERVISOR=1 --top-module rv32_core $(OOO_RTL)
+	verilator --lint-only -Wall -GRVC=0 -GBPRED=0 -GMUL_FAST=0 --top-module rv32_core $(OOO_RTL)
 	@# The SoC, with the core in its default configuration. (The core is
 	@# not lint-clean yet with PMP_ENTRIES=0 or MUL_FAST=0: unused signals.)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module rv32_soc $(RTL) $(SOC)

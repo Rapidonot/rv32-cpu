@@ -1,4 +1,4 @@
-// rv32_ooo_core.v - the out-of-order core (roadmap X1; docs/OOO.md).
+// rtl_ooo/rv32_core.v - the out-of-order core (roadmap X1; docs/OOO.md).
 //
 // The module is called rv32_core and has the ports and parameters of the
 // pipeline (rtl/rv32_core.v), so that every testbench and the SoC take
@@ -1122,6 +1122,10 @@ module rv32_core #(
             end
 
             // ---------------- the issue queue
+            // (n and keep are this loop's own counters, used nowhere else:
+            // blocking assignments are what a loop that closes a queue up
+            // needs, and nothing outside can see them half-way.)
+            /* verilator lint_off BLKSEQ */
             n = 5'd0;
             for (i = 0; i < IQ_SIZE; i = i + 1) begin
                 keep = q_v[i] && !(go_alu && sel_alu == i[4:0]) && !(go_md && sel_md == i[4:0]) &&
@@ -1147,6 +1151,7 @@ module rv32_core #(
                 q_v[n[3:0]]   <= 1'b1;
                 n = n + 5'd1;
             end
+            /* verilator lint_on BLKSEQ */
             for (i = 0; i < IQ_SIZE; i = i + 1)
                 if (i[4:0] >= n)
                     q_v[i] <= 1'b0;
@@ -1309,7 +1314,7 @@ module rv32_core #(
     // values that are only partly used).
     /* verilator lint_off UNUSEDSIGNAL */
     wire unused = &{1'b0, irq_any, dbus_req_spec, wb_spec, sel_alu[4], sel_md[4], sel_mem[4], a_insn[31:2], m_wdata8[63:32],
-                    1'b0};
+                    a_rs1_imm[0], ptw_fire, ptw_rsp, 1'b0};
     /* verilator lint_on UNUSEDSIGNAL */
 endmodule
 
