@@ -611,7 +611,12 @@ module rv32_core #(
                            ((r_store[head] && !r_sc[head] && r_cap[head]) || r_sc[head] || r_lr[head] || r_amo[head] ||
                             (r_load[head] && !r_lr[head] && r_slow[head]));
     wire        h_second = hs == HS_GAP || hs == HS_W2;
-    wire        h_asking = h_memop && (hs == HS_IDLE || hs == HS_GAP);   // uses the TLB and PMP ports now
+    // A store that was captured with everything known (one word,
+    // translated, permitted) is written from what was kept: it needs
+    // neither the TLB nor PMP again. Nothing that could change either
+    // retires between its capture and its write without dropping it.
+    wire        h_known  = r_store[head] && !r_sc[head] && r_cap[head] && r_sknown[head];
+    wire        h_asking = h_memop && !h_known && (hs == HS_IDLE || hs == HS_GAP);   // uses the TLB and PMP ports now
     wire [31:0] h_addr   = h_a + h_imm;
     wire [1:0]  h_off    = h_addr[1:0];
     wire [3:0]  h_mask   = (h_f3[1:0] == 2'b00) ? 4'b0001 : (h_f3[1:0] == 2'b01) ? 4'b0011 : 4'b1111;
@@ -673,12 +678,27 @@ module rv32_core #(
     wire        irq_now  = h_v && irq_pending && hs == HS_IDLE && !(held && held_who == B_HEAD);
 
     wire        h_amo_write = r_amo[head] && h_second;
-    assign hd_req       = h_cand && !irq_now && !h_mem_exc && !h_miss && !mmu_busy;
-    assign hd_req_addr  = {d_pword, 2'b00};
-    assign hd_req_wstrb = h_amo_write ? 4'b1111 :
-                          !h_store    ? 4'b0000 :
-                          h_second    ? h_lanes8[7:4] : h_lanes8[3:0];
-    assign hd_req_wdata = (hd_req_wstrb == 4'b0000) ? 32'd0 :
+    // Three ways to the bus from here: the general one (a_req), a known
+    // store at the head (k_req), and a known store that will be at the
+    // head in the next cycle, because what is there now retires in this
+    // one (p_req): its write goes out a cycle early, so that stores one
+    // after another retire one a cycle. It cannot be interrupted any more
+    // then, so it is not sent ahead while an interrupt is waiting.
+    wire        c_ok;
+    wire        a_req    = h_cand && !irq_now && !h_mem_exc && !h_miss && !mmu_busy;
+    wire        k_req    = h_memop && h_known && hs == HS_IDLE && !irq_now;
+    wire [RB-1:0] nx     = head + {{(RB-1){1'b0}}, 1'b1};
+    wire        n_known  = count > {{RB{1'b0}}, 1'b1} && !r_trap[nx] && r_store[nx] && !r_sc[nx] &&
+                           r_cap[nx] && r_sknown[nx];
+    wire        p_req    = c_ok && !flush && n_known && !irq_pending;
+    wire [3:0]  a_wstrb  = h_amo_write ? 4'b1111 :
+                           !h_store    ? 4'b0000 :
+                           h_second    ? h_lanes8[7:4] : h_lanes8[3:0];
+    assign hd_req       = a_req || k_req || p_req;
+    assign hd_req_addr  = p_req ? {r_pword[nx], 2'b00} : k_req ? {r_pword[head], 2'b00} : {d_pword, 2'b00};
+    assign hd_req_wstrb = p_req ? r_lanes[nx] : k_req ? r_lanes[head] : a_wstrb;
+    assign hd_req_wdata = p_req ? r_mdata[nx] : k_req ? r_mdata[head] :
+                          (a_wstrb == 4'b0000) ? 32'd0 :
                           r_amo[head] ? amo_wdata :
                           h_second    ? h_wdata8[63:32] : h_wdata8[31:0];
 
@@ -732,7 +752,7 @@ module rv32_core #(
     wire c_trap   = c_irq || (h_v && hs == HS_IDLE && r_trap[head]) || (h_plain && r_exc[head]) ||
                     h_mem_exc || h_bus_err;
     // ... or as itself.
-    wire c_ok     = !c_trap && ((h_simple) || (h_plain && !r_exc[head]) || h_last_rsp || h_sc_skip);
+    assign c_ok   = !c_trap && ((h_simple) || (h_plain && !r_exc[head]) || h_last_rsp || h_sc_skip);
     wire commit   = c_trap || c_ok;
 
     wire do_csr    = c_ok && r_csr[head];
@@ -1114,7 +1134,7 @@ module rv32_core #(
             // ---------------- loads and stores out of the issue queue
             if (m_store) begin
                 r_cap[m_rob]    <= 1'b1;
-                r_sknown[m_rob] <= m_one && d_good;
+                r_sknown[m_rob] <= m_one && d_good && !pmp_d_deny;
                 r_maddr[m_rob]  <= m_addr;
                 r_pword[m_rob]  <= d_pword;
                 r_lanes[m_rob]  <= m_lanes8[3:0];
@@ -1263,7 +1283,8 @@ module rv32_core #(
             // ---------------- retirement
             wb_valid <= commit;
             if (commit) begin
-                hs      <= HS_IDLE;
+                // (A store sent ahead is on the bus already.)
+                hs      <= (hd_fire && p_req) ? HS_W1 : HS_IDLE;
                 walk_pf <= 1'b0;
                 walk_af <= 1'b0;
                 head    <= head_next;
