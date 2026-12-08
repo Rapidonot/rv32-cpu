@@ -9,8 +9,9 @@ reading `README.md` and `PROGRESS.md`. Work accordingly.
 Build a RISC-V CPU from scratch in Verilog and make it good: correct first
 (proven by tests you cannot argue with), then fast, then ready for a real FPGA.
 When the CPU milestones in `ROADMAP.md` are done, the work continues in the
-order the roadmap gives: the January kit, an operating system that is
-genuinely usable, booting Linux, and an out-of-order core. The same
+order the roadmap gives; from 2026-12-08 that is two tracks (see "Two
+tracks" below), the main one being an out-of-order core of the kind modern
+processors use. The same
 verification rules apply to all of it: no stage is done without tests that
 can fail.
 
@@ -71,6 +72,38 @@ A run that is cut off loses whatever was not pushed, so push often.
 - Must simulate identically on Verilator and Icarus Verilog.
 - Prefer clear structure over cleverness. Comment the why, not the what.
 - Keep `docs/ARCHITECTURE.md` in step with the design once M2 creates it.
+
+## Two tracks
+
+Since 2026-12-08 the remaining roadmap is two lists (ROADMAP.md, "From here
+on"). The main builder works the Fable track; the backup builder works the
+Opus track, and only when the main builder is not starting. They never run
+at the same time: there is one `RUNLOCK`.
+
+Rules for the **backup builder** (Opus track):
+
+- Do not start or continue Fable-track items (G1, X1, X4, X5), even if they
+  are half done.
+- Do not change the design: nothing under `rtl/`, `rtl_ooo/`, `gpu/`,
+  `soc/`, `fpga/` or `os/kernel` (or wherever the kernel's sources are),
+  and nothing in the reference model's behaviour. Tests, scripts, docs,
+  `web/`, the Linux work, the kit and tools are yours.
+- If your work needs a change there (a bug found while booting Linux, a
+  device the SoC lacks), do not make it. Write it in `REQUESTS.md`: what is
+  needed, the evidence, a test that fails without it. The main builder
+  deals with `REQUESTS.md` at the start of its next run, before its own
+  track, and removes what it has done.
+- If an item is beyond what you can do to this repo's standard, say so in
+  `PROGRESS.md` and move to the next item on your track.
+- Begin each `PROGRESS.md` entry's heading with "backup run (Opus)".
+
+Rules for the **main builder**: read `REQUESTS.md` first. Do not spend runs
+on Opus-track items while Fable-track items remain.
+
+The Tang Nano 9K is no longer the goal of the project (the owner's words:
+the goal is to see how far the design can go, in simulation). The existing
+board designs and the January kit must keep passing, but new work is not
+constrained by what fits the board.
 
 ## Target board
 

@@ -3,6 +3,18 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+
+## 2026-12-08 - sixth note from the owner (not a scheduled run)
+
+The plan from here on is two tracks that never run at once (ROADMAP.md,
+"From here on"; CLAUDE.md, "Two tracks"). Main builder: G1, then the
+out-of-order core as three rungs (X1 basic, X4 wide and modern, X5
+multi-core). Backup builder: upkeep, S6 (browser), L1 (Linux), S7 (board),
+X3 (chip layout), X2 (C compiler), without touching the design; requests
+for design changes go in `REQUESTS.md`. The four-day condition on X1 is
+gone. The board is no longer the goal. The README's milestone counts need
+X4 and X5. Only ROADMAP.md, CLAUDE.md and this file changed.
+
 ## 2026-12-08 - twelfth scheduled run: S5 done (the console drawn on the framebuffer, the video device for programs, an original game; every picture compared between the reference model and the RTL's video output), and the allocator gives memory back, so Lua's whole suite runs on the 64 MiB machine; 42 more injected bugs
 
 **State:** M0 to M10, K1, S0 to S4 done; **S5 done by its "Done when"

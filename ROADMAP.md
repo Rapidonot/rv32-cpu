@@ -479,6 +479,74 @@ touched the OS).
   bugs in the GPU are caught, and the README gives frames per second in
   simulated time with and without it.
 
+## From here on: two tracks, never at the same time
+
+The owner changed the plan on 2026-12-08. The board is no longer the goal;
+the question is how far a from-scratch design can go towards what modern
+cores do, measured per clock cycle in simulation. The remaining work is in
+two lists. Only one run is ever active (one `RUNLOCK`, as before).
+
+- The **main builder** (the task that fires at 14 minutes past) works the
+  **Fable track**: G1 above, then the items under "Fable track" below, in
+  order. If it finishes them all, it continues with the Opus track.
+- The **backup builder** (fires at 44 minutes past, only takes over when the
+  main builder is not starting) works the **Opus track** and nothing else.
+  CLAUDE.md, "Two tracks", says what it may and may not touch.
+
+### Fable track (after G1)
+
+Each rung must be complete, in `make check`, with its figures in the README,
+before the next is begun, so that wherever the work stops, the last finished
+rung is a finished result. For every rung the README gives CoreMark/MHz and
+Dhrystone DMIPS/MHz and cycles per instruction beside the pipeline's, and
+beside published figures for other open cores (with the source of each
+figure cited); never a figure that was not measured here presented as this
+core's.
+
+- [ ] **X1 - Out-of-order core, basic.** A second core, `rtl_ooo/`, behind
+  the same bus and trace interfaces and the same privileged architecture
+  (machine, supervisor and user modes, Sv32): register renaming, a reorder
+  buffer, issue queues, a load/store queue with store-to-load forwarding,
+  precise exceptions and interrupts, recovery from mispredicted branches.
+  One or two instructions per cycle is enough here. It is not for the Tang
+  Nano 9K; report its size for a larger FPGA.
+  *Done when:* it passes everything the pipeline passes (official tests in
+  the `p` and `v` environments, directed tests, random programs against the
+  reference model with interrupts, paging and bus stalls, on both
+  simulators), injected bugs in it are caught, it boots this project's OS
+  and runs the OS tests, and its figures are in the README.
+
+- [ ] **X4 - Out-of-order core, wide and modern.** Make it a design of the
+  kind current cores are: at least four instructions fetched, renamed and
+  retired per cycle; a large instruction window; a TAGE-class direction
+  predictor with a branch target buffer, return stack and indirect
+  predictor; speculative loads past unresolved stores with a memory
+  dependence predictor and recovery; instruction and data caches (and a
+  second level) in front of a memory with a realistic latency, with a
+  stride prefetcher; move elimination and other renaming tricks if they
+  pay. Every structure's size is a parameter. Keep a change only if the
+  benchmarks improve and every check passes; record each experiment, kept
+  or not, in `docs/OOO.md`.
+  *Done when:* all of X1's checks pass on it, a table in the README shows
+  what each technique gained, and the memory model's latencies are stated
+  beside every figure.
+
+- [ ] **X5 - Multi-core.** Several cores (a parameter; test with 2 and 4)
+  sharing memory: an interrupt controller with inter-processor interrupts,
+  LR/SC and AMOs correct between cores, cache coherence if the caches need
+  it. The reference model runs several harts; tests of atomics, locks and
+  memory ordering under random interleavings. The OS kernel made safe for
+  several processors and scheduling across all of them.
+  *Done when:* the multi-hart tests pass against the reference model, the
+  OS boots on 2 and 4 cores and its tests pass, and a parallel workload
+  shows a measured speed-up, given in the README.
+
+### Opus track
+
+Between items, and first of all at the start of each run: upkeep. Run the
+full `make mutants` when it is overdue and record the result; keep the
+January kit, the docs and the README figures current.
+
 - [ ] **S6 - Try it in the browser.** Build the C reference model, with the
   SoC's devices, into a self-contained web page (WebAssembly, or a
   JavaScript port if the toolchain cannot be installed) that boots the OS
@@ -489,13 +557,8 @@ touched the OS).
   *Done when:* a headless test loads the page, boots to a shell prompt and
   runs a command; and booting the same disk image on the RTL in simulation
   reaches the same prompt.
-
-- [ ] **S7 - Board build.** A cut-down configuration that runs on the Tang
-  Nano 9K: a controller for the in-package PSRAM, and whichever of the
-  above fits (without paging if it must be). Add it to the January kit as
-  a further ladder step with honest notes on what is left out.
-
-## Beyond (after the operating system)
+  If G1 is not finished when this is built, build it without the GPU and
+  add the GPU's C model when G1 is done.
 
 - [ ] **L1 - Boot Linux.** With S0 in place: OpenSBI and an unmodified
   mainline Linux kernel (rv32, with a device tree for this SoC) booting to
@@ -504,17 +567,10 @@ touched the OS).
   *Done when:* `make linux-boot` boots to a shell prompt and runs commands,
   on the reference model and on the RTL.
 
-- [ ] **X1 - Out-of-order core.** A second core, `rtl_ooo/`, superscalar
-  and out-of-order (register renaming, reorder buffer, issue queues,
-  load/store queue with forwarding, precise exceptions, a real branch
-  predictor), behind the same bus and trace interfaces. It is not for the
-  Tang Nano 9K; report its size for a larger FPGA. Start only if at least
-  four days remain before 2026-12-20; otherwise leave it and polish.
-  *Done when:* it passes everything the pipeline passes (official tests,
-  directed tests, random programs against the reference model, with bus
-  stalls and interrupts), boots this project's OS, and its CoreMark/MHz
-  and Dhrystone figures are in the README beside the pipeline's. A partial
-  result must be labelled as partial, with what passes and what does not.
+- [ ] **S7 - Board build.** A cut-down configuration that runs on the Tang
+  Nano 9K: a controller for the in-package PSRAM, and whichever of the
+  above fits (without paging if it must be). Add it to the January kit as
+  a further ladder step with honest notes on what is left out.
 
 - [ ] **X3 - Chip layout.** Take the pipeline SoC through an
   open-source ASIC flow (OpenROAD/OpenLane or equivalent) on an open
