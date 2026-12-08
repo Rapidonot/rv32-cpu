@@ -1068,7 +1068,12 @@ module rv32_core #(
             fl_chead <= {(PB+1){1'b0}};
             fl_tail  <= NP[PB:0] - 7'd32;
             prf_rdy  <= {NP{1'b1}};
-            prf[0]   <= 32'd0;
+            // All of them, not only register 0: a branch may execute on a
+            // register nothing has written yet, before the trap that would
+            // have written it is taken, and what it then does must not
+            // depend on what the simulator puts in an unwritten register.
+            for (i = 0; i < NP; i = i + 1)
+                prf[i] <= 32'd0;
             q_v      <= {IQ_SIZE{1'b0}};
             iq_n     <= 5'd0;
             halt     <= 1'b0;
