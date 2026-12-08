@@ -102,7 +102,7 @@ cannot be interrupted, so this is not done while an interrupt is waiting.
 `tb/tb_top.v` checks that every request on the data bus belongs to an
 instruction that retires, in order ("accesses must match retirement"). A
 core that reads memory before it knows that the load will retire cannot
-pass that as it stands. With the parameter `OOO` (set by `make OOO=1`):
+pass that as it stands. With `TB_OOO` defined (which `make OOO=1` does):
 
 - reads that the core marks as speculative (`dut.dbus_req_spec`) are not
   entered in the queue, and loads that retire having been done that way

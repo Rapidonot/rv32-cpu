@@ -112,7 +112,7 @@ RTL      := $(wildcard $(RTL_DIR)/*.v)
 # OOO=1: the out-of-order core (rtl_ooo/, docs/OOO.md) instead of the
 # pipeline. It is a module of the same name and ports and uses the rest of
 # rtl/ as it is, so only the one file changes; the testbench is told
-# (-GOOO=1) that reads of memory may now be speculative.
+# (-DTB_OOO) that reads of memory may now be speculative.
 OOO      ?= 0
 OOO_DIR  ?= rtl_ooo
 OOO_RTL  := $(wildcard $(OOO_DIR)/*.v) $(filter-out $(RTL_DIR)/rv32_core.v,$(wildcard $(RTL_DIR)/*.v))
@@ -146,8 +146,8 @@ PSEEDS   ?= 0:200
 IVTOP    ?=
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 ifeq ($(OOO),1)
-VFLAGS   += -GOOO=1
-override IVTOP += -Ptb_iverilog.OOO=1
+VFLAGS   += -DTB_OOO
+override IVTOP += -DTB_OOO
 endif
 
 .PHONY: ooo ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean

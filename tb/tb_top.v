@@ -48,12 +48,13 @@ module tb_top (
     parameter        BPRED     = 1;                // passed to the core
     parameter        SUPERVISOR = 0;               // passed to the core
     parameter        TLB_ENTRIES = 16;             // passed to the core
-    // 1: the core is the out-of-order one (rtl_ooo/). It reads memory
+    // TB_OOO defined (-DTB_OOO, which the Makefile gives with OOO=1; not a
+    // parameter, because Verilator looks up the names inside the core even
+    // in a generate branch that is not taken, and the pipeline has no such
+    // names): the core is the out-of-order one (rtl_ooo/). It reads memory
     // before it knows that the load will retire, so a read on the data bus
     // need not belong to a retiring instruction any more; see "accesses
     // must match retirement" below for what is still required.
-    parameter        OOO = 0;
-
     reg [31:0] mem [0:RAM_WORDS-1];
 
     wire        ibus_req_valid, ibus_req_ready, ibus_rsp_valid, ibus_rsp_err;
@@ -368,15 +369,13 @@ module tb_top (
     // not marked, belongs to a retiring instruction, in order, as above;
     // and a marked read is a read of RAM (it may not touch a device).
     wire spec_req, spec_ret;
-    generate
-        if (OOO != 0) begin : ooo_marks
-            assign spec_req = dut.dbus_req_spec;
-            assign spec_ret = dut.wb_spec;
-        end else begin : no_marks
-            assign spec_req = 1'b0;
-            assign spec_ret = 1'b0;
-        end
-    endgenerate
+`ifdef TB_OOO
+    assign spec_req = dut.dbus_req_spec;
+    assign spec_ret = dut.wb_spec;
+`else
+    assign spec_req = 1'b0;
+    assign spec_ret = 1'b0;
+`endif
     wire spec_bad = d_fire && spec_req && (dbus_req_wstrb != 4'd0 || dbus_req_addr[31:28] != RAM_BASE[31:28]);
     reg [36:0] q [0:7];             // {write, wstrb, addr}
     reg [2:0]  q_wr, q_rd;
