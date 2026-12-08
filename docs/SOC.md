@@ -16,6 +16,7 @@ its second variant adds the framebuffer and an HDMI output.
 | `0x1002_0000` | 4 bytes | size of the disk in bytes, read only; 0 if there is none | in `soc/rv32_soc.v` |
 | `0x2000_0000` | 4 bytes per pixel | framebuffer, only if `VIDEO` = 1 | `soc/soc_video.v` |
 | `0x2002_0000` | 128 bytes | video registers and palette, only if `VIDEO` = 1 | `soc/soc_video.v` |
+| `0x2004_0000` | 16 bytes | the GPU's registers, only if `GPU` = 1 (simulation only) | `soc/soc_gpu.v` |
 | `0x3000_0000` | up to 64 MiB | the disk's contents, only if `DISK` = 1: a memory outside the SoC | ports `disk_*` of `soc/rv32_soc.v` |
 | `0x8000_0000` | `RAM_WORDS` x 4 bytes | RAM; the core starts executing here unless there is a boot ROM | `soc/soc_ram.v` |
 
@@ -128,11 +129,53 @@ channel repeated), `vid_hsync` and `vid_vsync` (active low) and `vid_de`.
 Turning them into a DVI signal is the board's business
 (`fpga/tangnano9k/tn9k_video_top.v`).
 
+### GPU, `0x2004_0000`
+
+Only with the parameter `GPU` = 1, which needs `VIDEO` = 1: the simulation
+testbench `tb/tb_soc.v` has it, the board designs do not. `docs/GPU.md`
+describes the unit and its commands.
+
+| Address | | |
+|---|---|---|
+| `0x2004_0000` | `CTRL` | write (the low byte): bit 0 starts the list at `LIST`, bit 1 stops. Read: bit 0 busy, bit 1 error, bit 2 stopped |
+| `0x2004_0004` | `LIST` | address of the command list, in RAM; bits 1:0 read as 0 |
+| `0x2004_0008` | `PC` | read only: the next word of the list |
+| `0x2004_000c` | `COUNT` | read only: pixels written since the start |
+
+How it shares the machine with the processor:
+
+- **RAM.** The GPU reads its lists and textures through the RAM's data
+  port in cycles in which the processor makes no request on the data bus.
+  The processor has priority and never waits for it; a program that used
+  the data bus in every cycle would hold the GPU up for as long (the core
+  cannot do that for long: a load is followed by at least the fetch of the
+  next instruction's operands, but nothing here measures the worst case).
+  The GPU reads RAM and nothing else: a list or a texture at any other
+  address is its error, also at the disk's addresses.
+- **The framebuffer.** While the GPU is busy the framebuffer's processor
+  port is the GPU's, and **a request of the processor for a pixel waits**
+  (`dbus_req_ready` low) until the GPU is done: up to a million clock
+  cycles for the largest copy, in which the processor does nothing, takes
+  no interrupt and cannot write the stop bit. A program that wants to stay
+  responsive asks `CTRL` before it touches pixels. The video registers and
+  the palette are not affected.
+- The addresses in lists are physical. Under the operating system a list
+  from a user program has to be checked by the kernel before it reaches
+  `LIST`.
+
+In the reference model (`+soc=1`) the GPU is `gpu/model/gpu_model.c` behind
+the same registers and draws a whole list the moment it is started: `CTRL`
+never reads busy or stopped there. `sw/gputest` uses all of this; `make
+gpu-soc-test` (`scripts/gpu_soc_test.py`) runs it on both and compares its
+output and its pictures.
+
 ## Buses and timing
 
 The core's two buses (`docs/ARCHITECTURE.md`, "Bus protocol") go straight to
 the devices. Everything is always ready and answers in the cycle after the
-request, which is block-RAM timing; so the SoC never makes the core wait.
+request, which is block-RAM timing; so the SoC never makes the core wait
+(with one exception that exists only with `GPU` = 1: a request for a pixel
+while the GPU draws, above).
 The instruction bus reaches RAM and, if there is one, the boot ROM; the
 data bus does not reach the ROM (a load from it is an access fault).
 Interrupts: the timer block drives
@@ -180,6 +223,7 @@ contents read from two hex files that `scripts/build_boot.py` writes from
 | `VIDEO` | 0 | 1: the framebuffer and video timing exist. The clock must then be the pixel clock of the video mode |
 | `FB_W`, `FB_H`, `FB_AW`, `FB_SCALE` | 160, 120, 15, 4 | framebuffer size, address bits (`FB_W` x `FB_H` <= 2^`FB_AW`, at most 15), and how many screen pixels a pixel is wide and high |
 | `H_ACTIVE`, `H_FP`, `H_SYNC`, `H_BP`, `V_ACTIVE`, `V_FP`, `V_SYNC`, `V_BP` | 720, 16, 62, 60, 480, 9, 6, 30 | the video mode: picture, front porch, sync pulse, back porch, in pixels and lines |
+| `GPU` | 0 | 1: the GPU of `soc/soc_gpu.v` (above; `docs/GPU.md`), with `VIDEO` = 1. Simulation only: it has not been synthesized |
 | `BOOT_LO`, `BOOT_HI` | `build/boot/boot_lo.hex`, `boot_hi.hex` | the ROM's contents, low and high 16 bits of each word; relative to where the simulator or yosys is started, which is the repository root |
 
 The core parameters default to the small configuration, which is the one

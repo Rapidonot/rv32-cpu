@@ -9,5 +9,7 @@ blit from nowhere: ctrl 2, 0 pixels
 list register after two bytes: abfc, the rest kept
 after writes beside CTRL's low byte: ctrl 2
 faults: 2
+a stop at once: ctrl <n>
+seen busy: <n> times
 after a stop: ctrl 0, 25347 pixels
 [exit 0]

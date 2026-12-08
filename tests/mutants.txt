@@ -1786,11 +1786,6 @@
 -wire [FB_AW-1:0] cpu_addr  = g_en ? g_addr : addr[FB_AW-1:0];
 +wire [FB_AW-1:0] cpu_addr  = addr[FB_AW-1:0];
 
-== socgpu_ctrl_any_byte: a write to any byte of CTRL is taken as a write of its low byte
-@soc/soc_gpu.v
--wire reg_wr   = reg_sel && reg_wstrb[0];
-+wire reg_wr   = reg_sel && |reg_wstrb;
-
 == socgpu_list_byte_lane: the second byte of LIST is written with the first byte's strobe
 @soc/soc_gpu.v
 -if (reg_wstrb[1]) list[15:8]  <= reg_wdata[15:8];

@@ -4,19 +4,23 @@ Roadmap G1. A graphics unit written for this project: it fills and copies
 rectangles and draws triangles with a depth buffer, flat or Gouraud
 shading and textures, from a list of commands in memory.
 
-**State (thirteenth run): the unit exists on its own and is verified on its
-own. It is not in the SoC, the operating system has no driver, and nothing
-uses it yet.** What is here:
+**State (thirteenth run): the unit exists, is verified on its own, and is
+in the SoC behind the parameter `GPU` (simulation only), where a program
+on the bare machine draws with it. The operating system has no driver, the
+demo and the game do not use it, nothing is measured, and it has not been
+synthesized.** What is here:
 
 | | |
 |---|---|
-| `gpu/rtl/gpu.v` | the GPU, 360 lines of Verilog |
+| `soc/soc_gpu.v` | the GPU, 365 lines of Verilog |
 | `gpu/model/gpu_model.c` | the reference model: the definition of what every command draws |
 | `gpu/model/gpu_main.c` | runs the model on a memory image, as the testbench runs the RTL |
 | `gpu/driver/gpu_cmd.h` | for C programs: builds command lists, including triangle setup |
-| `tb/tb_gpu.v` | the testbench: a memory, a framebuffer, and something that starts lists |
-| `scripts/gpu_test.py` | the cases, the comparison, the pictures, the mutants (`make gpu-test`) |
-| `tests/gpu_mutants.txt` | deliberate bugs that the cases must catch (`make gpu-mutants`) |
+| `tb/tb_gpu.v` | the testbench for the GPU alone: a memory, a framebuffer, and something that starts lists |
+| `scripts/gpu_test.py` | the cases for the GPU alone, the comparison, the pictures, the mutants (`make gpu-test`) |
+| `tests/gpu_mutants.txt` | deliberate bugs that those cases must catch (`make gpu-mutants`) |
+| `sw/gputest` | a program that draws with it on the whole SoC |
+| `scripts/gpu_soc_test.py` | runs that on the RTL and on the reference model and compares (`make gpu-soc-test`) |
 
 It draws into the framebuffer the SoC already has (`docs/SOC.md`, "Video"):
 160 x 120 pixels of four bits, colours through the palette. The GPU knows
@@ -51,14 +55,15 @@ a ramp that the program has put in the palette.
 
 ## Registers
 
-Four words (their place in the SoC's memory map is not decided):
+Four words at `0x2004_0000` in the SoC (`docs/SOC.md`, "GPU", which also
+says how the GPU shares the RAM and the framebuffer with the processor):
 
-| Index | Register | |
+| Offset | Register | |
 |---|---|---|
-| 0 | `CTRL` | write bit 0: start the list at `LIST` (ignored while busy, or if bit 1 is also set); write bit 1: stop. Read: bit 0 = busy, bit 1 = error, bit 2 = stopped |
-| 1 | `LIST` | address of the command list; the two low bits are ignored and read as 0. May be written while busy; the next start uses it |
-| 2 | `PC` | read only: address of the next word of the list |
-| 3 | `COUNT` | read only: pixels written to the framebuffer since the start |
+| 0 | `CTRL` | write, its low byte: bit 0 starts the list at `LIST` (ignored while busy, or if bit 1 is also set); bit 1 stops. Read: bit 0 = busy, bit 1 = error, bit 2 = stopped |
+| 4 | `LIST` | address of the command list; the two low bits are ignored and read as 0. May be written while busy; the next start uses it |
+| 8 | `PC` | read only: address of the next word of the list |
+| 12 | `COUNT` | read only: pixels written to the framebuffer since the start |
 
 A start clears the error and stopped bits and `COUNT`. The GPU is busy
 until it reads an `END`, meets an error, or is stopped.
@@ -227,25 +232,40 @@ below 0 or across a whole number at a corner.
   those are checked by the scenes, which are set up by the Python. The
   header has only been run on this computer, not on the RISC-V core.
 
-What this does **not** show: that the shading, the textures or the cube
-look right, beyond my having looked at the pictures (`scripts/gpu_test.py
---png <dir>` writes them); anything about the GPU beside a processor,
-since there is none in the testbench; anything about size or speed in an
-FPGA. The testbench starts the depth buffer and framebuffer at 0 as the
-model does; hardware does not.
+### In the SoC
+
+`make gpu-soc-test` (in `make check`): `sw/gputest` builds lists with
+`gpu_cmd.h` on the RISC-V core itself and draws four pictures: fills,
+blits and copies; triangles with texture, shading and depth; a list drawn
+while the processor works in RAM, reads video registers and writes pixels
+across what the GPU is drawing (which must wait); and a picture after
+errors and a stop. It runs on the reference model, where the GPU is the
+model above, and on the RTL of the SoC, compiled with and without
+compressed code and on the SoC the operating system uses. The program's
+output must be `sw/gputest/expected.txt` on both, and the four pictures
+recorded from the RTL's video signals must equal the reference model's
+framebuffer. Ten bugs in how the GPU is connected (`tests/mutants.txt`,
+the `socgpu_` ones, run by `scripts/run_mutants.py --match ^socgpu_`) must
+each make it fail.
+
+What all this does **not** show: that the shading, the textures or the
+cube look right, beyond my having looked at the pictures
+(`scripts/gpu_test.py --png <dir>` and `scripts/gpu_soc_test.py --png
+<dir>` write them); how long the processor can hold the GPU up, or the
+GPU the processor (`docs/SOC.md` says what the rules are, nothing measures
+them); anything about size or speed in an FPGA. The testbench for the GPU
+alone starts the depth buffer and framebuffer at 0 as the model does;
+hardware does not. On the reference model the GPU is never busy, so a
+program's waiting loops are only exercised on the RTL.
 
 ## Still to do for G1
 
-1. Into the SoC behind a parameter (off for the board): registers in the
-   memory map, its bus master beside the processor's on the RAM, its
-   framebuffer port beside the processor's on the video memory; the model
-   into the reference model. (A change under `soc/` means rebuilding the
-   January kit.)
-2. Tests there: a program draws with it, frames compared between the
-   reference model and the RTL's video output.
-3. A driver in the operating system. **The GPU reads physical memory**: a
+1. A driver in the operating system. **The GPU reads physical memory**: a
    list from a user program must be checked or built by the kernel, or a
-   texture address reads anybody's memory.
-4. The cube demo and the game through it, and the same scenes by the
+   texture address reads anybody's memory. And the kernel's console must
+   not be made to wait a million cycles for a pixel.
+2. The cube demo and the game through it, and the same scenes by the
    processor alone; frames per second of both in the README.
-5. Synthesis for a size and a statement of which FPGA it fits.
+3. Synthesis for a size and a statement of which FPGA it fits.
+4. Random command lists on the SoC as well (they run on the GPU alone
+   only), and a measurement of how the two hold each other up.

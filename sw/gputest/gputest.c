@@ -3,8 +3,9 @@
  * Builds command lists with gpu/driver/gpu_cmd.h, lets the GPU draw them
  * and shows each picture. scripts/gpu_soc_test.py runs this on the RTL and
  * on the reference model and compares the pictures and this output, so
- * nothing printed here may depend on how long the GPU takes: on the
- * reference model it is never busy.
+ * nothing printed here may depend on how long the GPU takes (on the
+ * reference model it is never busy), except two lines near the end, which
+ * the script knows.
  */
 #include "video.h"
 #include "gpu_cmd.h"
@@ -177,7 +178,20 @@ int main(void) {
         gpu_copy(&list, 0, 0, 1, 1, 159, 119, -1);
     start();
     GPU_CTRL = 2;
+    /* The one line of this program that the two machines print
+     * differently: 4 (stopped) on the RTL, 0 on the reference model. */
+    printf("a stop at once: ctrl %d\n", GPU_CTRL);
     wait();
+    /* And the other: how often the processor saw the GPU busy while it
+     * cleared the screen. Never, on the reference model. */
+    gpu_fill(&list, GPU_FILL_COLOUR, 0, 0, W - 1, H - 1, 0, 0);
+    start();
+    {
+        unsigned seen = 0;
+        while (GPU_CTRL & 1)
+            seen++;
+        printf("seen busy: %d times\n", seen);
+    }
     gpu_fill(&list, GPU_FILL_COLOUR | GPU_FILL_DEPTH, 0, 0, W - 1, H - 1, 7, 0xffff);
     for (unsigned i = 0; i < 9; i++) {
         gpu_vertex a = vx((10 + 16 * i) * 16, 100 * 16, 0, 0, 0, 0), b = vx((18 + 16 * i) * 16 + 8, 15 * 16, 0, 0, 0, 0),

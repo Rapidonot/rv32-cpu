@@ -279,7 +279,7 @@ is not to be looked for there.
 | Where | What |
 |---|---|
 | `rtl/` | the processor. `docs/ARCHITECTURE.md` |
-| `soc/` | RAM, boot ROM, UART, timer, GPIO, video. `docs/SOC.md` has the memory map |
+| `soc/` | RAM, boot ROM, UART, timer, GPIO, video. `docs/SOC.md` has the memory map. (`soc_gpu.v`, a graphics unit, is in no board design: the SoC's parameter `GPU` is 0 for the board, and nothing of it is in any bitstream) |
 | `fpga/tangnano9k/` | the two board designs: `tn9k_top.v` (step 4) and `tn9k_video_top.v` (step 5, with PLL and DVI output), their pin files, `tmds_encoder.v`; `tn9k_fallbacks.v`, the three fallbacks, which are `tn9k_top` with other parameters. `docs/FPGA.md` |
 | `january/src/` | the designs of steps 1 to 3 |
 | `january/tb/` | their testbenches |

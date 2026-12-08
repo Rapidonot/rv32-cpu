@@ -16,7 +16,9 @@
 //                   n being the seed
 //
 // Forty cycles after every start the testbench writes "start" again, with
-// LIST pointing somewhere else, which a busy GPU has to ignore.
+// LIST pointing somewhere else, which a busy GPU has to ignore; and twenty
+// cycles after it, "stop" into the three high bytes of CTRL, which is not a
+// stop.
 `default_nettype none
 
 module tb_gpu (
@@ -29,7 +31,8 @@ module tb_gpu (
 
     reg         reg_sel;
     reg  [1:0]  reg_addr;
-    reg         reg_we;             // whole words only here
+    reg         reg_we;
+    reg         reg_high;           // a write of the three high bytes only
     reg  [31:0] reg_wdata;
     wire [31:0] reg_rdata;
     wire        m_valid;
@@ -44,7 +47,7 @@ module tb_gpu (
 
     soc_gpu dut (
         .clk(clk), .rst(rst),
-        .reg_sel(reg_sel), .reg_addr(reg_addr), .reg_wstrb({4{reg_we}}),
+        .reg_sel(reg_sel), .reg_addr(reg_addr), .reg_wstrb(reg_high ? 4'b1110 : {4{reg_we}}),
         .reg_wdata(reg_wdata), .reg_rdata(reg_rdata),
         .m_valid(m_valid), .m_addr(m_addr), .m_ready(m_ready), .m_err(m_err),
         .m_rdata(m_rdata),
@@ -124,14 +127,15 @@ module tb_gpu (
         step  = 0;
         phase = P_NEXT;
         total = 32'd0;
-        reg_sel = 1'b0; reg_we = 1'b0; reg_addr = 2'd0; reg_wdata = 32'd0;
+        reg_sel = 1'b0; reg_we = 1'b0; reg_high = 1'b0; reg_addr = 2'd0; reg_wdata = 32'd0;
     end
 
     always @(posedge clk) begin
         if (!rst) begin
-            reg_sel <= 1'b0;
-            reg_we  <= 1'b0;
-            total   <= total + 32'd1;
+            reg_sel  <= 1'b0;
+            reg_we   <= 1'b0;
+            reg_high <= 1'b0;
+            total    <= total + 32'd1;
             case (phase)
                 P_NEXT: begin
                     got = $fscanf(steps_fd, "%h %d", list_addr, stop_at);
@@ -155,6 +159,10 @@ module tb_gpu (
                 end
                 P_RUN: begin
                     cycles <= cycles + 32'd1;
+                    if (cycles == 32'd20) begin
+                        // "Stop", but not in CTRL's low byte: nothing.
+                        reg_sel <= 1'b1; reg_high <= 1'b1; reg_addr <= 2'd0; reg_wdata <= 32'd2;
+                    end
                     if (cycles == 32'd38) begin
                         // LIST moves; a busy GPU must not follow it.
                         reg_sel <= 1'b1; reg_we <= 1'b1; reg_addr <= 2'd1; reg_wdata <= 32'h8000_0000;
@@ -171,7 +179,7 @@ module tb_gpu (
                         $finish;
                     end
                     // reg_addr is 0 here unless a write is on its way.
-                    if (!busy && !reg_sel && cycles > 32'd1 &&
+                    if (!busy && !reg_sel && cycles > 32'd1 && cycles != 32'd20 &&
                         cycles != 32'd38 && cycles != 32'd39 && !(stop_at != 0 && cycles == stop_at)) begin
                         r_ctrl   <= reg_rdata;
                         reg_addr <= 2'd2;

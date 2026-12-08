@@ -7,7 +7,9 @@ and draws a list at once) and on the RTL (tb/tb_soc.v, where the GPU takes
 its time beside the processor, and the testbench records what a monitor
 would see). Required:
 
-  - on both, the program's UART output equals sw/gputest/expected.txt;
+  - on both, the program's UART output equals sw/gputest/expected.txt,
+    but for two numbers that say whether the GPU took time: they must say
+    that it did on the RTL and did not on the model;
   - the pictures recorded from the RTL's video signals have the mode's
     timing and are, pixel for pixel, the reference model's framebuffer
     through its palette at the same moments;
@@ -50,15 +52,35 @@ def run_ref(march):
     if not result.startswith("RESULT EXIT"):
         problems.append(f"reference model: did not reach exit(): {result}")
     want = (run_soc.SW / "gputest/expected.txt").read_text()
-    if output != want:
-        got_l, want_l = output.splitlines(), want.splitlines()
-        n = next((i for i, (g, w) in enumerate(zip(got_l, want_l)) if g != w), min(len(got_l), len(want_l)))
+    got_l, want_l = output.splitlines(), want.splitlines()
+    n = next((i for i, (g, w) in enumerate(zip(got_l, want_l)) if not run_soc.line_matches(g, w)),
+             None if len(got_l) == len(want_l) else min(len(got_l), len(want_l)))
+    if n is not None:
         problems.append(f"reference model: output differs from expected.txt at line {n + 1}: "
                         f"{got_l[n] if n < len(got_l) else '<nothing>'!r}")
+    problems += ["reference model: " + p for p in timing_lines(output, rtl=False)]
     pictures = [os_gfx.read_fb(f) for f in sorted(OUT.glob(prefix.name + "[0-9][0-9][0-9][0-9].fb"))]
     if len(pictures) != PICTURES or None in pictures:
         problems.append(f"reference model: {len(pictures)} pictures, expected {PICTURES}")
     return problems, pictures
+
+
+def timing_lines(output, rtl):
+    """The two lines of sw/gputest that depend on the GPU taking time: on
+    the RTL a stop written right after a start must find it busy and stop
+    it, and the processor must see it busy while it draws (so it was not
+    made to wait itself); on the reference model neither can happen."""
+    import re
+    stop = re.search(r"a stop at once: ctrl (\d+)", output)
+    seen = re.search(r"seen busy: (\d+) times", output)
+    if not stop or not seen:
+        return ["the lines about the stop and about being seen busy are missing"]
+    problems = []
+    if int(stop[1]) != (4 if rtl else 0):
+        problems.append(f"CTRL after a stop at once is {stop[1]}, expected {4 if rtl else 0}")
+    if (int(seen[1]) > 0) != rtl:
+        problems.append(f"the GPU was seen busy {seen[1]} times")
+    return problems
 
 
 def run_rtl(march, sim_dir, label):
@@ -66,8 +88,9 @@ def run_rtl(march, sim_dir, label):
     prefix = OUT / f"rtl_{label}_{march}_"
     for old in video.frames(prefix):
         old.unlink()
-    result, _, _, problems = run_soc.run_program("gputest", "verilator", MAX_CYCLES, sim_dir=sim_dir, march=march,
-                                                 extra_args=[f"+frames={prefix}"])
+    result, output, _, problems = run_soc.run_program("gputest", "verilator", MAX_CYCLES, sim_dir=sim_dir,
+                                                      march=march, extra_args=[f"+frames={prefix}"])
+    problems += timing_lines(output, rtl=True)
     pictures = []
     for f in video.frames(prefix):
         fr = video.Frame(f)
