@@ -40,6 +40,11 @@
 #                draw: sessions whose pictures, from the reference model's
 #                framebuffer and from the RTL's video signals, must equal
 #                os/tests/gfx/<name>.<n>.fb (in os-check)
+#   make gpu-test  the GPU (gpu/, docs/GPU.md) alone against its reference
+#                model in C: scenes and random command lists, every pixel
+#                and every depth equal, on both simulators
+#   make gpu-mutants  not in check: every deliberate bug in
+#                tests/gpu_mutants.txt must make gpu-test's cases differ
 #   make os-mutants  not in check: every deliberate bug in
 #                tests/os_mutants.txt (kernel, filesystem, userland) must
 #                make those tests fail
@@ -125,7 +130,7 @@ VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
 .PHONY: gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
-check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test os-check
+check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test os-check
 	@echo "CHECK PASSED"
 
 lint:
@@ -153,6 +158,8 @@ lint:
 	@# (its Gowin cells come from this project's simulation models).
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 --top-module rv32_soc $(RTL) $(SOC)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 -DVIDEO_LINT --top-module tn9k_video_top $(FPGA_VIDEO) tb/gowin_video_sim.v $(RTL) $(SOC)
+	@# The GPU (roadmap G1), which is not in the SoC yet.
+	verilator --lint-only -Wall --top-module gpu gpu/rtl/gpu.v
 
 sim: $(BUILD)/sim/Vtb_top
 $(BUILD)/sim/Vtb_top: $(RTL) $(TB) tb/sim_main.cpp
@@ -246,6 +253,21 @@ gfx-test: ref
 	python3 scripts/os_gfx.py
 	python3 scripts/os_gfx.py --on verilator
 	python3 scripts/os_gfx.py --docs --check
+
+# Roadmap G1 (scripts/gpu_test.py, docs/GPU.md): the GPU alone, in a
+# testbench that is its memory and its framebuffer, against its reference
+# model in C: directed scenes and random command lists, with and without
+# wait states on its memory bus, every framebuffer and depth buffer equal;
+# and the model against expectations computed in Python. gpu-mutants (not
+# in the gate, about ten minutes): every bug in tests/gpu_mutants.txt must
+# make a case differ.
+gpu-test:
+	python3 scripts/gpu_test.py --docs --check
+	python3 scripts/gpu_test.py --sim iverilog --random 4
+	python3 scripts/gpu_test.py --mutants --check
+
+gpu-mutants:
+	python3 scripts/gpu_test.py --mutants
 
 # The game's rules compiled for the host (os/tests/lampshost.c): each rule
 # on a small town, and the keys in os/tests/lamps_solution.txt (one line

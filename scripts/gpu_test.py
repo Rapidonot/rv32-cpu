@@ -1,0 +1,917 @@
+#!/usr/bin/env python3
+"""The GPU (gpu/rtl/gpu.v) against its reference model (gpu/model), pixel
+for pixel.
+
+Usage: scripts/gpu_test.py [--sim verilator|iverilog] [--random N] [--only NAME]
+                           [--stall 0|1|both] [--mutants [--check] [--match REGEX]]
+                           [--png DIR] [--docs [--check]] [--build DIR]
+
+Every case is a memory image (command lists, textures) and a list of steps
+(lists to start one after the other). The model's program and the RTL's
+testbench (tb/tb_gpu.v) each write the registers, the framebuffer and the
+depth buffer after every step; the two files must be equal.
+
+The cases:
+  * directed scenes, one per kind of command and per way of going wrong
+    (SCENES below);
+  * random command lists (--random N of them, default 40): triangles set
+    up from random corners with random flags, fills, copies, blits, words
+    of noise as triangles, lists that end in a bad command or run off the
+    end of memory.
+
+The model is not only compared with the RTL. Three things about it are
+checked here against something that is not the model:
+  * flat triangles, against a rasteriser in this file that evaluates the
+    edge functions at every pixel from the corners (no stepping);
+  * a fan of triangles that share edges, that every pixel is drawn exactly
+    once (the COUNT register against the union's size);
+  * fills and copies, against the same done on a Python list.
+
+--mutants: every deliberate bug in tests/gpu_mutants.txt is applied to a
+copy of gpu/rtl and must make at least one case differ.
+"""
+import argparse
+import random
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+W, H = 160, 120
+BASE = 0x8000_0000
+MEM_WORDS = 65536
+END, FILL, COPY, BLIT, TRI = range(5)
+F_COLOUR, F_DEPTH, F_KEY = 1 << 8, 1 << 9, 1 << 8
+T_GOURAUD, T_TEX, T_ZTEST, T_ZWRITE, T_DITHER, T_KEY = (1 << b for b in range(8, 14))
+M32 = 0xffff_ffff
+
+# The palette the pictures are written with (the GPU knows only numbers):
+# black, six colours, a grey ramp from 7 to 15.
+PALETTE = [(0, 0, 0), (170, 0, 0), (0, 170, 0), (170, 85, 0), (0, 0, 170), (170, 0, 170), (0, 170, 170)] + \
+          [(40 + 26 * i,) * 3 for i in range(9)]
+
+
+# ------------------------------------------------------------------ commands
+def xy(x, y):
+    return (x & 0xffff) | (y & 0xffff) << 16
+
+
+def fill(x0, y0, x1, y1, colour=None, depth=None):
+    flags = (F_COLOUR if colour is not None else 0) | (F_DEPTH if depth is not None else 0)
+    return [FILL | flags, xy(x0, y0), xy(x1, y1), (colour or 0) | (depth or 0) << 16]
+
+
+def clear(colour=0, depth=0xffff):
+    return fill(0, 0, W - 1, H - 1, colour, depth)
+
+
+def copy(sx, sy, dx, dy, w, h, key=None):
+    return [COPY | (F_KEY | key << 16 if key is not None else 0), xy(sx, sy), xy(dx, dy), w | h << 16]
+
+
+def blit(addr, dx, dy, w, h, key=None):
+    return [BLIT | (F_KEY | key << 16 if key is not None else 0), addr, xy(dx, dy), w | h << 16]
+
+
+def setup(verts):
+    """Triangle setup, as a driver will do it: from three corners
+    (x, y in sixteenths of a pixel, then z, shade, u, v as 16.16 numbers) to
+    the box, the three edge functions and the four planes, each as its value
+    at the box's first pixel centre and its steps right and down. None if
+    nothing is to be drawn."""
+    (xa, ya), (xb, yb), (xc, yc) = [v[:2] for v in verts]
+    area = (xb - xa) * (yc - ya) - (yb - ya) * (xc - xa)
+    if area == 0:
+        return None
+    if area < 0:
+        verts = [verts[0], verts[2], verts[1]]
+        area = -area
+    px = [v[0] for v in verts]
+    py = [v[1] for v in verts]
+    # Pixels whose centres (16 X + 8, 16 Y + 8) can be inside.
+    x0 = max(0, (min(px) - 8 + 15) >> 4)
+    y0 = max(0, (min(py) - 8 + 15) >> 4)
+    x1 = min(W - 1, (max(px) - 8) >> 4)
+    y1 = min(H - 1, (max(py) - 8) >> 4)
+    if x0 > x1 or y0 > y1:
+        return None
+    cx, cy = 16 * x0 + 8, 16 * y0 + 8
+    words = [xy(x0, y0), xy(x1, y1)]
+    for i in range(3):
+        ax, ay = verts[i][:2]
+        bx, by = verts[(i + 1) % 3][:2]
+        a, b = -(by - ay), bx - ax
+        e = b * (cy - ay) + a * (cx - ax)
+        # Top-left rule: a pixel exactly on an edge belongs to the triangle
+        # only if the edge is a left one or a horizontal top one.
+        if not (a > 0 or (a == 0 and b > 0)):
+            e -= 1
+        words += [e & M32, (16 * a) & M32, (16 * b) & M32]
+    for k in range(2, 6):
+        v0, v1, v2 = (v[k] for v in verts)
+        nx = (v1 - v0) * (py[2] - py[0]) - (v2 - v0) * (py[1] - py[0])
+        ny = (v2 - v0) * (px[1] - px[0]) - (v1 - v0) * (px[2] - px[0])
+        start = v0 + (nx * (cx - px[0]) + ny * (cy - py[0])) // area
+        if k in (2, 3):
+            start += 0x8000     # half a unit, so that stepping errors do not cross a whole one
+        words += [start & M32, (16 * nx // area) & M32, (16 * ny // area) & M32]
+    return words
+
+
+def tri(verts, flags=0, colour=0, key=0, tex=0, lw=0, lh=0):
+    """verts: (x, y, z, shade, u, v) in pixels (floats allowed), depth
+    0..65535, shade in colour numbers, texels."""
+    fixed = [(round(x * 16), round(y * 16), int(z) << 16, round(s * 16) << 16, round(u * 65536), round(v * 65536))
+             for x, y, z, s, u, v in verts]
+    s = setup(fixed)
+    if s is None:
+        return []
+    return [TRI | flags | colour << 16 | key << 20] + s + [tex, lw | lh << 4]
+
+
+# ------------------------------------------------------------------ a case
+class Case:
+    def __init__(self, name, noise=None):
+        self.name = name
+        self.mem = [0] * MEM_WORDS
+        if noise is not None:
+            self.mem = [noise.getrandbits(32) for _ in range(MEM_WORDS)]
+        self.next = 0x100           # word index of the next free word
+        self.steps = []             # (address, stop)
+        self.pictures = []          # names of the steps worth a picture
+
+    def put(self, words, at=None):
+        at = self.next if at is None else at
+        assert at + len(words) <= MEM_WORDS, "the case does not fit in memory"
+        self.mem[at:at + len(words)] = [w & M32 for w in words]
+        if at == self.next:
+            self.next += len(words)
+        return BASE + 4 * at
+
+    def put_bytes(self, data, at=None, offset=0):
+        """Bytes, starting 'offset' bytes into a word. Returns the byte address."""
+        data = bytes(offset) + bytes(data)
+        data += bytes(-len(data) % 4)
+        words = [int.from_bytes(data[i:i + 4], "little") for i in range(0, len(data), 4)]
+        return self.put(words, at) + offset
+
+    def step(self, words, stop=0, end=True, picture=None):
+        addr = self.put(list(words) + ([END] if end else []))
+        self.steps.append((addr, stop))
+        if picture:
+            self.pictures.append((len(self.steps) - 1, picture))
+        return addr
+
+    def write(self, d):
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "mem.hex").write_text("".join(f"{w:08x}\n" for w in self.mem))
+        (d / "steps.txt").write_text("".join(f"{a:08x} {s}\n" for a, s in self.steps))
+
+
+def parse_report(path):
+    """[(header, fb rows, z rows)] of a report file."""
+    lines = Path(path).read_text().splitlines()
+    out, i = [], 0
+    while i < len(lines):
+        head = lines[i]
+        if "ctrl=" in head and "not stopped" not in head:
+            fb = [[int(c, 16) for c in row] for row in lines[i + 1:i + 1 + H]]
+            zb = [[int(row[4 * x:4 * x + 4], 16) for x in range(W)] for row in lines[i + 1 + H:i + 1 + 2 * H]]
+            out.append((head, fb, zb))
+            i += 1 + 2 * H
+        else:
+            out.append((head, None, None))
+            i += 1
+    return out
+
+
+# --------------------------------------------------- independent expectations
+def ref_coverage(verts):
+    """Pixels of a triangle (corners in pixels) by evaluating exact edge
+    functions at each pixel centre: no setup, no stepping."""
+    p = [(round(x * 16), round(y * 16)) for x, y in verts]
+    area = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0])
+    if area == 0:
+        return set()
+    if area < 0:
+        p = [p[0], p[2], p[1]]
+    got = set()
+    for y in range(H):
+        for x in range(W):
+            cx, cy = 16 * x + 8, 16 * y + 8
+            ok = True
+            for i in range(3):
+                (ax, ay), (bx, by) = p[i], p[(i + 1) % 3]
+                e = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+                dx, dy = bx - ax, by - ay
+                left = dy < 0
+                top = dy == 0 and dx > 0
+                if e < 0 or (e == 0 and not (left or top)):
+                    ok = False
+            if ok:
+                got.add((x, y))
+    return got
+
+
+# -------------------------------------------------------------------- scenes
+def checker_texture(case, lw, lh, a, b, cell=2, offset=0):
+    data = [a if ((x >> cell) ^ (y >> cell)) & 1 else b for y in range(1 << lh) for x in range(1 << lw)]
+    return case.put_bytes(data, offset=offset)
+
+
+def scene_fills(checks):
+    c = Case("fills")
+    c.step(clear(1, 0x1234), picture="clear")
+    rects = [(10, 10, 50, 30, 2, None), (40, 20, 200, 60, 3, 0x0100), (0, 100, 159, 400, 4, None),
+             (159, 0, 159, 0, 5, 0x00ff), (0, 119, 0, 119, 6, None), (70, 70, 69, 90, 7, None),
+             (70, 70, 90, 69, 7, None), (160, 10, 170, 20, 8, 7), (10, 120, 20, 130, 8, 7),
+             (0xffff, 0xffff, 0xffff, 0xffff, 9, 9), (100, 80, 120, 90, None, 0x4321), (20, 40, 30, 50, None, None)]
+    words = []
+    for r in rects:
+        words += fill(*r)
+    c.step(words, picture="rects")
+    fb = [[1] * W for _ in range(H)]
+    zb = [[0x1234] * W for _ in range(H)]
+    n = 0
+    for x0, y0, x1, y1, col, dep in rects:
+        for y in range(y0, min(y1, H - 1) + 1):
+            for x in range(x0, min(x1, W - 1) + 1):
+                if col is not None:
+                    fb[y][x] = col
+                    n += 1
+                if dep is not None:
+                    zb[y][x] = dep
+    checks.append(("fills", 1, lambda rep: rep[1] == fb and rep[2] == zb and f"count={n}" in rep[0],
+                   "fills are not what a Python loop draws"))
+    return c
+
+
+def scene_tris(checks):
+    c = Case("tris")
+    # A fan around a point that is not on a pixel centre: ten triangles that
+    # share edges with their neighbours.
+    import math
+    centre = (80.3, 60.7)
+    rim = [(80.3 + 70 * math.cos(2 * math.pi * i / 10 + 0.2), 60.7 + 52 * math.sin(2 * math.pi * i / 10 + 0.2))
+           for i in range(10)]
+    # Round as tri() will, so that neighbours share exactly the same corners.
+    rim = [(round(x * 16) / 16, round(y * 16) / 16) for x, y in rim]
+    centre = (round(centre[0] * 16) / 16, round(centre[1] * 16) / 16)
+    words = clear(0)
+    expect = [[0] * W for _ in range(H)]
+    union = 0
+    for i in range(10):
+        vs = [centre, rim[i], rim[(i + 1) % 10]]
+        if i % 2:
+            vs = [vs[1], vs[0], vs[2]]      # both windings
+        words += tri([(x, y, 0, 0, 0, 0) for x, y in vs], colour=1 + i % 6)
+        cov = ref_coverage(vs)
+        union += len(cov)
+        for x, y in cov:
+            expect[y][x] = 1 + i % 6
+    c.step(words, picture="fan")
+    checks.append(("tris", 0, lambda rep, expect=expect: rep[1] == expect,
+                   "flat triangles differ from the edge functions evaluated pixel by pixel"))
+    checks.append(("tris", 0, lambda rep, union=union: f"count={W * H + union}" in rep[0],
+                   "a fan's pixels are not each drawn once"))
+    # Corners exactly on pixel centres and edges through them; slivers; a
+    # triangle without area; triangles partly and wholly off the screen.
+    words = clear(0)
+    expect = [[0] * W for _ in range(H)]
+    shapes = [[(10.5, 10.5), (30.5, 10.5), (10.5, 30.5)], [(30.5, 10.5), (30.5, 30.5), (10.5, 30.5)],
+              [(40, 5), (41, 110), (40.5, 5)], [(50, 50), (150, 50.4), (50, 50.9)],
+              [(60, 60), (70, 70), (80, 80)], [(-30, -20), (40, 50), (-10, 90)],
+              [(140, 100), (200, 110), (150, 160)], [(170, 10), (190, 10), (180, 30)],
+              [(100.5, 20.5), (100.5, 20.5), (120, 40)], [(90, 90), (91, 90), (90, 91)],
+              [(-500, -500), (500, 0), (0, 500)]]
+    for i, s in enumerate(shapes):
+        words += tri([(x, y, 0, 0, 0, 0) for x, y in s], colour=1 + i % 15)
+        for x, y in ref_coverage(s):
+            expect[y][x] = 1 + i % 15
+    c.step(words, picture="edges")
+    checks.append(("tris", 1, lambda rep: rep[1] == expect,
+                   "awkward flat triangles differ from the edge functions evaluated pixel by pixel"))
+    return c
+
+
+def scene_depth(checks):
+    c = Case("depth")
+    a = [(10, 10, 1000, 0, 0, 0), (150, 30, 60000, 0, 0, 0), (40, 110, 30000, 0, 0, 0)]
+    b = [(150, 10, 2000, 0, 0, 0), (10, 60, 50000, 0, 0, 0), (120, 115, 20000, 0, 0, 0)]
+    zt = T_ZTEST | T_ZWRITE
+    c.step(clear() + tri(a, zt, 2) + tri(b, zt, 4), picture="a_then_b")
+    c.step(clear() + tri(b, zt, 4) + tri(a, zt, 2), picture="b_then_a")
+    # Test without write, write without test, neither.
+    c.step(clear() + tri(a, zt, 2) + tri(b, T_ZTEST, 4) + tri(a, T_ZTEST, 5) + tri(b, T_ZWRITE, 6) +
+           tri(a, zt, 7) + tri(b, 0, 8) + fill(0, 0, 79, 119, None, 0) + tri(a, zt, 9), picture="mixed")
+    # Equal depth does not pass: the same triangle twice.
+    c.step(clear() + tri(a, zt, 2) + tri(a, zt, 3), picture="equal")
+
+    def same(reps):
+        return reps[0][1] == reps[1][1] and reps[0][2] == reps[1][2]
+    checks.append(("depth", None, same, "with the depth test the order of two triangles changes the picture"))
+    checks.append(("depth", 3, lambda rep: all(p in (0, 2) for row in rep[1] for p in row),
+                   "a triangle of equal depth was drawn over the first"))
+    return c
+
+
+def scene_shade(checks):
+    c = Case("shade")
+    v = [(5, 5, 0, 7, 0, 0), (155, 20, 0, 15.9, 0, 0), (60, 115, 0, 11, 0, 0)]
+    c.step(clear() + tri(v, T_GOURAUD), picture="gouraud")
+    c.step(clear() + tri(v, T_GOURAUD | T_DITHER), picture="dithered")
+    # Saturation at 15, with and without dither, and a constant shade.
+    w = [(0, 0, 0, 15.9, 0, 0), (159, 0, 0, 15.9, 0, 0), (0, 119, 0, 13, 0, 0)]
+    k = [(159, 0, 0, 9.5, 0, 0), (159, 119, 0, 9.5, 0, 0), (0, 119, 0, 9.5, 0, 0)]
+    c.step(clear() + tri(w, T_GOURAUD | T_DITHER) + tri(k, T_GOURAUD | T_DITHER), picture="bright")
+
+    def ramp(rep):
+        # Without dither the shade of this triangle never falls from left to right.
+        return all(a <= b or a == 0 or b == 0 for row in rep[1] for a, b in zip(row, row[1:]))
+    checks.append(("shade", 0, ramp, "an undithered shade does not rise from left to right"))
+
+    def half(rep):
+        # A constant shade of 9.5: half the pixels 9 and half 10, in the dither's pattern.
+        cells = [rep[1][y][x] for y in range(60, 116) for x in range(100, 156)]
+        return set(cells) == {9, 10} and cells.count(9) == cells.count(10)
+    checks.append(("shade", 2, half, "a constant shade of 9.5 is not half 9 and half 10"))
+    return c
+
+
+def scene_texture(checks):
+    c = Case("texture")
+    tex = checker_texture(c, 4, 4, 9, 2, cell=1)
+    tex2 = checker_texture(c, 3, 2, 0, 5, cell=0, offset=3)      # not word aligned, key colour 0
+    q = [(20, 10, 0, 0, 0, 0), (140, 10, 0, 0, 48, 0), (140, 110, 0, 9, 48, 40), (20, 110, 0, 9, 0, 40)]
+    words = clear(1)
+    words += tri([q[0], q[1], q[2]], T_TEX, tex=tex, lw=4, lh=4)
+    words += tri([q[0], q[2], q[3]], T_TEX, tex=tex, lw=4, lh=4)
+    c.step(words, picture="checker")
+    words = clear(1)
+    words += tri([q[0], q[1], q[2]], T_TEX | T_GOURAUD | T_DITHER, tex=tex, lw=4, lh=4)
+    words += tri([q[0], q[2], q[3]], T_TEX | T_GOURAUD, tex=tex, lw=4, lh=4)
+    c.step(words, picture="lit")
+    r = [(30, 20, 5, 0, -3, -2), (130, 40, 5, 0, 20, 1), (60, 100, 5, 0, 2, 17)]
+    c.step(clear(1) + tri(r, T_TEX | T_KEY | T_ZTEST | T_ZWRITE, colour=5, key=0, tex=tex2, lw=3, lh=2), picture="keyed")
+    # The key leaves both the colour and the depth alone.
+    checks.append(("texture", 1, lambda rep: sum(row.count(15) for row in rep[1]) > 500 and
+                   not any(p == 0 for row in rep[1] for p in row),
+                   "texel plus shade does not stop at 15"))
+    checks.append(("texture", 2, lambda rep: all((p == 1) == (z == 0xffff) for fr, zr in zip(rep[1], rep[2])
+                                                 for p, z in zip(fr, zr)) and any(p == 5 for row in rep[1] for p in row),
+                   "a keyed texel wrote colour or depth, or nothing was drawn"))
+    # Sizes of one texel and of the largest texture, whose far end is not in memory.
+    c.step(clear(1) + tri(q[:3], T_TEX, tex=tex, lw=0, lh=0) + tri([q[0], q[2], q[3]], T_TEX, tex=tex, lw=15, lh=15),
+           picture="sizes")
+    return c
+
+
+def scene_copy(checks):
+    c = Case("copy")
+    base = clear(0)
+    for i in range(12):
+        base += fill(5 + 13 * i, 8 + 9 * i, 20 + 13 * i, 14 + 9 * i, 1 + i)
+    base += tri([(100, 5, 0, 0, 0, 0), (155, 40, 0, 0, 0, 0), (90, 50, 0, 0, 0, 0)], colour=14)
+    c.step(base, picture="base")
+    moves = [(0, 6, 0, 0, 160, 114), (0, 0, 0, 6, 160, 114), (4, 0, 0, 0, 156, 120), (0, 0, 4, 0, 156, 120),
+             (10, 10, 13, 12, 60, 50), (13, 12, 10, 10, 60, 50), (100, 100, 150, 110, 40, 40),
+             (150, 110, 100, 100, 40, 40), (0, 0, 80, 60, 0, 10), (0, 0, 80, 60, 10, 0), (200, 0, 0, 0, 10, 10),
+             (0, 0, 0, 200, 10, 10), (20, 20, 20, 20, 30, 30), (0xfff0, 0, 0, 0, 40, 4), (0, 0, 40, 0xfffe, 4, 40),
+             (0, 0, 60, 30, 1023, 1023)]
+    fb = None
+
+    def py_copy(fb, sx, sy, dx, dy, w, h, key=None):
+        back = dy > sy or (dy == sy and dx > sx)
+        rows = range(h - 1, -1, -1) if back else range(h)
+        cols = range(w - 1, -1, -1) if back else range(w)
+        n = 0
+        for r in rows:
+            for q in cols:
+                if sx + q < W and sy + r < H and dx + q < W and dy + r < H:
+                    p = fb[sy + r][sx + q]
+                    if key is None or p != key:
+                        fb[dy + r][dx + q] = p
+                        n += 1
+        return n
+
+    state = {}
+    for i, m in enumerate(moves):
+        key = 0 if i % 5 == 4 else None
+        c.step(copy(*m, key=key), picture=f"move{i}" if i in (0, 4, 15) else None)
+
+    def check(reps):
+        fb = [row[:] for row in reps[0][1]]
+        for i, m in enumerate(moves):
+            n = py_copy(fb, *m, key=0 if i % 5 == 4 else None)
+            if reps[i + 1][1] != fb or f"count={n}" not in reps[i + 1][0]:
+                state["bad"] = i
+                return False
+        return True
+    checks.append(("copy", None, check, "copies are not what a Python loop over a list does"))
+    return c
+
+
+def scene_blit(checks):
+    c = Case("blit")
+    rnd = random.Random(7)
+    sprite = [0 if (x - 8) ** 2 + (y - 6) ** 2 > 40 else 1 + (x + y) % 15 for y in range(12) for x in range(17)]
+    addr = c.put_bytes([p | rnd.randrange(16) << 4 for p in sprite], offset=1)      # high halves are ignored
+    words = clear(3)
+    spots = [(10, 10), (0, 0), (150, 5), (155, 112), (0xfff8, 50), (60, 0xfffa), (160, 40), (40, 120), (70, 60)]
+    for i, (x, y) in enumerate(spots):
+        words += blit(addr, x, y, 17, 12, key=0 if i % 2 == 0 else None)
+    words += blit(addr, 100, 80, 0, 12) + blit(addr, 100, 80, 17, 0) + blit(addr + 5, 120, 90, 1, 1)
+    # The testbench's memory is also at address 0: there the address's two
+    # halves are small numbers, as a copy's source corner would be.
+    spots.append((30, 90))
+    words += blit(addr - BASE, 30, 90, 17, 12)
+    # A picture wider than the screen, and wider than 511: its second row
+    # starts 600 bytes after its first.
+    words += blit(addr, 150, 20, 600, 2)
+    c.step(words, picture="sprites")
+    fb = [[3] * W for _ in range(H)]
+    for i, (x, y) in enumerate(spots):
+        for r in range(12):
+            for q in range(17):
+                if x + q < W and y + r < H and not (i % 2 == 0 and i < 9 and sprite[r * 17 + q] == 0):
+                    fb[y + r][x + q] = sprite[r * 17 + q]
+    fb[90][120] = sprite[5]
+
+    def wide(rep):
+        def byte(a):
+            return c.mem[(a - BASE) // 4] >> 8 * (a % 4) & 15
+        for r in range(2):
+            for q in range(10):
+                fb[20 + r][150 + q] = byte(addr + 600 * r + q)
+        return rep[1] == fb
+    checks.append(("blit", 0, wide, "blits are not what a Python loop draws"))
+    return c
+
+
+def scene_errors(checks):
+    c = Case("errors")
+    last = BASE + 4 * MEM_WORDS
+    good = clear(2) + fill(10, 10, 20, 20, 5)
+    c.step(good)
+    bad_op = c.step(fill(0, 0, 9, 9, 6) + [0x05], end=False)            # not a command, after one that is
+    c.step(good)
+    c.step(fill(0, 0, 9, 9, 7) + [0xff00 | TRI + 1, END], end=False)
+    c.put(fill(30, 30, 40, 40, 8) + [FILL | F_COLOUR, 0], at=MEM_WORDS - 6)   # a command cut off by the end of memory
+    c.steps.append((last - 24, 0))
+    c.put([END], at=MEM_WORDS - 1)                                      # the last word of memory is usable
+    c.steps.append((last - 4, 0))
+    c.steps.append((last, 0))                                           # nothing there at all
+    c.steps.append((0x1000_0000, 0))
+    c.steps.append((BASE + 0x10003, 0))                                 # the low bits of LIST are ignored
+    c.put(fill(50, 50, 60, 60, 9) + [END], at=0x4000)
+    # Texels and blitted bytes that are not in memory: the picture up to there stays.
+    c.step(clear(1) + blit(last - 24, 20, 20, 8, 8) + fill(0, 0, 5, 5, 3))   # the last 24 bytes, and 40 beyond
+    q = [(20, 10, 0, 0, 0, 0), (140, 10, 0, 0, 16, 0), (20, 110, 0, 0, 0, 16)]
+    c.step(clear(1) + tri(q, T_TEX | T_ZWRITE, tex=last - 100, lw=4, lh=4) + fill(0, 0, 5, 5, 3), picture="texture_ends")
+    c.step(clear(1) + tri(q, T_TEX, tex=0x7fff_fff0, lw=4, lh=4) + fill(0, 0, 5, 5, 3))
+    c.step(good)
+    # What is not read is not an error: texels behind something nearer, and
+    # the bytes of a picture that is wholly off the screen.
+    c.step(clear(1, 0) + tri(q, T_TEX | T_ZTEST, tex=0x7fff_fff0, lw=4, lh=4) + blit(0x7fff_fff0, 160, 0, 30, 30) +
+           blit(0x7fff_fff0, 0, 120, 30, 30) + fill(0, 0, 5, 5, 3))
+
+    def errs(reps):
+        want = [0, 2, 0, 2, 2, 0, 2, 2, 0, 2, 2, 2, 0, 0]
+        return [int(re.search(r"ctrl=(\w+)", r[0])[1], 16) for r in reps] == want and \
+            f"pc={bad_op + 4 * 5:08x}" in reps[1][0] and f"pc={last:08x}" in reps[4][0] and \
+            f"pc={last:08x}" in reps[6][0] and reps[8][1][55][55] == 9 and reps[13][1][3][3] == 3
+    checks.append(("errors", None, errs, "the error bit or PC after bad lists is not as documented"))
+    return c
+
+
+def scene_stop(checks):
+    c = Case("stop")
+    q = [(0, 0, 0, 7, 0, 0), (159, 0, 0, 15, 0, 0), (0, 119, 0, 11, 0, 0)]
+    slow = clear(4) + tri(q, T_GOURAUD | T_ZTEST | T_ZWRITE) * 3 + copy(0, 0, 1, 1, 159, 119)
+    c.step(slow, stop=7)                # during the first command's fetch
+    c.step(clear(1) + fill(3, 3, 9, 9, 2))
+    c.step(slow, stop=3000)             # during the fill
+    c.step(clear(1) + fill(3, 3, 9, 9, 2))
+    c.step(slow, stop=60000)            # in the triangles
+    c.step(clear(1) + fill(3, 3, 9, 9, 2))
+    c.step(slow, stop=150000)           # in the copy
+    c.step(clear(1) + fill(3, 3, 9, 9, 2) + copy(0, 0, 2, 1, 100, 100), picture="after_stops")
+    c.step(slow, picture="unstopped")
+    checks.append(("stop", None, lambda reps: [r[0].split()[-1] for r in reps[0:7:2]] == ["stopped"] * 4,
+                   "a stopped list is not reported as stopped"))
+    return c
+
+
+def scene_cube(checks):
+    """A picture for the documents: a lit cube over a textured floor, the
+    depth buffer sorting them."""
+    import math
+    c = Case("cube")
+    tex = checker_texture(c, 4, 4, 12, 8, cell=2)
+
+    def project(p):
+        x, y, z = p
+        d = 300 / (z + 420)
+        return 80 + x * d, 62 - y * d, int(20000 + z * 60)
+    words = clear(0)
+    fl = [(-260, -70, -200), (260, -70, -200), (260, -70, 300), (-260, -70, 300)]
+    fuv = [(0, 0), (64, 0), (64, 64), (0, 64)]
+    pf = [project(p) + (0,) + uv for p, uv in zip(fl, fuv)]
+    zt = T_ZTEST | T_ZWRITE
+    words += tri([pf[0], pf[1], pf[2]], T_TEX | zt, tex=tex, lw=4, lh=4)
+    words += tri([pf[0], pf[2], pf[3]], T_TEX | zt, tex=tex, lw=4, lh=4)
+    ry, rx = 0.6, 0.45
+    corners = []
+    for i in range(8):
+        x, y, z = ((i & 1) * 2 - 1) * 60, ((i >> 1 & 1) * 2 - 1) * 60, ((i >> 2 & 1) * 2 - 1) * 60
+        x, z = x * math.cos(ry) + z * math.sin(ry), -x * math.sin(ry) + z * math.cos(ry)
+        y, z = y * math.cos(rx) - z * math.sin(rx), y * math.sin(rx) + z * math.cos(rx)
+        corners.append((x, y + 10, z + 40))
+    light = (-0.5, 0.7, -0.5)
+    for face in [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]:
+        vs = []
+        for i in face:
+            x, y, z = corners[i]
+            n = math.sqrt(x * x + (y - 10) ** 2 + (z - 40) ** 2)
+            lum = max(0.0, (x * light[0] + (y - 10) * light[1] + (z - 40) * light[2]) / n / 0.99)
+            vs.append(project(corners[i]) + (7.2 + 8.5 * min(1.0, 0.25 + 0.75 * lum), 0, 0))
+        words += tri([vs[0], vs[1], vs[2]], T_GOURAUD | T_DITHER | zt)
+        words += tri([vs[0], vs[2], vs[3]], T_GOURAUD | T_DITHER | zt)
+    c.step(words, picture="cube")
+    return c
+
+
+SCENES = [scene_fills, scene_tris, scene_depth, scene_shade, scene_texture, scene_copy, scene_blit, scene_errors,
+          scene_stop, scene_cube]
+
+
+# -------------------------------------------------------------------- random
+def random_case(seed):
+    rnd = random.Random(seed)
+    c = Case(f"random{seed}", noise=rnd)
+    for b in range(4):      # bytes that pictures and textures come from
+        c.mem[0x8000 + b * 0x100:0x8000 + (b + 1) * 0x100] = [rnd.getrandbits(32) & 0x0f0f0f0f for _ in range(0x100)]
+    for step in range(rnd.randrange(2, 5)):
+        words = clear(rnd.randrange(16), rnd.choice([0xffff, 0x8000, rnd.randrange(65536)])) if rnd.random() < 0.7 else []
+        for _ in range(rnd.randrange(3, 14)):
+            kind = rnd.random()
+            tex = rnd.choice([BASE + 4 * 0x8000 + rnd.randrange(0x300), BASE + rnd.randrange(4 * MEM_WORDS), rnd.randrange(4 * MEM_WORDS),
+                              BASE + 4 * MEM_WORDS - rnd.randrange(600)])
+            if kind < 0.5:
+                def corner():
+                    return (rnd.uniform(-40, 200) if rnd.random() < 0.8 else rnd.randrange(-2, 162),
+                            rnd.uniform(-40, 160) if rnd.random() < 0.8 else rnd.randrange(-2, 122),
+                            rnd.randrange(65536), rnd.uniform(0, 15.9), rnd.uniform(-70, 70), rnd.uniform(-70, 70))
+                flags = sum(f for f in (T_GOURAUD, T_TEX, T_ZTEST, T_ZWRITE, T_DITHER, T_KEY) if rnd.random() < 0.45)
+                words += tri([corner() for _ in range(3)], flags, rnd.randrange(16), rnd.randrange(16), tex,
+                             rnd.randrange(8), rnd.randrange(8))
+            elif kind < 0.58:
+                # Noise as a triangle: any words at all, in a small box.
+                x0, y0 = rnd.randrange(170), rnd.randrange(130)
+                noise = [rnd.getrandbits(32) for _ in range(21)]
+                for i in range(21):
+                    if rnd.random() < 0.5:
+                        noise[i] = rnd.randrange(-70000, 70000) & M32
+                words += [TRI | rnd.getrandbits(24) << 8, xy(x0, y0), xy(x0 + rnd.randrange(25), y0 + rnd.randrange(25))] + \
+                    noise + [tex, rnd.getrandbits(32)]
+            elif kind < 0.7:
+                x0, y0 = rnd.randrange(-5, 170) & 0xffff, rnd.randrange(-5, 130) & 0xffff
+                words += [FILL | rnd.getrandbits(24) << 8, xy(x0, y0),
+                          xy(x0 + rnd.randrange(-3, 80), y0 + rnd.randrange(-3, 60)), rnd.getrandbits(32)]
+            elif kind < 0.86:
+                big = rnd.random() < 0.05
+                words += [COPY | rnd.getrandbits(24) << 8, xy(rnd.randrange(-8, 170), rnd.randrange(-8, 130)),
+                          xy(rnd.randrange(-8, 170), rnd.randrange(-8, 130)),
+                          rnd.getrandbits(32) if big else rnd.randrange(0, 180) | rnd.randrange(0, 130) << 16]
+            else:
+                words += [BLIT | rnd.getrandbits(24) << 8, tex, xy(rnd.randrange(-8, 170), rnd.randrange(-8, 130)),
+                          rnd.randrange(0, 60) | rnd.randrange(0, 40) << 16 | rnd.getrandbits(6) << 26]
+        how = rnd.random()
+        if how < 0.8:
+            c.step(words)
+        elif how < 0.9:
+            c.step(words + [rnd.randrange(5, 256) | rnd.getrandbits(24) << 8], end=False)
+        else:
+            # The list runs into the end of memory.
+            at = MEM_WORDS - len(words) - rnd.randrange(0, 3)
+            words = words[:MEM_WORDS - at]
+            c.put(words, at=at)
+            c.steps.append((BASE + 4 * at, 0))
+    return c
+
+
+# ------------------------------------------------------------------ running
+def sh(cmd, **kw):
+    return subprocess.run(cmd, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
+
+
+def build_model(build):
+    exe = build / "gpu_model"
+    r = sh(["cc", "-O2", "-Wall", "-Wextra", "-Werror", "-o", str(exe), "gpu/model/gpu_model.c", "gpu/model/gpu_main.c"])
+    if r.returncode:
+        sys.exit("the GPU model does not compile:\n" + r.stdout)
+    return exe
+
+
+def build_sim(sim, rtl, build):
+    """The command that runs the testbench. None, with the reason, if the RTL does not build."""
+    build.mkdir(parents=True, exist_ok=True)
+    srcs = sorted(str(p) for p in Path(rtl).glob("*.v"))
+    if sim == "iverilog":
+        r = sh(["iverilog", "-g2005", "-s", "tb_gpu_iverilog", "-o", str(build / "tb.vvp"), "tb/tb_gpu_iverilog.v",
+                "tb/tb_gpu.v"] + srcs)
+        return (["vvp", "-n", str(build / "tb.vvp")], None) if r.returncode == 0 else (None, r.stdout)
+    d = build / "obj"
+    r = sh(["verilator", "--cc", "--exe", "-O2", "-Wall", "-Wno-fatal", "--top-module", "tb_gpu", "-Mdir", str(d),
+            "-o", "Vtb_gpu", "tb/tb_gpu.v"] + srcs + [str(ROOT / "tb/sim_gpu.cpp")])
+    if r.returncode == 0:
+        r = sh(["make", "-s", "-C", str(d), "-f", "Vtb_gpu.mk", "-j", "4"])
+    return ([str(d / "Vtb_gpu")], None) if r.returncode == 0 else (None, r.stdout)
+
+
+def first_difference(a, b):
+    la, lb = Path(a).read_text().splitlines(), Path(b).read_text().splitlines()
+    step = "?"
+    line_in_step = 0
+    for i, (x, y) in enumerate(zip(la, lb)):
+        if x.startswith("S "):
+            step, line_in_step = x.split()[1], 0
+        else:
+            line_in_step += 1
+        if x != y:
+            if line_in_step == 0:
+                return f"step {step}: model '{x}', RTL '{y}'"
+            what, row = ("pixel", line_in_step - 1) if line_in_step <= H else ("depth", line_in_step - 1 - H)
+            n = 1 if what == "pixel" else 4
+            col = next(k for k in range(W) if x[n * k:n * k + n] != y[n * k:n * k + n])
+            return (f"step {step}: {what} at ({col}, {row}) is {y[n * col:n * col + n]} on the RTL, "
+                    f"{x[n * col:n * col + n]} on the model")
+    return f"the reports have {len(la)} and {len(lb)} lines"
+
+
+def run_cases(cases, sim_cmd, model, build, stalls, label, quiet=False):
+    """Number of failures; prints one line per failure."""
+    bad = 0
+    cycles = 0
+    for c in cases:
+        d = build / "cases" / c.name
+        c.write(d)
+        r = sh([str(model), str(d / "mem.hex"), str(d / "steps.txt"), str(d / "model.txt")])
+        if r.returncode:
+            print(f"GPU {c.name}: the model failed: {r.stdout}")
+            bad += 1
+            continue
+        for stall in stalls:
+            out = d / f"{label}.{stall}.txt"
+            out.unlink(missing_ok=True)
+            try:
+                r = sh(sim_cmd + [f"+mem={d / 'mem.hex'}", f"+steps={d / 'steps.txt'}", f"+out={out}", f"+stall={stall}"],
+                       timeout=1800)
+            except subprocess.TimeoutExpired:
+                print(f"GPU {c.name} ({label}, stall {stall}): the simulation did not end")
+                bad += 1
+                continue
+            m = re.search(r"RESULT gpu steps=(\d+) cycles=(\d+)", r.stdout)
+            if not m or int(m[1]) != len(c.steps) or not out.exists():
+                if not quiet:
+                    print(f"GPU {c.name} ({label}, stall {stall}): no result: {r.stdout[-300:]}")
+                bad += 1
+            elif out.read_bytes() != (d / "model.txt").read_bytes():
+                if not quiet:
+                    print(f"GPU {c.name} ({label}, stall {stall}): {first_difference(d / 'model.txt', out)}")
+                bad += 1
+            else:
+                cycles += int(m[2])
+            if bad and quiet:
+                return bad, cycles
+    return bad, cycles
+
+
+def check_model(cases, checks, build):
+    """The checks of the model against things that are not the model."""
+    bad = 0
+    reports = {c.name: parse_report(build / "cases" / c.name / "model.txt") for c in cases}
+    for name, step, fn, msg in checks:
+        if name not in reports:
+            continue
+        ok = fn(reports[name]) if step is None else fn(reports[name][step])
+        if not ok:
+            print(f"GPU model, {name}: {msg}")
+            bad += 1
+    return bad
+
+
+def write_pictures(cases, build, outdir):
+    from video import write_png
+    Path(outdir).mkdir(parents=True, exist_ok=True)
+    n = 0
+    for c in cases:
+        rep = parse_report(build / "cases" / c.name / "model.txt")
+        for step, name in c.pictures:
+            if rep[step][1]:
+                write_png(Path(outdir) / f"gpu-{c.name}-{name}.png", [[PALETTE[p] for p in row] for row in rep[step][1]], 3)
+                n += 1
+    return n
+
+
+def check_driver(build, n=3000):
+    """gpu/driver/gpu_cmd.h, compiled for this computer, must build the same
+    words as this file's Python from the same numbers. Returns a list of
+    problems. (Both were written by the same hand from the same formulas:
+    this checks the C's arithmetic, its rounding and its overflow, not the
+    formulas, which the scenes check through the model.)"""
+    exe = build / "gpu_host_test"
+    r = sh(["cc", "-O2", "-Wall", "-Wextra", "-Werror", "-o", str(exe), "gpu/driver/gpu_host_test.c"])
+    if r.returncode:
+        return ["gpu/driver does not compile:\n" + r.stdout]
+    rnd = random.Random(2026)
+    lines, want = [], []
+    for i in range(n):
+        kind = rnd.random()
+        if kind < 0.8:
+            def corner():
+                if rnd.random() < 0.3:      # on or near pixel centres and the screen's edges
+                    x, y = 16 * rnd.randrange(-3, 164) + rnd.choice([0, 8, 8, 15]), 16 * rnd.randrange(-3, 124) + rnd.choice([0, 8, 8, 1])
+                else:
+                    x, y = rnd.randrange(-8000, 10560), rnd.randrange(-8000, 9920)
+                return [x, y, rnd.randrange(65536), rnd.randrange(256), rnd.randrange(-2 ** 27, 2 ** 27),
+                        rnd.randrange(-2 ** 27, 2 ** 27)]
+            vs = [corner() for _ in range(3)]
+            if rnd.random() < 0.05:
+                vs[2] = vs[1][:2] + vs[2][2:]       # no area
+            flags = rnd.getrandbits(6) << 8
+            colour, key, tex, lw, lh = rnd.randrange(16), rnd.randrange(16), rnd.getrandbits(32), rnd.randrange(16), rnd.randrange(16)
+            lines.append("T " + " ".join(map(str, [flags, colour, key, tex, lw, lh] + sum(vs, []))))
+            s = setup([(x, y, z << 16, sh_ << 16, u, v) for x, y, z, sh_, u, v in vs])
+            want.append([] if s is None else [TRI | flags | colour << 16 | key << 20] + s + [tex, lw | lh << 4])
+        elif kind < 0.87:
+            a = [rnd.randrange(65536) for _ in range(4)] + [rnd.randrange(16), rnd.randrange(65536)]
+            flags = rnd.randrange(4) << 8
+            lines.append("F " + " ".join(map(str, [flags] + a)))
+            want.append([FILL | flags, xy(a[0], a[1]), xy(a[2], a[3]), a[4] | a[5] << 16])
+        else:
+            a = [rnd.randrange(65536) for _ in range(4)] + [rnd.randrange(1024), rnd.randrange(1024)]
+            key = rnd.choice([None, rnd.randrange(16)])
+            if kind < 0.94:
+                lines.append("C " + " ".join(map(str, a + [-1 if key is None else key])))
+                want.append(copy(*a, key=key))
+            else:
+                addr = rnd.getrandbits(32)
+                lines.append("B " + " ".join(map(str, [addr] + a[2:] + [-1 if key is None else key])))
+                want.append(blit(addr, *a[2:], key=key))
+    r = subprocess.run([str(exe)], input="\n".join(lines) + "\n", text=True, capture_output=True)
+    got = [[int(w, 16) for w in line.split()] for line in r.stdout.splitlines()]
+    if r.returncode or len(got) != n:
+        return [f"gpu_host_test ended with status {r.returncode} after {len(got)} of {n} commands"]
+    bad = [i for i in range(n) if got[i] != [w & M32 for w in want[i]]]
+    if bad:
+        i = bad[0]
+        k = next((k for k, (a, b) in enumerate(zip(got[i], want[i])) if a != b & M32), "length")
+        return [f"gpu_cmd.h and Python build different words for {len(bad)} of {n} commands; the first: '{lines[i]}', word {k}"]
+    check_driver.summary = (f"{n} commands built by gpu_cmd.h on this computer equal Python's "
+                            f"({sum(1 for w in want if len(w) == 26)} triangles, {sum(1 for l, w in zip(lines, want) if l[0] == 'T' and not w)} more that draw nothing)")
+    return []
+
+
+def parse_mutants(path):
+    muts, cur = [], None
+    for line in Path(path).read_text().splitlines():
+        if line.startswith("== "):
+            name, _, what = line[3:].partition(":")
+            cur = {"name": name.strip(), "what": what.strip(), "file": "gpu/rtl/gpu.v", "pairs": []}
+            muts.append(cur)
+        elif cur and line.startswith("@"):
+            cur["file"] = line[1:].strip()
+        elif cur and line.startswith("-"):
+            cur["pairs"].append([line[1:], None])
+        elif cur and line.startswith("+"):
+            if cur["pairs"][-1][1] is not None:
+                sys.exit(f"{path}: {cur['name']}: two + lines for one - line")
+            cur["pairs"][-1][1] = line[1:]
+    return muts
+
+
+def apply_mutant(m, dest):
+    """Copies gpu/rtl to dest with the mutant applied. Returns an error text or None."""
+    shutil.rmtree(dest, ignore_errors=True)
+    shutil.copytree(ROOT / "gpu/rtl", dest)
+    f = dest / Path(m["file"]).name
+    text = f.read_text()
+    for old, new in m["pairs"]:
+        if new is None or new == old:
+            return f"'{old}' has no replacement, or one that changes nothing"
+        if text.count(old) != 1:
+            return f"'{old}' occurs {text.count(old)} times in {m['file']}, not once"
+        text = text.replace(old, new)
+    f.write_text(text)
+    return None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--sim", default="verilator", choices=["verilator", "iverilog"])
+    ap.add_argument("--random", type=int, default=40)
+    ap.add_argument("--only")
+    ap.add_argument("--stall", default="both")
+    ap.add_argument("--mutants", action="store_true")
+    ap.add_argument("--check", action="store_true", help="with --mutants: only see that each applies")
+    ap.add_argument("--match", default="")
+    ap.add_argument("--png")
+    ap.add_argument("--docs", action="store_true",
+                    help="write docs/gpu-cube.png from the model's picture; with --check, require it to be current")
+    ap.add_argument("--build", default=str(ROOT / "build/gpu"))
+    args = ap.parse_args()
+    build = Path(args.build)
+    build.mkdir(parents=True, exist_ok=True)
+    stalls = {"0": [0], "1": [1], "both": [0, 3]}[args.stall]
+
+    checks = []
+    cases = [s(checks) for s in SCENES] + [random_case(seed) for seed in range(args.random)]
+    if args.only:
+        cases = [c for c in cases if re.fullmatch(args.only, c.name)]
+    model = build_model(build)
+
+    if args.mutants:
+        muts = [m for m in parse_mutants(ROOT / "tests/gpu_mutants.txt") if re.search(args.match, m["name"])]
+        bad = 0
+        if args.check:
+            for m in muts:
+                err = apply_mutant(m, build / "mutant_rtl")
+                if err:
+                    print(f"GPU mutant {m['name']}: {err}")
+                    bad += 1
+            print(f"GPU mutants: {len(muts) - bad} of {len(muts)} apply")
+            sys.exit(1 if bad else 0)
+        # The unchanged RTL through the same machinery first: it must pass.
+        base_cmd, err = build_sim("verilator", ROOT / "gpu/rtl", build / "mutant_base")
+        if not base_cmd or run_cases(cases, base_cmd, model, build, stalls, "mutbase")[0]:
+            sys.exit("GPU mutants: the unchanged RTL does not pass; nothing can be said about mutants")
+        survivors = []
+        for m in muts:
+            err = apply_mutant(m, build / "mutant_rtl")
+            if err:
+                print(f"GPU mutant {m['name']}: does not apply: {err}")
+                bad += 1
+                continue
+            cmd, err = build_sim("verilator", build / "mutant_rtl", build / "mutant_sim")
+            if not cmd:
+                print(f"GPU mutant {m['name']}: does not build:\n{err[-400:]}")
+                bad += 1
+                continue
+            caught = None
+            for c in cases:
+                if run_cases([c], cmd, model, build, stalls, "mutant", quiet=True)[0]:
+                    caught = c.name
+                    break
+            print(f"GPU mutant {m['name']}: " + (f"caught by {caught}" if caught else "SURVIVED") + f"  ({m['what']})",
+                  flush=True)
+            if not caught:
+                survivors.append(m["name"])
+        print(f"GPU mutants: {len(muts) - len(survivors) - bad} of {len(muts)} caught" +
+              (f"; survived: {', '.join(survivors)}" if survivors else ""))
+        sys.exit(1 if survivors or bad else 0)
+
+    sim_cmd, err = build_sim(args.sim, ROOT / "gpu/rtl", build / args.sim)
+    if not sim_cmd:
+        sys.exit("the GPU testbench does not build:\n" + err)
+    bad, cycles = run_cases(cases, sim_cmd, model, build, stalls, args.sim)
+    bad += check_model(cases, checks, build)
+    if args.sim == "verilator" and not args.only:
+        problems = check_driver(build)
+        for p in problems:
+            print("GPU driver: " + p)
+        bad += len(problems)
+        if not problems:
+            print("GPU driver: " + check_driver.summary)
+    if args.png:
+        n = write_pictures(cases, build, args.png)
+        print(f"GPU: {n} pictures written to {args.png}")
+    if args.docs:
+        write_pictures([c for c in cases if c.name == "cube"], build, build / "docs")
+        new = (build / "docs/gpu-cube-cube.png").read_bytes()
+        doc = ROOT / "docs/gpu-cube.png"
+        if args.check:
+            if not doc.exists() or doc.read_bytes() != new:
+                print("GPU: docs/gpu-cube.png is not the picture the model draws (scripts/gpu_test.py --docs writes it)")
+                bad += 1
+            else:
+                print("GPU: docs/gpu-cube.png is what the model draws")
+        else:
+            doc.write_bytes(new)
+    nrand = sum(c.name.startswith("random") for c in cases)
+    steps = sum(len(c.steps) for c in cases)
+    how = {"0": "without", "1": "with", "both": "with and without"}[args.stall]
+    if bad:
+        print(f"GPU ({args.sim}): FAILED, {bad} problems")
+        sys.exit(1)
+    print(f"GPU ({args.sim} vs model, {how} memory wait states): {len(cases) - nrand} scenes and {nrand} random cases, "
+          f"{steps} command lists, every framebuffer and depth buffer equal; {cycles} clock cycles; "
+          f"{len(checks)} checks of the model against Python")
+
+
+if __name__ == "__main__":
+    main()

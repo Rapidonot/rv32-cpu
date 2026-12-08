@@ -1,0 +1,69 @@
+/* gpu_main.c - runs the GPU's reference model as the testbench runs the RTL
+ * (tb/tb_gpu.v), and writes the same report.
+ *
+ *   gpu_model <mem.hex> <steps.txt> <out.txt>
+ *
+ * mem.hex: the memory at MEM_BASE, one hex word a line. steps.txt: one line
+ * a list, "<address in hex> <stop>"; a nonzero stop means the testbench
+ * stops the GPU in the middle of that list, after which nothing is known
+ * about the picture, so nothing is reported for it but the fact.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include "gpu_model.h"
+
+#define MEM_BASE  0x80000000u
+#define MEM_WORDS 65536
+
+static uint32_t mem[MEM_WORDS];
+
+static int rd(void *ctx, uint32_t addr, uint32_t *data)
+{
+    (void)ctx;
+    /* The memory is at MEM_BASE and again at 0, as in the testbench. */
+    if (addr >= MEM_BASE)
+        addr -= MEM_BASE;
+    if (addr >= 4 * MEM_WORDS)
+        return 1;
+    *data = mem[addr / 4];
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    static gpu_model g;
+    if (argc != 4) {
+        fprintf(stderr, "usage: gpu_model mem.hex steps.txt out.txt\n");
+        return 2;
+    }
+    FILE *f = fopen(argv[1], "r");
+    if (!f) { perror(argv[1]); return 2; }
+    for (int i = 0; i < MEM_WORDS && fscanf(f, "%x", &mem[i]) == 1; i++)
+        ;
+    fclose(f);
+    FILE *steps = fopen(argv[2], "r"), *out = fopen(argv[3], "w");
+    if (!steps || !out) { perror("steps or out"); return 2; }
+    g.read = rd;
+    unsigned addr, stop;
+    for (int n = 0; fscanf(steps, "%x %u", &addr, &stop) == 2; n++) {
+        if (stop) {
+            fprintf(out, "S %d stopped\n", n);
+            continue;
+        }
+        g.list = addr;
+        gpu_model_run(&g);
+        fprintf(out, "S %d ctrl=%x pc=%08x count=%u\n", n, g.ctrl, g.pc, g.count);
+        for (int y = 0; y < GPU_H; y++) {
+            for (int x = 0; x < GPU_W; x++)
+                fprintf(out, "%x", g.fb[y * GPU_W + x]);
+            fprintf(out, "\n");
+        }
+        for (int y = 0; y < GPU_H; y++) {
+            for (int x = 0; x < GPU_W; x++)
+                fprintf(out, "%04x", g.zb[y * GPU_W + x]);
+            fprintf(out, "\n");
+        }
+    }
+    fclose(out);
+    return 0;
+}

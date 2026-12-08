@@ -1,0 +1,284 @@
+# Deliberate bugs in the GPU (gpu/rtl/gpu.v), to prove that 'make gpu-test'
+# can fail. 'make gpu-mutants' (scripts/gpu_test.py --mutants) applies each
+# to a copy of gpu/rtl, builds the testbench from the copy and requires at
+# least one case to differ from the reference model. A mutant nobody
+# catches is a hole in the tests: fix the tests, never delete the mutant.
+#
+# Format as tests/mutants.txt:
+#   == <name>: <what the bug is>
+#   -<a line fragment that occurs exactly once in gpu/rtl/gpu.v>
+#   +<its replacement>
+
+# ------------------------------------------------------------------- lists
+
+== gpu_end_is_fill: END is taken for a command of four words
+-OP_END:  last_word = 5'd0;
++OP_END:  last_word = 5'd3;
+
+== gpu_tri_short: a triangle is 25 words
+-OP_TRI:  last_word = 5'd25;
++OP_TRI:  last_word = 5'd24;
+
+== gpu_bad_op_accepted: 5 is taken for a command
+-if (m_err || (widx == 5'd0 && new_op > OP_TRI)) begin
++if (m_err || (widx == 5'd0 && new_op > 8'd5)) begin
+
+== gpu_bad_op_checked_everywhere: every word of a command is checked as a command
+-if (m_err || (widx == 5'd0 && new_op > OP_TRI)) begin
++if (m_err || new_op > OP_TRI) begin
+
+== gpu_bus_error_ignored: a list word that cannot be read is taken as read
+-if (m_err || (widx == 5'd0 && new_op > OP_TRI)) begin
++if (widx == 5'd0 && new_op > OP_TRI) begin
+
+== gpu_bad_op_pc: PC stays on a word that is not a command
+-if (!m_err)
++if (m_err)
+
+== gpu_list_low_bits: LIST keeps its two low bits
+-list <= {reg_wdata[31:2], 2'b00};
++list <= reg_wdata;
+
+== gpu_start_when_busy: writing start restarts a busy GPU
+-wire do_start = reg_wr && reg_addr == 2'd0 && reg_wdata[0] && !busy && !reg_wdata[1];
++wire do_start = reg_wr && reg_addr == 2'd0 && reg_wdata[0] && !reg_wdata[1];
+
+== gpu_list_followed: a busy GPU follows a write to LIST
+-if (reg_wr && reg_addr == 2'd1)
++if (reg_wr && reg_addr == 2'd1) pc <= reg_wdata; if (reg_wr && reg_addr == 2'd1)
+
+== gpu_stop_ignored: stop does nothing
+-wire do_stop  = reg_wr && reg_addr == 2'd0 && reg_wdata[1] && busy;
++wire do_stop  = 1'b0;
+
+== gpu_stop_not_flagged: a stop is not reported
+-stopped <= 1'b1;
++stopped <= 1'b0;
+
+== gpu_error_sticks: a start does not clear the error bit
+-error   <= 1'b0;        // and so are the two flags
++
+
+== gpu_count_keeps: COUNT is not cleared by a start
+-count   <= 32'd0;       // COUNT is per list
++
+
+== gpu_count_fills_only: COUNT misses pixels of copies
+-if (fb_we)
++if (fb_we && state != S_COPY_WR)
+
+# ------------------------------------------------------------------- fills
+
+== gpu_fill_no_clamp_x: a fill is not clamped to the screen's width
+-wire [15:0] x1c = x1 > FB_W - 1 ? FB_W - 1 : x1;
++wire [15:0] x1c = x1;
+
+== gpu_fill_no_clamp_y: a fill is not clamped to the screen's height
+-wire [15:0] y1c = y1 > FB_H - 1 ? FB_H - 1 : y1;
++wire [15:0] y1c = y1;
+
+== gpu_empty_box_drawn: a box whose far corner is before its near one draws a pixel
+-wire        box_empty = x0 > x1c || y0 > y1c;
++wire        box_empty = y0 > y1c;
+
+== gpu_fill_depth_always: a fill writes depth without being asked
+-wire        z_we    = (state == S_FILL && f9) || (state == S_TRI_WR && t_zwrite);
++wire        z_we    = state == S_FILL || (state == S_TRI_WR && t_zwrite);
+
+== gpu_fill_colour_always: a fill writes colour without being asked
+-wire fill_wr = state == S_FILL && f8;
++wire fill_wr = state == S_FILL;
+
+== gpu_fill_last_column: a fill misses its last column
+-wire        box_last_x = px == x1c;
++wire        box_last_x = px == x1c || px + 16'd1 == x1c;
+
+# ------------------------------------------------------------------ copies
+
+== gpu_copy_always_forwards: a copy never runs backwards
+-wire        back = op == OP_COPY && (dy > sy || (dy == sy && dx > sx));
++wire        back = 1'b0;
+
+== gpu_copy_back_rows_only: a copy to the right within a row runs forwards
+-wire        back = op == OP_COPY && (dy > sy || (dy == sy && dx > sx));
++wire        back = op == OP_COPY && dy > sy;
+
+== gpu_blit_backwards: a blit runs backwards when a copy would
+-wire        back = op == OP_COPY && (dy > sy || (dy == sy && dx > sx));
++wire        back = dy > sy || (dy == sy && dx > sx);
+
+== gpu_copy_key_ignored: a keyed copy copies the key colour
+-wire copy_wr = state == S_COPY_WR && !(f8 && fb_rdata == colour);
++wire copy_wr = state == S_COPY_WR;
+
+== gpu_copy_src_unchecked: a copy reads sources off the screen
+-(state == S_COPY_RD && !(src_on && dst_on)) ||
++(state == S_COPY_RD && !dst_on) ||
+-S_COPY_RD: if (src_on && dst_on) state <= S_COPY_WR;
++S_COPY_RD: if (dst_on) state <= S_COPY_WR;
+
+== gpu_copy_wraps_x: a copy's source x wraps at 65536
+-wire        src_on = src_x < FB_W && src_y < FB_H;
++wire        src_on = src_x[15:0] < FB_W && src_y < FB_H;
+
+== gpu_copy_wraps_dst_y: a copy's destination y wraps at 65536
+-wire        dst_on = dst_x < FB_W && dst_y < FB_H;
++wire        dst_on = dst_x < FB_W && dst_y[15:0] < FB_H;
+
+== gpu_rect_zero_height: a rectangle of height 0 is drawn
+-wire        rect_empty = rw == 10'd0 || rh == 10'd0;
++wire        rect_empty = rw == 10'd0;
+
+== gpu_rect_width_9_bits: a rectangle's width has nine bits
+-wire [9:0]  rw = cw[3][9:0], rh = cw[3][25:16];
++wire [9:0]  rw = {1'b0, cw[3][8:0]}, rh = cw[3][25:16];
+
+== gpu_copy_reads_late: a copy takes the pixel a cycle early
+-S_COPY_WR ? fb_rdata :
++S_COPY_WR ? fb_rdata ^ {3'd0, fb_addr[0]} :
+
+# ------------------------------------------------------------------- blits
+
+== gpu_blit_key_ignored: a keyed blit draws the key colour
+-wire blit_wr = blit_go && m_ok && !(f8 && m_nib == colour);
++wire blit_wr = blit_go && m_ok;
+
+== gpu_blit_skips_bytes: bytes of pixels off the screen are not counted
+-bidx <= bidx + 20'd1;
++if (dst_on) bidx <= bidx + 20'd1;
+
+== gpu_blit_word_aligned: a blit's picture starts at a word
+-wire [3:0]  m_nib  = m_rdata[{byte_addr[1:0], 3'b000} +: 4];
++wire [3:0]  m_nib  = m_rdata[{state == S_BLIT ? bidx[1:0] : byte_addr[1:0], 3'b000} +: 4];
+
+== gpu_blit_error_ignored: a blit draws what it could not read
+-S_BLIT: if (m_bad) begin
++S_BLIT: if (1'b0) begin
+-(state == S_BLIT && (!dst_on || m_ok));
++(state == S_BLIT && (!dst_on || (m_valid && m_ready)));
+
+== gpu_blit_reads_offscreen: a blit reads the bytes of pixels off the screen
+-wire        blit_go   = state == S_BLIT && dst_on;
++wire        blit_go   = state == S_BLIT;
+-wire blit_wr = blit_go && m_ok && !(f8 && m_nib == colour);
++wire blit_wr = blit_go && dst_on && m_ok && !(f8 && m_nib == colour);
+-(state == S_BLIT && (!dst_on || m_ok));
++(state == S_BLIT && m_ok);
+
+# --------------------------------------------------------------- triangles
+
+== gpu_edge2_ignored: the third edge does not bound a triangle
+-wire covered = !(acc[0][31] || acc[1][31] || acc[2][31]);
++wire covered = !(acc[0][31] || acc[1][31]);
+
+== gpu_edge_zero_outside: a pixel exactly on an edge is outside
+-wire covered = !(acc[0][31] || acc[1][31] || acc[2][31]);
++wire covered = !(acc[0][31] || acc[1][31] || acc[2][31]) && acc[0] != 32'd0;
+
+== gpu_row_step_from_pixel: a new row starts from the last pixel's values
+-acc[k]     <= acc_row[k] + cw[5 + 3 * k];
++acc[k]     <= acc[k] + cw[5 + 3 * k];
+
+== gpu_row_start_lost: the row's start is not carried down
+-acc_row[k] <= acc_row[k] + cw[5 + 3 * k];
++acc_row[k] <= acc_row[k];
+
+== gpu_ztest_less_equal: equal depth passes the test
+-(state == S_TRI_Z && t_ztest && !(z < zq)) ||
++(state == S_TRI_Z && t_ztest && !(z <= zq)) ||
+
+== gpu_ztest_signed: depths are compared as signed numbers
+-(state == S_TRI_Z && t_ztest && !(z < zq)) ||
++(state == S_TRI_Z && t_ztest && !($signed(z) < $signed(zq))) ||
+
+== gpu_ztest_always_on: the depth test is done without being asked
+-state <= t_ztest ? S_TRI_Z : f9 ? S_TRI_TEX : S_TRI_WR;
++state <= S_TRI_Z;
+-(state == S_TRI_Z && t_ztest && !(z < zq)) ||
++(state == S_TRI_Z && !(z < zq)) ||
+
+== gpu_zwrite_always: a triangle writes depth without being asked
+-wire        z_we    = (state == S_FILL && f9) || (state == S_TRI_WR && t_zwrite);
++wire        z_we    = (state == S_FILL && f9) || state == S_TRI_WR;
+
+== gpu_z_low_half: the depth is the low half of its accumulator
+-wire [15:0] z = acc[3][31:16];
++wire [15:0] z = acc[3][15:0];
+
+== gpu_dither_off: the dither never rounds up
+-wire [3:0] level  = (t_dither && frac > bayer && level0 != 4'd15) ? level0 + 4'd1 : level0;
++wire [3:0] level  = level0;
+
+== gpu_dither_always: the shade is dithered without being asked
+-wire [3:0] level  = (t_dither && frac > bayer && level0 != 4'd15) ? level0 + 4'd1 : level0;
++wire [3:0] level  = (frac > bayer && level0 != 4'd15) ? level0 + 4'd1 : level0;
+
+== gpu_dither_wraps: a dithered shade of 15 wraps to 0
+-wire [3:0] level  = (t_dither && frac > bayer && level0 != 4'd15) ? level0 + 4'd1 : level0;
++wire [3:0] level  = (t_dither && frac > bayer) ? level0 + 4'd1 : level0;
+
+== gpu_dither_greater_equal: the dither rounds up where the fraction equals the matrix
+-wire [3:0] level  = (t_dither && frac > bayer && level0 != 4'd15) ? level0 + 4'd1 : level0;
++wire [3:0] level  = (t_dither && frac >= bayer && level0 != 4'd15) ? level0 + 4'd1 : level0;
+
+== gpu_bayer_entry: one entry of the dither matrix is wrong
+-4'h4: bayer = 4'd12;
++4'h4: bayer = 4'd13;
+
+== gpu_bayer_transposed: the dither matrix is indexed by x then y
+-case ({py[1:0], px[1:0]})
++case ({px[1:0], py[1:0]})
+
+== gpu_flat_colour_shaded: a flat triangle takes its colour from the shade
+-: (f8 ? level : colour);
++: level;
+
+== gpu_lit_wraps: texel plus shade wraps instead of stopping at 15
+-wire [3:0]  tri_colour = f9 ? (f8 ? (lit[4] ? 4'd15 : lit[3:0]) : texel)
++wire [3:0]  tri_colour = f9 ? (f8 ? lit[3:0] : texel)
+
+== gpu_tex_unlit: a lit texture is not lit
+-wire [3:0]  tri_colour = f9 ? (f8 ? (lit[4] ? 4'd15 : lit[3:0]) : texel)
++wire [3:0]  tri_colour = f9 ? texel
+
+== gpu_tex_no_wrap_u: u is not wrapped to the texture's width
+-wire [15:0] tu = acc[5][31:16] & ~(16'hffff << lw);
++wire [15:0] tu = acc[5][31:16];
+
+== gpu_tex_v_wraps_as_u: v is wrapped to the texture's width
+-wire [15:0] tv = acc[6][31:16] & ~(16'hffff << lh);
++wire [15:0] tv = acc[6][31:16] & ~(16'hffff << lw);
+
+== gpu_tex_row_is_height: a texture's rows are 2**lh texels apart
+-wire [31:0] tex_addr = cw[24] + ({16'd0, tv} << lw) + {16'd0, tu};
++wire [31:0] tex_addr = cw[24] + ({16'd0, tv} << lh) + {16'd0, tu};
+
+== gpu_tex_key_ignored: a keyed texel is drawn
+-(state == S_TRI_TEX && m_ok && t_key && m_nib == tex_key) ||
++1'b0 ||
+
+== gpu_tex_key_is_colour: the texture key is taken from the flat colour's field
+-(state == S_TRI_TEX && m_ok && t_key && m_nib == tex_key) ||
++(state == S_TRI_TEX && m_ok && t_key && m_nib == colour) ||
+
+== gpu_tex_error_ignored: a texel that cannot be read is drawn
+-end else if (m_ok) begin
++end else if (m_valid && m_ready) begin
+-S_TRI_TEX: if (m_bad) begin
++S_TRI_TEX: if (1'b0) begin
+
+== gpu_tex_before_z: a texel is fetched before the depth test, and its error reported
+-state <= S_TRI_WR;
++state <= t_ztest ? S_TRI_Z : S_TRI_WR;
+-S_TRI_Z:   state <= f9 ? S_TRI_TEX : S_TRI_WR;
++S_TRI_Z:   state <= S_TRI_WR;
+-state <= t_ztest ? S_TRI_Z : f9 ? S_TRI_TEX : S_TRI_WR;
++state <= f9 ? S_TRI_TEX : t_ztest ? S_TRI_Z : S_TRI_WR;
+
+== gpu_byte_lane: the byte of a texel is taken from the wrong half of the word
+-wire [3:0]  m_nib  = m_rdata[{byte_addr[1:0], 3'b000} +: 4];
++wire [3:0]  m_nib  = m_rdata[{~byte_addr[1], byte_addr[0], 3'b000} +: 4];
+
+== gpu_pixel_address: pixel addresses use a row of 128
+-pix = y * FB_W[FB_AW-1:0] + x;
++pix = y * 15'd128 + x;
