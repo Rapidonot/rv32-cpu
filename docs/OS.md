@@ -253,7 +253,9 @@ A command that is not complete (an open quote, `if` without `fi`) gets a
 `> ` prompt for more. **Jobs:** each pipeline started at the console is a
 process group of its own and the console is told which is in front, so
 control-C ends that one and not the shell; `&` leaves a job behind, and
-`jobs`, `fg %N`, `wait` and `kill %N` deal with those. A loop of the
+`jobs`, `fg %N`, `wait` and `kill %N` deal with those (`kill %N` lets
+the job run and takes it in before the next prompt, so that its end is
+reported there and not a command later, depending on the moment). A loop of the
 shell's own (`while true; do :; done`) is stopped by control-C too: the
 shell asks the console on its way round. A command ended by a signal is
 reported (`Segmentation fault`) and its status is 128 plus the signal.

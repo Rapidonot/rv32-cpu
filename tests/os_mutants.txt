@@ -459,8 +459,13 @@
 
 == u_sh_job_not_killed: kill %N reaches only the job's first process
 @os/bin/sh.c
--            if (argv[i][0] == '%') ok = (j = job_arg(argv[i])) >= 0 && killpg(jobs[j].pid, sig) == 0;
-+            if (argv[i][0] == '%') ok = (j = job_arg(argv[i])) >= 0 && kill(jobs[j].pid, sig) == 0;
+-                ok = (j = job_arg(argv[i])) >= 0 && killpg(jobs[j].pid, sig) == 0;
++                ok = (j = job_arg(argv[i])) >= 0 && kill(jobs[j].pid, sig) == 0;
+
+== u_sh_kill_does_not_wait: kill %N does not take the job in, so when its end is reported depends on the moment
+@os/bin/sh.c
+-                for (int tries = 0; ok && sig && tries < 5 && jobs[j].pid; tries++) {
++                for (int tries = 0; ok && sig && tries < 0 && jobs[j].pid; tries++) {
 
 == u_sh_script_args: a script's $1 is its own name
 @os/bin/sh.c

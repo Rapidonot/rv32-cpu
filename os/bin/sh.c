@@ -971,8 +971,20 @@ static int builtin(char **argv, int argc) {
         if (i >= argc) { fprintf(stderr, "usage: kill [-SIGNAL] PID|%%JOB ...\n"); return 2; }
         for (; i < argc; i++) {
             int ok;
-            if (argv[i][0] == '%') ok = (j = job_arg(argv[i])) >= 0 && killpg(jobs[j].pid, sig) == 0;
-            else ok = kill(atoi(argv[i]), sig) == 0;
+            if (argv[i][0] == '%') {
+                ok = (j = job_arg(argv[i])) >= 0 && killpg(jobs[j].pid, sig) == 0;
+                /* A process that is signalled dies when it next runs.
+                 * Let the job run now and take it in, so that whether
+                 * its end is reported before the next prompt does not
+                 * depend on the moment (it did: on the reference model
+                 * the report came one command later than on the RTL).
+                 * Not for ever: it may have refused the signal. */
+                for (int tries = 0; ok && sig && tries < 5 && jobs[j].pid; tries++) {
+                    int pid = jobs[j].pid;
+                    if (wait(pid, &st, WNOHANG) == pid) job_ended(j, st);
+                    else sleep(1);
+                }
+            } else ok = kill(atoi(argv[i]), sig) == 0;
             if (!ok) { fprintf(stderr, "kill: %s: no such process\n", argv[i]); r = 1; }
         }
         return r;
