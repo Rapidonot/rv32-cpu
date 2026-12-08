@@ -95,10 +95,15 @@ def main():
                     help="the mutants of the out-of-order core (tests/ooo_mutants.txt, in rtl_ooo/), "
                          "judged by that core's checks (`make ooo`'s parts)")
     ap.add_argument("-j", "--jobs", type=int, default=2, help="mutants tested in parallel")
+    ap.add_argument("--sooner", default="", metavar="REGEX",
+                    help="test the mutants whose name matches this before the others (the same "
+                         "mutants are tested; only the order changes)")
     a = ap.parse_args()
     listed = (parse(ROOT / "tests/ooo_mutants.txt", "rtl_ooo/rv32_core.v") if a.ooo
               else parse(ROOT / "tests/mutants.txt"))
     mutants = [m for m in listed if a.only in m["name"] and re.search(a.match, m["name"])]
+    if a.sooner:
+        mutants.sort(key=lambda m: not re.search(a.sooner, m["name"]))  # stable: file order within each half
     # Every mutant must still apply: each of its fragments exactly once in
     # its file. RTL changes break that silently otherwise (it has happened:
     # PROGRESS.md, 2026-12-06, third run). --check does only this; it is
