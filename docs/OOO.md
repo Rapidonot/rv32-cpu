@@ -142,8 +142,27 @@ iterative multipliers and without C, the random programs on Icarus, the
 coverage check, `soc-test`, the sessions and pictures of the operating
 system); Lua; the filesystem's tests; anything on a netlist.
 
-`make ooo-mutants` (48 injected bugs): see PROGRESS.md for what the run
-that was started in this run found.
+`make ooo-mutants` (48 injected bugs, `scripts/run_mutants.py --ooo
+--first`), run once in this run: **47 of 48 caught** (30 by the official
+tests, 5 by the random programs, 4 by the directed tests, 4 only with
+bus wait states, 4 by the supervisor build), after the unchanged core
+passed every check in the same machinery. **One survived:**
+`o_early_load_survives`. With it, a speculative read that is still on the
+bus when a mispredicted branch drops its load is not cancelled, and its
+answer is written to a physical register that may by then belong to
+another instruction. Nothing in the tests has a load behind a
+mispredicted branch whose answer is late enough. That is a hole in the
+tests, not a harmless mutant, and X1 is not done before a test catches
+it. (The run began before the registers' reset was added, below, and
+copies the core afresh for each mutant, so some mutants had it and some
+did not; it changes nothing on Verilator, which is what the run uses.)
+
+**A difference between the simulators, found by `make ooo` and fixed:**
+`misaligned_ram_end` passed on Verilator and hung on Icarus. A branch
+executed on a register nothing had written yet, before the trap that
+would have written it was taken; Icarus has an unknown value there and
+everything after it became unknown. All physical registers are now reset
+to zero.
 
 ## Figures so far
 
@@ -202,7 +221,9 @@ score.
 
 1. `make ooo` green in one run, and in `make check` (it will lengthen the
    gate: measure, and choose what the gate runs of it).
-2. Every injected bug caught; tests added for the survivors.
+2. Every injected bug caught: a directed test for `o_early_load_survives`
+   (a load behind a mispredicted branch, bus wait states, the freed
+   register taken again at once), then the whole list again.
 3. The supervisor suites, the OS and Icarus again on the final RTL.
 4. Size: yosys cell counts for a larger FPGA (`make synth-stat` with this
    core), stated as counts, not as a fit.
