@@ -3,6 +3,269 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-08 - thirteenth scheduled run: G1 begun: a GPU (fills, copies, blits, triangles with depth, Gouraud shading and textures) with a reference model in C, compared pixel for pixel alone and in the SoC; 57.5 frames per second with it against 8.0 without on one scene; 74 injected bugs. Not finished: no driver in the operating system, the demo and the game do not use it
+
+**State:** M0 to M10, K1, S0 to S5 done. **G1 is open: five of its eight
+steps are done** (ROADMAP.md lists them). What exists: the GPU's Verilog
+(`gpu/rtl/gpu.v`), its reference model (`gpu/model/`), a header that
+builds its command lists from C including triangle setup
+(`gpu/driver/gpu_cmd.h`), the GPU in the simulated SoC and in the
+reference model of the machine, two programs that draw with it
+(`sw/gputest`, `sw/gpubench`), and `docs/GPU.md`. What G1 still asks for:
+a driver in the operating system, and the cube demo and the S5 game drawn
+through it. G1's "Done when" line (scenes and random lists identical on
+both simulators, injected bugs caught, frames per second in the README) is
+true as written; I have not ticked G1, because its text asks for the
+driver, the demo and the game, and they are not there. **Nothing has been
+on a board or a monitor.**
+
+**The gate, exactly.** On arrival: one whole `make check` on the tree as
+the twelfth run left it, **green in one invocation** (105 minutes, beside
+my own work on the same four processors). That is the first whole gate on
+that tree, which the last entry owed. At the end: one whole `make check`
+on this run's tree, with the GPU's three new stages in it (`gpu-test`,
+`gpu-soc-test` with `gpu-bench`) and the operating system's tests running
+on a SoC that now contains the GPU: **GATE_RESULT**. Two things about that
+run of the gate, so that you know exactly what it covered: it started
+while `make january` was still doing its last netlist simulations in the
+same directory (they share no files with the gate's early stages), and the
+kit's two manifests were committed while it ran, before it reached the
+stage that reads them. After it, only `README.md`, `PROGRESS.md`,
+`ROADMAP.md` and `docs/GPU.md` changed, and `RUNLOCK` went.
+
+Read these first:
+
+**1. Triangle setup is in the driver, and it is most of a frame.** The
+GPU does not take three corners. It takes a box, three edge functions and
+four planes (depth, shade, u, v), each as a starting value and two steps,
+and it only adds. The multiplications and divisions that produce those
+numbers are C on the processor (`gpu_tri` in `gpu_cmd.h`). That was a
+decision to get a GPU that is obviously the same as its model in one run.
+The benchmark then showed its price: with the GPU, 80% of a frame's time
+is the processor setting triangles up (4,500 clock cycles each, 64-bit
+arithmetic on a core whose multiplier does four bits a cycle). The
+roadmap says "triangle rasterisation", which this is; whether setup
+belongs in the hardware is yours to say. I would put it there next, after
+the driver.
+
+**2. "57.5 frames per second with, 8.0 without" compares the GPU with a
+slow program.** The processor-alone side of `make gpu-bench` is the
+GPU's reference model compiled for the core: clear C that visits every
+pixel of every triangle's box. That makes the two pictures equal pixel
+for pixel, which is what I wanted to be able to require, but it is not
+what a person would write to draw fast on this processor. A span
+rasteriser (as `sw/demo` has for its flat cube) would be several times
+faster than the model. So: the GPU draws this scene in 93,392 cycles;
+the model on the processor in 2,904,173; the honest ratio against good
+software is unknown and smaller than 32. And 27 MHz for the GPU is an
+assumption: it has not been placed and routed.
+
+**3. The GPU is compiled into the SoC by a macro, not a parameter, and
+why.** My first version had a parameter `GPU`, 0 for the board. With 0
+the board designs' logic was the same, but yosys and nextpnr came out
+differently (45 more LUT sites in the plain design), and one of the
+January kit's fallbacks, the half-clock one, missed its 27 MHz by 0.5 on
+the usual seed. That is the old problem of README "Needs owner" 3 (timing
+moves by several MHz with placement), and I did not want GPU work to roll
+those dice at every change. So everything about the GPU in
+`soc/rv32_soc.v` and `soc/soc_video.v` is now between `` `ifdef SOC_GPU ``
+and `` `endif ``; the GPU's own file is in `gpu/rtl/`, outside what the
+kit is built from; only `tb/tb_soc.v`'s builds define the macro. Without
+it the two files are, token for token, what they were (checked against
+the last run's files with the preprocessor; `scripts/soc_gpu_inert.py` in
+`make lint` keeps the GPU's names behind the macro from now on). The proof
+that mattered: **`make january` rebuilt all eight bitstreams and their
+checksums are the ones already in `january/`** (the manifest changed only
+in the commit it names). The price is two files with `ifdef`s in them,
+and one line of `soc_video.v` that exists twice.
+
+**4. While the GPU draws, the processor cannot touch a pixel: it waits.**
+The framebuffer has one port for the processor, and the GPU takes it. A
+load or store of a pixel while the GPU is busy is held (`dbus_req_ready`
+low) until the list is done; the largest single command is a million
+cycles. In that time the processor takes no interrupt. `docs/SOC.md`,
+"GPU", says so. The operating system's driver will have to keep the
+console from walking into that.
+
+**5. The GPU reads physical memory.** A list or a texture address is a RAM
+address, unchecked. Nothing can reach the GPU's registers from user mode
+today (the kernel maps nothing there), so there is no hole now; the
+driver must not create one.
+
+**6. On the reference model the GPU is never busy.** It draws a list the
+moment it is started. So a program's waiting loops, the stop bit and the
+waiting for pixels are exercised on the RTL only. Two lines of
+`sw/gputest` print different numbers on the two machines on purpose, and
+`scripts/gpu_soc_test.py` requires the RTL's to say "it took time" and
+the model's to say "it did not" (that came from a mutant: see below).
+
+**7. Textures are affine.** A textured surface at an angle bends along
+the diagonal of its triangles. The benchmark cuts its floor into 36 small
+quads to hide that; `docs/gpu-cube.png` shows it uncut.
+
+**8. A test of the last run that I had to touch.** `video_pixel_3bit` in
+`tests/mutants.txt` is a bug in a line of `soc_video.v` that now exists
+twice (with and without the GPU). The old mutant keeps its text and is
+the bug in the SoC without the GPU, which the board tests see; a twin,
+`socgpu_pixel_3bit`, is the same bug in the SoC with it. The twin was
+run and is caught. The old one I reran by hand (a copy of `soc/` with the
+bug, `make board-test SOC_DIR=...`): caught, by the HDMI design's two
+test pictures ("9896 pixels differ from the expected picture"). It is no
+longer caught by `make video-test`, whose SoC now has the GPU and so the
+other line; the twin is.
+
+### What was done
+
+- **The GPU** (`gpu/rtl/gpu.v`, 365 lines; `docs/GPU.md` has every
+  command bit by bit). Five commands in a list of 32-bit words: `END`;
+  `FILL` (a rectangle of colour, depth or both); `COPY` (framebuffer to
+  framebuffer, backwards when the rectangles overlap that way, with an
+  optional key colour); `BLIT` (bytes in memory to the framebuffer, key
+  colour); `TRI` (26 words: flags for Gouraud, texture, depth test, depth
+  write, dither, texture key). Four registers: `CTRL`, `LIST`, `PC`,
+  `COUNT`. A depth buffer of 19,200 x 16 bits inside. One state machine,
+  one pixel at a time: 1 cycle for a pixel outside a triangle or of a
+  fill, 2 drawn, 3 with the depth test, more with a texel. A read of
+  memory that fails, or a command number above 4, stops it with an error
+  bit; everything drawn so far stays.
+- **The model** (`gpu/model/gpu_model.c`, 170 lines): the same in plain
+  C, no clock. It is the definition; the document describes it.
+- **`make gpu-test`** (`scripts/gpu_test.py`, `tb/tb_gpu.v`): the GPU in
+  a testbench that is its memory (with pseudo-random wait states) and its
+  framebuffer. After every list both sides write out the registers, the
+  19,200 pixels and the 19,200 depths, and the files must be equal.
+- **`gpu/driver/gpu_cmd.h`**: lists from C. `gpu_tri` does the setup
+  with the top-left rule, so that triangles sharing an edge draw each
+  pixel once. 3,000 random commands built by it on the host equal what
+  the script's Python builds; `sw/gputest` and `sw/gpubench` use it on the
+  RISC-V core.
+- **In the SoC** (`soc/rv32_soc.v`, under `SOC_GPU`): registers at
+  `0x2004_0000`; the GPU reads RAM through the data port in cycles the
+  processor leaves free (the processor never waits for that); the
+  framebuffer port is the GPU's while it is busy. In the reference model
+  (`ref/rv32_ref.c`): the model behind the same registers.
+- **`make gpu-soc-test`** (`scripts/gpu_soc_test.py`, `sw/gputest`), and
+  **`make gpu-bench`** (`scripts/gpu_bench.py`, `sw/gpubench`).
+- `make gpu-synth-stat`; `docs/GPU.md`; `docs/SOC.md`, "GPU".
+
+### Evidence
+
+From the final `make check` (the log is not kept in the repo; rerun the
+commands):
+
+```
+make gpu-test
+GPU driver: 3000 commands built by gpu_cmd.h on this computer equal Python's (2011 triangles, 380 more that draw nothing)
+GPU: docs/gpu-cube.png is what the model draws
+GPU (verilator vs model, with and without memory wait states): 10 scenes and 40 random cases, 182 command lists, every framebuffer and depth buffer equal; 28449563 clock cycles; 14 checks of the model against Python
+GPU (iverilog vs model, with and without memory wait states): 10 scenes and 4 random cases, 70 command lists, every framebuffer and depth buffer equal; 8773091 clock cycles; 14 checks of the model against Python
+GPU mutants: 63 of 63 apply
+
+make gpu-soc-test
+GPU in the SoC (SoC, rv32im): output as expected on the RTL and the reference model, 4 pictures from the RTL's video output equal to the model's framebuffer, 3565554 clock cycles
+GPU in the SoC (SoC, rv32imac): output as expected on the RTL and the reference model, 4 pictures from the RTL's video output equal to the model's framebuffer, 3565556 clock cycles
+GPU in the SoC (SoC of the operating system, rv32im): output as expected on the RTL and the reference model, 4 pictures from the RTL's video output equal to the model's framebuffer, 3565555 clock cycles
+GPU benchmark (sw/gpubench, 10612 bytes, RTL in Verilator; 66 triangles reach the screen): the program's output as expected on the RTL and on the reference model; 8 pictures from the RTL's video output equal to the model's framebuffer, and each frame's picture by the GPU equal to the processor's
+  clock cycles per frame, mean of 4 frames (each frame: 376909+91834 / 376909+2822622+96004; 376836+94618 / 376836+2955287+96004; 377351+94866 / 377351+2988807+96004; 374349+92250 / 374349+2849975+96004)
+    building the list (triangle setup, the processor, both ways): 376361
+    drawing, GPU:                                                93392
+    drawing, processor (the reference model's C) + copy to the screen: 2904173 + 96004
+  at 27 MHz that is 57.5 frames per second with the GPU and 8.0 without (7.2 times; drawing alone 32.1 times). With the GPU, 80% of a frame is the processor setting up triangles.
+
+January kit, prebuilt files: 8 bitstreams (built from commit 731fd6b) and 6 programs (from 731fd6b) match their manifests, and nothing they are built from has changed since
+Formal (riscv-formal c992aa61, ABC bmc3): 67 of 67 checks passed (62 instruction checks, 5 consistency checks); 62 of 62 instructions shown to be reachable; 564 s
+```
+
+Outside the gate:
+
+```
+make gpu-mutants          GPU mutants: 63 of 63 caught
+scripts/run_mutants.py --match ^socgpu_ -j 1
+                          Mutants: 11 of 11 caught, 0 survived, 0 broken
+make gpu-synth-stat       the GPU alone (gpu/rtl/gpu.v): LUT cells 3310 (of which LUT1 1192), wide-mux cells 875, carry cells 992, flip-flops 1385, RAM16 cells 0, block RAMs 19, multipliers 0
+make january              every file's checksum as before; git shows two changed lines in each manifest (the commit, and how a tool prints its name)
+```
+
+The board designs, from the gate's synthesis stage (unchanged, as the
+checksums say): plain 6,168 LUT sites and 31.17 MHz, with HDMI 6,751 and
+33.37 MHz. With the parameter instead of the macro, before I took it out
+(not in the repo; from that attempt's log): plain 6,213 and 36.63 MHz,
+HDMI 6,743 and 33.54, fallbacks 31.91 (banks), 32.69 (no block RAM) and
+**26.49 (half clock): "Synthesis: FAILED, timing: 26.49 MHz, the board's
+clock is 27 MHz"**.
+
+That the tests see the RTL at all is what the mutants show; I injected no
+further bug by hand in this run.
+
+### Injected bugs
+
+**63 in the GPU** (`tests/gpu_mutants.txt`; `make gpu-mutants` applies
+each to a copy of `gpu.v`, builds the testbench and runs the cases; the
+unchanged RTL goes through the same machinery first and must pass) **and
+11 in its connection to the SoC** (`socgpu_` in `tests/mutants.txt`,
+`scripts/run_mutants.py --match ^socgpu_`, judged by `make gpu-soc-test`).
+Every one of the 74 was run on the final RTL and is caught. On the way:
+
+- **Survived at first, tests added:**
+  - `gpu_blit_backwards` (a blit takes its direction from a comparison
+    meant for copies): it compares the two halves of the picture's
+    address with the destination, and every address in my testbench's
+    memory had 0x8000 in its upper half, so nothing on the screen could
+    be "after" it. The testbench's memory is now also visible at address
+    0, and a scene blits from there.
+  - `gpu_rect_width_9_bits`: no test had a blit wider than 511. One has
+    now (600 wide, of which 10 pixels are on the screen: the second row
+    must start 600 bytes on).
+  - `socgpu_stall_everything` (every request of the processor waits for
+    a busy GPU, not only those for pixels): the pictures and the output
+    were the same, only later. This is what made me add the two lines
+    that say whether the GPU took time (point 6): with this bug the
+    processor never sees the GPU busy and cannot stop it.
+  - `socgpu_ctrl_any_byte` (a write to any byte of `CTRL` acts): cannot
+    be seen in the SoC, because the core puts a byte store's data in the
+    byte's own lane and the low lane is then 0. It is now a mutant of the
+    GPU alone (`gpu_ctrl_any_byte`), whose testbench writes "stop" into
+    the three high bytes during every list.
+- **Caught only by random cases at first; directed scenes added** so that
+  each has a test that names it: texel plus shade above 15
+  (`gpu_lit_wraps`), the texture key read from the wrong field, a texel
+  fetched before the depth test, a blit that reads the bytes of pixels
+  off the screen.
+- **Mutants I wrote wrongly:** one used a wire before declaring it and did
+  not build. One had two replacement lines; my parser kept the second,
+  which was the original line again, so the "mutant" changed nothing and
+  "survived". The parser now refuses two replacements for one line and a
+  replacement that changes nothing.
+
+### Mistakes of mine on the way
+
+- A check of the model against Python compared the fan of triangles with
+  the wrong expectation: two lambdas shared a variable that a later scene
+  reassigned. The check failed at once, which is how I saw it.
+- I named a wire `inside`, which newer Verilog reserves; Verilator said
+  so.
+- The parameter that rolled the board's dice (point 3) cost a kit
+  rebuild of 22 minutes that ended in a failed fallback, and the
+  restructuring after it.
+- The first `make january` in a second checkout failed in a second
+  because that checkout had no FPGA tools under `build/`;
+  `scripts/setup.sh` there fixed it.
+- I ran `git checkout -- .` in the second checkout without need. It was
+  clean at that moment; nothing was lost.
+
+### Not done, and what I would do next
+
+- **The driver in the operating system**, then **the game and the cube
+  demo through the GPU**: the rest of G1.
+- Triangle setup in the GPU (point 1).
+- A span rasteriser for the processor, so that "without the GPU" is a
+  fair opponent (point 2).
+- Random command lists in the SoC; a measurement of how long the
+  processor and the GPU hold each other up.
+- Rerun `video_pixel_3bit` (point 8).
+- Still due from earlier runs: a full `make os-mutants` and a full `make
+  mutants` over the RTL; the board designs' timing margin.
+
 ## 2026-12-08 - twelfth scheduled run: S5 done (the console drawn on the framebuffer, the video device for programs, an original game; every picture compared between the reference model and the RTL's video output), and the allocator gives memory back, so Lua's whole suite runs on the 64 MiB machine; 42 more injected bugs
 
 **State:** M0 to M10, K1, S0 to S4 done; **S5 done by its "Done when"

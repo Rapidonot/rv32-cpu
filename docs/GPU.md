@@ -5,11 +5,11 @@ rectangles and draws triangles with a depth buffer, flat or Gouraud
 shading and textures, from a list of commands in memory.
 
 **State (thirteenth run): the unit exists, is verified on its own, and is
-in the SoC when it is compiled with the macro `SOC_GPU` (the simulation
-testbench is; nothing for the board is), where a program
-on the bare machine draws with it. The operating system has no driver, the
-demo and the game do not use it, nothing is measured, and it has not been
-synthesized.** What is here:
+in the SoC when that is compiled with the macro `SOC_GPU` (the simulation
+testbench is; nothing for the board is), where programs on the bare
+machine draw with it and one of them measures it against the processor.
+The operating system has no driver, and the demo and the game do not use
+it. It has not been placed and routed.** What is here:
 
 | | |
 |---|---|
@@ -22,6 +22,8 @@ synthesized.** What is here:
 | `tests/gpu_mutants.txt` | deliberate bugs that those cases must catch (`make gpu-mutants`) |
 | `sw/gputest` | a program that draws with it on the whole SoC |
 | `scripts/gpu_soc_test.py` | runs that on the RTL and on the reference model and compares (`make gpu-soc-test`) |
+| `sw/gpubench`, `scripts/gpu_bench.py` | one scene by the GPU and by the processor alone, compared and timed (`make gpu-bench`) |
+| `scripts/soc_gpu_inert.py` | checks that the SoC's sources contain nothing of the GPU when `SOC_GPU` is not defined (`make lint`) |
 
 It draws into the framebuffer the SoC already has (`docs/SOC.md`, "Video"):
 160 x 120 pixels of four bits, colours through the palette. The GPU knows
@@ -230,8 +232,10 @@ below 0 or across a whole number at a corner.
   code must be word for word what the script's Python builds from the
   same numbers. Both come from the same formulas by the same hand, so
   this checks the C's arithmetic (rounding, overflow), not the formulas;
-  those are checked by the scenes, which are set up by the Python. The
-  header has only been run on this computer, not on the RISC-V core.
+  those are checked by the scenes, which are set up by the Python. On
+  the RISC-V core the header is used by `sw/gputest` and `sw/gpubench`
+  (below), whose pictures are compared; its words are not compared there
+  one by one.
 
 ### In the SoC
 
@@ -245,7 +249,11 @@ model above, and on the RTL of the SoC, compiled with and without
 compressed code and on the SoC the operating system uses. The program's
 output must be `sw/gputest/expected.txt` on both, and the four pictures
 recorded from the RTL's video signals must equal the reference model's
-framebuffer. Eleven bugs in how the GPU is connected (`tests/mutants.txt`,
+framebuffer. Two lines of that output are numbers that differ on purpose:
+what `CTRL` reads right after a start and a stop, and how often the
+processor saw the GPU busy while it cleared the screen. The script
+requires "stopped" and "more than never" from the RTL, and "not stopped"
+and "never" from the reference model, where a list is drawn at once. Eleven bugs in how the GPU is connected (`tests/mutants.txt`,
 the `socgpu_` ones, run by `scripts/run_mutants.py --match ^socgpu_`) must
 each make it fail.
 
