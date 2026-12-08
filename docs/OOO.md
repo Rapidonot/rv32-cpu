@@ -177,6 +177,27 @@ CoreMark (cycles per iteration):
 | younger entries dropped and renaming undone when the branch executes (`EARLY`) | 492.1 | 343,555 | yes |
 | known stores written from captured data, a cycle ahead | 478.1 | 343,834 | yes (CoreMark 0.08% worse, Dhrystone 2.8% better) |
 
+## Other open cores, as their authors publish them
+
+For the README's comparison (not yet written). Each figure was read from
+the project's own README on 2026-12-08, not remembered; one that I had
+remembered (VexRiscv, 1.44 DMIPS/MHz) was wrong.
+
+| core | what it is | DMIPS/MHz | CoreMark/MHz | where it says so |
+|---|---|---|---|---|
+| PicoRV32 | multi-cycle RV32IMC, built for size | 0.516 (with `ENABLE_FAST_MUL`, `ENABLE_DIV`, `BARREL_SHIFTER`) | not given | `README.md` of github.com/YosysHQ/picorv32, "Dhrystone benchmark results: 0.516 DMIPS/MHz (908 Dhrystones/Second/MHz)" |
+| VexRiscv, "full no cache" | five-stage RV32IM pipeline | 1.21 | 2.30 | `README.md` of github.com/SpinalHDL/VexRiscv, "Area usage and maximal frequency" |
+| VexRiscv, "full max perf" | the same with 8 KiB caches and its best branch prediction | 1.38 | 2.57 | the same |
+| Ibex, "small" | two-stage RV32IMC, 3-cycle multiplier | not given | 2.47 | `README.md` of github.com/lowRISC/ibex, table "Performance (CoreMark/MHz)" |
+| Ibex, "maxperf" | the same with 1-cycle multiplier, branch target ALU, writeback stage | not given | 3.13 | the same |
+| BOOM v3 (SonicBOOM) | out-of-order RV64GC, several instructions wide | not given | 6.2 | `README.md` of github.com/riscv-boom/riscv-boom, "achieving 6.2 CoreMarks/MHz" |
+
+Not like for like, and the README must say so when it uses these:
+different compilers and flags, different memory (caches, latencies);
+BOOM is a 64-bit core; and this project's CoreMark figure is from 40
+iterations in simulation, which CoreMark's own rules do not accept as a
+score.
+
 ## Still to do for X1
 
 1. `make ooo` green in one run, and in `make check` (it will lengthen the
