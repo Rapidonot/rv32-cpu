@@ -236,6 +236,14 @@
 -    assign bp_u_taken  = r_tk[head];
 +    assign bp_u_taken  = !r_tk[head];
 
+# KNOWN SURVIVOR (sixteenth run, 2026-12-08): nothing catches the next
+# one, so `make ooo-mutants` fails on it until something does. It costs
+# 1.2% on the benchmark written for it (sw/calls: 227,175 cycles against
+# 224,546), inside the budgets' 2%, and nothing measurable elsewhere. On
+# this core, which renames one instruction a cycle, a return stack left
+# displaced mostly puts itself right: the returns fetched wrongly because
+# of it pop the stack back. It is left here, unfixed and uncaught, to be
+# tried again when the core is wide (docs/OOO.md, "Injected bugs").
 == o_return_stack_not_restored: after a mispredicted branch the return stack keeps the calls and returns of the dropped instructions
 -                ras_sp <= r_rsp[a_rob];
 +                ras_sp <= ras_sp;

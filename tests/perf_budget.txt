@@ -11,6 +11,11 @@
 # cycles: Dhrystone: the 500 timed runs; CoreMark: its "Total ticks" (40
 #         iterations); the others: their measured region.
 #
+# `calls` (sw/calls, this project's own: calls and returns around branches
+# that cannot be predicted) has budgets for the out-of-order core only,
+# whose return stack it is there to watch; `make bench` runs it on the
+# pipeline too and prints what it took.
+#
 # A run that needs more cycles than its budget fails the gate. That is how
 # the gate notices when a performance feature (branch prediction, the
 # library's word-at-a-time string functions, ...) stops working: nothing else
@@ -78,6 +83,7 @@ ooo      towers          4185   # measured 4103
 ooo      vvadd           2469   # measured 2421
 ooo      memcpy         20449   # measured 20049
 ooo      spmv          931370   # measured 913108
+ooo      calls         229036   # measured 224546
 
 ooo-fast dhrystone     220408   # measured 216087
 ooo-fast coremark    13061323   # measured 12805219
@@ -89,3 +95,4 @@ ooo-fast towers          4185   # measured 4103
 ooo-fast vvadd           2469   # measured 2421
 ooo-fast memcpy         20449   # measured 20049
 ooo-fast spmv          826140   # measured 809942
+ooo-fast calls         229036   # measured 224546

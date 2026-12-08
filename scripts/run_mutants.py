@@ -179,8 +179,12 @@ def main():
                     f.unlink(missing_ok=True)
             (work / f"{label}.log").write_text(r.stdout + r.stderr)
             # Failures of the machinery are not catches.
+            # (TimeoutExpired: a check script gave up waiting for a simulator.
+            # On a loaded machine that happens to a core with nothing wrong
+            # with it, and it was once counted as a catch: PROGRESS.md,
+            # 2026-12-08, sixteenth run.)
             for sign in ("cannot open", "BUILD_ERROR", "NO_RESULT", "HOST_TIMEOUT", "missing +hex",
-                         "log missing", "trace file missing", "No space left"):
+                         "log missing", "trace file missing", "No space left", "TimeoutExpired"):
                 if sign in r.stdout + r.stderr:
                     return "BROKEN", f"'{goal}' hit an infrastructure error: {sign} (see {work}/{label}.log)"
             if r.returncode != 0:
