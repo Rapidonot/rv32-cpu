@@ -73,26 +73,26 @@ fast-c   memcpy         20453   # measured 20052
 fast-c   spmv          875362   # measured 858199 with word-aligned jump targets; budget kept from before
 
 # The out-of-order core (roadmap X1), fourteenth run.
-ooo      dhrystone     130991   # measured 128423
-ooo      coremark    22324575   # measured 21886839
-ooo      median          4191   # measured 4109
+ooo      dhrystone     120285   # measured 117927
+ooo      coremark    19838130   # measured 19449148
+ooo      median          3539   # measured 3470
 ooo      multiply        9758   # measured 9567
-ooo      qsort         103136   # measured 101114
-ooo      rsort         123826   # measured 121399
-ooo      towers          4215   # measured 4133
+ooo      qsort          80108   # measured 78538
+ooo      rsort          88370   # measured 86638
+ooo      towers          2909   # measured 2852
 ooo      vvadd           2178   # measured 2136
 ooo      memcpy         16409   # measured 16088
-ooo      spmv          581773   # measured 570366
-ooo      calls         187965   # measured 184280
+ooo      spmv          559341   # measured 548374
+ooo      calls         185971   # measured 182325
 
-ooo-fast dhrystone     128955   # measured 126427
-ooo-fast coremark    18274303   # measured 17915984
-ooo-fast median          4191   # measured 4109
+ooo-fast dhrystone     118758   # measured 116430
+ooo-fast coremark    15429175   # measured 15126643
+ooo-fast median          3539   # measured 3470
 ooo-fast multiply        9758   # measured 9567
-ooo-fast qsort         103136   # measured 101114
-ooo-fast rsort         123826   # measured 121399
-ooo-fast towers          4215   # measured 4133
+ooo-fast qsort          80108   # measured 78538
+ooo-fast rsort          88370   # measured 86638
+ooo-fast towers          2909   # measured 2852
 ooo-fast vvadd           2178   # measured 2136
 ooo-fast memcpy         16409   # measured 16088
-ooo-fast spmv          386488   # measured 378910
-ooo-fast calls         187965   # measured 184280
+ooo-fast spmv          364056   # measured 356918
+ooo-fast calls         185971   # measured 182325

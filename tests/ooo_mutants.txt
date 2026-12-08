@@ -110,12 +110,12 @@
 # ------------------------------------------------------- loads and stores
 
 == o_load_past_unknown_store: a load goes to the bus past an older store whose address is not known
--    wire m_bus    = m_load && m_easy && !o_unknown && !o_hit && ld_state == LD_IDLE;
-+    wire m_bus    = m_load && m_easy && !o_hit && ld_state == LD_IDLE;
+-    wire m_bus    = m_load && m_easy && !o_unknown && !o_hit && !dc_hit && ld_state == LD_IDLE;
++    wire m_bus    = m_load && m_easy && !o_hit && !dc_hit && ld_state == LD_IDLE;
 
 == o_load_past_matching_store: a load goes to the bus although an older store to its bytes is waiting
--    wire m_bus    = m_load && m_easy && !o_unknown && !o_hit && ld_state == LD_IDLE;
-+    wire m_bus    = m_load && m_easy && !o_unknown && !o_covers && ld_state == LD_IDLE;
+-    wire m_bus    = m_load && m_easy && !o_unknown && !o_hit && !dc_hit && ld_state == LD_IDLE;
++    wire m_bus    = m_load && m_easy && !o_unknown && !o_covers && !dc_hit && ld_state == LD_IDLE;
 
 == o_forward_partial: a store that covers only part of a load's bytes is forwarded whole
 -    wire          o_covers = o_hit && (o_lanes & m_lanes8[3:0]) == m_lanes8[3:0];
@@ -126,8 +126,8 @@
 +                else if (!o_hit && r_store[o_idx] && r_pword[o_idx] == d_pword && (r_lanes[o_idx] & m_lanes8[3:0]) != 4'd0) begin
 
 == o_forward_unshifted: forwarded data is not moved down to the load's byte
--    wire [31:0] fwd_raw = lanes_down(m_addr[1:0], o_data);
-+    wire [31:0] fwd_raw = lanes_down(2'd0, o_data);
+-    wire [31:0] fwd_raw = lanes_down(m_addr[1:0], m_cached ? dc_word : o_data);
++    wire [31:0] fwd_raw = lanes_down(m_cached ? m_addr[1:0] : 2'd0, m_cached ? dc_word : o_data);
 
 == o_speculative_device_read: a load is made speculatively outside the memory region
 -    wire          m_easy  = m_one && d_good && !pmp_d_deny && m_inspec;
@@ -384,3 +384,71 @@
 @rtl_ooo/ooo_fetch.v
 -    wire [2:0]  look_n  = (to_end > 4'd4) ? 3'd4 : to_end[2:0];
 +    wire [2:0]  look_n  = 3'd4;
+
+# ---- the data cache (rtl_ooo/ooo_dcache.v; docs/OOO.md, "The data cache")
+
+== d_write_not_seen: a store written to memory leaves the cache's copy of the word as it was
+@rtl_ooo/ooo_dcache.v
+-            if (w_en && w_here)
++            if (w_en && w_here && 1'b0)
+
+== d_write_whole_word: a store of some bytes of a cached word replaces all of it
+@rtl_ooo/ooo_dcache.v
+-                dc_data[w_word[DC_BITS+2:0]] <= (dc_data[w_word[DC_BITS+2:0]] & ~w_bits) | (w_data & w_bits);
++                dc_data[w_word[DC_BITS+2:0]] <= w_data;
+
+== d_fill_over_write: a read's answer is kept although a write to the same word was accepted in its cycle
+@rtl_ooo/ooo_dcache.v
+-    wire               f_keep = f_en && !(w_en && w_word == f_word);
++    wire               f_keep = f_en;
+
+== d_tag_ignored: a lookup is answered by whatever word is in its place in the line
+@rtl_ooo/ooo_dcache.v
+-    assign l_hit  = dc_wv[l_word[DC_BITS+2:0]] && dc_tag[l_line] == l_word[29:DC_BITS+3];
++    assign l_hit  = dc_wv[l_word[DC_BITS+2:0]];
+
+== d_line_mixed: a word read into a line that belonged to another address leaves the other words valid
+@rtl_ooo/ooo_dcache.v
+-                dc_wv[{f_line, 3'd0} +: 8] <= (dc_tag[f_line] == f_tag ? dc_wv[{f_line, 3'd0} +: 8] : 8'd0) |
++                dc_wv[{f_line, 3'd0} +: 8] <= dc_wv[{f_line, 3'd0} +: 8] |
+
+== d_line_mixed_by_write: a word written into a line that belonged to another address leaves the other words valid
+@rtl_ooo/ooo_dcache.v
+-                dc_wv[{w_line, 3'd0} +: 8] <= (dc_tag[w_line] == w_tag ? dc_wv[{w_line, 3'd0} +: 8] : 8'd0) |
++                dc_wv[{w_line, 3'd0} +: 8] <= dc_wv[{w_line, 3'd0} +: 8] |
+
+== d_partial_alloc: a store of some bytes of a word that is not cached puts the word there
+@rtl_ooo/ooo_dcache.v
+-    wire               w_new  = w_en && !w_here && w_alloc && w_strb == 4'b1111;
++    wire               w_new  = w_en && !w_here && w_alloc;
+
+== d_never_hit: the cache never has what is looked for
+@rtl_ooo/ooo_dcache.v
+-    assign l_hit  = dc_wv[l_word[DC_BITS+2:0]] && dc_tag[l_line] == l_word[29:DC_BITS+3];
++    assign l_hit  = 1'b0;
+
+== d_error_kept: a write answered with an error leaves the cache as it is
+-                .clear   (hd_rsp && dbus_rsp_err),
++                .clear   (1'b0),
+
+== d_fill_error: the answer to a read is kept even if it is an error
+-    assign      dc_fill = sp_rsp && !dbus_rsp_err;
++    assign      dc_fill = sp_rsp;
+
+== d_fill_wrong_word: a read's answer is kept under the address being looked up when it arrives
+-                .f_word  (ld_pword),
++                .f_word  (d_pword),
+
+== d_cache_past_store: a load takes its word from the cache although an older store to some of its bytes is waiting
+-    wire m_cached = m_load && m_easy && !o_unknown && !o_hit && dc_hit;    // from the cache
++    wire m_cached = m_load && m_easy && !o_unknown && dc_hit && !o_covers;    // from the cache
+
+== d_cache_past_unknown: a load takes its word from the cache past an older store whose address is not known
+-    wire m_cached = m_load && m_easy && !o_unknown && !o_hit && dc_hit;    // from the cache
++    wire m_cached = m_load && m_easy && !o_hit && dc_hit;    // from the cache
+-    wire m_fwd    = (m_load && m_easy && !o_unknown && o_covers) || m_cached;     // from the store, or the cache
++    wire m_fwd    = (m_load && m_easy && !o_unknown && o_covers) || (m_cached && !(o_unknown && o_covers));     // from the store, or the cache
+
+== d_unshifted: a word from the cache is not moved down to the load's byte
+-    wire [31:0] fwd_raw = lanes_down(m_addr[1:0], m_cached ? dc_word : o_data);
++    wire [31:0] fwd_raw = lanes_down(m_cached ? 2'd0 : m_addr[1:0], m_cached ? dc_word : o_data);
