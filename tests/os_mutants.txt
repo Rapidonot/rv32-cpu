@@ -29,8 +29,8 @@
 
 == fork_shares_memory: fork leaves writable pages writable in both processes
 @os/kernel/vm.c
--            if (t[j] & PTE_W) t[j] = (t[j] & ~PTE_W) | PTE_COW;
-+            if (t[j] & PTE_W) t[j] = t[j] | PTE_COW;
+-            if ((t[j] & PTE_W) && !is_dev(t[j])) t[j] = (t[j] & ~PTE_W) | PTE_COW;
++            if ((t[j] & PTE_W) && !is_dev(t[j])) t[j] = t[j] | PTE_COW;
 
 == cow_without_copy: a write to a shared page does not copy it
 @os/kernel/vm.c
@@ -924,3 +924,200 @@
 @os/libc/malloc.c
 -    cut(b, need);                                       /* gives back what is too much */
 +    b->size = size | USED;                              /* gives back what is too much */
+
+# ------------------------------------------ graphics (S5; twelfth run)
+# Names that start with g_ are judged by the pictures (scripts/os_gfx.py,
+# os/tests/gfx): the framebuffer's terminal, the video device in a
+# program's address space, a machine without the device.
+
+== g_font_glyph: one pixel of one letter is wrong
+@os/include/font3x5.h
+-    0x2b7b,     /* Q
++    0x2b79,     /* Q
+
+== g_no_wrap: a full line is overwritten from its start instead of continuing on the next
+@os/kernel/fbcon.c
+-        if (col == COLS) { move(row, 0); newline(); }
++        if (col == COLS) { move(row, 0); }
+
+== g_scroll_keeps_last_line: scrolling does not empty the last line
+@os/kernel/fbcon.c
+-            uint8_t v = r + 1 < ROWS ? cell[r + 1][c] : ' ';
++            uint8_t v = cell[r + 1 < ROWS ? r + 1 : r][c];
+
+== g_cursor_left_behind: the cursor's line stays where the cursor was
+@os/kernel/fbcon.c
+-    underline(r0, c0);
++    (void)r0; (void)c0;
+
+== g_tab_width: tab stops every four columns
+@os/kernel/fbcon.c
+-        do fbcon_putc(' '); while (col < COLS && (col & 7));
++        do fbcon_putc(' '); while (col < COLS && (col & 3));
+
+== g_backspace_ignored: backspace does not move the cursor on the screen
+@os/kernel/fbcon.c
+-    case '\b': if (col > 0) move(row, col - 1); break;
++    case '\b': break;
+
+== g_reverse_ignored: reverse video is not drawn
+@os/kernel/fbcon.c
+-        attr = arg[0] == 7 ? ATTR_REV : 0;
++        attr = 0;
+
+== g_erase_line_late: erase to end of line leaves the character under the cursor
+@os/kernel/fbcon.c
+-        for (int cc = col; cc < COLS; cc++)
++        for (int cc = col + 1; cc < COLS; cc++)
+
+== g_cursor_position_row: cursor positioning is one line too low
+@os/kernel/fbcon.c
+-        int r = arg[0] ? arg[0] - 1 : 0, cc = arg[1] ? arg[1] - 1 : 0;
++        int r = arg[0], cc = arg[1] ? arg[1] - 1 : 0;
+
+== g_on_keeps_text: switching the terminal on does not start with an empty screen
+@os/kernel/fbcon.c
+-    if (v == 1) { on = 1; clear(); }
++    if (v == 1) { on = 1; if (v == 0) clear(); else repaint(); }
+
+== g_off_still_draws: switching the terminal off does not stop it
+@os/kernel/fbcon.c
+-    if (v == 0) on = 0;
++    if (v == 0) on = was;
+
+== g_palette_once: the console's colours are set only the first time
+@os/kernel/fbcon.c
+-    for (int i = 0; i < 16; i++) VID_REG[16 + i] = palette[i];
++    for (int i = 0; i < 16 && present != 2; i++) { VID_REG[16 + i] = palette[i]; } present = 2;
+
+== g_ctrl_l_no_repaint: control-L sends its form feed but paints nothing
+@os/kernel/console.c
+-            fbcon_repaint();
++            (void)0;
+
+== g_fork_cow_device: fork treats the device's pages as memory to be copied on write
+@os/kernel/vm.c
+-            if ((t[j] & PTE_W) && !is_dev(t[j])) t[j] = (t[j] & ~PTE_W) | PTE_COW;
++            if (t[j] & PTE_W) t[j] = (t[j] & ~PTE_W) | PTE_COW;
+
+== g_fork_refs_device: fork counts a reference to a device's page as if it were memory
+@os/kernel/vm.c
+-            if (!is_dev(t[j])) kref((void *)PTE2PA(t[j]));
++            kref((void *)PTE2PA(t[j]));
+
+== g_free_device_page: the device's pages are freed as memory when a process ends
+@os/kernel/vm.c
+-            if ((t[j] & PTE_V) && !is_dev(t[j])) kfree((void *)PTE2PA(t[j]));
++            if (t[j] & PTE_V) kfree((void *)PTE2PA(t[j]));
+
+== g_count_device_pages: the device's pages are counted as the process's memory
+@os/kernel/vm.c
+-            if ((t[j] & PTE_V) && !is_dev(t[j])) n++;
++            if (t[j] & PTE_V) n++;
+
+== g_probe_assumes: the kernel takes the video device to be there
+@os/kernel/fbcon.c
+-        present = kprobe(&VID_REG[2], &size) && size == (FB_H << 16 | FB_W);
++        present = 1; (void)size;
+
+== g_probe_resumes_wrong: a failed probe resumes in the middle of the instruction
+@os/kernel/trap.c
+-        if (cause == 5 && probing) { probing = 2; tf->sepc += 4; return; }
++        if (cause == 5 && probing) { probing = 2; tf->sepc += 2; return; }
+
+== g_fbmap_one_page_short: the last page of pixels is not mapped
+@os/kernel/fbcon.c
+-    uint32_t pix = PGROUNDUP(FB_W * FB_H * 4);
++    uint32_t pix = PGROUNDDOWN(FB_W * FB_H * 4);
+
+== g_edit_ignores_size: the editor assumes 24 lines of 80
+@os/bin/edit.c
+-    if (size > 0) { rows = size >> 8; cols = size & 255; }
++    (void)size;
+
+== g_init_ignores_fbcon: /etc/fbcon does nothing
+@os/user/init.c
+-    if (stat("/etc/fbcon", &s) == 0 && consctl(CONS_FB, 1) < 0)
++    if (stat("/etc/fbcon", &s) != 0 && consctl(CONS_FB, 1) < 0)
+
+== g_size_always_80: the console's size is 24 x 80 whatever it is drawn on
+@os/kernel/fbcon.c
+-int fbcon_size(void) { return on ? ROWS << 8 | COLS : 24 << 8 | 80; }
++int fbcon_size(void) { return 24 << 8 | 80; }
+
+# The game (os/bin/lamps.c, lamps_logic.h): judged by its pictures too.
+
+== g_lamp_range: a lamp lights one step less
+@os/bin/lamps_logic.h
+-        lamps_flood(g, g->px, g->py, LAMP_RANGE, 0);
++        lamps_flood(g, g->px, g->py, LAMP_RANGE - 1, 0);
+
+== g_light_through_walls: light passes through walls
+@os/bin/lamps_logic.h
+-            if (g->wall[ny][nx] || g->dist[ny][nx] >= 0) continue;
++            if (g->wall[ny][nx] == 2 || g->dist[ny][nx] >= 0) continue;
+
+== g_shade_enters_light: shades walk through lit street
+@os/bin/lamps_logic.h
+-            if (dark_only && g->lit[ny][nx]) continue;
++            if (dark_only && g->lit[ny][nx] && g->lamp[ny][nx]) continue;
+
+== g_shade_survives_lamp: a shade caught in new light stays
+@os/bin/lamps_logic.h
+-            if (g->alive[i] && g->lit[g->sy[i]][g->sx[i]]) g->alive[i] = 0;
++            if (g->alive[i] && g->lamp[g->sy[i]][g->sx[i]]) g->alive[i] = 0;
+
+== g_shade_never_catches: a shade that reaches you does nothing
+@os/bin/lamps_logic.h
+-            if (g->sx[i] == g->px && g->sy[i] == g->py) { g->state = L_CAUGHT; g->caught++; return 1; }
++            if (g->sx[i] == g->px && g->sy[i] == g->py) { return 1; }
+
+== g_shades_move_in_light: shades come while you stand in light
+@os/bin/lamps_logic.h
+-    if (!g->lit[g->py][g->px]) {
++    if (1) {
+
+== g_walk_through_walls: walls do not stop you
+@os/bin/lamps_logic.h
+-        if (nx < 0 || ny < 0 || nx >= GW || ny >= GH || g->wall[ny][nx]) return 0;
++        if (nx < 0 || ny < 0 || nx >= GW || ny >= GH || g->wall[ny][nx] == 2) return 0;
+
+== g_lamps_unlimited: lamps never run out
+@os/bin/lamps_logic.h
+-        g->left--;
++        g->left -= g->left > 1;
+
+== g_two_lamps_one_cell: a second lamp can be set on the same cell
+@os/bin/lamps_logic.h
+-        if (!g->left || g->lamp[g->py][g->px]) return 0;
++        if (!g->left) return 0;
+
+== g_dark_count: a newly lit cell is not taken off the count of dark ones
+@os/bin/lamps_logic.h
+-                if (g->dist[y][x] >= 0 && !g->lit[y][x]) { g->lit[y][x] = 1; g->dark--; }
++                if (g->dist[y][x] >= 0 && !g->lit[y][x]) { g->lit[y][x] = 1; g->dark -= x != 3; }
+
+== g_restart_keeps_lamps: starting a level again leaves the old lamps' light
+@os/bin/lamps_logic.h
+-            g->lit[y][x] = g->lamp[y][x] = 0;
++            g->lamp[y][x] = 0;
+
+== g_game_keeps_console: the game does not take the screen from the console
+@os/bin/lamps.c
+-    int was = consctl(CONS_FB, 0), mode = consctl(CONS_GETMODE, 0);
++    int was = consctl(CONS_FB, 2), mode = consctl(CONS_GETMODE, 0);
+
+== g_game_no_restore: the game leaves without giving the screen back
+@os/bin/lamps.c
+-    if (was == 1) consctl(CONS_FB, 1);
++    (void)was;
+
+== g_game_draws_all_shades: shades that are gone are still drawn
+@os/bin/lamps.c
+-        if (g->alive[i]) picture(g->sx[i], g->sy[i], pic_shade);
++        picture(g->sx[i], g->sy[i], pic_shade);
+
+== g_arrow_keys: the down arrow is taken for up
+@os/bin/lamps.c
+-    return c == 'A' ? 'k' : c == 'B' ? 'j' : c == 'C' ? 'l' : c == 'D' ? 'h' : 0;
++    return c == 'A' ? 'k' : c == 'B' ? 'k' : c == 'C' ? 'l' : c == 'D' ? 'h' : 0;

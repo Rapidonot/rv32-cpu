@@ -6,13 +6,16 @@ the core built with `SUPERVISOR=1` (`docs/ARCHITECTURE.md`, "Privilege modes
 and paging") and more RAM than the Tang Nano 9K's block RAM: it is a
 simulation target for now (roadmap S7 is the board).
 
-State: roadmap S3. There is a kernel (S1), a filesystem on a simulated disk
-(S2), and a userland (S3): a C library, a shell with pipes, redirection,
-scripts and jobs, the usual small tools, and a full-screen editor.
+State: roadmap S5 in progress. There is a kernel (S1), a filesystem on a
+simulated disk (S2), a userland (S3): a C library, a shell with pipes,
+redirection, scripts and jobs, the usual small tools, and a full-screen
+editor; Lua (S4); and the console drawn on the framebuffer, with the video
+device available to programs (the first half of S5; no game yet).
 
 ```
 make os-check        # kernel tests, filesystem tests, sessions: on the reference model and on the RTL
 make os-test         # only the sessions at the shell
+make gfx-test        # the console on the framebuffer and programs that draw: pictures compared
 make lua-test        # Lua's own test suite and sessions with Lua, inside the system
 make os-mutants      # 123 deliberate bugs, each must make those tests fail
 scripts/run_os.py -v # boot the kernel's test suite on the reference model and show the console
@@ -183,6 +186,13 @@ repair.
 | `sigign(mask)` | the signals the caller refuses from now on, a bit each; only SIGINT and SIGTERM can be; returns the old mask |
 | `consctl(op, arg)` | the console as a terminal: `CONS_GETMODE`, `CONS_SETMODE` (0 or `CONS_RAW`), `CONS_SETFG` and `CONS_GETFG` (the group control-C goes to), `CONS_INTR` (was control-C typed since this was last asked: for a shell's own loops), `CONS_ISATTY` (is this file descriptor the console) |
 | `procinfo(slot, &info)` | one entry of the process table, for `ps`: pid, parent, group, state, pages, name |
+| `fbmap()` | the video device in the caller's address space: returns `FB_UVA` (`0x7800_0000`), where the pixels are, one word each; the registers and the palette are at `FB_UVA + 0x2_0000`, as in physical memory (`docs/SOC.md`). -1 on a machine without the device. A child made by `fork` has it too; `exec` takes it away |
+
+`consctl` has two more operations for the screen: `CONS_FB` (1: draw the
+console on the framebuffer too, from an empty screen; 0: stop; 2: ask;
+returns what it was, -1 without the device) and `CONS_SIZE` (the console's
+lines and columns: 24 x 80, or 20 x 40 while it is drawn on the
+framebuffer).
 
 ## Userland
 
@@ -295,7 +305,63 @@ nothing rings the bell.
 The kernel starts `init` (`os/user/init.c`, built into the kernel image):
 it runs `/etc/rc` through the shell if there is one, then a shell on the
 console, and takes in the processes that lose their parents. When that
-shell ends, init ends, and the kernel shuts the machine down.
+shell ends, init ends, and the kernel shuts the machine down. If the disk
+has a file `/etc/fbcon`, init switches the framebuffer's terminal on before
+anything else.
+
+## Graphics
+
+Roadmap S5, of which this is the first half: the terminal and the device
+for programs are there, the game is not yet.
+
+### The console on the screen
+
+The SoC's video device is a framebuffer of 160 x 120 pixels of four bits
+behind a palette (`docs/SOC.md`, "Video"). `os/kernel/fbcon.c` draws the
+console on it: with the system's font (`os/include/font3x5.h`, 95
+characters of 3 x 5 pixels in cells of 4 x 6, drawn for this project) that
+is **20 lines of 40 characters**, light grey on black, the cursor a line
+under its cell. It is small and the letters are crude; it is what fits the
+board's framebuffer.
+
+`fbcon on` and `fbcon off` at the shell switch it (and `/etc/fbcon`, see
+above); `fbcon` alone says which it is. While it is on, everything the
+console prints is drawn as well as sent to the UART; input still comes
+from the UART. It understands what this system's programs send: printing
+characters, newline, carriage return, backspace, tab (every eight
+columns), and the editor's escape sequences (clear, cursor position, erase
+to end of line, reverse video). A line longer than 40 characters continues
+on the next; at the bottom the text scrolls. The kernel keeps the text, so
+scrolling redraws only the cells that change, and **control-L** at the
+console paints everything again, colours too, after a program that drew
+on the screen and did not clean up. Control-L also sends a form feed on
+the UART: the testbenches take that as "this picture is complete" and
+record a frame, a real terminal ignores it. The editor asks the console
+for its size (`CONS_SIZE`) and so fills the screen it is drawn on; its ^L
+sends the form feed too, after it has drawn its screen again.
+
+What it costs: a character is 24 pixel writes and moving the cursor 8.
+Bytes arriving while the kernel draws wait in the firmware's buffer of 64;
+a typist faster than the drawing for longer than that loses bytes. The
+UART's own speed (a byte every 2,340 clock cycles) is slow enough for
+ordinary lines, which is how the tests type; nothing here measures the
+worst case, a full screen scrolling under fast input.
+
+### Programs that draw
+
+`fbmap()` gives a program the device itself (the table above). The
+convention, which `os/bin/fbtest.c` follows: switch the console's drawing
+off (`CONS_FB` 0, remembering what it was), set a palette, draw, and
+switch it back on at the end, which clears the screen and restores the
+console's colours. The pages are the device's and not memory: they are not
+counted, not copied on a write after `fork`, and never freed. The last
+page of pixels is not full (19,200 pixels are 18.75 pages); the rest of
+it, and the addresses between the registers, are bus errors, which end
+the program with a segmentation fault like any other wild access.
+
+The kernel finds out whether the machine has the device by reading its
+size register with the trap handler told to expect a bus error (`kprobe`,
+`os/kernel/trap.c`). Only the 160 x 120 device is used.
 
 ## Tests
 
@@ -415,6 +481,37 @@ checked and the allocator's own rules checked as it goes
 behind its back, and keeps 400,000 blocks alive at once. Inside the
 system `libtest` does the same in small, with 20,000 blocks.
 
+### Pictures
+
+`make gfx-test` (`scripts/os_gfx.py`, in `make os-check`) runs the sessions
+of `os/tests/gfx` like those above, and each time the system sends a form
+feed a picture is taken and compared with the stored
+`os/tests/gfx/NAME.<n>.fb` (a palette and 120 lines of 160 hex digits):
+
+- on the reference model, its framebuffer and palette at that moment
+  (`+frames`), which must equal the stored file exactly;
+- on the RTL in Verilator, what a monitor sees on the video signals in the
+  next whole frame (`tb/video_capture.v`): the frame's timing must be the
+  mode's, and its pixels, reduced to the framebuffer's, must be the stored
+  picture's colours.
+
+The sessions type no faster than the UART delivers, on the model too
+(`+uart_gap=2340`), and wait a million clock cycles after each form feed:
+recording one whole frame can take two.
+
+| session | |
+|---|---|
+| `console` | the terminal switched on by hand; every character of the font; a line that wraps; tabs; backspace; `ls /bin` scrolling the screen; control-L after a program scribbled on the screen and changed a colour; off (a line that must not be drawn); on again (an empty screen) |
+| `boot` | `/etc/fbcon` on the disk: the terminal from the start. The editor at the screen's size, with its reverse-video status line. `fbtest paint`: a program takes the screen, draws, and a child made by `fork` draws on the same screen; these two pictures are also computed by the script from the formula. Memory free before and after a program that mapped the device; the words after the last pixel and between the registers end a program |
+| `novideo` | the reference model without the device (`+video=0`): `/etc/fbcon`, `fbcon` and `fbtest` say so and nothing breaks. Not run on the RTL, whose testbench always has the device |
+
+The stored pictures were written by `--update` from the reference model
+and looked at (`--png` writes them as pictures); the console's are right
+because someone read them, not because a second implementation agrees.
+The RTL and the model agreeing says the kernel computes the same on both,
+not that the font is pretty. Mutants whose names start with `g_`
+(`tests/os_mutants.txt`) are judged by these sessions.
+
 ### Lua
 
 Roadmap S4. `third_party/lua` is Lua 5.4.7 as its authors publish it,
@@ -497,7 +594,8 @@ on the reference model and on the RTL in Verilator:
 ## What is not there
 
 No signal handlers, no stopping and continuing of jobs, no `mmap`, no
-floating-point unit (doubles are computed in software), no users or
+floating-point unit (doubles are computed in software), no keyboard (the
+screen's terminal takes its input from the UART), no game yet, no users or
 permissions, no clock that knows the date, one processor. The
 userland's own gaps are listed with the library and the shell above. Kernel stacks have no guard page. The
 kernel's own code and data are writable by the kernel (one megapage). The

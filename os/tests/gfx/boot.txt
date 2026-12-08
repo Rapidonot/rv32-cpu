@@ -1,0 +1,19 @@
+## /etc/fbcon is on the disk: the console is on the screen from the start.
+## The editor takes the screen's size; a program draws and gives it back.
+^L^.
+fbcon
+edit /home/poem.txt
+^~^[[B^[[BA line typed in the editor^?^?^?^S^L^.
+^Q^.
+head -3 /home/poem.txt
+fbtest paint
+x^.
+y^.
+free
+fbtest heap
+free
+fbtest past
+fbtest between
+echo done
+^L^.
+exit

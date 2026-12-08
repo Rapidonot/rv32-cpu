@@ -9,7 +9,8 @@ build the image (scripts/run_os.py) and boot it on the reference model with
 os/tests/ktest.input typed. A mutant whose name starts with fs_ is judged by the filesystem's tests
 instead (scripts/os_fs_test.py: reboot, stress, power loss), run on the
 copy, one whose name starts with u_ by the sessions at the shell
-(scripts/os_session.py), and one whose name starts with l_ by files of
+(scripts/os_session.py), one whose name starts with g_ by the pictures
+(scripts/os_gfx.py), and one whose name starts with l_ by files of
 Lua's own test suite run inside the system (scripts/os_lua_test.py). The mutant is caught if the console output
 differs from os/tests/ktest.expected or the system does not shut down
 within the instruction limit; one that does not compile is an error in the
@@ -76,6 +77,17 @@ def try_mutant(m):
             return m["name"], "error", (r.stderr.strip()[-400:] or (lines[-1] if lines else ""))
         failed = [l.split()[2] for l in lines if l.endswith("FAILED")]
         return m["name"], ("caught" if r.returncode else "survived"), ("by " + ", ".join(failed) if failed else "")
+    if m["name"].startswith("g_"):
+        # The framebuffer's terminal and the video device for programs:
+        # judged by the pictures (scripts/os_gfx.py), on the copy.
+        r = subprocess.run([sys.executable, str(ROOT / "scripts/os_gfx.py")], capture_output=True, text=True,
+                           env=dict(os.environ, OS_ROOT=str(work / "os"), OS_OUT=str(work / "build")))
+        lines = r.stdout.strip().splitlines()
+        shutil.rmtree(work, ignore_errors=True)
+        if r.returncode not in (0, 1) or "build failed" in r.stderr:
+            return m["name"], "error", (r.stderr.strip()[-400:] or (lines[-1] if lines else ""))
+        detail = next((l.strip()[:160] for l in lines if l.startswith("  ")), "")
+        return m["name"], ("caught" if r.returncode else "survived"), detail
     if m["name"].startswith("u_"):
         # The userland and what the kernel does for it: judged by the
         # sessions at the shell (scripts/os_session.py), on the copy.

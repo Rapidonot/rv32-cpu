@@ -51,6 +51,7 @@ int  rename(const char *old, const char *new_);     /* link, then unlink: files 
 int  chdir(const char *path);
 char *getcwd(char *buf, size_t size);
 int  consctl(int op, int arg);
+void *fbmap(void);          /* the video device at FB_UVA, or (void *)-1 */
 int  sigign(unsigned mask);
 int  procinfo(int slot, struct procinfo *pi);
 int  isatty(int fd);

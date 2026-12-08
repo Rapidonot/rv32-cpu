@@ -36,6 +36,7 @@ int  chdir(const char *path);
 int  setpgid(int pid, int pgid);
 int  killpg(int pgid, int sig);
 int  consctl(int op, int arg);
+void *fbmap(void);          /* the video device at FB_UVA, or (void *)-1 */
 int  sigign(unsigned mask);
 int  procinfo(int slot, struct procinfo *pi);
 long syscall(long n, long a0, long a1, long a2);

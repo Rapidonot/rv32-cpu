@@ -36,7 +36,8 @@
 #define SYS_sigign   28
 #define SYS_procinfo 29
 #define SYS_killpg   30
-#define SYS_COUNT    31
+#define SYS_fbmap    31
+#define SYS_COUNT    32
 
 /* wait(): options */
 #define WNOHANG 1
@@ -70,7 +71,18 @@
 #define CONS_GETFG   3
 #define CONS_INTR    5      /* 1 if control-C was typed since this was last asked */
 #define CONS_ISATTY  4      /* arg: a file descriptor; 1 if it is the console */
+#define CONS_FB      6      /* arg 1: draw the console on the framebuffer too, starting with an
+                               empty screen; 0: stop; 2: only ask. Returns what it was (0 or 1),
+                               -1 if the machine has no video device */
+#define CONS_SIZE    7      /* returns lines << 8 | columns: 24 x 80, or the framebuffer's 20 x 40 */
 #define CONS_RAW     1      /* mode bit: every byte reaches the reader at once, no echo, no editing */
+
+/* fbmap(): the video device (docs/SOC.md) in the caller's address space.
+ * Returns FB_UVA, or -1 without the device: the pixels are the words from
+ * FB_UVA, the registers and the palette the words from FB_UVA + 0x20000.
+ * exec takes it away again; a child made by fork has it too. */
+#define FB_UVA   0x78000000u
+#define FB_UREG  (FB_UVA + 0x20000u)
 
 /* procinfo(slot, &info): one entry of the process table, for ps. Returns
  * -1 past the end of the table, 0 for a free slot, 1 with info filled in. */

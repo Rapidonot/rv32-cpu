@@ -1,0 +1,26 @@
+## The game, a little of it: the title; nine steps into the dark until
+## the shade has you; again; a lamp; r; a wall (nothing happens); an arrow
+## key; a lamp; q. The console has the screen back.
+fbcon on
+lamps
+x^.
+l^.
+l^.
+l^.
+l^.
+j^.
+j^.
+l^.
+l^.
+l^.
+x^.
+x^.
+r^.
+k^.
+^[[C^.
+^[[B^.
+x^.
+q^.
+fbcon
+^L^.
+exit

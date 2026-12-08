@@ -69,8 +69,14 @@
  *
  * The SoC. With +soc=1 the model is a whole machine that runs by itself:
  * the devices of soc/rv32_soc.v (docs/SOC.md) instead of the testbench's,
- * that is the timer block, the UART and the GPIO register (not the video
- * device), and the image is a program for the SoC such as the operating
+ * that is the timer block, the UART, the GPIO register and the video
+ * device's framebuffer, registers and palette (not its picture: with
+ * +frames=<prefix> the framebuffer and the palette are written to
+ * <prefix>NNNN.fb each time the program sends a form feed, which is when
+ * tb/tb_soc.v records a frame from the video signals; scripts/os_gfx.py
+ * compares the two). FRAME and STATUS follow the count of instructions as
+ * they follow the clock in the RTL: not comparable. +video=0 leaves the
+ * device out. The image is a program for the SoC such as the operating
  * system in os/. Time exists here: mtime counts executed instructions, the
  * timer interrupt is mtime >= mtimecmp, and an interrupt is taken as soon
  * as it is pending and enabled. WFI with nothing pending moves mtime
@@ -82,7 +88,9 @@
  * (a leading '!' and the '~' escape are accepted and ignored; the model's
  * receiver never loses a byte). +uart_idle=<n> and +uart_prompt=<chars>
  * are the other way of typing that tb/tb_soc.v describes, with
- * instructions for clock cycles. The transmitter is never busy. This is a
+ * instructions for clock cycles; +uart_gap=<n> is the number of
+ * instructions between two typed characters (300 if not given; a byte on
+ * the RTL's UART takes 2,340 clock cycles). The transmitter is never busy. This is a
  * model of what the machine computes, not of how long it takes: programs
  * whose output depends on the exact time are not comparable with the RTL.
  */
@@ -217,7 +225,7 @@ static uint32_t resv_addr;
 /* ---- the SoC's UART and GPIO (+soc=1) ----------------------------------- */
 #define UART_ADDR 0x10000000u       /* TXDATA, RXDATA, DIV, CTRL */
 #define GPIO_ADDR 0x10010000u       /* outputs, inputs */
-#define UART_GAP  300               /* instructions between typed characters */
+static uint64_t UART_GAP = 300;     /* instructions between typed characters (+uart_gap=) */
 static uint32_t    uart_div = 233, uart_ctrl, gpio_out;
 static int         uart_rx = -1;    /* the byte waiting in the receiver, or -1 */
 static uint32_t    uart_rx_latch;   /* RXDATA as read by the access in progress */
@@ -244,6 +252,41 @@ static uint32_t disk_bytes;
 static uint64_t disk_writes, disk_cut;  /* words written; +disk_cut (0: never) */
 static long     disk_cut_block = -1;    /* +disk_cut_block (-1: every block counts) */
 static int in_disk(uint32_t addr) { return soc && (uint32_t)(addr - DISK_ADDR) < disk_bytes; }
+
+/* The video device (soc/soc_video.v, docs/SOC.md): one word per pixel of
+ * which four bits exist, three read-only registers, sixteen write-only
+ * palette entries of twelve bits. */
+#define FB_ADDR   0x20000000u
+#define VREG_ADDR 0x20020000u
+#define FB_W      160u
+#define FB_H      120u
+#define FRAME_CYCLES 450450u        /* 858 x 525 */
+#define VBLANK_AT    411840u        /* 480 lines of 858 */
+static int         video = 1;       /* +video= */
+static uint8_t     fb_pix[FB_W * FB_H];
+static uint32_t    fb_palette[16];
+static const char *frames_prefix;   /* +frames= */
+static int         frames_written;
+static int in_fb(uint32_t addr) { return soc && video && (uint32_t)(addr - FB_ADDR) < FB_W * FB_H * 4; }
+static int in_vreg(uint32_t addr) {
+    uint32_t off = addr - VREG_ADDR;
+    return soc && video && (off < 12 || (off >= 0x40 && off < 0x80));
+}
+static void frame_dump(void) {
+    char name[1024];
+    if (!frames_prefix || !video) return;
+    snprintf(name, sizeof name, "%s%04d.fb", frames_prefix, frames_written++);
+    FILE *f = fopen(name, "w");
+    if (!f) { printf("ERROR cannot write %s\n", name); return; }
+    fprintf(f, "palette");
+    for (int i = 0; i < 16; i++) fprintf(f, " %03x", fb_palette[i]);
+    fprintf(f, "\n");
+    for (uint32_t y = 0; y < FB_H; y++) {
+        for (uint32_t x = 0; x < FB_W; x++) fputc("0123456789abcdef"[fb_pix[y * FB_W + x]], f);
+        fputc('\n', f);
+    }
+    fclose(f);
+}
 
 static uint64_t mtime64(void) { return (uint64_t)mtime[1] << 32 | mtime[0]; }
 
@@ -294,6 +337,7 @@ static void uart_tick(void) {
 static void uart_send(uint32_t c) {
     if (c == 0x04) { soc_exit = 1; return; }
     putchar((int)c);
+    if (c == 0x0c) frame_dump();
     if (uart_idle) {
         if (c == 7 || (c && strchr(uart_prompts, (int)c))) uart_armed = 1;     /* the bell is always a prompt */
         else if (c != ' ') uart_armed = 0;
@@ -452,7 +496,8 @@ static int soc_special(uint32_t addr) {     /* registers that are not plain word
     return soc && (addr == UART_ADDR || addr == UART_ADDR + 4 || addr == GPIO_ADDR + 4 || addr == DISK_SIZE_REG);
 }
 static int mapped(uint32_t addr) {
-    return in_ram(addr) || dev_word(addr & ~3u) != NULL || soc_special(addr) || in_disk(addr);
+    return in_ram(addr) || dev_word(addr & ~3u) != NULL || soc_special(addr) || in_disk(addr) ||
+           in_fb(addr) || in_vreg(addr);
 }
 
 /* ---- address translation (Sv32) ------------------------------------------ */
@@ -565,6 +610,16 @@ static uint32_t irq_takeable(uint32_t pend) {
 static uint32_t read_byte(uint32_t addr) {          /* addr is physical and mapped */
     if (in_ram(addr)) return ram[addr - RAM_BASE];
     if (in_disk(addr)) return disk[addr - DISK_ADDR];
+    if (in_fb(addr)) return (addr & 3) ? 0 : fb_pix[(addr - FB_ADDR) >> 2];
+    if (in_vreg(addr)) {
+        uint32_t w = 0;
+        switch ((addr - VREG_ADDR) >> 2) {
+        case 0: w = (uint32_t)((mtime64() + FRAME_CYCLES - VBLANK_AT) / FRAME_CYCLES); break;
+        case 1: w = mtime64() % FRAME_CYCLES >= VBLANK_AT; break;
+        case 2: w = FB_H << 16 | FB_W; break;
+        }
+        return (w >> (8 * (addr & 3))) & 0xff;              /* the palette reads as 0 */
+    }
     if (soc_special(addr)) {
         uint32_t w = 0;
         if ((addr & ~3u) == DISK_SIZE_REG) w = disk_bytes;
@@ -589,6 +644,20 @@ static void write_byte(uint32_t addr, uint32_t v) { /* addr is mapped */
         disk[addr - DISK_ADDR] = (uint8_t)v;
         if ((addr & 3) == 0 && (disk_cut_block < 0 || (long)((addr - DISK_ADDR) >> 10) == disk_cut_block))
             disk_writes++;
+        return;
+    }
+    if (in_fb(addr)) {
+        if ((addr & 3) == 0) fb_pix[(addr - FB_ADDR) >> 2] = v & 15;
+        return;
+    }
+    if (in_vreg(addr)) {
+        uint32_t off = addr - VREG_ADDR;
+        if (off >= 0x40) {
+            uint32_t *w = &fb_palette[(off - 0x40) >> 2];
+            int sh = 8 * (addr & 3);
+            *w = (*w & ~(0xffu << sh)) | ((v & 0xff) << sh);
+            *w &= 0xfff;
+        }
         return;
     }
     if (soc_special(addr)) {
@@ -727,6 +796,11 @@ int main(int argc, char **argv) {
     if (socarg) soc = atoi(socarg) != 0;
     if (ramarg) ram_bytes = (uint32_t)strtoul(ramarg, NULL, 0) & ~3u;
     if (typed) uart_typed = typed;
+    const char *videoarg = arg_val(argc, argv, "+video=");
+    if (videoarg) video = atoi(videoarg) != 0;
+    frames_prefix = arg_val(argc, argv, "+frames=");
+    const char *gaparg = arg_val(argc, argv, "+uart_gap=");
+    if (gaparg) UART_GAP = strtoull(gaparg, NULL, 10);
     const char *idlearg = arg_val(argc, argv, "+uart_idle=");
     const char *promptarg = arg_val(argc, argv, "+uart_prompt=");
     if (idlearg) uart_idle = uart_idle_unasked = strtoull(idlearg, NULL, 10);

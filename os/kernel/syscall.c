@@ -194,6 +194,7 @@ void syscall(struct proc *p) {
         if (a0 == CONS_ISATTY) r = (f = fd_file(p, a1)) != 0 && f->type == FD_CONSOLE;
         else r = console_ctl(a0, a1);
         break;
+    case SYS_fbmap:   r = fb_map(p); break;
     case SYS_sigign:
         r = (int)p->sigign;
         p->sigign = a0 & SIG_IGNORABLE;

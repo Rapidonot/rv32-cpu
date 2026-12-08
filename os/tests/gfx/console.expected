@@ -1,0 +1,71 @@
+rv32 kernel: 4096 KiB of RAM, <n> pages free
+disk: 2048 blocks, 256 inodes
+$ fbcon
+framebuffer console off, 24 lines of 80
+$ fbtest size
+160 x 120, no more pages of memory than before
+$ fbcon on
+$ fbcon
+framebuffer console on, 20 lines of 40
+$ echo The quick brown fox jumps over the lazy dog.
+The quick brown fox jumps over the lazy dog.
+$ echo ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789
+ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789
+$ echo 'abcdefghijklmnopqrstuvwxyz !"#$%&()*+,-./:;<=>?@[\]^_`{|}~'
+abcdefghijklmnopqrstuvwxyz !"#$%&()*+,-./:;<=>?@[\]^_`{|}~
+$ <0x0c>echo 'a	b	tabs	and a line that is longer than forty columns wraps around to the next'
+a	b	tabs	and a line that is longer than forty columns wraps around to the next
+$ echo exactly forty characters on this line...
+exactly forty characters on this line...
+$ mistaek<0x08> <0x08><0x08> <0x08>ke; echo typed
+sh: mistake: not found
+typed
+$ <0x0c>ls /bin
+cat
+cmp
+cp
+echo
+edit
+env
+fbcon
+fbtest
+free
+grep
+head
+hexdump
+kill
+lamps
+libtest
+ln
+ls
+mkdir
+mv
+ps
+rm
+rmdir
+sh
+sleep
+sort
+tail
+tee
+touch
+wc
+$ cat /home/poem.txt
+The fog comes
+on little cat feet.
+
+It sits looking
+over harbor and city
+on silent haunches
+and then moves on.
+
+  -- Carl Sandburg, "Fog" (1916)
+$ <0x0c>fbtest scribble
+$ <0x0c>fbcon off
+$ echo this line is not drawn
+this line is not drawn
+$ <0x0c>fbcon on
+$ echo and the screen starts empty again
+and the screen starts empty again
+$ <0x0c>exit
+init exited, status 0: stopping

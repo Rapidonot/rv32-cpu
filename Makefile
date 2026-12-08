@@ -36,6 +36,10 @@
 #                control-C and the full-screen editor, typed at the booted
 #                system on the reference model and on the RTL; the output
 #                must equal os/tests/sessions/<name>.expected
+#   make gfx-test  the console drawn on the framebuffer and programs that
+#                draw: sessions whose pictures, from the reference model's
+#                framebuffer and from the RTL's video signals, must equal
+#                os/tests/gfx/<name>.<n>.fb (in os-check)
 #   make os-mutants  not in check: every deliberate bug in
 #                tests/os_mutants.txt (kernel, filesystem, userland) must
 #                make those tests fail
@@ -119,7 +123,7 @@ PSEEDS   ?= 0:200
 IVTOP    ?=
 VFLAGS   := -Wall -Wno-fatal --top-module tb_top -GRVC=$(RVC) $(VEXTRA)
 
-.PHONY: lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: gfx-test lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 check: lint mutants-apply isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test os-check
 	@echo "CHECK PASSED"
@@ -216,6 +220,7 @@ os-check: ref os-verilator
 	python3 scripts/os_fs_test.py
 	python3 scripts/os_fs_test.py --on verilator --cuts $(OS_FS_RTL_CUTS) --quick-cuts 6
 	$(MAKE) --no-print-directory os-test
+	$(MAKE) --no-print-directory gfx-test
 	$(MAKE) --no-print-directory lua-test
 
 # Sessions at the shell (scripts/os_session.py, os/tests/sessions): the
@@ -229,6 +234,17 @@ os-test: ref fp-host malloc-host
 	python3 scripts/os_session.py
 	python3 scripts/os_session.py --on verilator
 	python3 scripts/os_session.py --on iverilog --only hello
+
+# Roadmap S5 (scripts/os_gfx.py, os/tests/gfx): the console drawn on the
+# framebuffer and the video device in a program's address space. Sessions
+# as in os-test, and each time the system says "this picture is complete"
+# the picture is compared with a stored one: the reference model's
+# framebuffer and palette, and what a monitor sees on the RTL's video
+# signals in the next whole frame.
+gfx-test: ref
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
+	python3 scripts/os_gfx.py
+	python3 scripts/os_gfx.py --on verilator
 
 # Roadmap S4 (scripts/os_lua_test.py): Lua, compiled from its unmodified
 # source in third_party/lua against os/libc, runs the Lua team's own test

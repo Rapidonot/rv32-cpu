@@ -22,6 +22,10 @@
 #define MTIME_LO    (*(volatile uint32_t *)(DEV_BASE + 0xbff8))
 #define MTIME_HI    (*(volatile uint32_t *)(DEV_BASE + 0xbffc))
 
+/* The video device's framebuffer, as the kernel uses it (fbcon.c). */
+#define FB_W        160u
+#define FB_H        120u
+
 /* Clock cycles between timer interrupts: the length of a time slice and
  * the unit of sleep() and uptime(). 270 a second at the board's 27 MHz. */
 #define TICK_CYCLES 100000u
@@ -67,6 +71,7 @@ typedef pte_t *pagetable_t;                 /* a page of 1024 entries */
 #define USTACK_TOP  0x7ffff000u
 #define USTACK_MAX  0x00040000u             /* 256 KiB */
 #define UBRK_MAX    0x70000000u
+/* FB_UVA (syscall.h), between the two: the video device, after fbmap(). */
 
 /* ---- processes -------------------------------------------------------------- */
 #define NPROC   32
@@ -150,6 +155,14 @@ void kprintf(const char *fmt, ...);
 void panic(const char *msg) __attribute__((noreturn));
 long sbi_call(int fn, uint32_t a0, uint32_t a1);
 
+/* fbcon.c */
+int  fb_present(void);
+void fbcon_putc(int c);
+int  fbcon_ctl(uint32_t v);
+void fbcon_repaint(void);
+int  fbcon_size(void);
+int  fb_map(struct proc *p);
+
 /* kalloc.c */
 void     kinit(void);
 void    *kalloc(void);                      /* a zeroed page, or 0 */
@@ -166,6 +179,7 @@ pagetable_t uvm_create(void);
 void        uvm_free(pagetable_t pt);
 int         uvm_pages(pagetable_t pt);
 int         uvm_map(pagetable_t pt, uint32_t va, uint32_t pa, uint32_t perm);
+int         uvm_map_dev(pagetable_t pt, uint32_t va, uint32_t pa);
 void        uvm_unmap(pagetable_t pt, uint32_t from, uint32_t to);
 int         uvm_fork(pagetable_t parent, pagetable_t child);
 int         uvm_fault(struct proc *p, uint32_t va, int write);
@@ -196,6 +210,7 @@ int  exec(struct proc *p, const char *path, char *args, int argc, int envc, uint
 /* trap.c */
 extern uint32_t ticks;
 void trap_init(void);
+int  kprobe(volatile uint32_t *addr, uint32_t *value);
 
 /* syscall.c */
 void syscall(struct proc *p);

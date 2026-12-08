@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""The operating system's pictures: sessions whose frames are compared.
+
+Usage: scripts/os_gfx.py [--on ref|verilator] [--only NAME[,NAME...]] [--update] [--png DIR] [-v]
+
+Like scripts/os_session.py, for the sessions in os/tests/gfx: the system is
+booted with its disk (plus the files of os/tests/gfx/NAME.disk, if that
+directory exists), the lines of NAME.txt are typed, and besides the console's
+output (NAME.expected) the pictures are checked. A picture is taken each
+time the system sends a form feed: the kernel does when control-L is typed
+at the console, and programs that draw do when a picture is complete. Here
+a form feed is also a prompt: the next line is typed a million clock cycles
+after it, which is more than the two frames the testbench may need to
+record one whole frame.
+
+  --on ref        the reference model writes its framebuffer and palette
+                  (ref/rv32_ref.c, +frames) at the form feed. Each must
+                  equal the stored os/tests/gfx/NAME.<n>.fb exactly.
+  --on verilator  tb/tb_soc.v records what a monitor sees on the video
+                  signals of the RTL in the next whole frame. Its timing
+                  must be the mode's, and its pixels, reduced to the
+                  framebuffer's (scripts/video.py), must be the colours
+                  the stored file gives through its palette.
+
+A stored picture is the palette (sixteen colours of three hex digits) and
+120 lines of 160 hex digits. --update writes them from a run on the
+reference model: look at them (--png DIR writes pictures to look at)
+before believing them. The two pictures of `fbtest paint` are also computed
+here from the formula, so those do not rest on a stored file alone.
+
+If os/tests/gfx/NAME.novideo exists, the session is for a machine without
+the video device: the reference model is run with +video=0, and the session
+is left out on the RTL, whose testbench always has the device.
+NAME.refonly leaves a session out on the RTL because it is long (the whole
+game: a picture per key, a million clock cycles each).
+
+A session with a file NAME.keep (picture numbers) has too many pictures to
+store: only those named are kept whole, and NAME.sums has a hash of the
+colours of every one, which both the model's and the RTL's must match.
+"""
+import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import os_session  # noqa: E402
+import run_os  # noqa: E402
+import video  # noqa: E402
+
+GFX = run_os.OS / "tests/gfx"
+IDLE = 1_000_000
+W, H = 160, 120
+
+
+def read_fb(path):
+    """A stored or dumped picture as rows of (r, g, b), or None if it is malformed."""
+    lines = Path(path).read_text().split("\n")
+    head = lines[0].split()
+    if len(head) != 17 or head[0] != "palette" or len(lines) != H + 2 or lines[-1] != "":
+        return None
+    try:
+        pal = [tuple(int(d, 16) * 17 for d in c) for c in head[1:]]
+        if any(len(c) != 3 for c in head[1:]) or any(len(l) != W for l in lines[1:H + 1]):
+            return None
+        return [[pal[int(ch, 16)] for ch in l] for l in lines[1:H + 1]]
+    except ValueError:
+        return None
+
+
+def picture_sum(pic):
+    """A hash of a picture's colours, the same for the model's and the RTL's."""
+    import hashlib
+    return hashlib.sha256(bytes(v for row in pic for p in row for v in p)).hexdigest()[:32]
+
+
+def paint_expected(second):
+    """What `fbtest paint` draws (os/bin/fbtest.c), from its formula."""
+    pal = [((i * 17), (15 - i) * 17, (i ^ 5) * 17) for i in range(16)]
+    pix = [[15 if x in (0, W - 1) or y in (0, H - 1) else (x + 3 * y + ((x * y) >> 5)) & 15 for x in range(W)]
+           for y in range(H)]
+    if second:
+        for i in range(H):
+            pix[i][i] = 9
+    return [[pal[v] for v in row] for row in pix]
+
+
+def first_diff(got, want):
+    diff = [(x, y) for y in range(H) for x in range(W) if got[y][x] != want[y][x]]
+    x, y = diff[0]
+    return f"{len(diff)} pixels differ, first at ({x},{y}): got {got[y][x]}, expected {want[y][x]}"
+
+
+def run_gfx(name, hexf, disk, on, update=False, verbose=False, png=None, gfx=None, out=None):
+    """A list of problems, the cycle count and the number of pictures."""
+    gfx = gfx or GFX
+    out = out or hexf.parent
+    prefix = out / f"gfx.{name}.{on}."
+    for old in out.glob(prefix.name + "*"):
+        old.unlink()
+    typed = os_session.typed_text((gfx / f"{name}.txt").read_text())
+    dout = out / f"gfx.{name}.{on}.img"
+    result, output = run_os.run(hexf, on, typed, os_session.MAX_CYCLES, run_os.DEFAULT_RAM, disk, dout, idle=IDLE,
+                                prompts="$\f", idle_unasked=os_session.IDLE_UNASKED, frames=prefix,
+                                video=not (gfx / f"{name}.novideo").exists())
+    if verbose:
+        sys.stdout.write(os_session.visible(output))
+    problems = []
+    if not result.startswith("RESULT EXIT"):
+        problems.append(f"the system did not shut down: {result}")
+    shown = os_session.visible(output)
+    exp = gfx / f"{name}.expected"
+    import re
+    if update:
+        exp.write_text(re.sub(r"\d+ pages free", "<n> pages free", shown, count=1))
+    else:
+        problems += [os_session.shorten(p, shown, exp.read_text()) for p in run_os.compare(shown, exp.read_text())]
+
+    if on == "ref":
+        files = sorted(out.glob(prefix.name + "[0-9][0-9][0-9][0-9].fb"))
+        pictures = [read_fb(f) for f in files]
+    else:
+        files = video.frames(prefix)
+        pictures = []
+        for f in files:
+            fr = video.Frame(f)
+            problems += fr.check_timing("cea480p")
+            rows, bad = fr.framebuffer("cea480p")
+            problems += bad
+            pictures.append(rows or None)
+    # What is stored: NAME.<n>.fb, whole pictures; and, for sessions with
+    # too many pictures to keep (a game: one per key), NAME.sums with a
+    # hash of every picture's colours, and only the pictures NAME.keep
+    # names kept whole.
+    keep, sumf = gfx / f"{name}.keep", gfx / f"{name}.sums"
+    if update:
+        for s in gfx.glob(f"{name}.[0-9]*.fb"):
+            s.unlink()
+        wanted = {int(x) for x in keep.read_text().split()} if keep.exists() else set(range(len(files)))
+        for n, f in enumerate(files):
+            if n in wanted:
+                (gfx / f"{name}.{n}.fb").write_text(f.read_text())
+        if keep.exists():
+            sumf.write_text("".join(f"{n} {picture_sum(p)}\n" for n, p in enumerate(pictures)))
+    stored = {int(p.name.split(".")[-2]): p for p in gfx.glob(f"{name}.[0-9]*.fb")}
+    sums = dict(l.split() for l in sumf.read_text().splitlines()) if sumf.exists() else None
+    count = len(sums) if sums is not None else len(stored)
+    if len(pictures) != count:
+        problems.append(f"{len(pictures)} pictures, {count} stored")
+    if (gfx / f"{name}.novideo").exists():
+        if pictures:
+            problems.append("pictures from a machine without the video device")
+    elif len(output.split("\f")) - 1 != len(pictures):
+        problems.append(f"{len(output.split(chr(12))) - 1} form feeds on the console, {len(pictures)} pictures")
+    for n, pic in enumerate(pictures[:count]):
+        if pic is None:
+            problems.append(f"picture {n} cannot be read")
+            continue
+        if sums is not None and picture_sum(pic) != sums.get(str(n)):
+            problems.append(f"picture {n} is not the one whose hash is in {sumf.name}")
+        if png:
+            Path(png).mkdir(parents=True, exist_ok=True)
+            video.write_png(Path(png) / f"{name}.{n}.{on}.png", pic, 4)
+        if n not in stored:
+            continue
+        s, want = stored[n], read_fb(stored[n])
+        if want is None:
+            problems.append(f"picture {n}: the stored file cannot be read")
+            continue
+        if on == "ref" and files[n].read_text() != s.read_text() and pic == want:
+            problems.append(f"picture {n}: the same colours as {s.name}, but not the same pixel values or palette")
+        if pic != want:
+            problems.append(f"picture {n} is not {s.name}: " + first_diff(pic, want))
+    # The pictures of fbtest paint, by the formula: named in NAME.paint as
+    # two numbers, the pictures that must be the first and the second.
+    pf = gfx / f"{name}.paint"
+    if pf.exists():
+        for second, n in enumerate(int(x) for x in pf.read_text().split()):
+            if n >= len(pictures) or pictures[n] is None:
+                problems.append(f"picture {n} (fbtest paint) is missing")
+            elif pictures[n] != paint_expected(second):
+                problems.append(f"picture {n} is not what fbtest paint draws: " +
+                                first_diff(pictures[n], paint_expected(second)))
+    cycles = result.split("cycles=")[-1] if "cycles=" in result else "?"
+    return problems, cycles, len(pictures)
+
+
+def build():
+    hexf, _ = run_os.build("init")
+    base = {}
+    diskdir = run_os.OS / "tests/disk"
+    for p in sorted(diskdir.rglob("*")):
+        base["/" + str(p.relative_to(diskdir))] = None if p.is_dir() else p.read_bytes()
+    return hexf, base
+
+
+def disk_for(name, hexf, base, gfx=None):
+    extra = dict(base)
+    d = (gfx or GFX) / f"{name}.disk"
+    if d.exists():
+        for p in sorted(d.rglob("*")):
+            extra["/" + str(p.relative_to(d))] = None if p.is_dir() else p.read_bytes()
+    return run_os.build_disk(hexf, os_session.DISK_BLOCKS, extra, tests=False)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--on", choices=["ref", "verilator"], default="ref")
+    ap.add_argument("--only", default="")
+    ap.add_argument("--update", action="store_true")
+    ap.add_argument("--png")
+    ap.add_argument("-v", action="store_true")
+    a = ap.parse_args()
+    if a.update and a.on != "ref":
+        sys.exit("error: --update takes its pictures from the reference model")
+    try:
+        hexf, base = build()
+    except run_os.BuildError as e:
+        sys.exit(f"error: {e}")
+    names = sorted(p.stem for p in GFX.glob("*.txt"))
+    if a.only:
+        names = [n for n in names if n in a.only.split(",")]
+    if not names:
+        sys.exit("error: no sessions")
+    what = {"ref": "reference model", "verilator": "RTL, Verilator"}[a.on]
+    failed = 0
+    for name in names:
+        if a.on != "ref" and ((GFX / f"{name}.novideo").exists() or (GFX / f"{name}.refonly").exists()):
+            continue        # the testbench's SoC always has the device; or the session is too long for it
+        problems, cycles, n = run_gfx(name, hexf, disk_for(name, hexf, base), a.on, a.update, a.v, a.png)
+        if problems:
+            failed += 1
+            print(f"OS pictures {name} ({what}): FAILED")
+            for p in problems[:8]:
+                print("  " + p)
+        else:
+            print(f"OS pictures {name} ({what}): {'written' if a.update else 'as expected'}, {n} pictures, "
+                  f"{cycles} {'instructions' if a.on == 'ref' else 'clock cycles'}")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

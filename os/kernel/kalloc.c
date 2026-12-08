@@ -37,12 +37,23 @@ void *kalloc(void) {
     return r;
 }
 
+/* Only pages of memory are counted: a page of a device (vm.c, is_dev)
+ * that got here is a bug in the kernel, and must not read or write
+ * whatever lies outside the table. */
+static void must_be_ram(void *page) {
+    if ((uint32_t)page - RAM_BASE >= (uint32_t)__ram_size) panic("page count: not a page of memory");
+}
+
 void kref(void *page) {
+    must_be_ram(page);
     if (refcount[page_index(page)] == 255) panic("kref: too many references");
     refcount[page_index(page)]++;
 }
 
-int krefcount(void *page) { return refcount[page_index(page)]; }
+int krefcount(void *page) {
+    must_be_ram(page);
+    return refcount[page_index(page)];
+}
 
 void kfree(void *page) {
     uint32_t pa = (uint32_t)page;

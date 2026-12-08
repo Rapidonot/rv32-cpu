@@ -1,0 +1,10 @@
+## A machine without the video device: /etc/fbcon asks for what is not
+## there, and the tools say so. (Reference model only: NAME.novideo.)
+fbcon
+fbcon on
+fbtest size
+fbtest paint
+^L^.
+edit /home/poem.txt
+^~^Q^.
+exit

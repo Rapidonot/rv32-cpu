@@ -117,7 +117,11 @@ starts; the copy stays ahead of the beam (`plat_blit` in
 with the same program compiled for the host. A program says "this picture is
 complete" by sending a form feed (0x0c) on the UART; the testbenches then
 record the next frame from the video signals (`tb/video_capture.v`), and a
-terminal ignores it.
+terminal ignores it. The reference model has the framebuffer, the
+registers and the palette too (not the picture's timing: `FRAME` and
+`STATUS` follow its count of instructions) and writes them to a file at
+each form feed (`+frames`); the operating system's picture tests compare
+the two (`docs/OS.md`, "Pictures").
 
 The video outputs of the SoC are 8 bits per colour (each 4-bit palette
 channel repeated), `vid_hsync` and `vid_vsync` (active low) and `vid_de`.

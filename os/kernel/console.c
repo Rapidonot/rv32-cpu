@@ -20,7 +20,10 @@ long sbi_call(int fn, uint32_t arg0, uint32_t arg1) {
     return (long)a0;
 }
 
-void console_putc(int c) { sbi_call(SBI_PUTCHAR, (uint32_t)c, 0); }
+void console_putc(int c) {
+    sbi_call(SBI_PUTCHAR, (uint32_t)c, 0);
+    fbcon_putc(c);
+}
 
 /* The input buffer. r, w and e count bytes: r the next to be read, w the
  * end of the complete lines, e the end of the line being typed. */
@@ -45,6 +48,8 @@ int console_ctl(uint32_t op, uint32_t arg) {
         return 0;
     case CONS_SETFG: in.fg = (int)arg; return 0;
     case CONS_GETFG: return in.fg;
+    case CONS_FB:   return fbcon_ctl(arg);
+    case CONS_SIZE: return fbcon_size();
     case CONS_INTR: {
         int was = in.intr;
         in.intr = 0;
@@ -77,7 +82,13 @@ void console_intr(void) {
             wakeup(&in);
             continue;
         }
-        if (c == 0x7f || c == '\b') {
+        if (c == 12) {
+            /* Control-L: the framebuffer's terminal is painted again, and
+             * a form feed goes out. A terminal on the UART ignores it;
+             * the testbenches take it as "this picture is complete". */
+            fbcon_repaint();
+            console_putc(12);
+        } else if (c == 0x7f || c == '\b') {
             if (in.e != in.w) {
                 in.e--;
                 console_putc('\b'); console_putc(' '); console_putc('\b');

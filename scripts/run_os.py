@@ -141,13 +141,23 @@ def build_disk(hexf, blocks=2048, extra=None, tests=True):
 
 
 def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None, disk_cut=0, cut_block=None, idle=0,
-        prompts="$", idle_unasked=0, timeout=3000):
+        prompts="$", idle_unasked=0, timeout=3000, frames=None, video=True):
     """idle: type the lines of typed the other way (tb/tb_soc.v, +uart_idle):
     when the last thing printed was one of prompts and nothing for idle
     cycles."""
     args = [f"+hex={hexf}", f"+max_cycles={max_cycles}"]
     if idle:
         args += [f"+uart_idle={idle}", f"+uart_prompt={prompts}", f"+uart_idle_unasked={idle_unasked or idle}"]
+    if frames:
+        # Each form feed the system sends: the reference model writes the
+        # framebuffer to <frames>NNNN.fb, the testbench what a monitor sees
+        # in the next whole frame to <frames>NNNN.txt (scripts/os_gfx.py).
+        args.append(f"+frames={frames}")
+        if on == "ref":
+            # Typed no faster than the RTL's UART delivers: the kernel
+            # draws each character it echoes, and the firmware's buffer
+            # of 64 bytes is all there is for a typist who is faster.
+            args.append("+uart_gap=2340")
     if disk_cut:
         args.append(f"+disk_cut={disk_cut}")
     if cut_block is not None:
@@ -170,6 +180,8 @@ def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None, disk_cut=0, 
     if typed:
         args.append(f"+uart_in={typed}")
     if on == "ref":
+        if not video:
+            args.append("+video=0")     # a machine without the video device (the testbench always has it)
         cmd = [str(isa.BUILD / "ref/rv32_ref"), "+soc=1", "+smode=1", f"+ram={ram}"] + args
     elif on == "verilator":
         cmd = [str(isa.BUILD / "os/sim_soc/Vtb_soc")] + args

@@ -153,6 +153,7 @@ static void save(void) {
 #define MAXCOLS 160
 static char shown[MAXROWS][MAXCOLS + 1];    /* what each line of the screen shows */
 static int  shown_valid;
+static int  redrawn;                        /* ^L: say so when the screen has been drawn again */
 
 /* The screen column of byte x of a line. */
 static int column(const struct line *l, int x) {
@@ -385,7 +386,7 @@ static void process(int c) {
         break;
     }
     case CTRL('s'):               save(); break;
-    case CTRL('l'):               shown_valid = 0; break;
+    case CTRL('l'):               shown_valid = 0; redrawn = 1; break;
     case '\t':                    insert_char(c); break;
     default:
         if (c >= ' ' && c < 0x7f) insert_char(c);
@@ -397,6 +398,9 @@ static void process(int c) {
 
 int main(int argc, char **argv) {
     int i = 1;
+    /* The console knows its size: 24 x 80, or what fits the framebuffer. */
+    int size = consctl(CONS_SIZE, 0);
+    if (size > 0) { rows = size >> 8; cols = size & 255; }
     if (argc > 2 && strcmp(argv[1], "-s") == 0) {
         char *x;
         rows = (int)strtol(argv[2], &x, 10);
@@ -404,7 +408,7 @@ int main(int argc, char **argv) {
         i = 3;
     }
     if (i + 1 != argc || rows < 3 || rows > MAXROWS || cols < 20 || cols > MAXCOLS) {
-        fprintf(stderr, "usage: edit [-s ROWSxCOLS] FILE    (3x20 to %dx%d, 24x80 if not given)\n", MAXROWS, MAXCOLS);
+        fprintf(stderr, "usage: edit [-s ROWSxCOLS] FILE    (3x20 to %dx%d; the console's size if not given)\n", MAXROWS, MAXCOLS);
         return 2;
     }
     filename = argv[i];
@@ -415,6 +419,13 @@ int main(int argc, char **argv) {
     consctl(CONS_SETMODE, CONS_RAW);
     for (;;) {
         refresh();
+        if (redrawn) {
+            /* A form feed: nothing to a terminal; to the test benches,
+             * "this picture is complete" (docs/SOC.md, "Video"). */
+            emit("\f", 1);
+            flush();
+            redrawn = 0;
+        }
         message[0] = 0;
         int c = key();
         if (c == CTRL('q')) {

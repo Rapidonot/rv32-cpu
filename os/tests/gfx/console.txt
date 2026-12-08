@@ -1,0 +1,26 @@
+## The framebuffer's terminal: switched on by hand, text, wrapping,
+## scrolling, tabs, backspace, control-L, and off again.
+fbcon
+fbtest size
+fbcon on
+fbcon
+echo The quick brown fox jumps over the lazy dog.
+echo ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789
+echo 'abcdefghijklmnopqrstuvwxyz !"#$%&()*+,-./:;<=>?@[\]^^_`{|}~'
+^L^.
+echo 'a	b	tabs	and a line that is longer than forty columns wraps around to the next'
+echo exactly forty characters on this line...
+mistaek^?^?ke; echo typed
+^L^.
+ls /bin
+cat /home/poem.txt
+^L^.
+fbtest scribble
+^L^.
+fbcon off
+echo this line is not drawn
+^L^.
+fbcon on
+echo and the screen starts empty again
+^L^.
+exit

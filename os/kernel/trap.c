@@ -18,6 +18,21 @@ static uint64_t now(void) {
     return (uint64_t)hi << 32 | lo;
 }
 
+/* Read a word that may not be there (a device this machine may lack):
+ * 1 and the word, or 0 if the read was a bus error. The load is one
+ * four-byte instruction, which trap() steps over when it fails. */
+static volatile int probing;
+
+int kprobe(volatile uint32_t *addr, uint32_t *value) {
+    uint32_t v;
+    probing = 1;
+    __asm__ volatile(".option push\n.option norvc\nlw %0, 0(%1)\n.option pop" : "=&r"(v) : "r"(addr));
+    int ok = probing == 1;
+    probing = 0;
+    if (ok) *value = v;
+    return ok;
+}
+
 void trap_init(void) {
     csr_write(stvec, (uint32_t)trap_entry);
     csr_write(sscratch, 0);
@@ -49,6 +64,7 @@ void trap(struct trapframe *tf) {
 
     if (tf->sstatus & SSTATUS_SPP) {
         if (cause & 0x80000000u) { interrupt(cause); return; }
+        if (cause == 5 && probing) { probing = 2; tf->sepc += 4; return; }
         kprintf("scause=%p sepc=%p stval=%p\n", cause, tf->sepc, tval);
         panic("trap in the kernel");
     }
@@ -72,10 +88,11 @@ void trap(struct trapframe *tf) {
     } else if (cause == 0 || cause == 4 || cause == 6) {        /* misaligned */
         proc_kill(p->pid, SIGBUS);
     } else {
-        /* Access faults (1, 5, 7). No user program can cause one as long
-         * as the kernel maps only RAM into user space: every address it
-         * may not use is a page fault first. Should that change, it is
-         * the program's fault like the others. */
+        /* Access faults (1, 5, 7). The kernel maps RAM into user space,
+         * where there are none, and after fbmap() the video device, whose
+         * pages have addresses with nothing behind them (after the last
+         * pixel, between the registers). Touching those is the program's
+         * fault like the others. */
         proc_kill(p->pid, SIGSEGV);
     }
 

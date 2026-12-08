@@ -35,6 +35,7 @@ void kvm_init(void) {
      * address space; what is not there is a bus error). */
     kernel_pt[DEV_BASE >> 22] = PA2PTE(0x02000000u) | PTE_V | PTE_R | PTE_W | PTE_G | PTE_A | PTE_D;
     kernel_pt[(DEV_BASE >> 22) + 1] = PA2PTE(0x10000000u) | PTE_V | PTE_R | PTE_W | PTE_G | PTE_A | PTE_D;
+    kernel_pt[(DEV_BASE >> 22) + 2] = PA2PTE(0x20000000u) | PTE_V | PTE_R | PTE_W | PTE_G | PTE_A | PTE_D;   /* video */
     for (uint32_t i = 0; i < 16; i++)
         kernel_pt[(DEV_BASE >> 22) + 4 + i] = PA2PTE(0x30000000u + i * MEGA) | PTE_V | PTE_R | PTE_W | PTE_G | PTE_A | PTE_D;
     kvm_switch();
@@ -74,6 +75,20 @@ int uvm_map(pagetable_t pt, uint32_t va, uint32_t pa, uint32_t perm) {
     return 0;
 }
 
+/* A page of a device (fbmap) instead of a page of memory. Such an entry
+ * points below RAM, and that is how the rest of this file knows it: it is
+ * not counted, not shared copy-on-write and never freed. Mapping it where
+ * it already is changes nothing. */
+static int is_dev(pte_t e) { return PTE2PA(e) < RAM_BASE; }
+
+int uvm_map_dev(pagetable_t pt, uint32_t va, uint32_t pa) {
+    pte_t *e = walk(pt, va, 1);
+    if (!e) return -1;
+    if (*e & PTE_V) return PTE2PA(*e) == pa ? 0 : -1;
+    *e = PA2PTE(pa) | PTE_R | PTE_W | PTE_V | PTE_U | PTE_A | PTE_D;
+    return 0;
+}
+
 /* Remove and release the pages in [from, to), both page-aligned. */
 void uvm_unmap(pagetable_t pt, uint32_t from, uint32_t to) {
     for (uint32_t va = from; va < to; va += PGSIZE) {
@@ -84,7 +99,7 @@ void uvm_unmap(pagetable_t pt, uint32_t from, uint32_t to) {
         }
         pte_t *e = walk(pt, va, 0);
         if (*e & PTE_V) {
-            kfree((void *)PTE2PA(*e));
+            if (!is_dev(*e)) kfree((void *)PTE2PA(*e));
             *e = 0;
         }
     }
@@ -99,7 +114,7 @@ int uvm_pages(pagetable_t pt) {
         if (!(pt[i] & PTE_V)) continue;
         pte_t *t = (pte_t *)PTE2PA(pt[i]);
         for (uint32_t j = 0; j < 1024; j++)
-            if (t[j] & PTE_V) n++;
+            if ((t[j] & PTE_V) && !is_dev(t[j])) n++;
     }
     return n;
 }
@@ -109,7 +124,7 @@ void uvm_free(pagetable_t pt) {
         if (!(pt[i] & PTE_V)) continue;
         pte_t *t = (pte_t *)PTE2PA(pt[i]);
         for (uint32_t j = 0; j < 1024; j++)
-            if (t[j] & PTE_V) kfree((void *)PTE2PA(t[j]));
+            if ((t[j] & PTE_V) && !is_dev(t[j])) kfree((void *)PTE2PA(t[j]));
         kfree(t);
     }
     kfree(pt);
@@ -123,11 +138,11 @@ int uvm_fork(pagetable_t parent, pagetable_t child) {
         pte_t *t = (pte_t *)PTE2PA(parent[i]);
         for (uint32_t j = 0; j < 1024; j++) {
             if (!(t[j] & PTE_V)) continue;
-            if (t[j] & PTE_W) t[j] = (t[j] & ~PTE_W) | PTE_COW;
+            if ((t[j] & PTE_W) && !is_dev(t[j])) t[j] = (t[j] & ~PTE_W) | PTE_COW;
             pte_t *e = walk(child, i << 22 | j << 12, 1);
             if (!e) { flush_tlb(); return -1; }
             *e = t[j];
-            kref((void *)PTE2PA(t[j]));
+            if (!is_dev(t[j])) kref((void *)PTE2PA(t[j]));
         }
     }
     flush_tlb();
