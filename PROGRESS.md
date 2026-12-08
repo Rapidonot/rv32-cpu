@@ -46,8 +46,11 @@ full on the core as it is. Figures and size in the README, beside the
 pipeline's and beside four other projects' published ones. **Not done
 on this core, and the roadmap's "everything the pipeline passes" could
 be read to want them:** the formal checks (they run on the pipeline
-only; not tried on this core), Lua's test suite, and anything on a
-netlist. If you read X1 as needing those, untick it; they are listed in
+only; I tried one check on this core after the merge, the one for ADD
+with its 20 cycles from reset, and stopped the model checker after 15
+minutes without an answer, where the pipeline's 67 checks together take
+6 to 14: nothing proved, nothing refuted), Lua's test suite, and
+anything on a netlist. If you read X1 as needing those, untick it; they are listed in
 `docs/OOO.md`, "Left open after X1".
 
 **2. It is not much faster, and it is big.** Dhrystone 1.191 DMIPS/MHz

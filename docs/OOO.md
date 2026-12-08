@@ -142,8 +142,8 @@ it printed, with nothing failing (the numbers are that run's):
 Not run on this core: Lua's test suite and the Lua session, the
 filesystem's stress test as a separate run, the sessions on Icarus,
 anything on a netlist, and the formal checks (riscv-formal runs on
-`rtl/rv32_core.v` only; whether it can run on this core has not been
-tried).
+`rtl/rv32_core.v` only; one attempt on this core did not finish, see
+"Left open after X1").
 
 ## Injected bugs
 
@@ -286,7 +286,15 @@ score.
 ## Left open after X1
 
 1. The loop variable shared between two blocks (above).
-2. The formal checks have not been tried on this core.
+2. The formal checks. Tried once, at the end of the fifteenth run:
+   `scripts/formal.py --rtl <a directory with this core in the
+   pipeline's place> --only '^(insn_add|reach_add)$'`. The design went
+   through yosys, and the model checker (ABC `bmc3`, 20 cycles from
+   reset) had not finished the one check for ADD when I stopped it after
+   15 minutes; the pipeline's 67 checks together take 6 to 14. So as
+   configured they are out of reach, and nothing was proved or refuted.
+   Untried: a smaller configuration (the parameters allow a reorder
+   buffer of four and fewer physical registers), or more time.
 3. Lua and the filesystem's stress run have not been run on it.
 4. `make ooo` adds to the gate everything the pipeline's own stages
    cost, again. If the gate becomes too long, the candidates to leave to
