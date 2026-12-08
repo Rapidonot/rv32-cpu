@@ -2,6 +2,7 @@
 """The operating system's pictures: sessions whose frames are compared.
 
 Usage: scripts/os_gfx.py [--on ref|verilator] [--only NAME[,NAME...]] [--update] [--png DIR] [-v]
+       scripts/os_gfx.py --docs [--check]      the pictures in docs/ (DOCS below), written or compared
 
 Like scripts/os_session.py, for the sessions in os/tests/gfx: the system is
 booted with its disk (plus the files of os/tests/gfx/NAME.disk, if that
@@ -202,12 +203,51 @@ def disk_for(name, hexf, base, gfx=None):
     return run_os.build_disk(hexf, os_session.DISK_BLOCKS, extra, tests=False)
 
 
+# The pictures in docs/ and the README: file, session, picture number.
+DOCS = [("os-console.png", "console", 0), ("os-editor.png", "boot", 1), ("os-lamps.png", "lamps_all", 150)]
+DOCS_GIF = ("os-lamps.gif", "lamps_all", range(1, 79))   # the first level, from the first step to the last lamp
+
+
+def docs(hexf, base, check):
+    """Write docs/os-*.png and the animation from the reference model's
+    pictures of this run (or, with check, require them to be what is
+    there). Returns the exit status."""
+    out, bad, made = run_os.isa.ROOT / "docs", 0, {}
+    pics = {}
+    for name in sorted({d[1] for d in DOCS} | {DOCS_GIF[1]}):
+        problems, _, _ = run_gfx(name, hexf, disk_for(name, hexf, base), "ref")
+        if problems:
+            print(f"OS pictures {name} (reference model): FAILED\n  " + problems[0])
+            return 1
+        files = sorted(hexf.parent.glob(f"gfx.{name}.ref.[0-9][0-9][0-9][0-9].fb"))
+        pics[name] = [read_fb(f) for f in files]
+    # Drawn into the build directory first, then copied or compared.
+    work = hexf.parent / "docs"
+    work.mkdir(exist_ok=True)
+    for fname, name, n in DOCS:
+        video.write_png(work / fname, pics[name][n], 4)
+        made[fname] = (work / fname).read_bytes()
+    video.write_gif(work / DOCS_GIF[0], [pics[DOCS_GIF[1]][n] for n in DOCS_GIF[2]], delay_cs=18, scale=2)
+    made[DOCS_GIF[0]] = (work / DOCS_GIF[0]).read_bytes()
+    for fname, data in made.items():
+        if not check:
+            (out / fname).write_bytes(data)
+        elif not (out / fname).exists() or (out / fname).read_bytes() != data:
+            print(f"docs/{fname} is not what this tree draws: run scripts/os_gfx.py --docs")
+            bad = 1
+    if not bad:
+        print(f"docs: {', '.join(made)} {'are what the reference model draws' if check else 'written'}")
+    return bad
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--on", choices=["ref", "verilator"], default="ref")
     ap.add_argument("--only", default="")
     ap.add_argument("--update", action="store_true")
     ap.add_argument("--png")
+    ap.add_argument("--docs", action="store_true", help="write the pictures of docs/ (DOCS) from a run on the model")
+    ap.add_argument("--check", action="store_true", help="with --docs: compare instead of writing")
     ap.add_argument("-v", action="store_true")
     a = ap.parse_args()
     if a.update and a.on != "ref":
@@ -216,6 +256,8 @@ def main():
         hexf, base = build()
     except run_os.BuildError as e:
         sys.exit(f"error: {e}")
+    if a.docs:
+        sys.exit(docs(hexf, base, a.check))
     names = sorted(p.stem for p in GFX.glob("*.txt"))
     if a.only:
         names = [n for n in names if n in a.only.split(",")]

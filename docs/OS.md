@@ -10,7 +10,7 @@ State: roadmap S5 in progress. There is a kernel (S1), a filesystem on a
 simulated disk (S2), a userland (S3): a C library, a shell with pipes,
 redirection, scripts and jobs, the usual small tools, and a full-screen
 editor; Lua (S4); and the console drawn on the framebuffer, with the video
-device available to programs (the first half of S5; no game yet).
+device available to programs, and a game that uses it (S5).
 
 ```
 make os-check        # kernel tests, filesystem tests, sessions: on the reference model and on the RTL
@@ -285,7 +285,9 @@ Programs are looked for along `$PATH`.
 (in ticks of 100,000 clock cycles: the system has no clock that knows
 seconds), `sort` (`-r -n -u`), `tail`, `tee`, `touch`, `wc` (`-l -w -c`).
 `mv` moves files only: the filesystem cannot give a directory a second
-name. Each prints a usage line when called wrongly.
+name. Each prints a usage line when called wrongly. For the screen:
+`fbcon` (the console on the framebuffer, on and off), `lamps` (the game)
+and `fbtest` (the tests' program for the video device); see "Graphics".
 
 ### The editor
 
@@ -311,8 +313,18 @@ anything else.
 
 ## Graphics
 
-Roadmap S5, of which this is the first half: the terminal and the device
-for programs are there, the game is not yet.
+Roadmap S5: a terminal drawn in pixels, the video device for programs,
+and a game.
+
+![The console on the framebuffer](os-console.png)
+![The editor on it](os-editor.png)
+![The game](os-lamps.png)
+
+The pictures are the reference model's framebuffer (160 x 120, enlarged
+four times), written by `scripts/os_gfx.py --docs`; `make gfx-test` fails
+if they are not what the tree draws. The RTL's video output gives the same
+pixels for the sessions that run on it (below). None of it has been on a
+monitor.
 
 ### The console on the screen
 
@@ -358,6 +370,33 @@ counted, not copied on a write after `fork`, and never freed. The last
 page of pixels is not full (19,200 pixels are 18.75 pages); the rest of
 it, and the addresses between the registers, are bus errors, which end
 the program with a segmentation fault like any other wild access.
+
+### The game
+
+`lamps` is LAMPLIGHTER, written for this project (`os/bin/lamps.c`; the
+rules alone in `os/bin/lamps_logic.h`). A town of streets between walls,
+20 x 13 cells, at night. You carry a few lamps; one set down lights every
+cell of street within four steps of it, around corners but not through
+walls, and a level is done when no street is dark. Shades live in the
+dark: each time you take a step or set down a lamp, each of them takes a
+step towards you by the shortest way through dark street. They cannot
+enter light and wait at its edge while you stand in it; a shade caught in
+the light of a new lamp is gone; one that reaches you ends the attempt and
+the level starts again. Three levels, with 9, 12 and 16 lamps.
+
+`h j k l` or the arrow keys walk, `x` or space sets a lamp, `r` starts the
+level again, `q` leaves. There is no clock in it and nothing random: the
+same keys always give the same pictures, which is what lets every picture
+be tested. It draws into memory and writes only the pixels that changed;
+after each key it sends the form feed. When it leaves, the console gets
+the screen back and a line says how far you came.
+
+Whether it is a good game nobody has judged: it has only ever been played
+by a planner (`os/tests/lampshost.c --auto`, which sets a lamp wherever it
+lights the most and sets one at once when a shade is within reach) and by
+the tests typing that planner's keys. The supply of lamps is the
+planner's count plus one, so the levels are known to be solvable, not
+known to be hard.
 
 The kernel finds out whether the machine has the device by reading its
 size register with the trap handler told to expect a bus error (`kprobe`,
@@ -503,7 +542,15 @@ recording one whole frame can take two.
 |---|---|
 | `console` | the terminal switched on by hand; every character of the font; a line that wraps; tabs; backspace; `ls /bin` scrolling the screen; control-L after a program scribbled on the screen and changed a colour; off (a line that must not be drawn); on again (an empty screen) |
 | `boot` | `/etc/fbcon` on the disk: the terminal from the start. The editor at the screen's size, with its reverse-video status line. `fbtest paint`: a program takes the screen, draws, and a child made by `fork` draws on the same screen; these two pictures are also computed by the script from the formula. Memory free before and after a program that mapped the device; the words after the last pixel and between the registers end a program |
+| `lamps` | the game, a little: the title, nine steps into the dark until the shade has you, the level again, a lamp, `r`, a step into a wall (nothing happens), arrow keys, `q`; then the console has the screen back. 19 pictures, on the model and on the RTL |
+| `lamps_all` | the whole game with the planner's keys: three levels cleared, the last page, 374 pictures, 369 moves. Reference model only: on the RTL each key costs a million clock cycles |
 | `novideo` | the reference model without the device (`+video=0`): `/etc/fbcon`, `fbcon` and `fbtest` say so and nothing breaks. Not run on the RTL, whose testbench always has the device |
+
+The game's sessions have too many pictures to store: every picture's
+colours are hashed into `NAME.sums` (the model's and the RTL's must both
+match), and a few named in `NAME.keep` are kept whole. `make lamps-host`
+(in `make gfx-test`) compiles the rules for the host and requires the keys
+in `os/tests/lamps_solution.txt` to clear all three levels.
 
 The stored pictures were written by `--update` from the reference model
 and looked at (`--png` writes them as pictures); the console's are right
@@ -595,7 +642,7 @@ on the reference model and on the RTL in Verilator:
 
 No signal handlers, no stopping and continuing of jobs, no `mmap`, no
 floating-point unit (doubles are computed in software), no keyboard (the
-screen's terminal takes its input from the UART), no game yet, no users or
+screen's terminal takes its input from the UART), no users or
 permissions, no clock that knows the date, one processor. The
 userland's own gaps are listed with the library and the shell above. Kernel stacks have no guard page. The
 kernel's own code and data are writable by the kernel (one megapage). The
