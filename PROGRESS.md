@@ -263,6 +263,13 @@ its last run); the allocator's 12 of 12 after the two survivors.
 - Branches `claude/wip-graphics` and `claude/wip-alloc` are merged and
   hold nothing that `claude/dev` lacks.
 
+
+## 2026-12-08 - fifth note from the owner (not a scheduled run)
+
+Order changed at the end of the roadmap: the chip layout (X3) now comes
+before the C compiler (X2), which is last. The numbers are unchanged; the
+order in ROADMAP.md is what counts. Only ROADMAP.md and this file changed.
+
 ## 2026-12-07 - eleventh scheduled run: S4 done (Lua 5.4.7, unmodified, passes all 31 files of its own test suite inside the system; a program written in the editor, saved and run; a new allocator, an environment, and a shell crash found on the way)
 
 **State:** M0 to M10, K1, S0 to S3 done; **S4 done by its "Done when"
