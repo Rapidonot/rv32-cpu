@@ -9,6 +9,14 @@ only, exceptions, the three machine interrupts and MRET, misaligned loads
 and stores, PMP. The C extension is a parameter (`RVC`, default 1). Not yet:
 user mode.
 
+**There is a second core.** `rtl_ooo/rv32_core.v` is an out-of-order core
+with this one's ports, parameters and module name (roadmap X1); a build
+takes it instead of `rtl/rv32_core.v` with `make ... OOO=1` and uses
+everything else in `rtl/` as it is. It has its own document,
+[`docs/OOO.md`](OOO.md). Everything below is about the pipeline, which is
+what the board designs, the January kit and every figure not marked
+otherwise use.
+
 ## Files
 
 | File | Contents |
