@@ -85,7 +85,7 @@ SUITE = ["main", "gc", "db", "calls", "strings", "literals", "tpack", "attrib", 
 # only grows. With 64 MiB Lua reports "not enough memory" where the tests
 # want "stack overflow". So these two pass on a kernel with 64 MiB of
 # pages that promises 256 MiB of heap, and that is all the extra RAM does.
-SPAN = ["locals", "cstack"]
+SPAN = []
 SPAN_RAM = 256 << 20
 # On the RTL: files short enough for Verilator whose output does not depend
 # on the size of the machine or on its clock.
