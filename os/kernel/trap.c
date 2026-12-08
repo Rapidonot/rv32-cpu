@@ -20,13 +20,14 @@ static uint64_t now(void) {
 
 /* Read a word that may not be there (a device this machine may lack):
  * 1 and the word, or 0 if the read was a bus error. The load is one
- * four-byte instruction, which trap() steps over when it fails. */
+ * four-byte instruction, which trap() steps over when it fails; the
+ * breakpoint behind the jump is where a wrong step would land. */
 static volatile int probing;
 
 int kprobe(volatile uint32_t *addr, uint32_t *value) {
     uint32_t v;
     probing = 1;
-    __asm__ volatile(".option push\n.option norvc\nlw %0, 0(%1)\n.option pop" : "=&r"(v) : "r"(addr));
+    __asm__ volatile(".option push\n.option norvc\nlw %0, 0(%1)\nj 1f\nebreak\n1:\n.option pop" : "=&r"(v) : "r"(addr));
     int ok = probing == 1;
     probing = 0;
     if (ok) *value = v;

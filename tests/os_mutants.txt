@@ -1020,10 +1020,10 @@
 -        present = kprobe(&VID_REG[2], &size) && size == (FB_H << 16 | FB_W);
 +        present = 1; (void)size;
 
-== g_probe_resumes_wrong: a failed probe resumes in the middle of the instruction
+== g_probe_resumes_wrong: a failed probe resumes one instruction too far
 @os/kernel/trap.c
 -        if (cause == 5 && probing) { probing = 2; tf->sepc += 4; return; }
-+        if (cause == 5 && probing) { probing = 2; tf->sepc += 2; return; }
++        if (cause == 5 && probing) { probing = 2; tf->sepc += 8; return; }
 
 == g_fbmap_one_page_short: the last page of pixels is not mapped
 @os/kernel/fbcon.c
@@ -1102,10 +1102,10 @@
 -            g->lit[y][x] = g->lamp[y][x] = 0;
 +            g->lamp[y][x] = 0;
 
-== g_game_keeps_console: the game does not take the screen from the console
-@os/bin/lamps.c
--    int was = consctl(CONS_FB, 0), mode = consctl(CONS_GETMODE, 0);
-+    int was = consctl(CONS_FB, 2), mode = consctl(CONS_GETMODE, 0);
+== g_walk_onto_shade: walking onto a shade is harmless
+@os/bin/lamps_logic.h
+-        if (lamps_shade_at(g, nx, ny) >= 0) { g->state = L_CAUGHT; g->caught++; return 1; }
++        if (lamps_shade_at(g, nx, ny) >= 99) { g->state = L_CAUGHT; g->caught++; return 1; }
 
 == g_game_no_restore: the game leaves without giving the screen back
 @os/bin/lamps.c

@@ -67,5 +67,7 @@ this line is not drawn
 $ <0x0c>fbcon on
 $ echo and the screen starts empty again
 and the screen starts empty again
+$ <0x0c>cat /home/esc.txt
+<ESC>[2J<ESC>[3;5Hrow three, column five<ESC>[3;16H<ESC>[K<ESC>[5;1H<ESC>[7m reverse <ESC>[m plain <ESC>[7mR<ESC>[0m<ESC>[7;30Hwrap at the edge<ESC>[10;1Hno arguments:<ESC>[Hhome<ESC>[99;99H#<ESC>[12;1Hafter this, the prompt
 $ <0x0c>exit
 init exited, status 0: stopping

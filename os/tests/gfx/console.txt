@@ -23,4 +23,8 @@ echo this line is not drawn
 fbcon on
 echo and the screen starts empty again
 ^L^.
+## Escape sequences, straight from a file: position, erase to the end of
+## the line, reverse video, a position beyond the screen.
+cat /home/esc.txt
+^L^.
 exit

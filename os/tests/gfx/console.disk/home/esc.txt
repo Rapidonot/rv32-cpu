@@ -1,0 +1,1 @@
+[2J[3;5Hrow three, column five[3;16H[K[5;1H[7m reverse [m plain [7mR[0m[7;30Hwrap at the edge[10;1Hno arguments:[Hhome[99;99H#[12;1Hafter this, the prompt

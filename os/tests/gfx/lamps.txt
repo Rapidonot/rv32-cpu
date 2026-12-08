@@ -1,9 +1,24 @@
-## The game, a little of it: the title; nine steps into the dark until
-## the shade has you; again; a lamp; r; a wall (nothing happens); an arrow
-## key; a lamp; q. The console has the screen back.
+## The game, a little of it. The title. A lamp, then into the dark until
+## a shade steps onto you; the level again; into the dark until you step
+## onto the shade; again. The four arrow keys; a wall (nothing happens);
+## r. Nine lamps, which is all there are, and a tenth that is not set. q.
+## Then the console has the screen back.
 fbcon on
 lamps
 x^.
+x^.
+l^.
+l^.
+l^.
+l^.
+j^.
+j^.
+l^.
+l^.
+j^.
+j^.
+l^.
+x^.
 l^.
 l^.
 l^.
@@ -14,11 +29,30 @@ l^.
 l^.
 l^.
 x^.
-x^.
-r^.
-k^.
-^[[C^.
 ^[[B^.
+^[[A^.
+^[[C^.
+^[[D^.
+k^.
+r^.
+x^.
+l^.
+x^.
+l^.
+x^.
+l^.
+x^.
+l^.
+x^.
+j^.
+x^.
+j^.
+x^.
+h^.
+x^.
+h^.
+x^.
+j^.
 x^.
 q^.
 fbcon

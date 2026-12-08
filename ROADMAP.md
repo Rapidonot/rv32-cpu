@@ -433,8 +433,35 @@ touched the OS).
   *Done when:* the language's own test programs (or a meaningful subset,
   with the subset stated) pass inside the OS in simulation.
 
-- [ ] **S5 - Graphics.** Framebuffer console (a terminal drawn in pixels)
+- [x] **S5 - Graphics.** Framebuffer console (a terminal drawn in pixels)
   and at least one original game, using the M10 framebuffer.
+  - [x] The console on the framebuffer (`os/kernel/fbcon.c`): 20 lines of
+    40 characters in a 3 x 5 font drawn for this project, with scrolling,
+    wrapping, tabs, the editor's escape sequences and a cursor; switched
+    by `fbcon on|off` or `/etc/fbcon`; control-L paints it again. The
+    editor takes the screen's size.
+  - [x] The video device for programs: `fbmap()` puts the pixels, the
+    registers and the palette into the caller's address space.
+  - [x] The reference model has the video device (framebuffer, registers,
+    palette) and writes its framebuffer at each form feed (`+frames`).
+  - [x] A game, `lamps` (LAMPLIGHTER): light every street of a town at
+    night with a few lamps while shades come for you through the dark.
+    Three levels, turn by turn, nothing random.
+  - [x] `make gfx-test` (`scripts/os_gfx.py`), in `make os-check` and so
+    in `make check`: five sessions whose pictures are compared with
+    stored ones, from the reference model's framebuffer and from the
+    RTL's video signals as a monitor would see them (Verilator); the
+    whole game on the reference model (374 pictures, by hash); 38
+    injected bugs. Captures in `docs/` (`os-console.png`, `os-editor.png`,
+    `os-lamps.png`, `os-lamps.gif`) and the README, written by
+    `scripts/os_gfx.py --docs` and checked by the gate.
+  - [ ] Not done, and what "done" does not mean. The screen has no
+    keyboard: input is the UART. The font is crude and 40 columns are
+    few. The game has only been played by a planner and by tests typing
+    its keys; nobody has judged whether it is any good. The whole game
+    runs on the reference model only (the RTL plays 18 keys of it). The
+    kernel's probe for a machine without the device is tested on the
+    reference model only. Nothing has been on a monitor.
   *Done when:* frames dumped from simulation are checked against stored
   references, and a capture is in `docs/` and the README.
 
