@@ -123,7 +123,7 @@
 
 == o_forward_oldest: of several older stores to the same bytes the oldest is forwarded
 -                else if (r_store[o_idx] && r_pword[o_idx] == d_pword && (r_lanes[o_idx] & m_lanes8[3:0]) != 4'd0) begin
-+                else if (!o_hit && r_store[o_idx] && r_pword[o_idx] == d_pword && (r_lanes[o_idx] & m_lanes8[3:0]) != 4'd0) begin
++                else if (!o_hit_t && r_store[o_idx] && r_pword[o_idx] == d_pword && (r_lanes[o_idx] & m_lanes8[3:0]) != 4'd0) begin
 
 == o_forward_unshifted: forwarded data is not moved down to the load's byte
 -    wire [31:0] fwd_raw = lanes_down(m_addr[1:0], m_cached ? dc_word : o_data);
