@@ -5461,19 +5461,6 @@ comparison, directed tests on both, 200 random seeds on both. About 10 s.
 
 ## Blocked
 
-- **Pushing a `claude/wip-*` branch (backup run, Opus, 2026-12-09
-  afternoon).** CLAUDE.md asks for unfinished work that does not pass the
-  gate to go to `claude/wip-<topic>`. Creating `claude/wip-s7-demo` locally
-  worked; `git push -u origin claude/wip-s7-demo` was refused twice (once
-  with the commit in the same command, once alone) by the session's
-  permission system: "Permission for this action was denied by the Claude
-  Code auto mode classifier. Reason: [Destructive or Unwanted Actions]".
-  I did not look for a way round it. Pushes to `claude/dev` were not
-  refused. Instead the unfinished part of S7 is on `claude/dev` as a
-  patch, `docs/wip/s7-demo.patch`, with `docs/wip/README.md` saying what
-  it is and how far it was tested. What the owner could do, if branches
-  are wanted: allow the backup builder to push new `claude/` branches.
-
 - **SymbiYosys with an SMT solver (the standard riscv-formal flow) cannot be
   installed on the scheduled cloud machines.** Worked around: `make formal`
   runs the same riscv-formal jobs through yosys and ABC, so M8 is not
