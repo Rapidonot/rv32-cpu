@@ -681,7 +681,10 @@ January kit, the docs and the README figures current.
   SoC; Linux boots to a shell and powers off on the reference model
   (`make linux-boot`, about 52 million instructions). The shell is
   `linux/init/init.c`, not BusyBox: no C library for rv32 Linux could be
-  built here (PROGRESS.md, Blocked). On the RTL: see PROGRESS.md.
+  built here (PROGRESS.md, Blocked). On the RTL (the pipeline) it boots
+  to the shell, but the session fails on its eighth line: typed bytes are
+  lost (`REQUESTS.md`, 2). On the out-of-order core the kernel oopses
+  during boot (`REQUESTS.md`, 1). `make linux-boot` is not in the gate.
 
 - [ ] **S7 - Board build (a demo, kept simple).** The owner wants only this
   from the board: a cut-down version of the system that boots on the Tang
