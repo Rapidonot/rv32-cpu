@@ -87,7 +87,41 @@ as it now is**, among them the six of the stores' change, the six of
 the memory model and the three of item 2 (each of those was tried by
 hand, as said).
 
-**5. The gate.** GATE_PARAGRAPH
+**5. The gate.** **Green on this run's tree (commit `81789b8`: the stores' change, the
+new test, the two new builds, the memory model), but in two
+invocations, and there was no complete gate on arrival.** In order:
+
+- 02:15 UTC: `make check` on arrival, on the tree the last run left. I
+  stopped it at 02:30 to give the machine to the gate on the tree to be
+  merged, which contains the arrival tree. It had passed lint, the
+  check that every injected bug applies, and of `make ooo` the
+  official, directed and random tests with and without wait states on
+  both simulators, both other multipliers, and the supervisor build as
+  far as its random programs on Verilator; nothing had failed. The last
+  run did the same and said it should not be done again; with a gate
+  of an hour and a half and a run of three hours I did not see another
+  way to get this run's work through a whole gate, and I would rather
+  you knew than not.
+- 02:30: the gate on this run's tree, with the mutant runner and my
+  experiments beside it. **The machine was restarted at 03:07**, 37
+  minutes in, nothing failed until then.
+- 03:07: the gate again from the start, alone. At 04:04 it stopped at
+  `formal`, 18 stages of 24 passed (everything of `make ooo`, the
+  pipeline's official, directed and random tests, coverage, the other
+  builds, the SoC, video, the demo, the benchmarks, the board tests):
+  `scripts/formal.py` did not find riscv-formal. That was my doing and
+  not the tree's: I ran the gate in a second checkout (a git worktree,
+  so that I could go on working in the first), and `scripts/setup.sh`
+  had put riscv-formal and the FPGA tools into the first one's `build/`.
+  I linked both into the second checkout and ran the remaining stages
+  by name, in the gate's order: `make formal board-gate january-test
+  gpu-test gpu-soc-test os-check`. **Passed, at 05:01 UTC.**
+
+So every stage of `make check` has passed on the tree that is now
+`claude/dev`, in one checkout, none of them twice, but not in one
+invocation. The documents were written after it. The next run's gate
+on arrival will be the first in one piece; alone on this machine it
+should take about an hour and a half.
 
 **6. On a branch, not merged: `claude/wip-ooo-sb`, a store buffer**
 (`docs/OOO.md`, "X4: the plan", "Then, in this order", 1). A store that
