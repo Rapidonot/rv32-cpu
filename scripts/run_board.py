@@ -75,7 +75,8 @@ def pause(cycles):
     return 0x8000 | k
 
 
-FALLBACKS = {"banks": 1, "lut": 2, "slow": 3}    # FALLBACK in tb/tb_board.v
+FALLBACKS = {"banks": 1, "lut": 2, "slow": 3, "demo": 4}    # FALLBACK in tb/tb_board.v
+DEMO_RAM_BYTES, DEMO_BOOT_AW = 4096 * 4, 12   # RAM_WORDS, BOOT_AW in tn9k_demo.v
 LUT_RAM_BYTES = 512         # RAM_WORDS of tn9k_lut in fpga/tangnano9k/tn9k_fallbacks.v
 
 
@@ -92,6 +93,71 @@ def simulator(sim, video=False, fallback=None):
     return [str(isa.BUILD / "sim_board_gate/Vtb_board")]
 
 
+def session_script(typed, answers, byte_time):
+    """Script words that send each typed line back to back after a pause
+    long enough for the answer before it."""
+    script = []
+    for n, line in enumerate(typed):
+        script.append(pause(len(answers[n]) * byte_time + MARGIN))
+        script += list(line.encode("latin-1") + b"\n")
+    return script
+
+
+def demo_session(a):
+    """The board demo: the monitor starts from the ROM by itself. Three
+    lines are typed, the reset button is pressed (the ROM copies the
+    monitor again and it greets again), then the whole session."""
+    import build_romload
+    if a.test != "session" or a.prog != "monitor":
+        sys.exit("error: the demo design runs sw/monitor: use --test session --prog monitor")
+    if a.sim != "gate":
+        build_romload.build("monitor", DEMO_RAM_BYTES, DEMO_BOOT_AW, a.march)
+    out = (run_soc.SW / "monitor/expected.txt").read_text()
+    typed = (run_soc.SW / "monitor/uart_in.txt").read_text().rstrip("\n").split("|")
+    answers = out.split("\n> ")
+    byte_time = 10 * (int(synth_uart_div()) + 1)
+    k = 3
+    script = session_script(typed[:k], answers, byte_time)
+    script.append(pause(len(answers[k]) * byte_time + MARGIN))
+    script += PRESS_RESET
+    script += session_script(typed, answers, byte_time)
+    script.append(pause(len(answers[-1]) * byte_time + MARGIN))
+    expected = "\n> ".join(answers[:k + 1]) + "\n> " + out
+    script += [0xffff] * (65536 - len(script))
+    out_dir = isa.BUILD / "board"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    script_file = out_dir / f"script.{a.sim}.demo.hex"
+    script_file.write_text("".join(f"{w:04x}\n" for w in script))
+    cmd = simulator(a.sim, False, "demo") + [f"+script={script_file}", f"+max_cycles={a.max_cycles}"]
+    r = subprocess.run(cmd, capture_output=True, timeout=3000, cwd=isa.ROOT)
+    lines = r.stdout.decode("latin-1").splitlines(keepends=True)
+    result = next((l.strip() for l in lines if l.startswith("RESULT ")), "RESULT NONE")
+    cut = next((i for i, l in enumerate(lines) if l.startswith("RESULT ")), len(lines))
+    output = "".join(lines[:cut])
+    if a.verbose:
+        sys.stdout.write(output)
+    problems = []
+    if not result.startswith("RESULT EXIT"):
+        problems.append(f"the monitor did not reach exit: {result}")
+    got, want = output.splitlines(), expected.splitlines()
+    n = next((i for i, (g, w) in enumerate(zip(got, want)) if not run_soc.line_matches(g, w)),
+             None if len(got) == len(want) else min(len(got), len(want)))
+    if n is not None:
+        problems.append(f"UART output differs from what is expected at line {n + 1}:\n"
+                        f"      got      {got[n] if n < len(got) else '<nothing>'!r}\n"
+                        f"      expected {want[n] if n < len(want) else '<nothing>'!r}")
+    what = {"verilator": "RTL, Verilator", "iverilog": "RTL, Icarus",
+            "gate": "netlist after synthesis, Verilator"}[a.sim]
+    label = f"Board demo, monitor started from the ROM ({what})"
+    if problems:
+        print(f"{label}: FAILED")
+        for p in problems:
+            print("  " + p)
+        sys.exit(1)
+    print(f"{label}: {k} lines, the reset button, then the whole session of sw/monitor; "
+          f"{len(expected)} bytes of output as expected, {result.split('cycles=')[-1]} cycles")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sim", default="verilator", choices=["verilator", "iverilog", "gate"])
@@ -104,7 +170,8 @@ def main():
     ap.add_argument("--march", default="rv32imac")
     ap.add_argument("--fallback", choices=sorted(FALLBACKS),
                     help="one of the fallback designs (tn9k_fallbacks.v). 'lut' has 512 bytes "
-                         "of RAM: use --test quick, which loads only sw/tiny")
+                         "of RAM: use --test quick, which loads only sw/tiny. 'demo' is the board "
+                         "demo (tn9k_demo.v), which has no bootloader: only --test session")
     ap.add_argument("--max-cycles", type=int, default=80_000_000)
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
@@ -115,6 +182,9 @@ def main():
         build_boot.build(RAM_BYTES, BOOT_AW, isa.ROOT / "build/boot")
         if a.fallback == "lut":
             build_boot.build(LUT_RAM_BYTES, BOOT_AW, isa.ROOT / "build/boot-lut")
+    if a.fallback == "demo":
+        demo_session(a)
+        return
     tiny, tiny_out, tiny_leds = program("tiny", "rv32i")
     script, expected, leds = [], "boot\n", tiny_leds
     if a.test == "full":
