@@ -1,0 +1,7 @@
+#!/bin/sh
+# Run once by BusyBox init at boot (linux/rootfs/etc/inittab).
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /tmp
+hostname rv32
+echo "rcS: BusyBox $(busybox | head -n 1 | cut -d' ' -f2) with musl on rv32 Linux"

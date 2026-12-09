@@ -7,8 +7,10 @@ Usage: scripts/linux_build.py            (make linux; everything in build/linux)
    clones from GitHub; kernel.org cannot be reached from the cloud machines)
    and checks each commit. Nothing in them is changed: what is this
    project's own lives in linux/.
-2. Compiles linux/init/init.c, a freestanding first process with a small
-   shell (BusyBox is owed: PROGRESS.md, Blocked), and lists the initramfs.
+2. Builds the userland: musl 1.2.5 for rv32 Linux into a sysroot
+   (build/linux/sysroot, with the kernel's UAPI headers), then BusyBox
+   1.36.1, static, configured by linux/busybox.config; and lists the
+   initramfs: BusyBox, a link for each of its programs, linux/rootfs/.
 3. Configures the kernel (tinyconfig plus linux/kernel.config) with the
    initramfs built in, and builds arch/riscv/boot/Image, with LLVM.
 4. Compiles linux/rv32soc.dts and builds OpenSBI's fw_payload for the
@@ -41,7 +43,14 @@ SOURCES = [
      "43cace6c3671e5172d0df0a8963e552bb04b7b20"),
     ("linux", "https://github.com/torvalds/linux", "v6.12",
      "adc218676eef25575469234709c2d87185ca223a"),
+    # musl's GitHub mirror (git.musl-libc.org cannot be reached); the
+    # owner approved this one, at this commit, on 2026-12-09.
+    ("musl", "https://github.com/kraj/musl", "v1.2.5",
+     "0784374d561435f7c787a555aeab8ede699ed298"),
+    ("busybox", "https://github.com/mirror/busybox", "1_36_1",
+     "1a64f6a20aaf6ea4dbba68bbfa8cc1ab7e5c57c4"),
 ]
+TARGET = ["--target=riscv32-unknown-linux-musl", "-march=rv32imac", "-mabi=ilp32"]
 
 
 def sh(cmd, cwd=None, env=None, log=None):
@@ -65,6 +74,103 @@ def fetch():
             sys.exit(f"linux: {d} has been changed; it must stay as fetched")
 
 
+def userland(env):
+    """musl, BusyBox, and the initramfs's list; returns the list's path."""
+    sysroot = OUT / "sysroot"
+    # Ubuntu's libgcc carries debug relocations lld 15 cannot read; a copy
+    # without debug information is the compiler's runtime for the userland.
+    libgcc = sysroot / "lib/libgcc.a"
+    if not (sysroot / "lib/libc.a").exists():
+        print("linux: building musl")
+        mb = OUT / "musl-build"
+        mb.mkdir(parents=True, exist_ok=True)
+        cc = " ".join(["clang"] + TARGET + ["-fuse-ld=lld"])
+        sh([SRC / "musl/configure", "--target=riscv32-linux-musl", f"--prefix={sysroot}", "--disable-shared"],
+           cwd=mb, env=dict(env, CC=cc, AR="llvm-ar", RANLIB="llvm-ranlib", LIBCC=str(LIBGCC)))
+        sh(["make", "-s", f"-j{os.cpu_count() or 2}"], cwd=mb, env=env)
+        sh(["make", "-s", "install"], cwd=mb, env=env)
+    if not libgcc.exists():
+        sh(["riscv64-unknown-elf-objcopy", "-g", LIBGCC, libgcc])
+    if not (sysroot / "include/linux/version.h").exists():
+        # headers_install wants rsync, which is not installed; `headers`
+        # leaves the same files in usr/include of its output.
+        kh = OUT / "kheaders"
+        sh(["make", "-s", "ARCH=riscv", "LLVM=1", f"O={kh}", "headers"], cwd=SRC / "linux", env=env)
+        shutil.copytree(kh / "usr/include", sysroot / "include", dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns(".*"))
+
+    # A compiler that links against the sysroot: musl's start files around
+    # the program, musl and libgcc after it. BusyBox also uses it, with
+    # -nostdlib -r, for partial links, which must get none of that.
+    bindir = OUT / "bin"
+    bindir.mkdir(parents=True, exist_ok=True)
+    cc = bindir / "rv32-linux-cc"
+    t = " ".join(TARGET + ["-nostdinc", "-isystem", str(sysroot / "include"), "-fuse-ld=lld"])
+    clang = Path(LLVM_BIN, "clang")
+    lib = sysroot / "lib"
+    cc.write_text("#!/bin/sh\n# Written by scripts/linux_build.py.\n"
+                  f'for a in "$@"; do case "$a" in -c|-S|-E|-M|-MM|-r|-nostdlib) exec {clang} {t} "$@";; esac; done\n'
+                  f'exec {clang} {t} -static -nostdlib {lib}/crt1.o {lib}/crti.o "$@" '
+                  f"-L{lib} -lc {libgcc} {lib}/crtn.o\n")
+    cc.chmod(0o755)
+
+    # BusyBox: allnoconfig, then linux/busybox.config's values, then
+    # oldconfig for what they bring with them; every value must have taken.
+    bb = OUT / "busybox"
+    bb.mkdir(parents=True, exist_ok=True)
+    bmake = ["make", "-s", f"O={bb}", f"CC={cc}", "HOSTCC=cc", "AR=llvm-ar", "STRIP=llvm-strip"]
+    bsrc = SRC / "busybox"
+    frag = {}
+    for line in (ROOT / "linux/busybox.config").read_text().splitlines():
+        if line.startswith("CONFIG_"):
+            k, v = line.split("=", 1)
+            frag[k] = v
+    sh(bmake + ["allnoconfig"], cwd=bsrc, env=env)
+    lines = []
+    for line in (bb / ".config").read_text().splitlines():
+        k = line[2:].split(" ")[0] if line.startswith("# CONFIG_") else line.split("=")[0]
+        if k in frag:
+            v = frag.pop(k)
+            line = f"# {k} is not set" if v == "n" else f"{k}={v}"
+        lines.append(line)
+    lines += [f"{k}={v}" for k, v in frag.items() if v != "n"]
+    (bb / ".config").write_text("\n".join(lines) + "\n")
+    r = subprocess.run(bmake + ["oldconfig"], cwd=bsrc, env=env, input="\n" * 2000, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit(f"linux: BusyBox's oldconfig failed\n{(r.stdout + r.stderr)[-2000:]}")
+    have = set((bb / ".config").read_text().splitlines())
+    missing = [ln for ln in (ROOT / "linux/busybox.config").read_text().splitlines()
+               if ln.startswith("CONFIG_") and ln.endswith("=y") and ln not in have]
+    if missing:
+        sys.exit(f"linux: BusyBox's configuration did not take {', '.join(missing)}")
+    print("linux: building BusyBox")
+    sh(bmake + [f"-j{os.cpu_count() or 2}", "busybox", "busybox.links"], cwd=bsrc, env=env)
+
+    # The initramfs: BusyBox, its links, linux/rootfs/ (init's table, the
+    # boot script, the shell's profile). /init is BusyBox's init.
+    entries = ["dir /dev 0755 0 0", "nod /dev/console 0600 0 0 c 5 1", "dir /proc 0555 0 0",
+               "dir /sys 0555 0 0", "dir /tmp 1777 0 0", "dir /root 0700 0 0"]
+    dirs = {"/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin"}
+    rootfs = ROOT / "linux/rootfs"
+    for p in sorted(rootfs.rglob("*")):
+        rel = "/" + p.relative_to(rootfs).as_posix()
+        if p.is_dir():
+            dirs.add(rel)
+    entries += [f"dir {d} 0755 0 0" for d in sorted(dirs)]
+    entries.append(f"file /bin/busybox {bb / 'busybox'} 0755 0 0")
+    for p in sorted(rootfs.rglob("*")):
+        if p.is_file():
+            mode = "0755" if os.access(p, os.X_OK) else "0644"
+            entries.append(f"file /{p.relative_to(rootfs).as_posix()} {p} {mode} 0 0")
+    for link in (bb / "busybox.links").read_text().split():
+        if link != "/bin/busybox":
+            entries.append(f"slink {link} /bin/busybox 0777 0 0")
+    entries.append("slink /init /bin/busybox 0777 0 0")
+    lst = OUT / "initramfs.list"
+    lst.write_text("\n".join(entries) + "\n")
+    return lst
+
+
 def build():
     # The same tree must give the same image: the kernel otherwise puts a
     # build count, the time and the machine's name in its version string,
@@ -74,26 +180,14 @@ def build():
                SOURCE_DATE_EPOCH="1796774400")
     fetch()
 
-    # The first process and the initramfs.
-    initdir = OUT / "init"
-    initdir.mkdir(parents=True, exist_ok=True)
-    sh(["clang", "--target=riscv32-unknown-elf", "-march=rv32imac", "-mabi=ilp32", "-O2", "-Wall",
-        "-Wextra", "-Werror", "-ffreestanding", "-fno-builtin", "-nostdlib", "-static", "-fuse-ld=lld",
-        "-Wl,-e,_start", "-o", initdir / "init", ROOT / "linux/init/init.c", LIBGCC], env=env)
-    (OUT / "initramfs.list").write_text(
-        "dir /dev 0755 0 0\n"
-        "nod /dev/console 0600 0 0 c 5 1\n"
-        "dir /proc 0555 0 0\n"
-        "dir /sys 0555 0 0\n"
-        "dir /tmp 1777 0 0\n"
-        f"file /init {initdir / 'init'} 0755 0 0\n")
+    initramfs = userland(env)
 
     # The kernel.
     kout = OUT / "kernel"
     kout.mkdir(parents=True, exist_ok=True)
     frag = OUT / "kernel.config"
     frag.write_text((ROOT / "linux/kernel.config").read_text() +
-                    f'CONFIG_INITRAMFS_SOURCE="{OUT / "initramfs.list"}"\n')
+                    f'CONFIG_INITRAMFS_SOURCE="{initramfs}"\n')
     kmake = ["make", "-s", "ARCH=riscv", "LLVM=1", f"O={kout}"]
     linux = SRC / "linux"
     sh(kmake + ["tinyconfig"], cwd=linux, env=env)

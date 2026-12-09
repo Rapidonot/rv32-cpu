@@ -1,0 +1,4 @@
+# Read by the login shell (linux/rootfs/etc/inittab). The prompt is '$ ',
+# which scripts/linux_boot.py (and tb_soc's +uart_prompt) waits for.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PS1='$ '

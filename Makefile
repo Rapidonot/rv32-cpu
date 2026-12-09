@@ -262,7 +262,7 @@ OS_FS_RTL_CUTS ?= 12
 # commits into build/linux/src and built with LLVM (scripts/linux_build.py);
 # linux-boot boots them on the reference model and on the RTL (32 MiB of
 # RAM) and types linux/tests/session.txt at the shell. Not in check yet:
-# the shell is linux/init/init.c, not BusyBox (PROGRESS.md, Blocked).
+# on the RTL the session loses typed bytes (REQUESTS.md, 2).
 linux:
 	python3 scripts/linux_build.py
 

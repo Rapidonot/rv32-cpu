@@ -1,0 +1,4 @@
+# BusyBox init's table for Linux on this SoC (linux/busybox.config).
+# poweroff signals init, which stops every process and powers off.
+::sysinit:/etc/init.d/rcS
+::respawn:-/bin/sh
