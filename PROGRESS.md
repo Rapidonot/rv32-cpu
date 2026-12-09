@@ -15,7 +15,7 @@ inside `os-check` at 16:41 by the tool's limit on one background command
 (the same mistake as the first backup run: I gave it the limit of under
 two hours). The stages after it (`os-check web-test linux-boot
 board-demo`) were then run as one detached `make` on the final tree:
-GATE_TAIL. The stages before `os-check` ran on the tree as it was when
+**all passed** (16:41 to 17:24, exit 0; `os-check` from its start). The stages before `os-check` ran on the tree as it was when
 each started; my later commits change only `linux/`, `sw/monitor`,
 `docs/`, `january/programs` (re-collected, verified), the Linux and board
 scripts and the Makefile's new targets, all of which `linux-boot`,
