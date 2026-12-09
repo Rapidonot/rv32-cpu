@@ -697,6 +697,17 @@ January kit, the docs and the README figures current.
   step, with honest notes on what the full OS has that this does not.
   *Done when:* it passes in simulation as RTL and as synthesized netlist,
   fits and meets timing, and its bitstream is in `january/`.
+  *Begun 2026-12-09 (backup run, Opus), not done:* `sw/monitor`, a
+  command line with small programs (mandel, life, primes, hanoi, peek and
+  poke with faults survived, LEDs, buttons, cycle counts), in the gate
+  (`make board-demo`): on the SoC as RTL on both simulators, and on the
+  board design's RTL loaded through its bootloader, lines sent at full
+  speed. In the kit as `january/programs/monitor.bin`, for the step 4
+  bitstream (`START_HERE.md`). A design that starts it from its ROM
+  (`tn9k_demo.v`, `scripts/build_romload.py`) passes as RTL but is kept
+  as `docs/wip/s7-demo.patch`: a change under `fpga/` needs `make
+  january`'s rebuild. Not done: the demo's netlist, its bitstream in
+  `january/`, the HDMI picture.
 
 - [ ] **X3 - Chip layout.** Take the pipeline SoC through an
   open-source ASIC flow (OpenROAD/OpenLane or equivalent) on an open
