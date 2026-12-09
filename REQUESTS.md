@@ -48,3 +48,48 @@ would find the first wrong instruction, with the caveat that the model has
 no notion of the RTL's time (the timer interrupt arrives at other places),
 so the comparison must use the interrupt log the testbench writes.
 `linux/` is the backup builder's; nothing in it needs to change for this.
+
+## 2. Typed bytes lost, and once doubled, under Linux on the pipeline's RTL (2026-12-09)
+
+Less certain than item 1: it may be a timing property of the SoC rather
+than a bug, and the backup builder could not narrow it down further in its
+run. Please judge.
+
+**What.** `make linux-boot` on the RTL (`--on verilator`) boots Linux to
+its shell and runs the first seven lines of `linux/tests/session.txt`, then
+the eighth, `echo hello from Linux`, never arrives whole: bytes are lost and
+the newline with them, and the shell waits until the cycle limit. On the
+reference model the whole session passes. The image is reproducible (md5
+83de1a571faa4da20e4f103846d95689 for `build/linux/linux.hex` at the commit
+that added this item), so the failure is the same every run.
+
+**Evidence.** OpenSBI's platform (`linux/opensbi/platform.c`) takes the
+UART's receive interrupt (CTRL bit 0, mip.MEIP) in machine mode and reads
+RXDATA until it says empty. It reports the first overrun it sees:
+
+    rv32-soc: first input byte lost: noticed by the receive interrupt at mtime 80278996, mepc 0xc00f8872, mode 1
+
+`0xc00f8872` is the `rdtime` in Linux's `riscv_clocksource_rdtime`
+(`rdtimeh; rdtime; rdtimeh; bne`). The core has no `time` CSR, so each of
+those traps to OpenSBI, which emulates it; an idle Linux runs this in a
+loop, so the hart spends most of its time trapping in and out of machine
+mode. The receive interrupt was served later than a byte's time (2,340
+cycles) while that went on. In one variant (the platform also reading
+RXDATA from its `rdtime` emulation; not committed) a byte arrived twice:
+the shell echoed `echho` for `echo`, which a single-byte receiver whose
+read takes the byte should not be able to do unless a read of RXDATA
+reached the UART twice or a read's data was used twice.
+
+**Questions.** (a) Is a pending machine interrupt taken promptly when
+supervisor mode executes back-to-back instructions that trap (here an
+illegal instruction every second or third instruction)? The model takes it
+at the next instruction; the testbench's random programs may never have
+had this pattern for long. (b) Can a load from a device register that has a
+read side effect (UART RXDATA) reach the bus twice, or be answered twice,
+around a trap or an interrupt?
+
+**To reproduce:** `scripts/setup.sh; make linux-boot` (the reference model
+passes, the RTL fails after 400 million cycles, about 3 minutes). To see
+the overrun line: `build/linux/sim_soc/Vtb_soc +hex=build/linux/linux.hex
++max_cycles=200000000` with the `+uart_in`, `+uart_idle=2000000` and
+`+uart_prompt=$` arguments `scripts/linux_boot.py` passes.
