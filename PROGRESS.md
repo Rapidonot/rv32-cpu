@@ -3,6 +3,166 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-09 - nineteenth scheduled run: the stores' change merged; a model of a memory with a latency (Dhrystone 2.4 DMIPS/MHz with the ideal memory, 1.4 at four cycles, 0.27 at thirty); the three surviving injected bugs dealt with and a fourth found; a store buffer on a branch
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
+done.** `REQUESTS.md` does not exist; nothing was asked of the main
+builder. **Nothing has been on a board or a monitor.**
+
+Read these first:
+
+**1. The figures now come with a memory that is not ideal, and they
+fall as far as was to be feared.** `rtl_ooo/ooo_memlat.v`
+(`-DOOO_MEM_LAT=n`, 0 by default): every answer on the core's
+instruction and data buses reaches the core n cycles later than the
+SoC's memory gives it. All from `scripts/bench.py` in simulation, per
+clock cycle, the core as it is on `claude/dev`:
+
+| the memory answers after | Dhrystone, cycles a run | DMIPS/MHz | CoreMark, cycles an iteration | iterations/s per MHz |
+|---|---|---|---|---|
+| 1 cycle (the SoC's memory; every earlier figure) | 235.8 | 2.413 | 189,542 | 5.276 |
+| 4 cycles (`make ooo-bench`, in the gate, with budgets) | 401.6 | 1.417 | 220,404 | 4.537 |
+| 10 cycles (`make ooo-bench-lat LAT=9`) | 793.6 | 0.717 | 308,414 | 3.242 |
+| 30 cycles (`make ooo-bench-lat LAT=29`) | 2,144.0 | 0.265 | 621,185 | 1.610 |
+
+The pipeline, on the ideal memory, has 1.176 and 2.541. So at ten
+cycles this core is behind the pipeline on Dhrystone. Nothing in it is
+built for a slow memory yet: every store waits at the head of the
+reorder buffer for the answer to its write, and every word that is not
+in a cache costs a request of its own. **Which latency is "realistic"
+is yours to say**; I have not picked one, the table gives three, and the
+gate holds the core to budgets at four cycles. The model is inside the
+core's module because `soc/` must not change for this core (the
+January kit); it delays the devices' answers too, which changes nothing
+they do. What it does not model: the words of a line following each
+other quickly after the first.
+
+How it is checked: `tb/tb_memlat.v` (both simulators) counts the cycles
+of the model by itself; the testbench fails any run of a build with a
+latency in which a request follows an answer sooner than the latency
+allows; `make ooo-memlat` (in `make ooo`) takes the core at latency 3
+through the official tests on both simulators and the directed and
+random tests with and without wait states. Six injected bugs, tried by
+hand: the four inside the model fail its own test, the two that take a
+bus past the model fail 17 and 78 of the 78 official tests.
+
+**2. The three injected bugs that survived the last run** (`docs/OOO.md`,
+"Injected bugs"):
+
+- `f_cache_any_mode` was a missing test: nothing fetched one address in
+  two privilege modes without a change of protection between.
+  `tests/directed/ooo_icache_modes.S` does (PMP, then one megapage
+  mapped for user and for supervisor mode). By hand, with the bug: that
+  test fails, the other 70 of the supervisor build pass.
+- `o_wide_behind_dropper` cannot do harm in the default build, for a
+  reason I can give: nothing that retires normally has executed
+  instructions behind it to drop, because a mispredicted branch drops
+  them when it executes. The core has a parameter (`EARLY=0`) under
+  which it does, and no check built it. `make ooo-late` (in `make ooo`)
+  does now; the core passed as it was, and with the bug it fails 24 of
+  78 official tests there.
+- `o_wide_store_sent_for_wrong` changes no result, only cycles; with the
+  stores' change merged the budget of `rsort` catches it (78,552 cycles
+  against 70,917, by hand).
+
+**3. A fourth survivor, found by the runner: `o_early_load_survives`**
+(a speculative read still on the bus when a mispredicted branch drops
+its load delivers anyway). The fourteenth run wrote
+`ooo_wrong_path_load` for it. Since the data cache that test's dropped
+loads are answered from the cache after the first case, no read is on
+the bus when the branch executes (counted in a copy of the core), and
+the bug passes everything. **The test is mended, but on the branch of
+item 6, not on `claude/dev`**: the dropped loads read other words in
+every case and the cases share their targets; the bug fails it again
+with wait states (by hand). I did not put it on `claude/dev` because
+the gate was already running on the tree to be merged.
+
+**4. The runner did not finish, again.** All 109 bugs, one at a time,
+beside the gate: the unchanged core passed every check, 19 of 19 were
+caught (18 by the official tests, 1 by the directed tests), the
+twentieth was item 3, and then **the machine was restarted** (03:07
+UTC) under it and under the gate. I did not start it again: the second
+gate ran alone. **89 bugs have not been through the runner on the core
+as it now is**, among them the six of the stores' change, the six of
+the memory model and the three of item 2 (each of those was tried by
+hand, as said).
+
+**5. The gate.** GATE_PARAGRAPH
+
+**6. On a branch, not merged: `claude/wip-ooo-sb`, a store buffer**
+(`docs/OOO.md`, "X4: the plan", "Then, in this order", 1). A store that
+is known and whose line the data cache has words of retires into a
+buffer of eight and is written to the bus afterwards, one a cycle,
+without waiting for answers; the memory model there is a line of
+registers (one request a cycle, each answer `MEM_LAT` + 1 cycles
+later). The testbench's rule for those stores is turned round: a
+retired store must be followed by exactly its write, in order, before
+anything else goes on the data bus. At four cycles of latency Dhrystone
+goes from 401.6 to 343.8 cycles a run (1.656 DMIPS/MHz), `towers` from
+6,087 to 3,682, `rsort` from 151,173 to 88,001, CoreMark from 220,404
+to 212,911; on the ideal memory nothing to speak of (`rsort` and
+`qsort` half a percent worse, inside their budgets). By hand on
+Verilator it passed the official, directed and random tests, with wait
+states, at latency 3, and the supervisor build's official, directed and
+paging tests; **that was before its last change** (a store that can go
+into the buffer is no longer sent to the bus a cycle ahead), and since
+then only the official and directed tests with and without wait states
+and the directed tests at latency 3 have been run again. It has a directed test
+(`ooo_store_buffer.S`) and 13 injected bugs: by hand 11 fail something,
+three of them only that test and only with wait states, after I
+reworked the test twice because four had survived it; the other two
+change no result and are for the budgets, which I lowered there and did
+not try the two against. **Not run on it: `make ooo` whole, Icarus
+beyond the official tests at latency 3, the runner, the gate.** It is
+the next run's first merge, and it brings item 3's test.
+
+Why Dhrystone is still far from 235.8 there (counters in a copy): in
+41,335 of 276,513 cycles the head of the reorder buffer is a load over
+two words waiting to be done at retirement, two requests each. This
+repo's string functions read a word at a time from wherever a string
+starts.
+
+**7. A benchmark I wrote and threw away.** For item 2's third bug I
+wrote a loop of stores, expecting the bug to double its time. It did
+not change it: such a loop takes three cycles an iteration on this core
+whatever the stores do, because a jump predicted taken costs the words
+fetched behind it (no branch target buffer). That is a finding about
+the front end, and it is in `docs/OOO.md` as such.
+
+### What was done
+
+- Merged `claude/wip-ooo-stores` (a store's address before its data;
+  the issue queue's size and the number of physical registers as
+  switches; `ooo_store_split.S`; six injected bugs; budgets lowered).
+- `rtl_ooo/ooo_memlat.v` (new), `rtl_ooo/rv32_core.v`: the two models at
+  the buses, switches `OOO_MEM_LAT` and `OOO_EARLY`. `tb/tb_memlat.v`
+  (new). `tb/tb_top.v`: the rule about requests and the latency (the
+  out-of-order core only; nothing changes for the pipeline).
+- `tests/directed/ooo_icache_modes.S` (new; it runs on the pipeline's
+  supervisor build too).
+- `Makefile`: `ooo-late`, `ooo-memlat` (both in `make ooo`), the
+  benchmarks at latency 3 in `ooo-bench`, `ooo-bench-lat`.
+  `scripts/run_mutants.py`: the two builds among the out-of-order
+  core's checks. `tests/perf_budget.txt`: `ooo-lat3`.
+- `tests/ooo_mutants.txt`: six for the memory model (109 in all); five
+  fragments ported to renamed signals, with the same meaning.
+- `docs/OOO.md`: "A memory with a latency", "Injected bugs", "Figures",
+  "X4: the plan". README, ROADMAP.
+
+### Next
+
+1. **Merge `claude/wip-ooo-sb`** (item 6): `make ooo` whole, then the
+   gate, alone on the machine. It mends item 3.
+2. **The runner on all the out-of-order core's bugs**, alone on the
+   machine, detached (`setsid nohup`), to its end for once: 89 are owed
+   and the store buffer adds 13.
+3. Loads over two words from the cache (item 6), the refill of whole
+   lines, then the second level and the prefetcher: `docs/OOO.md`, "X4:
+   the plan".
+4. The machine was restarted under this run at 03:07 and under the last
+   one at 23:41. Start long jobs detached and keep what they print in
+   files; nothing else survives.
+
 ## 2026-12-08 - eighteenth scheduled run: a data cache for the out-of-order core (2.4 DMIPS/MHz, 5.1 CoreMark/MHz), and the wide core's injected bugs run at last: 46 of the 49 tried are caught, 3 are not, 48 are still to run
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not

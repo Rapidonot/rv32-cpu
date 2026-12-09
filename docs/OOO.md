@@ -175,9 +175,7 @@ the cache takes.
 
 ### Stores: the address first
 
-*(Eighteenth run. On the branch `claude/wip-ooo-stores`, not on
-`claude/dev`: it has passed the official, directed and random tests on
-Verilator, with and without wait states, and nothing else yet.)*
+*(Written in the eighteenth run, merged in the nineteenth.)*
 
 A store used to wait in the issue queue until both its registers were
 there, and until then nothing was known about it: every load behind it
@@ -204,6 +202,45 @@ address late, a store over two words, a load that takes bytes from two
 stores. Six injected bugs (`st_*`); five are caught by the official or
 directed tests, tried by hand; the sixth (`st_address_waits_for_data`,
 the old behaviour) changes no result and is the budgets' to catch.
+
+### A memory with a latency
+
+*(Nineteenth run.)* Every figure of this core before this run was
+measured with the SoC's memory as it is: it answers in the cycle after
+a request. `rtl_ooo/ooo_memlat.v` is a model of a slower one. It stands
+inside the core's module, between each of the two buses and the logic
+that reads their answers, and hands every answer on `MEM_LAT` cycles
+after the bus gave it (`-DOOO_MEM_LAT=n`; 0, the default, is wires). So
+with `MEM_LAT` = 3 the memory answers four cycles after a request, on
+the instruction bus and on the data bus alike, for reads and writes. It
+is not part of the core and is inside it only because the SoC's files
+are what the board designs are built from and must not change for this
+core. Devices answer later too, which changes nothing they do.
+
+What it is not: a line of words is still fetched one request at a time,
+each paying the whole latency; a real memory gives the rest of a line
+right behind its first word. That belongs to the next steps.
+
+What checks it. That the model takes exactly the cycles it says is
+nothing a program can show, so it has a test of its own
+(`tb/tb_memlat.v`, on both simulators, in `make ooo-memlat`: 300 answers
+at each of the latencies 0, 1, 2, 3 and 29). That the core's buses go
+through the model is checked by the testbench on every run of a build
+with a latency: no request may follow an answer sooner than the latency
+allows. `make ooo-memlat` then takes the core with `MEM_LAT` = 3 through
+the official tests on both simulators and the directed and random tests
+with and without wait states; `make ooo-bench` measures the benchmarks
+at 3 against budgets of their own (`ooo-lat3` in
+`tests/perf_budget.txt`). Six injected bugs (`ml_`): tried by hand, the
+four inside the model fail its own test and the two that take a bus
+past the model fail the official tests (17 and 78 of 78) by the
+testbench's rule; none has been through the runner yet.
+
+`make ooo-bench-lat LAT=n` (not in the gate) measures at any latency.
+What the core as it is on `claude/dev` does ("Figures" has the table):
+at 3 Dhrystone takes 401.6 cycles a run against 235.8, at 29 it takes
+2,144. Most of that is stores: each is written to the bus before it
+retires and waits for the answer.
 
 ## Branch prediction
 
@@ -464,7 +501,8 @@ speculative would be caught only by the new check on the address.
 
 `make ooo`, which `make check` runs. In the eighteenth run, on the
 wide core with the data cache, it printed, with nothing failing (the
-numbers are that run's):
+numbers are that run's; in the nineteenth it passed again, with 71
+directed tests, and the two builds marked as new):
 
 | part of `make ooo` | what passed |
 |---|---|
@@ -474,10 +512,12 @@ numbers are that run's):
 | `stall` | all of the above again with random bus wait states, on both simulators (the random programs: 657,454 instructions, 20,740 interrupts) |
 | `mulslow norvc` | official, directed and random again with the four-bit multiplier and no branch prediction, and on a build without C with the one-bit multiplier (77 official, 72 directed, 200 random) |
 | `smode` | the supervisor build: 146 of 146 official tests (with the `v` environment), 69 directed, 200 random programs, 200 random paging programs (1,842,611 instructions, 33,052 interrupts) with and without wait states, on both simulators; on Verilator again with a TLB of two entries |
-| `ooo-rob64` | new: the core with a reorder buffer of 64 entries: the 78 official tests on both simulators, 70 directed and 200 random programs with and without wait states on Verilator |
+| `ooo-rob64` | the core with a reorder buffer of 64 entries: the 78 official tests on both simulators, the directed and 200 random programs with and without wait states on Verilator |
+| `ooo-late` | new in the nineteenth run: the core that acts on a mispredicted branch only when it retires (`OOO_EARLY=0`), through the same as `ooo-rob64` |
+| `ooo-memlat` | new in the nineteenth run: the memory model's own test on both simulators, then the core with every answer three cycles later, through the same as `ooo-rob64` |
 | `soc-test` | the four C programs on the SoC, with and without compressed code, UART output compared (`strtest` on Icarus: 1,126,804 clock cycles) |
 | `ooo-bench` | Dhrystone, CoreMark, the eight small benchmarks and `calls` with verified results, cycle counts within the budgets `ooo` and `ooo-fast` of `tests/perf_budget.txt` |
-| `ooo-os` | the operating system on the SoC with this core: the 21 kernel tests (23,078,369 clock cycles), the boot, the 7 sessions typed at its shell and the 5 sets of pictures (115 pictures) that are run on the RTL, each as expected |
+| `ooo-os` | the operating system on the SoC with this core: the 21 kernel tests (22,777,035 clock cycles in the nineteenth run), the boot, the 7 sessions typed at its shell and the 5 sets of pictures (115 pictures) that are run on the RTL, each as expected |
 
 (The random programs' instruction counts differ from the one-wide
 core's. Interrupts are timed in clock cycles there, so a core that is
@@ -496,6 +536,65 @@ anything on a netlist, and the formal checks (riscv-formal runs on
 `rtl_ooo/`; `scripts/run_mutants.py --ooo --first` builds the core with
 each and requires one of its checks to fail). `make check` itself only
 checks that all of them still apply.
+
+**Nineteenth run: what became of the three survivors, one more
+survivor found, and the runner cut off again.** There are 109 bugs in
+the list now (97, six that came with the stores' change, six for the
+memory model).
+
+- `f_cache_any_mode` was a missing test. Nothing fetched one address in
+  two privilege modes without a change of protection or translation
+  between (every such change empties the cache). `tests/directed/
+  ooo_icache_modes.S` does: a block machine mode may run and the modes
+  below may not (PMP), then one megapage mapped twice, for user and for
+  supervisor mode, run by the one and asked for by the other. By hand
+  (the bug in a copy of the core, the supervisor build's directed
+  tests): that test fails and the other 70 pass. Not yet through the
+  runner.
+- `o_wide_behind_dropper` could not do harm in the core as built, and
+  that is now shown, not assumed: with `EARLY` = 1 nothing that retires
+  normally has executed instructions behind it to drop (a mispredicted
+  branch has dropped them when it executed, and behind a CSR
+  instruction, a return from a trap, SFENCE.VMA or FENCE.I nothing is
+  taken in). With `EARLY` = 0, a parameter the core had and no check
+  built, wrong-path instructions do stand behind a retiring branch. The
+  core with `EARLY` = 0 passed all its tests as it was; with the bug it
+  fails 24 of the 78 official tests. `make ooo-late`, in `make ooo` and
+  among the runner's checks, is that build.
+- `o_wide_store_sent_for_wrong` changes no result (the store is sent a
+  cycle later than it could be). With the stores' change merged, the
+  budget of `rsort` catches it: 78,552 cycles against 70,917, by hand
+  (`scripts/bench.py --config ooo` on a copy with the bug). A benchmark
+  I wrote for it (a loop of stores) did not tell the two cores apart
+  and is not in the tree: such a loop takes three cycles an iteration
+  here for want of a branch target buffer, whatever the stores do.
+- **A new survivor: `o_early_load_survives`** (a speculative read that
+  is on the bus when a mispredicted branch drops its load still
+  delivers). On the wide core with the data cache it passed the
+  official, directed and random tests with and without wait states,
+  both other multipliers, the supervisor build, the builds with 64
+  entries, with `EARLY` = 0 and with the latency, and the budgets; the
+  machine was restarted while the SoC's programs ran. By hand
+  afterwards: `ooo_wrong_path_load`, the test written for this bug,
+  passes with it at wait-state seeds 0 to 8. On the one-wide core seeds
+  1 to 5 caught it. Counted in a copy of the core: with the data
+  cache the test's dropped loads are answered from it after the first
+  case (they all read the same three words), so no read is on the bus
+  when the branch executes. **The test is mended on the branch
+  `claude/wip-ooo-sb`, not on `claude/dev`**: there the dropped loads
+  read other words in every case and the cases of a kind share one
+  target, which the instruction cache then has; the bug fails it again,
+  with wait states only, as before (tried by hand on that branch's
+  core). Until that branch is merged the bug is caught by nothing
+  here.
+- The runner (`--ooo --first -j 1`, all 109, beside the gate): the
+  unchanged core passed every check, then **19 of 19 caught** (all X1's
+  older ones: 18 by the official tests, 1 by the directed tests), the
+  twentieth was the survivor above, and then the machine was restarted
+  (03:07 UTC) under the runner and the gate. **89 have not been through
+  the runner on the core as it now is**, among them the six of the
+  stores' change, the six of the memory model and the three former
+  survivors.
 
 **Eighteenth run, on the wide core with the data cache: 49 of the 97
 through the runner, 46 caught, 3 survive. The other 48 have not been
@@ -616,7 +715,8 @@ SoC's RAM as it is built, and it is kinder than any memory a core of
 this kind would really have; a model with a stated latency is still to
 come (roadmap X4), and these figures will not survive it unchanged.
 The instruction cache and, since the eighteenth run, the data cache
-stand in front of that memory.
+stand in front of that memory. **Since the nineteenth run the same
+figures exist for a memory that takes longer** (below the table).
 
 | | pipeline | out-of-order, X1 (fifteenth run) | + branch prediction (sixteenth run) | four wide (seventeenth run) | **+ data cache (now)** |
 |---|---|---|---|---|---|
@@ -626,6 +726,26 @@ stand in front of that memory.
 | CoreMark, cycles per iteration (not a reportable score: the run is too short) | 393,567 | 343,834 | 327,023 | 218,868 | **194,491** |
 | CoreMark, iterations/s per MHz | 2.541 | 2.908 | 3.058 | 4.569 | **5.142** |
 
+**Nineteenth run:** with a store's address taken before its data
+("Stores: the address first", merged) the last column is 235.8 cycles a
+run, 2.413 DMIPS/MHz, and CoreMark 189,542 cycles an iteration, **5.276
+iterations/s per MHz**. And with the memory model ("A memory with a
+latency"; `make ooo-bench` for 4 cycles, `make ooo-bench-lat LAT=n` for
+the others):
+
+| the memory answers after | Dhrystone, cycles per run | DMIPS/MHz | CoreMark, cycles per iteration | iterations/s per MHz |
+|---|---|---|---|---|
+| 1 cycle (the SoC's memory as it is) | 235.8 | 2.413 | 189,542 | 5.276 |
+| 4 cycles | 401.6 | 1.417 | 220,404 | 4.537 |
+| 10 cycles | 793.6 | 0.717 | 308,414 | 3.242 |
+| 30 cycles | 2,144.0 | 0.265 | 621,185 | 1.610 |
+
+At four cycles the core is ahead of the pipeline on an ideal memory by
+a fifth on Dhrystone; at ten it is behind it. Nothing in the core has
+been built for a slow memory yet: every store waits at the head of the
+reorder buffer for the answer to its write, and every word that is not
+in a cache costs a request of its own.
+
 The pipeline's and the last column are this tree's (`make bench`, `make
 ooo-bench`; CoreMark runs 100 iterations since the seventeenth run,
 because 40 fell under CoreMark's own ten-second rule on the wide core);
@@ -633,21 +753,20 @@ the columns between are what those runs measured on the core as it
 then was (the first two with 40 iterations), and can be had again with
 the switches in "X4: the plan and what each step gained".
 
-Cycles per instruction on the small benchmarks: `multiply` 0.46,
-`rsort` 0.51, `qsort` 0.64, `spmv` 0.68, `towers` 0.76, `memcpy` 0.80,
-`median` 0.82, `vvadd` 0.88, and `calls`, which is made of branches
-nobody can predict, 1.17. `memcpy` and `vvadd` are where they were
-before the data cache: they read memory they have not read before, and
-are held by the bus, which carries one word a cycle for a loop that
-needs a read and a write for every word.
+Cycles per instruction on the small benchmarks, on the ideal memory:
+`rsort` 0.41, `multiply` 0.46, `qsort` 0.64, `vvadd` 0.64, `spmv` 0.68,
+`towers` 0.76, `memcpy` 0.80, `median` 0.81, and `calls`, which is made
+of branches nobody can predict, 1.17. `memcpy` reads memory it has not
+read before and is held by the bus, which carries one word a cycle for
+a loop that needs a read and a write for every word.
 
-With the single-cycle multiplier (`ooo-fast`): Dhrystone 232.9 cycles a run, 2.444
-DMIPS/MHz (the pipeline: 479.1, 1.188); CoreMark 151,266 cycles an
-iteration, 6.611 iterations/s per MHz, against the pipeline's 346,587
-and 2.885.
+With the single-cycle multiplier (`ooo-fast`), on the ideal memory:
+Dhrystone 232.8 cycles a run, 2.444 DMIPS/MHz (the pipeline: 479.1,
+1.188); CoreMark 149,386 cycles an iteration, 6.694 iterations/s per
+MHz, against the pipeline's 346,587 and 2.885.
 
-The operating system's 21 kernel tests take 23,078,369 clock cycles with
-this core (24,232,983 before the data cache, 31,473,775 one wide with
+The operating system's 21 kernel tests take 22,777,035 clock cycles with
+this core (23,078,369 before the stores' change, 24,232,983 before the data cache, 31,473,775 one wide with
 branch prediction, 32,741,141 before it) and 32,805,161 with the pipeline.
 
 ## Size
@@ -795,9 +914,30 @@ the bus carries one word a request.
 |---|---|---|---|---|
 | the wide core as above | `OOO_DCACHE=0` | 256.8 | 218,868 | |
 | **+ a data cache** ("The data cache") | the default on `claude/dev` | **235.9** | **194,491** | **yes: Dhrystone 8% fewer cycles, CoreMark 11%; `towers` 31%, `rsort` 29%, `qsort` 22%, `median` 16%; `memcpy`, `vvadd`, `multiply` nothing** |
-| + a store's address before its data ("Stores: the address first") | on `claude/wip-ooo-stores` | 235.8 | 189,542 | to be merged when it has been through the gate: CoreMark 2.5%, `rsort` 20% (86,638 to 69,527 cycles), `vvadd` 28% (2,136 to 1,542) |
+| **+ a store's address before its data** ("Stores: the address first") | the default on `claude/dev` since the nineteenth run | **235.8** | **189,542** | **yes: CoreMark 2.5%, `rsort` 20% (86,638 to 69,527 cycles), `vvadd` 28% (2,136 to 1,542)** |
 | a larger window on top of that: reorder buffer 64, issue queue 32 | `-DOOO_ROB_BITS=6 -DOOO_IQ_SIZE=32` (the queue's size is a switch only on that branch) | 221.9 | 194,121 (before the stores' change) | not as a default: CoreMark 0.2%, Dhrystone 6%, `calls` 6%; with 128 physical registers as well Dhrystone was 227.9, and with those and the queue left at 16 it was 241.9, worse than the default. Nothing here says the window is what is short |
 | reorder buffer 128, 256 registers, issue queue 64 | `-DOOO_ROB_BITS=7 -DOOO_PREG_BITS=8 -DOOO_IQ_SIZE=64`, Verilator with `--unroll-count 512` | 221.9 | 192,360 (before the stores' change) | no: `spmv` 9%, CoreMark 1% |
+
+**A memory with a latency** (nineteenth run; "A memory with a
+latency"). The same core, `-DOOO_MEM_LAT=n`: every answer on both buses
+n cycles later.
+
+| memory answers after | switches | Dhrystone | CoreMark | |
+|---|---|---|---|---|
+| 1 cycle (all rows above) | the default | 235.8 | 189,542 | |
+| 4 cycles | `-DOOO_MEM_LAT=3` | 401.6 | 220,404 | `towers` 2,849 to 6,087 cycles, `vvadd` 1,542 to 3,996, `rsort` 69,527 to 151,173, `memcpy` 16,088 to 32,191 |
+| 10 cycles | `-DOOO_MEM_LAT=9` | 793.6 | 308,414 | |
+| 30 cycles | `-DOOO_MEM_LAT=29` | 2,144.0 | 621,185 | `memcpy` 241,257, twelve cycles an instruction |
+| 4 cycles, **with a store buffer** (on the branch `claude/wip-ooo-sb`, not through `make ooo` or the gate) | `-DOOO_MEM_LAT=3` there | 343.8 | 212,911 | `towers` 3,682, `rsort` 88,001, `spmv` 709,516 to 629,772; with 1 cycle 235.8 and 189,522, `rsort` and `qsort` half a percent worse |
+
+Where Dhrystone's cycles go at 4 cycles with the store buffer (counters
+in a copy of the core, the whole program): of 276,513 cycles the head of
+the reorder buffer was a load waiting to be done at retirement in
+41,335. Those are loads over two words (this repo's string functions
+read a word at a time from wherever the string starts): 11,141 of them,
+each two requests on the bus. A load over two words answered from the
+cache is the next thing to try for Dhrystone; for `memcpy` and `vvadd`
+it is the refill of a line.
 
 With the single-cycle multiplier: the data cache 232.9 and 151,266
 (2.444 DMIPS/MHz, 6.611 CoreMark/MHz); with the stores' change 232.8
@@ -834,10 +974,11 @@ side.
 
 **What is still owed on the wide core:**
 
-1. **Tests for the three injected bugs that survive** ("Injected
-   bugs"), and the 48 that have not been through the runner on the wide
-   core (`python3 scripts/run_mutants.py --ooo --first`, with `--match`
-   for the ones not yet run).
+1. **Injected bugs** ("Injected bugs"): `o_early_load_survives` is
+   caught by nothing on `claude/dev` (the mended test is on
+   `claude/wip-ooo-sb`); and the runner over the 89 that have not been through it on
+   the core as it now is (`python3 scripts/run_mutants.py --ooo
+   --first`; alone on the machine it should take about two hours).
 2. Its size. `make ooo-synth-stat` was tried on it in the eighteenth
    run: yosys (the WebAssembly build this project installs) stopped
    with an exception after 28 minutes, with the two caches and the
@@ -846,22 +987,36 @@ side.
 
 **Then, in this order** (as the eighteenth run left it):
 
-1. **Merge `claude/wip-ooo-stores`** ("Stores: the address first"): it
-   needs `make ooo` whole, its six injected bugs and the ported ones
-   through the runner, and the gate.
-2. **A memory that is not ideal.** Everything measured so far has a
-   memory that answers in the next cycle. A model with a stated latency
-   behind the caches, in the testbench and the SoC, with the refill of a
-   whole line in one request (the bus carries one word a request today,
-   which is what holds `memcpy` and `vvadd`), then a second-level cache
-   and a stride prefetcher. The figures will fall when the memory
-   becomes real, and the table must then show both. With it: stores
-   leaving the reorder buffer into a buffer that writes them afterwards,
-   so that they retire several a cycle; the testbench's rule for writes
-   must then be turned round (today a write on the bus is matched with
-   the instruction that retires after it; then, a retired store must be
-   followed by its write, in order). And a cache hit that takes more
-   than the cycle the address is formed in.
+1. **The store buffer, on `claude/wip-ooo-sb`** (nineteenth run; not
+   through `make ooo` or the gate). A store that is known (one word,
+   translated, permitted) and whose line the data cache has words of
+   retires into a buffer of eight and is written to the bus afterwards,
+   one a cycle, without waiting for answers; the memory model there is
+   a line of registers (a memory that takes a request a cycle and
+   answers each `MEM_LAT` + 1 cycles later, in order), and while the
+   buffer holds anything nothing else of the core's goes on the data
+   bus. The testbench's rule is turned round for those stores (a retired
+   store must be followed by exactly its write, in order, before any
+   other request). By hand on Verilator it passed the official,
+   directed and random tests, with wait states, at latency 3, and the
+   supervisor build's, before its last change (a store that can go into
+   the buffer is not sent ahead); since then the official and directed
+   tests with and without wait states, and the directed ones at latency
+   3. It has a directed test (`ooo_store_buffer.S`)
+   and 13 injected bugs. By hand, each bug on a copy of the core
+   through the official and directed tests with and without wait states
+   and the directed tests at latency 3: 11 fail something, three of
+   them only that test and only with wait states, after the test was
+   reworked twice because four had survived it; the other two change no
+   result and are the budgets' to catch, which has not been tried. To
+   do: the budgets at latency 3 measured again, `make ooo` whole, the
+   runner, the gate, and this document's section on it.
+2. **The rest of a memory that is not ideal**: the refill of a whole
+   line (the model must then give the words of a line one a cycle
+   behind the first), loads over two words from the cache (the table
+   above says why), then a second-level cache and a stride prefetcher.
+   And a cache hit that takes more than the cycle the address is formed
+   in.
 3. A second load a cycle. Tried as a sketch in the eighteenth run, on
    top of the stores' change, without translation or PMP for the second
    one (so: machine mode only, and not kept anywhere): Dhrystone 235.8
