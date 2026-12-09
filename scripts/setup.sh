@@ -124,11 +124,30 @@ web_tools() {
         echo "setup: STILL MISSING: node with playwright; 'make web-test' will fail"
 }
 
+# For 'make linux' and 'make linux-boot' (ROADMAP L1): LLVM 15 (clang, lld;
+# OpenSBI wants a position-independent link that Ubuntu's riscv64 elf binutils
+# cannot do), flex, bison and bc for the kernel's build, dtc. Ubuntu 24.04
+# apt (2026-12-09, backup run). Not part of the gate.
+linux_tools() {
+    if ! { [ -x /usr/lib/llvm-15/bin/clang ] && [ -x /usr/lib/llvm-15/bin/ld.lld ] && have flex && have bison &&
+           have bc && have dtc; }; then
+        if have apt-get; then
+            local sudo=""
+            [ "$(id -u)" -ne 0 ] && have sudo && sudo="sudo"
+            $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq clang-15 lld-15 llvm-15 flex bison bc \
+                device-tree-compiler >/dev/null 2>&1
+        fi
+    fi
+    { [ -x /usr/lib/llvm-15/bin/clang ] && have flex && have bison && have bc && have dtc; } ||
+        echo "setup: note: LLVM 15, flex, bison, bc or dtc missing; 'make linux' will not work"
+}
+
 if [ -z "$(missing)" ]; then
     optional
     formal_tools
     fpga_tools
     web_tools
+    linux_tools
     echo "setup: all tools present"
     exit 0
 fi
@@ -154,4 +173,5 @@ optional
 formal_tools
 fpga_tools
 web_tools
+linux_tools
 echo "setup: all tools present"

@@ -1,0 +1,12 @@
+## Typed at Linux's shell by scripts/linux_boot.py (make linux-boot), each
+## line after the prompt '$' and then silence; notation as os/tests/sessions.
+uname
+ls /
+cat /proc/cpuinfo
+mkdir /tmp/here
+cd /tmp
+ls
+pwd
+echo hello from Linux
+nosuchthing
+poweroff

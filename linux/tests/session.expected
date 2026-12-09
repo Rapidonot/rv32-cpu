@@ -1,0 +1,34 @@
+Run /init as init process
+
+init: Linux is up; this is linux/init/init.c, not BusyBox. Type help.
+$ uname
+Linux (none) 6.12.0 riscv32
+$ ls /
+dev
+proc
+sys
+tmp
+init
+$ cat /proc/cpuinfo
+processor	: 0
+hart		: 0
+isa		: rv32imac_zicsr_zifencei_zca
+mmu		: sv32
+mvendorid	: 0x0
+marchid		: 0x0
+mimpid		: 0x0
+hart isa	: rv32imac_zicsr_zifencei_zca
+
+$ mkdir /tmp/here
+$ cd /tmp
+$ ls
+here
+$ pwd
+/tmp
+$ echo hello from Linux
+hello from Linux
+$ nosuchthing
+nosuchthing: not found
+$ poweroff
+init: powering off
+[<t>] reboot: Power down

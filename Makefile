@@ -157,7 +157,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: web web-test ooo ooo-rob64 ooo-late ooo-memlat ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-memlat ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -258,6 +258,17 @@ OS_MAX_CYCLES ?= 400000000
 # a disk that the model and the testbench provide (-GDISK=1 is not needed:
 # tb_soc always has one, empty without +disk). On the RTL with fewer cuts.
 OS_FS_RTL_CUTS ?= 12
+# Linux (ROADMAP L1, linux/): OpenSBI and Linux 6.12 fetched at fixed
+# commits into build/linux/src and built with LLVM (scripts/linux_build.py);
+# linux-boot boots them on the reference model and on the RTL (32 MiB of
+# RAM) and types linux/tests/session.txt at the shell. Not in check yet:
+# the shell is linux/init/init.c, not BusyBox (PROGRESS.md, Blocked).
+linux:
+	python3 scripts/linux_build.py
+
+linux-boot:
+	python3 scripts/linux_boot.py
+
 # The reference model in a web page (ROADMAP S6, web/): build/web/index.html,
 # one self-contained file that boots the operating system with a terminal and
 # the framebuffer. Needs Emscripten (scripts/setup.sh).
