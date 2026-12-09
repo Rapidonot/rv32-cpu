@@ -16,12 +16,13 @@ with yosys' simulation models of the Gowin cells, instead of the RTL.
               and survive; then sw/tiny is loaded and run, the reset button
               is pressed, the loader must be back, and --prog (default
               hello) is loaded and must produce its expected.txt and LEDs.
---test session  --prog is loaded and the lines of its uart_in.txt are typed
-              at it the way a person would: a byte at a time with a pause
-              after each, and after each line a pause long enough for the
-              answer expected.txt gives, at the board's bit rate, plus a
-              margin (the board's receiver holds one byte, so typing into a
-              program that is still printing loses bytes, and the test
+--test session  --prog is loaded and the lines of its uart_in.txt are sent
+              to it, each line's bytes back to back at the full bit rate (as
+              a terminal sends a pasted or buffered line), and after each
+              line a pause long enough for the answer expected.txt gives, at
+              the board's bit rate, plus a margin (the board's receiver
+              holds one byte, so a program that does not keep up, or input
+              sent while it is still printing, loses bytes, and the test
               fails). For sw/monitor, the board demo (ROADMAP S7).
 """
 import argparse
@@ -145,8 +146,7 @@ def main():
         byte_time = 10 * (int(synth_uart_div()) + 1)
         for n, line in enumerate(typed):
             script.append(pause(len(answers[n]) * byte_time + MARGIN))
-            for ch in line.encode("latin-1") + b"\n":
-                script += [ch, pause(byte_time)]
+            script += list(line.encode("latin-1") + b"\n")
         script.append(pause(len(answers[-1]) * byte_time + MARGIN))
     else:
         script += list(frame(tiny)) + WAIT_LINE + WAIT_LINE + [ord("q")]

@@ -43,32 +43,52 @@ uint32_t trap_handler(uint32_t mcause, uint32_t mepc, uint32_t mtval) {
     exit(254);
 }
 
-static int getch(void) {
-    uint32_t v;
-    do v = UART_RXDATA; while (v & UART_RX_EMPTY);
-    return (int)(v & 0xff);
+/* Reading a line. The UART holds one received byte, and a byte takes as
+ * long to send as to receive, so echoing with putchar (which waits for the
+ * transmitter) would let a line that arrives back to back overrun the
+ * receiver. The echo goes into a queue instead, sent a byte at a time
+ * whenever the transmitter is free, while the receiver is polled. */
+#define UART_TX_BUSY 0x80000000u
+static char echo_q[256];
+static unsigned echo_head, echo_tail;   /* free-running; the queue holds tail - head bytes */
+
+static void echo(char c) {
+    if (echo_tail - echo_head < sizeof echo_q) echo_q[echo_tail++ % sizeof echo_q] = c;
+}
+
+static void echo_some(void) {
+    if (echo_head != echo_tail && !(UART_TXDATA & UART_TX_BUSY))
+        UART_TXDATA = (uint8_t)echo_q[echo_head++ % sizeof echo_q];
 }
 
 static void read_line(void) {
     int n = 0;
     for (;;) {
-        int c = getch();
+        uint32_t v = UART_RXDATA;
+        if (v & UART_RX_EMPTY) {
+            echo_some();
+            continue;
+        }
+        int c = (int)(v & 0xff);
         if (c == '\r' || c == '\n') {
-            putchar('\n');
+            echo('\n');
             break;
         }
-        if ((c == 8 || c == 127)) {
+        if (c == 8 || c == 127) {
             if (n > 0) {
                 n--;
-                printf("\b \b");
+                echo('\b');
+                echo(' ');
+                echo('\b');
             }
             continue;
         }
         if (c >= ' ' && c < 127 && n < (int)sizeof line - 1) {
             line[n++] = (char)c;
-            putchar(c);
+            echo((char)c);
         }
     }
+    while (echo_head != echo_tail) echo_some();
     line[n] = 0;
 }
 

@@ -191,6 +191,39 @@ answers; Ctrl-C leaves).
 | The upload answers `C` (sum does not match) or `T` (timeout) | Bytes are lost or damaged on the way in. Try again; if it persists, it is the receive path at speed or RAM writes. Step 3 passing makes RAM less likely |
 | `K`, then nothing, or garbage, or it stops part way | The program was loaded and started and then went wrong: RAM contents, or the processor. Try `january/programs/tiny.bin` (86 bytes: prints `tiny`, lights three LEDs, waits for one key, ends; it uses no RAM beyond itself). If `tiny` works and `hello` does not, write down exactly where `hello`'s output stops: each of its lines tests one thing (`sw/hello/hello.c`) |
 
+### Something to show someone (after step 4)
+
+The monitor, a small command line with a few programs (`sw/monitor`;
+ROADMAP S7, begun). With the step 4 bitstream loaded, press reset, then:
+
+```
+scripts/upload.py PORT --bin january/programs/monitor.bin --no-terminal
+screen PORT 115200
+```
+
+(`screen` rather than `upload.py`'s own terminal, which echoes what you
+type itself and sends whole lines.) Press Enter: the prompt `> ` appears
+(the greeting went out before `screen` was open). Type `help`. Worth showing: `mandel` (the Mandelbrot
+set in characters), `life` (a glider gun, 30 generations), `primes 100`,
+`hanoi 4`, `cycles primes 20000` (how many clock cycles and instructions
+that took), `leds 2a`, `buttons` (hold the user button down and run it
+again), `peek 0` (an access fault, reported and survived). `exit` stops
+it; reset brings back the bootloader. `sw/monitor/expected.txt` is a
+whole session as the simulation of this very design produced it.
+
+What it is not: the operating system of the simulations (processes,
+files, a shell with pipes, paging, Lua) and Linux need far more memory
+than the board's 32 KiB and supervisor mode, which the board build leaves
+out; none of that runs on this board. The monitor is one program in
+machine mode. It does not start by itself at power-on yet: a bitstream
+that does is the rest of S7.
+
+| If | Likely cause, and where to look |
+|---|---|
+| Upload works (`K`), Enter gives nothing | `screen` opened on the wrong port, or the program stopped: try `tiny.bin` and `hello.bin` as in step 4 |
+| Typed characters appear twice, or not at all | The terminal's local echo: the monitor echoes what it receives, so turn local echo off (screen does not echo) |
+| Characters lost when pasting several lines | Expected: the UART holds one received byte, and the monitor does not read while it prints an answer. One line at a time is fine, typed or pasted (the simulation sends each line at full speed) |
+
 ### If step 4 fails: three fallbacks
 
 Each is the step 4 design with one thing changed, loaded and used the same
