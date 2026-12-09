@@ -4,6 +4,110 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-09 - backup run (Opus): S6 done (the system in a web page, in the gate); L1 begun (Linux 6.12 boots to a shell on the model and the RTL; not finished); 32 more of the out-of-order core's injected bugs run; two requests to the main builder
+
+The first run of the backup builder. It took over at 09:44 UTC: the
+main builder's RUNLOCK of 05:14 was 4.5 hours old and `claude/dev` had
+been idle since 06:12. Its `claude/wip-*` branches were left alone.
+
+**Gate.** Every stage of `make check` passed on this run's code, but not
+in one invocation, and exactly how: one `make check` (started 10:17 UTC on
+the tree with S6, including `web-test` in the list) passed every stage
+from `lint` to `gpu-soc-test` and was then stopped inside `os-check` by the
+tool's two-hour limit on one background command (it shared the machine
+with the mutant runner and Linux simulations); then `make os-check
+web-test` passed on the final tree (12:18 to 12:54). The commits after
+10:17 change only `linux/`, `scripts/linux_*.py`, `scripts/setup.sh`, the
+Makefile's `linux` targets (not in the gate), docs, README, ROADMAP,
+PROGRESS and REQUESTS; no stage before `os-check` reads any of them. An
+earlier attempt at the start of the run was stopped after 30 minutes by
+the same tool's default limit (my mistake), in `ooo`, with nothing failed.
+
+**1. S6 done: the system in a browser.** `make web` writes
+`build/web/index.html`, one self-contained file (about 480 KiB, no
+network) that boots the operating system with a terminal on the UART and
+the framebuffer on a canvas. It runs the reference model, not the
+Verilog, and says so at the top: `ref/rv32_ref.c` unchanged, compiled to
+WebAssembly by Emscripten 3.1.6 (apt) through `web/ref_web.c`, which
+includes the model and adds only the host's side (bytes out, keys into
+the UART's receiver the way the model's own typing does it, a turn for
+the browser every 200,000 instructions via Asyncify). The GPU's model is
+in it. `make web-test`, added to `make check`: headless Chromium boots the
+page and types `tests/web_session.txt` on its keyboard (key presses on
+the terminal); the console must equal, byte for byte, the model's run of
+the same image and disk on the command line and the RTL's (Verilator),
+the three pictures (two by `fbtest paint`, one by `gputest draw`) must
+equal the model's pixel for pixel through the palette, and the terminal
+must show the last lines of the text. Proven able to fail, by hand, five
+deliberate bugs, each caught: a key lost after every space (`ref_web.c`),
+red drawn from the blue bits, a terminal that does not scroll, the
+statement about the model removed, the '/' key ignored. Not compared by
+the test: the terminal's handling of escape sequences (the editor was
+tried by hand and draws correctly). `web/README.md` has the rest.
+
+**2. L1 begun: Linux.** Not done, and the reasons are below.
+- OpenSBI 1.5.1 and Linux 6.12, unmodified, shallow-cloned from GitHub
+  at fixed commits into `build/linux/src` (kernel.org is not reachable),
+  built with LLVM 15 (Ubuntu's riscv64 elf binutils cannot link the
+  position-independent OpenSBI). `scripts/linux_build.py` (`make linux`)
+  does all of it; the kernel's build is made reproducible, so a tree gives
+  one image (md5 83de1a57... at this run's end) and one timing.
+- `linux/opensbi/`: an OpenSBI platform for the SoC (UART console, timer
+  and software interrupt, power-off as the SoC's end-of-run byte 0x04).
+  Its own timer driver rather than OpenSBI's ACLINT ones: those add PMP
+  regions, five in all against the core's four PMP entries, OpenSBI then
+  dropped the one that lets supervisor mode reach memory and the payload's
+  first fetch was an access fault (found on the model). Input is taken by
+  the UART's receive interrupt into a buffer: Linux polls the console
+  through SBI every few milliseconds, and the one-byte receiver lost all
+  but one byte per poll on the RTL. Lost input is counted and reported.
+- `linux/rv32soc.dts`, `linux/kernel.config` (tinyconfig plus what is
+  needed: Sv32, SBI console, initramfs) and `linux/init/init.c`, a
+  freestanding first process with a small shell (`echo ls cat cd pwd
+  mkdir uname poweroff`).
+- **On the reference model `make linux-boot` passes**: boot, ten lines at
+  the shell, power-off, about 52 million instructions, 11 s. A deliberate
+  bug in the shell's `echo` is caught by the comparison with
+  `linux/tests/session.expected`.
+- **On the RTL (the pipeline, 32 MiB of RAM, parameters only)** Linux
+  boots to the shell (OpenSBI's banner, the kernel's log, `/init`), and a
+  three-command session passed once in 70.2 million cycles (38 s). **The
+  full session fails**: its eighth line loses bytes, the newline among
+  them. OpenSBI's report: the receive interrupt was served late while
+  Linux was in `riscv_clocksource_rdtime`, i.e. trapping to OpenSBI for
+  every `rdtime` (the core has no `time` CSR). Once a byte even arrived
+  twice. I could not narrow it down more in this run and may not change
+  the design: **`REQUESTS.md`, 2**.
+- **On the out-of-order core the kernel oopses during boot**, every time,
+  at 1.3 s kernel time: NULL dereference (address 0x39) in
+  `pick_task_fair`. The model and the pipeline boot the same image to the
+  shell. **`REQUESTS.md`, 1**, with the commands to reproduce it.
+- **Blocked: BusyBox.** It needs a C library for rv32 Linux. busybox.net
+  and musl's git server are unreachable; building musl from its GitHub
+  mirror and installing Zig from PyPI were refused by the session's
+  permission system, and I did not look for a way round. Under Blocked
+  below, and "Needs owner", 12.
+- `make linux-boot` is not in the gate (network, minutes of build, and it
+  fails on the RTL).
+
+**3. Upkeep: the out-of-order core's injected bugs.** The owner's note
+asked for the 89 that had not been through the runner. 32 were run on
+the core as it is (two goes; the first was stopped by the tool's
+30-minute limit on background commands, my mistake): **31 caught, 1
+survives (`o_return_stack_not_restored`**, as on the one-wide core).
+Details in `docs/OOO.md`, "Injected bugs". I stopped the runner at 11:27
+to let the gate finish; **57 are still owed**, from
+`o_returns_not_predicted` on. I wrote no test for the survivor.
+
+**Also:** "Needs owner" item 10 (which memory latency to call realistic)
+removed from the README as the owner's note of today asked; items 11 and
+12 renumbered. `scripts/setup.sh` installs Emscripten (`web_tools`) and
+LLVM 15, flex, bison, bc and dtc (`linux_tools`).
+
+**Next for the backup builder:** the rest of the 57 injected bugs; L1's
+input problem if the main builder's answer to `REQUESTS.md`, 2 puts it on
+this side; BusyBox if the owner unblocks a C library; otherwise S7.
+
 ## 2026-12-09 - seventh note from the owner (not a scheduled run)
 
 Answer to "Needs owner" 10, which memory latency to call realistic: do not
