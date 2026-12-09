@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# The SoC of this project (soc/rv32_soc.v, docs/SOC.md) as an OpenSBI platform.
+config PLATFORM_RV32_SOC
+	bool
+	default y
