@@ -101,14 +101,14 @@ ooo-fast calls         185971   # measured 182325
 # The out-of-order core with the memory model at 3: every answer on both
 # buses three cycles later than the SoC's memory gives it (rtl_ooo/ooo_memlat.v;
 # docs/OOO.md, "A memory with a latency"). Nineteenth run.
-ooo-lat3 dhrystone     204819   # measured 200802
-ooo-lat3 coremark    22481205   # measured 22040397
-ooo-lat3 median          5912   # measured 5796
-ooo-lat3 multiply       12242   # measured 12001
-ooo-lat3 qsort          96989   # measured 95087
-ooo-lat3 rsort         154197   # measured 151173
-ooo-lat3 towers          6209   # measured 6087
-ooo-lat3 vvadd           4076   # measured 3996
-ooo-lat3 memcpy         32835   # measured 32191
-ooo-lat3 spmv          723707   # measured 709516
-ooo-lat3 calls         204942   # measured 200923
+ooo-lat3 dhrystone     175332   # measured 171894 (with the store buffer)
+ooo-lat3 coremark    21716972   # measured 21291149 (with the store buffer)
+ooo-lat3 median          5658   # measured 5547 (with the store buffer)
+ooo-lat3 multiply       12242   # measured 12001 (with the store buffer)
+ooo-lat3 qsort          91658   # measured 89860 (with the store buffer)
+ooo-lat3 rsort          89762   # measured 88001 (with the store buffer)
+ooo-lat3 towers          3756   # measured 3682 (with the store buffer)
+ooo-lat3 vvadd           3271   # measured 3206 (with the store buffer)
+ooo-lat3 memcpy         28790   # measured 28225 (with the store buffer)
+ooo-lat3 spmv          642368   # measured 629772 (with the store buffer)
+ooo-lat3 calls         203259   # measured 199273 (with the store buffer)
