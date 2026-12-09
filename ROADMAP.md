@@ -684,7 +684,7 @@ January kit, the docs and the README figures current.
   the same output. Faults injected in the model and in BusyBox's build
   are caught. Not booting: the out-of-order core (`REQUESTS.md`, 1).
 
-- [ ] **S7 - Board build (a demo, kept simple).** The owner wants only this
+- [x] **S7 - Board build (a demo, kept simple).** The owner wants only this
   from the board: a cut-down version of the system that boots on the Tang
   Nano 9K and can be shown to someone. Use the existing board core and SoC
   as they are (machine mode, no paging) and what fits in block RAM: a small
@@ -697,17 +697,17 @@ January kit, the docs and the README figures current.
   step, with honest notes on what the full OS has that this does not.
   *Done when:* it passes in simulation as RTL and as synthesized netlist,
   fits and meets timing, and its bitstream is in `january/`.
-  *Begun 2026-12-09 (backup run, Opus), not done:* `sw/monitor`, a
+  *Done 2026-12-09 (backup run, Opus, third run):* `sw/monitor`, a
   command line with small programs (mandel, life, primes, hanoi, peek and
-  poke with faults survived, LEDs, buttons, cycle counts), in the gate
-  (`make board-demo`): on the SoC as RTL on both simulators, and on the
-  board design's RTL loaded through its bootloader, lines sent at full
-  speed. In the kit as `january/programs/monitor.bin`, for the step 4
-  bitstream (`START_HERE.md`). A design that starts it from its ROM
-  (`tn9k_demo.v`, `scripts/build_romload.py`) passes as RTL but is kept
-  as `docs/wip/s7-demo.patch`: a change under `fpga/` needs `make
-  january`'s rebuild. Not done: the demo's netlist, its bitstream in
-  `january/`, the HDMI picture.
+  poke with faults survived, LEDs, buttons, cycle counts), started by
+  itself from the ROM of `fpga/tangnano9k/tn9k_demo.v`
+  (`scripts/build_romload.py`). `make board-demo`, in the gate: the
+  monitor on the SoC (both simulators), on the plain board design through
+  its bootloader, and on the demo design from power-on with the reset
+  button pressed half-way. Its netlist passes the same session in the same
+  71,478,913 cycles (`make fallback-gate`). 6,179 LUT sites, 16 of 26 block
+  RAMs, 30.53 MHz against 27. `january/bitstreams/step6_demo.fs`, step 6
+  of `START_HERE.md`. Not done: the HDMI picture.
 
 - [ ] **X3 - Chip layout.** Take the pipeline SoC through an
   open-source ASIC flow (OpenROAD/OpenLane or equivalent) on an open

@@ -15,8 +15,9 @@ steps, build their bitstreams, and keep january/bitstreams/ and its manifest.
                               lengths ('gate')
   scripts/january.py gate     only the netlist simulations
   scripts/january.py collect  copy the bitstreams of steps 1 to 3, of the
-                              two board designs ('make synth') and of the
-                              three fallbacks ('make fallback-synth') into
+                              two board designs ('make synth'), of the
+                              three fallbacks and of the board demo
+                              ('make fallback-synth') into
                               january/bitstreams/ and write MANIFEST.txt:
                               commit, checksums, size and timing of each;
                               build the programs for the board into
@@ -68,6 +69,9 @@ BOARD = {
     "fallback_banks": ROOT / "build/fpga-banks",
     "fallback_lut": ROOT / "build/fpga-lut",
     "fallback_slow": ROOT / "build/fpga-slow",
+    # The board demo (fpga/tangnano9k/tn9k_demo.v, ROADMAP S7): sw/monitor
+    # started from the ROM, no program to load ('make fallback-synth').
+    "step6_demo": ROOT / "build/fpga-demo",
 }
 STEP3_OK = re.compile(r"step3 [0-9a-f]{4} RAM=ok   p=- a=0000 g=00000000 w=00000000 "
                       r"FB=ok   p=- a=0000 g=0 w=0 ROM=ok   g=([0-9a-f]{8}) w=\1")
@@ -279,7 +283,9 @@ def git(*args):
 
 
 # What the bitstreams are built from.
-SOURCES = ["rtl", "soc", "fpga", "january/src", "sw/boot", "scripts/synth.py", "scripts/build_boot.py"]
+SOURCES = ["rtl", "soc", "fpga", "january/src", "sw/boot", "scripts/synth.py", "scripts/build_boot.py",
+           # step6_demo's ROM holds the monitor.
+           "sw/monitor", "sw/common", "scripts/build_romload.py"]
 
 
 def collect():

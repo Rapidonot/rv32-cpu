@@ -215,14 +215,41 @@ What it is not: the operating system of the simulations (processes,
 files, a shell with pipes, paging, Lua) and Linux need far more memory
 than the board's 32 KiB and supervisor mode, which the board build leaves
 out; none of that runs on this board. The monitor is one program in
-machine mode. It does not start by itself at power-on yet: a bitstream
-that does is the rest of S7.
+machine mode. To have it start by itself, with no upload, use the
+step 6 bitstream below.
 
 | If | Likely cause, and where to look |
 |---|---|
 | Upload works (`K`), Enter gives nothing | `screen` opened on the wrong port, or the program stopped: try `tiny.bin` and `hello.bin` as in step 4 |
 | Typed characters appear twice, or not at all | The terminal's local echo: the monitor echoes what it receives, so turn local echo off (screen does not echo) |
 | Characters lost when pasting several lines | Expected: the UART holds one received byte, and the monitor does not read while it prints an answer. One line at a time is fine, typed or pasted (the simulation sends each line at full speed) |
+
+### Step 6: the demo on its own (after step 4)
+
+The same monitor, built into the bitstream: it starts by itself at power-on
+and after the reset button, with nothing to upload. Use this one to show
+the board to someone once step 4 and the monitor above have worked.
+
+```
+openFPGALoader -b tangnano9k -m january/bitstreams/step6_demo.fs
+screen PORT 115200
+```
+
+Press the reset button (S1) with `screen` open: the greeting and the
+prompt `> ` appear. Then as above (`help`, `mandel`, `life`, ...). Reset
+copies the monitor from the ROM again and it greets again. There is no
+bootloader in this design: it cannot load other programs; for those, go
+back to the step 4 bitstream.
+
+The design is step 4's SoC (`fpga/tangnano9k/tn9k_demo.v`) with a
+different ROM: 16 KiB of ROM holding a program that writes the monitor into
+the RAM and jumps to it (`scripts/build_romload.py`), and 16 KiB of RAM
+instead of 32. Its size and timing are in `bitstreams/MANIFEST.txt`.
+
+| If | Likely cause, and where to look |
+|---|---|
+| Nothing on the serial port, step 4 and the uploaded monitor worked | The ROM: this is the only design whose boot ROM is a single-port block RAM (`SP`, 8 of them) holding 16 KiB of initial contents; step 4's ROM is `SPX9`. `tb/gowin_bsram_sim.v` has the model it was simulated with. The LEDs: the monitor lights LED 0 as it starts, before its greeting; LED 0 lit and no text points to the UART, no LED at all to the ROM or the clock |
+| The greeting, then garbage or a stop | The RAM is half step 4's and built as 8 blocks of 4 bits; try the fallbacks to tell RAM from timing |
 
 ### If step 4 fails: three fallbacks
 
@@ -352,6 +379,7 @@ their pins from `tn9k.cst` too.
 | 3 | block RAM in the three configurations the SoC uses (2-bit and 4-bit true dual-port, 18-bit single-port with initial contents) | how the open tools build block RAM on this chip |
 | 4 | the processor, the bootloader, reset from the button | the large design: timing, synthesis, reset |
 | 5 | PLL, clock divider, serialisers, differential outputs, the video mode | the PLL (nothing runs), or the HDMI side (everything runs, no picture) |
+| 6 | a ROM of 16 KiB in single-port blocks with initial contents, the monitor without uploading | the ROM's blocks (nothing at all), or the program (a greeting, then trouble) |
 
 The fallbacks are not steps: each changes one thing about step 4 (the shape
 of the RAM's blocks; block RAM at all; the clock frequency), so that which
@@ -374,6 +402,11 @@ Covered, by `make check`:
 - The three fallbacks the same way (`make fallback-test` as RTL, in `make
   check`; `make fallback-gate` as netlists): the full bootloader test with
   `sw/hello` on `banks` and `slow`, `sw/tiny` on `lut`.
+- Step 6 as RTL (`make board-demo`, in `make check`) and as its netlist
+  (`make fallback-gate`, run by `make january` before the bitstream is
+  collected): from power-on, three lines typed at full speed, the reset
+  button, then the monitor's whole session, compared with
+  `sw/monitor/expected.txt`.
 
 Not covered by anything:
 
@@ -411,3 +444,5 @@ All of it. In particular:
    flip-flop's output used as a clock) and LUT RAM as yosys builds it
    (which the processor's register file also relies on in every design).
 9. Writing the bitstream to flash (`openFPGALoader -f`).
+10. Step 6's ROM: single-port blocks (`SP`, 4 bits wide) with initial
+    contents, a configuration no other bitstream here uses.
