@@ -32,3 +32,4 @@ nosuchthing: not found
 $ poweroff
 init: powering off
 [<t>] reboot: Power down
+rv32-soc: input lost: 0 by the UART (overrun), 0 by OpenSBI's buffer

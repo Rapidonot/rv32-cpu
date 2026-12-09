@@ -12,6 +12,7 @@
 #include <sbi/sbi_console.h>
 #include <sbi/sbi_const.h>
 #include <sbi/sbi_ipi.h>
+#include <sbi/sbi_irqchip.h>
 #include <sbi/sbi_platform.h>
 #include <sbi/sbi_system.h>
 #include <sbi/sbi_timer.h>
@@ -86,19 +87,71 @@ static struct sbi_ipi_device soc_ipi = {
 	.ipi_clear = soc_ipi_clear,
 };
 
+
+/*
+ * Input. The UART holds one received byte, and a byte arrives every 2,340
+ * clock cycles at 115200 baud, while Linux asks for input through SBI only
+ * when its console's poll timer fires (every few milliseconds). Read that
+ * way, all but one byte of a typed line were lost on the RTL (the
+ * reference model's receiver never loses a byte, so it did not show
+ * there). So the receive interrupt (CTRL bit 0, mip.MEIP) is taken here in
+ * machine mode and every byte goes into a buffer that getc empties.
+ */
+#define UART_CTRL        0xc        /* bit 0: interrupt while a byte waits */
+#define RX_SIZE          256
+static unsigned char rx_buf[RX_SIZE];
+static unsigned int rx_head, rx_tail;   /* bytes rx_head..rx_tail-1 wait */
+static unsigned int rx_overruns, rx_full; /* bytes lost by the UART, by this buffer */
+static unsigned long first_lost_pc, first_lost_mode, first_lost_from_irq;
+static u64 first_lost_time;
+static int draining_from_irq;
+
+static void soc_uart_drain(void)
+{
+	u32 v;
+	while (!((v = readl((volatile char *)SOC_UART_ADDR + UART_RXDATA)) & 0x80000000u)) {
+		if ((v & 0x40000000u) && rx_overruns++ == 0) {
+			/* Where the hart was when the late byte was noticed. */
+			first_lost_pc = csr_read(CSR_MEPC);
+			first_lost_mode = (csr_read(CSR_MSTATUS) >> 11) & 3;
+			first_lost_from_irq = draining_from_irq;
+			first_lost_time = soc_timer_value();
+			sbi_printf("\nrv32-soc: first input byte lost: noticed %s at mtime %lu, mepc 0x%lx, mode %lu\n",
+				   first_lost_from_irq ? "by the receive interrupt" : "in an SBI call",
+				   (unsigned long)first_lost_time, first_lost_pc, first_lost_mode);
+		}
+		if (rx_tail - rx_head < RX_SIZE)
+			rx_buf[rx_tail++ % RX_SIZE] = (unsigned char)v;
+		else
+			rx_full++;
+	}
+}
+
+static int soc_uart_irq(void)
+{
+	draining_from_irq = 1;
+	soc_uart_drain();
+	draining_from_irq = 0;
+	return 0;
+}
+
 static void soc_uart_putc(char ch)
 {
 	volatile char *base = (volatile char *)SOC_UART_ADDR;
-	/* A write while the transmitter is busy is ignored: wait first. */
+	/* A write while the transmitter is busy is ignored: wait first. The
+	 * wait is in machine mode with interrupts off and lasts up to a byte's
+	 * time, in which a byte can arrive: keep taking them meanwhile. */
 	while (readl(base + UART_TXDATA) & 0x80000000u)
-		;
+		soc_uart_drain();
 	writel((unsigned char)ch, base + UART_TXDATA);
 }
 
 static int soc_uart_getc(void)
 {
-	u32 v = readl((volatile char *)SOC_UART_ADDR + UART_RXDATA);
-	return (v & 0x80000000u) ? -1 : (int)(v & 0xff);
+	soc_uart_drain();
+	if (rx_head == rx_tail)
+		return -1;
+	return rx_buf[rx_head++ % RX_SIZE];
 }
 
 static struct sbi_console_device soc_uart = {
@@ -120,6 +173,13 @@ static int soc_reset_check(u32 type, u32 reason)
 
 static void soc_reset(u32 type, u32 reason)
 {
+	/* Say whether typed input was lost, and where (tests read this). */
+	sbi_printf("rv32-soc: input lost: %u by the UART (overrun), %u by OpenSBI's buffer\n",
+		   rx_overruns, rx_full);
+	if (rx_overruns)
+		sbi_printf("rv32-soc: the first was noticed %s at mtime %lu, mepc 0x%lx, mode %lu before the trap\n",
+			   first_lost_from_irq ? "by the receive interrupt" : "in an SBI call",
+			   (unsigned long)first_lost_time, first_lost_pc, first_lost_mode);
 	soc_uart_putc(0x04);
 	for (;;)
 		wfi();
@@ -144,6 +204,15 @@ static int platform_console_init(void)
 	return 0;
 }
 
+static int platform_irqchip_init(bool cold_boot)
+{
+	if (cold_boot) {
+		sbi_irqchip_set_irqfn(soc_uart_irq);    /* OpenSBI then enables mie.MEIE */
+		writel(1, (volatile char *)SOC_UART_ADDR + UART_CTRL);
+	}
+	return 0;
+}
+
 static int platform_ipi_init(bool cold_boot)
 {
 	if (cold_boot)
@@ -160,6 +229,7 @@ static int platform_timer_init(bool cold_boot)
 const struct sbi_platform_operations platform_ops = {
 	.early_init   = platform_early_init,
 	.console_init = platform_console_init,
+	.irqchip_init = platform_irqchip_init,
 	.ipi_init     = platform_ipi_init,
 	.timer_init   = platform_timer_init,
 };

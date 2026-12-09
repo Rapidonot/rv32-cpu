@@ -645,7 +645,7 @@ Between items, and first of all at the start of each run: upkeep. Run the
 full `make mutants` when it is overdue and record the result; keep the
 January kit, the docs and the README figures current.
 
-- [ ] **S6 - Try it in the browser.** Build the C reference model, with the
+- [x] **S6 - Try it in the browser.** Build the C reference model, with the
   SoC's devices, into a self-contained web page (WebAssembly, or a
   JavaScript port if the toolchain cannot be installed) that boots the OS
   with a working terminal and framebuffer. The page must say plainly that
@@ -657,6 +657,17 @@ January kit, the docs and the README figures current.
   reaches the same prompt.
   If G1 is not finished when this is built, build it without the GPU and
   add the GPU's C model when G1 is done.
+  *Done 2026-12-09 (backup run, Opus):* `make web` writes
+  `build/web/index.html` (one file, no network: the model compiled by
+  Emscripten through `web/ref_web.c`, which includes `ref/rv32_ref.c`
+  unchanged; a terminal; the framebuffer on a canvas; the GPU's model
+  included). `make web-test`, in `make check`: headless Chromium boots it,
+  types `tests/web_session.txt` on its keyboard (a pipe, files, two
+  pictures by the processor and one by the GPU), and the console must
+  equal, byte for byte, the model's on the command line and the RTL's
+  with the same image and disk, and each picture the model's. Five
+  injected bugs caught (`web/README.md`). Not compared: the terminal's
+  handling of escape sequences (tried by hand with the editor).
 
 - [ ] **L1 - Boot Linux.** With S0 in place: OpenSBI and an unmodified
   mainline Linux kernel (rv32, with a device tree for this SoC) booting to
@@ -664,6 +675,13 @@ January kit, the docs and the README figures current.
   Sources by `git clone`; if they cannot be obtained, record under Blocked.
   *Done when:* `make linux-boot` boots to a shell prompt and runs commands,
   on the reference model and on the RTL.
+  *Begun 2026-12-09 (backup run, Opus), not done:* OpenSBI 1.5.1 and
+  Linux 6.12, unmodified, from GitHub at fixed commits, built with LLVM
+  (`make linux`, `linux/`, `docs/LINUX.md`); an OpenSBI platform for the
+  SoC; Linux boots to a shell and powers off on the reference model
+  (`make linux-boot`, about 52 million instructions). The shell is
+  `linux/init/init.c`, not BusyBox: no C library for rv32 Linux could be
+  built here (PROGRESS.md, Blocked). On the RTL: see PROGRESS.md.
 
 - [ ] **S7 - Board build (a demo, kept simple).** The owner wants only this
   from the board: a cut-down version of the system that boots on the Tang
