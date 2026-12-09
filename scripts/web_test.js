@@ -63,7 +63,18 @@ async function main() {
       await new Promise((r) => setTimeout(r, POLL_MS));
     }
     seen = marks(last);
-    await page.evaluate((s) => window.rv.type(s), steps[i]);
+    // Printable text and Enter are typed as key presses on the terminal, so
+    // that the page's keyboard handling is tested too (Enter sends a carriage
+    // return, which the system's console takes as the newline the testbench
+    // types); anything else goes in as bytes.
+    const m = /^([\x20-\x7e]*)(\n?)$/.exec(steps[i]);
+    if (m) {
+      await page.focus("#term");
+      if (m[1]) await page.keyboard.type(m[1]);
+      if (m[2]) await page.keyboard.press("Enter");
+    } else {
+      await page.evaluate((s) => window.rv.type(s), steps[i]);
+    }
   }
 }
 
