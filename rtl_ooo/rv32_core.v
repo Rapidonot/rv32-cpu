@@ -126,6 +126,12 @@
 `ifndef OOO_EARLY
 `define OOO_EARLY 1
 `endif
+// 1: the group renamed in a cycle goes on behind a branch that is
+// predicted not taken (up to the next branch or jump: there is still one
+// prediction a cycle); 0: it ends behind every branch.
+`ifndef OOO_PAST_NT
+`define OOO_PAST_NT 1
+`endif
 
 module rv32_core #(
     parameter [31:0] RESET_PC = 32'h8000_0000,
@@ -178,6 +184,7 @@ module rv32_core #(
     // The store buffer: stores that have retired and are not yet on the
     // bus (a power of two; 0: none).
     parameter        SB = `OOO_SB,
+    parameter        PAST_NT = `OOO_PAST_NT,
     parameter        GH = 64,
     // Where a load may be made before it is known to retire: physical
     // addresses a with (a & SPEC_MASK) == SPEC_BASE. That must be memory:
@@ -606,10 +613,16 @@ module rv32_core #(
             assign bp_ind_target = 32'd0;
         end
     endgenerate
-    // The one branch or jump of the group renamed in this cycle (c_v:
-    // there is one; it is in slot kc, the last of the group).
+    // The one branch or jump of the group renamed in this cycle: the
+    // first among the slots (kc: found from what the slots hold alone,
+    // before it is known how many of them the group takes); c_v: the
+    // group has taken it. It is the group's last instruction, unless it
+    // is a branch predicted not taken (c_stop, below): then the group
+    // goes on behind it, up to the next branch or jump, which waits for
+    // the next cycle's prediction.
     wire        c_v;
     wire [1:0]  kc;
+    wire [3:0]  s_isctl;                // the slot holds a branch or jump that could be taken into the group
     wire [31:0] c_pc     = f_pc[{kc, 5'd0} +: 32];
     wire [31:0] c_imm    = s_imm[{kc, 5'd0} +: 32];
     wire [4:0]  c_rd     = s_rd[{1'b0, kc, 2'd0} + {3'd0, kc} +: 5];
@@ -632,6 +645,9 @@ module rv32_core #(
     assign     id_pred    = (BPRED != 0) && c_v &&
                             (c_jal || (c_branch && id_dir) || id_ret_ok || id_ind_ok);
     assign     id_target  = id_ret_ok ? ras[ras_top] : id_ind_ok ? bp_ind_target : c_pc + c_imm;
+    // Nothing is renamed behind slot kc in this cycle: a jump, or a
+    // branch predicted taken. (Not from c_v, which depends on this.)
+    wire       c_stop     = (PAST_NT == 0) || (BPRED == 0) || c_jal || c_jalr || (c_branch && id_dir);
     wire [RAS_BITS-1:0] ras_sp_after = ras_sp + {{(RAS_BITS-1){1'b0}}, id_push && !id_pop} -
                                                 {{(RAS_BITS-1){1'b0}}, id_pop && !id_push};
     wire       id_fetch_pf = S && (id_fetch_err2 ? id_raw[16] : id_raw[0]);
@@ -778,13 +794,14 @@ module rv32_core #(
                 assign dst  = 3'd0;
                 assign iq   = 3'd0;
             end else begin : later
-                // (Behind a branch or jump: one prediction a cycle.)
-                assign open = grp[gk-1].take && !grp[gk-1].ctl && !s_athead[gk-1];
+                // (Not behind a jump or a branch predicted taken.)
+                assign open = grp[gk-1].take && !(grp[gk-1].ctl && c_stop) && !s_athead[gk-1];
                 assign n    = grp[gk-1].n   + {2'd0, grp[gk-1].take};
                 assign dst  = grp[gk-1].dst + {2'd0, grp[gk-1].take && s_dest[gk-1]};
                 assign iq   = grp[gk-1].iq  + {2'd0, grp[gk-1].take && !s_athead[gk-1]};
             end
-            assign take = open && gk < DISPATCH_W && f_valid[gk] && s_ok[gk] &&
+            // (A second branch or jump: one prediction a cycle.)
+            assign take = open && gk < DISPATCH_W && f_valid[gk] && s_ok[gk] && !(s_isctl[gk] && kc != gk) &&
                           count + {{(RB-2){1'b0}}, n} < NR[RB:0] &&
                           (!s_dest[gk] || {{(PB-2){1'b0}}, dst} < fl_free) &&
                           (s_athead[gk] || iq_n + {{(QB-2){1'b0}}, iq} < IQ_SIZE[QB:0]);
@@ -795,7 +812,8 @@ module rv32_core #(
     assign nd    = grp[3].n   + {2'd0, grp[3].take};
     assign g_dst = grp[3].dst + {2'd0, grp[3].take && s_dest[3]};
     assign c_v   = grp[0].ctl || grp[1].ctl || grp[2].ctl || grp[3].ctl;
-    assign kc    = grp[1].ctl ? 2'd1 : grp[2].ctl ? 2'd2 : grp[3].ctl ? 2'd3 : 2'd0;
+    assign s_isctl = f_valid & s_ok & (s_jal | s_jalr | s_branch);
+    assign kc    = s_isctl[0] ? 2'd0 : s_isctl[1] ? 2'd1 : s_isctl[2] ? 2'd2 : s_isctl[3] ? 2'd3 : 2'd0;
     assign dispatch = go[0];
 
     // Renaming: sources from the table, or from an instruction earlier
@@ -2062,7 +2080,7 @@ module rv32_core #(
                     r_cause[dt]  <= (i == 0) ? id_cause : 4'd0;
                     r_rdw[dt]    <= s_dest[i];
                     r_done[dt]   <= 1'b0;
-                    // (The group's jump is its last instruction.)
+                    // (The group's one branch or jump, slot kc.)
                     r_pnpc[dt]   <= (c_v && kc == i[1:0] && id_pred) ? {id_target[31:1], 1'b0}
                                                                      : f_pc[32*i +: 32] + (s_c[i] ? 32'd2 : 32'd4);
                     r_ghr[dt]    <= ghr;

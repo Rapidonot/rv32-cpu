@@ -316,7 +316,7 @@
 +                          1'b1 &&
 
 == o_group_past_jump: a group does not end at its branch or jump
--                assign open = grp[gk-1].take && !grp[gk-1].ctl && !s_athead[gk-1];
+-                assign open = grp[gk-1].take && !(grp[gk-1].ctl && c_stop) && !s_athead[gk-1];
 +                assign open = grp[gk-1].take && !s_athead[gk-1];
 
 == o_group_takes_special: an instruction that must be done at the head is renamed behind others of a group as an ordinary one
@@ -344,6 +344,34 @@
 == o_alu2_auipc: AUIPC on the other ALUs adds the immediate to nothing
 -            assign w_x_v[32*ga +: 32]  = r_lui[rob] ? r_imm[rob] : r_auipc[rob] ? r_pc[rob] + r_imm[rob] : y;
 +            assign w_x_v[32*ga +: 32]  = (r_lui[rob] || r_auipc[rob]) ? r_imm[rob] : y;
+
+# ---- a group that goes on behind a branch predicted not taken (twentieth
+# run; docs/OOO.md, "Renaming several")
+
+== g_past_taken_branch: the group goes on behind a branch that is predicted taken
+-    wire       c_stop     = (PAST_NT == 0) || (BPRED == 0) || c_jal || c_jalr || (c_branch && id_dir);
++    wire       c_stop     = (PAST_NT == 0) || (BPRED == 0) || c_jal || c_jalr;
+
+== g_past_jump: the group goes on behind a JAL
+-    wire       c_stop     = (PAST_NT == 0) || (BPRED == 0) || c_jal || c_jalr || (c_branch && id_dir);
++    wire       c_stop     = (PAST_NT == 0) || (BPRED == 0) || c_jalr || (c_branch && id_dir);
+
+== g_past_indirect: the group goes on behind a JALR
+-    wire       c_stop     = (PAST_NT == 0) || (BPRED == 0) || c_jal || c_jalr || (c_branch && id_dir);
++    wire       c_stop     = (PAST_NT == 0) || (BPRED == 0) || c_jal || (c_branch && id_dir);
+
+== g_two_branches: a second branch or jump is renamed in the group of the first, without a prediction of its own
+-            assign take = open && gk < DISPATCH_W && f_valid[gk] && s_ok[gk] && !(s_isctl[gk] && kc != gk) &&
++            assign take = open && gk < DISPATCH_W && f_valid[gk] && s_ok[gk] &&
+
+== g_predicts_last_slot: the group's prediction is made for the last branch or jump among the slots, not the first
+-    assign kc    = s_isctl[0] ? 2'd0 : s_isctl[1] ? 2'd1 : s_isctl[2] ? 2'd2 : s_isctl[3] ? 2'd3 : 2'd0;
++    assign kc    = s_isctl[3] ? 2'd3 : s_isctl[2] ? 2'd2 : s_isctl[1] ? 2'd1 : 2'd0;
+
+# (It changes no result, only cycles: the budgets' to catch.)
+== g_never_past_branch: the group ends behind every branch, as it did before
+-    wire       c_stop     = (PAST_NT == 0) || (BPRED == 0) || c_jal || c_jalr || (c_branch && id_dir);
++    wire       c_stop     = 1'b1;
 
 # -------------------------------------------- the fetch unit and its cache
 
