@@ -1,0 +1,185 @@
+<!doctype html>
+<!-- web/index.html: the template of the page `make web` builds (scripts/web_build.py
+     fills in the parts between @ signs). Open build/web/index.html, not this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rv32 reference model</title>
+<style>
+  :root {
+    --bg: #f4f3ef; --fg: #1d1d1b; --muted: #5d5d58; --panel: #ffffff; --line: #d6d4cc;
+    --term-bg: #101210; --term-fg: #d8e6d0; --accent: #2f6f4f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #171816; --fg: #e6e5df; --muted: #a3a39b; --panel: #1f201d; --line: #34352f; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1280px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .note { margin: 0 0 16px; padding: 10px 14px; border-left: 4px solid var(--accent);
+          background: var(--panel); color: var(--fg); max-width: 75ch; }
+  .note p { margin: 4px 0; }
+  .row { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px; }
+  .box h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; color: var(--muted);
+            text-transform: uppercase; letter-spacing: 0.04em; }
+  #term { margin: 0; padding: 8px; background: var(--term-bg); color: var(--term-fg);
+          font: 14px/1.25 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+          white-space: pre; overflow-x: auto; outline: none; border-radius: 4px; min-width: 0; }
+  #term:focus { box-shadow: 0 0 0 2px var(--accent); }
+  #term .rev { background: var(--term-fg); color: var(--term-bg); }
+  #term.bell { background: #3a2a10; }
+  #screen { width: 480px; height: 360px; image-rendering: pixelated; background: #000;
+            display: block; max-width: 100%; height: auto; aspect-ratio: 4 / 3; }
+  #status { font: 13px ui-monospace, Menlo, Consolas, monospace; color: var(--muted); margin-top: 8px; }
+  .termbox { flex: 1 1 640px; min-width: 0; }
+  .termbox pre { max-width: 100%; }
+  footer { margin-top: 18px; color: var(--muted); font-size: 13px; max-width: 75ch; }
+  code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.92em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>A RISC-V machine and its operating system, in the browser</h1>
+  <div class="note" id="what">
+    <p><strong>This page runs the reference model, not the Verilog.</strong> It is
+    <code>ref/rv32_ref.c</code>, the C model of the processor and of the SoC's devices that
+    the Verilog design is checked against instruction by instruction, compiled to
+    WebAssembly. What it shows is what the design computes; it says nothing about the
+    design's timing, and the clock here is a count of instructions, not seconds.</p>
+    <p>Click the terminal and type. Try <code>ls /bin</code>, <code>cat /home/poem.txt</code>,
+    <code>edit notes.txt</code> (control-S saves, control-Q leaves), or <code>exit</code> to shut down.
+    Nothing typed here leaves the page; the disk lives in memory and is lost on reload.</p>
+  </div>
+  <div class="row">
+    <div class="box termbox">
+      <h2>Console (the UART)</h2>
+      <pre id="term" tabindex="0" aria-label="terminal"></pre>
+      <div id="status">loading...</div>
+    </div>
+    <div class="box">
+      <h2>Screen (the framebuffer, 160 x 120)</h2>
+      <canvas id="screen" width="160" height="120"></canvas>
+    </div>
+  </div>
+  <footer>Built by <code>make web</code> from commit @COMMIT@. Machine: RV32IMAC with
+  supervisor and user modes and Sv32 paging, <span id="ram"></span> of RAM, the SoC's timer, UART,
+  video device, GPU and disk.</footer>
+</main>
+<script>
+/*@TERM_JS@*/
+</script>
+<script>
+/*@REF_JS@*/
+</script>
+<script>
+"use strict";
+const OS_HEX_GZ = "@OS_HEX_GZ@";
+const DISK_GZ = "@DISK_GZ@";
+const RAM = @RAM@;
+document.getElementById("ram").textContent = `${RAM / 1048576} MiB`;
+
+async function gunzip(b64) {
+  const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const stream = new Blob([bin]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+const termEl = document.getElementById("term");
+const term = new Term(termEl, 24, 80);
+const screen = document.getElementById("screen").getContext("2d");
+const image = screen.createImageData(160, 120);
+const statusEl = document.getElementById("status");
+let mod = null, result = null, started = 0, focused = false;
+const pictures = [];    // the screen as drawn at each form feed, for tests
+
+// The page's state for tests (scripts/web_test.mjs): what the console has
+// shown, and a way to type.
+window.rv = {
+  shown: () => term.text,
+  pictures: () => pictures,
+  screen: () => term.grid.map((row) => row.map((cell) => cell[0]).join("").trimEnd()),
+  result: () => result,
+  type: (s) => { for (const ch of s) mod._web_key(ch.charCodeAt(0)); },
+};
+
+function drawScreen() {
+  const fb = new Uint8Array(mod.HEAPU8.buffer, mod._web_fb(), 160 * 120);
+  const pal = new Uint32Array(mod.HEAPU8.buffer, mod._web_palette(), 16);
+  const d = image.data;
+  for (let i = 0; i < 160 * 120; i++) {
+    const p = pal[fb[i] & 15];
+    d[4 * i] = ((p >> 8) & 15) * 17;
+    d[4 * i + 1] = ((p >> 4) & 15) * 17;
+    d[4 * i + 2] = (p & 15) * 17;
+    d[4 * i + 3] = 255;
+  }
+  screen.putImageData(image, 0, 0);
+}
+
+function slice() {
+  drawScreen();
+  term.render(focused);
+  const secs = (performance.now() - started) / 1000;
+  const n = mod._web_executed();
+  statusEl.textContent = `${(n / 1e6).toFixed(1)} million instructions, ` +
+    `${(n / 1e6 / Math.max(secs, 1e-3)).toFixed(1)} million a second` + (result ? ` - ${result}` : "");
+}
+
+const KEYS = { Enter: "\r", Backspace: "\x7f", Tab: "\t", Escape: "\x1b",
+               ArrowUp: "\x1b[A", ArrowDown: "\x1b[B", ArrowRight: "\x1b[C", ArrowLeft: "\x1b[D" };
+termEl.addEventListener("keydown", (e) => {
+  if (!mod || e.metaKey) return;
+  let s = null;
+  if (e.ctrlKey && e.key.length === 1) {
+    const k = e.key.toUpperCase().charCodeAt(0);
+    if (k >= 64 && k < 96) s = String.fromCharCode(k - 64);
+  } else if (KEYS[e.key]) s = KEYS[e.key];
+  else if (e.key.length === 1) s = e.key;
+  if (s === null) return;
+  e.preventDefault();
+  window.rv.type(s);
+});
+termEl.addEventListener("paste", (e) => {
+  e.preventDefault();
+  if (mod) window.rv.type(e.clipboardData.getData("text").replace(/\r?\n/g, "\r"));
+});
+termEl.addEventListener("focus", () => { focused = true; term.dirty = true; term.render(true); });
+termEl.addEventListener("blur", () => { focused = false; term.dirty = true; term.render(false); });
+
+(async () => {
+  const [hex, disk] = await Promise.all([gunzip(OS_HEX_GZ), gunzip(DISK_GZ)]);
+  mod = await RefModel({
+    onUartByte: (b) => {
+      term.put(b);
+      // A form feed is the system's sign that a picture is complete (the
+      // model's +frames takes its picture at the same moment): draw it and
+      // keep what the canvas then holds, as rrggbb per pixel.
+      if (b === 12) {
+        drawScreen();
+        const d = screen.getImageData(0, 0, 160, 120).data;
+        let hex = "";
+        for (let i = 0; i < d.length; i += 4)
+          hex += ((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]).toString(16).padStart(6, "0");
+        pictures.push(hex);
+      }
+    },
+    onSlice: slice,
+    print: (line) => {
+      if (line.startsWith("RESULT")) { result = line; slice(); }  // the model's last word: shown in the status line
+      else console.log(line);
+    },
+    printErr: (line) => console.warn(line),
+  });
+  mod.FS.writeFile("/os.hex", hex);
+  mod.FS.writeFile("/disk.img", disk);
+  started = performance.now();
+  termEl.focus();
+  mod._web_start(RAM);
+})().catch((err) => { statusEl.textContent = "could not start: " + err; });
+</script>
+</body>
+</html>

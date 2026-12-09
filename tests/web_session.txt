@@ -1,0 +1,15 @@
+## The session scripts/web_test.py types at the web page (make web-test),
+## and at the reference model and the RTL to compare. Notation as in
+## os/tests/sessions (scripts/os_session.py); ^~ is not supported here.
+ls /home
+cat /home/poem.txt
+echo the console works | wc
+fbtest paint
+x^.
+y^.
+gputest draw
+x^.
+cd /home
+echo typed in a browser > web.txt
+cat web.txt
+exit

@@ -1,0 +1,70 @@
+// web_test.js - drive the web page in a headless browser: boot the operating
+// system, type a session at it, and write what the page showed (JSON, to the
+// file OUT.json). scripts/web_test.py runs it and judges.
+//
+// Usage: node scripts/web_test.js PAGE STEPS.json OUT.json
+//
+// STEPS.json is a list of strings, each typed as it is (scripts/web_test.py
+// has turned the session's notation into bytes). Each is typed the way
+// tb/tb_soc.v types under +uart_idle: once the console has shown a prompt
+// ('$') or a form feed since the last thing typed, and then nothing for
+// QUIET_MS. Fails (exit 1) if the page reports an error, or a step or the
+// end of the run (RESULT ...) does not come within TIMEOUT_MS.
+"use strict";
+const { chromium } = require("playwright");
+const fs = require("fs");
+const path = require("path");
+
+const TIMEOUT_MS = 180000;
+const QUIET_MS = 400;
+const POLL_MS = 50;
+
+const marks = (t) => (t.match(/[$\f]/g) || []).length;
+
+async function main() {
+  const [pagePath, stepsPath, outPath] = process.argv.slice(2);
+  const steps = JSON.parse(fs.readFileSync(stepsPath, "utf8"));
+  const browser = await chromium.launch();
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto("file://" + path.resolve(pagePath));
+  const banner = await page.textContent("#what");
+  const shown = () => page.evaluate(() => (window.rv ? window.rv.shown() : ""));
+  const result = () => page.evaluate(() => (window.rv ? window.rv.result() : null));
+
+  const report = async (ok, error) => {
+    const out = { ok, error, errors, banner,
+                  shown: await shown().catch(() => null), result: await result().catch(() => null),
+                  pictures: await page.evaluate(() => window.rv.pictures()).catch(() => []),
+                  screen: await page.evaluate(() => window.rv.screen()).catch(() => []),
+                  status: await page.textContent("#status").catch(() => null) };
+    if (process.env.WEB_SCREENSHOT) await page.screenshot({ path: process.env.WEB_SCREENSHOT, fullPage: true });
+    await browser.close();
+    fs.writeFileSync(outPath, JSON.stringify(out));     // not stdout: process.exit can cut a pipe short
+    process.exit(ok ? 0 : 1);
+  };
+
+  let seen = 0;     // marks when the last step was typed
+  const start = Date.now();
+  for (let i = 0; i <= steps.length; i++) {
+    // Wait for a new prompt and then silence (or the end of the run).
+    let last = null, quietSince = Date.now();
+    for (;;) {
+      if (errors.length) return report(false, "page error");
+      if (Date.now() - start > TIMEOUT_MS) return report(false, `timed out before step ${i}`);
+      const t = await shown();
+      if (await result()) {
+        if (i === steps.length) return report(true, null);
+        return report(false, `the run ended before step ${i}`);
+      }
+      if (t !== last) { last = t; quietSince = Date.now(); }
+      if (i < steps.length && marks(t) > seen && Date.now() - quietSince >= QUIET_MS) break;
+      await new Promise((r) => setTimeout(r, POLL_MS));
+    }
+    seen = marks(last);
+    await page.evaluate((s) => window.rv.type(s), steps[i]);
+  }
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });

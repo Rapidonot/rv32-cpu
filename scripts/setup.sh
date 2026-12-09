@@ -102,10 +102,33 @@ fpga_tools() {
         echo "setup: STILL MISSING: the Gowin tools in $venv; 'make synth' and 'make board-gate' will fail"
 }
 
+# For 'make web' and 'make web-test' (the reference model in a web page,
+# ROADMAP S6; web-test is part of the gate): Emscripten's emcc, and for the
+# test Node.js with Playwright and its Chromium. Ubuntu 24.04 apt: Emscripten
+# 3.1.6, about a minute (2026-12-09, backup run). Node and Playwright come
+# with the scheduled cloud machines (require('playwright') works there from
+# any directory); elsewhere: npm install -g playwright && npx playwright
+# install chromium.
+web_tools() {
+    if ! have emcc; then
+        if have apt-get; then
+            local sudo=""
+            [ "$(id -u)" -ne 0 ] && have sudo && sudo="sudo"
+            $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq emscripten >/dev/null 2>&1
+        elif have brew; then
+            brew install emscripten >/dev/null 2>&1
+        fi
+    fi
+    have emcc || echo "setup: STILL MISSING: emcc (Emscripten); 'make web' and 'make web-test' will fail"
+    { have node && node -e "require('playwright')" >/dev/null 2>&1; } ||
+        echo "setup: STILL MISSING: node with playwright; 'make web-test' will fail"
+}
+
 if [ -z "$(missing)" ]; then
     optional
     formal_tools
     fpga_tools
+    web_tools
     echo "setup: all tools present"
     exit 0
 fi
@@ -130,4 +153,5 @@ fi
 optional
 formal_tools
 fpga_tools
+web_tools
 echo "setup: all tools present"
