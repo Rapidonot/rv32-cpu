@@ -4,6 +4,122 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-09 - backup run (Opus), second: L1 done (Linux 6.12 boots to BusyBox with musl on the model and the RTL, in the gate); S7 begun (the board demo's monitor in the gate and the kit; a self-starting design as a patch, fits at 30.5 MHz); the out-of-order core now boots Linux but loses typed bytes
+
+Took over at 14:44 UTC: no RUNLOCK, `claude/dev` idle since 12:54 (110
+minutes). The main builder's `claude/wip-*` branches were left alone.
+
+**Gate.** `make check`, started at 14:50 on the tree of the run's start,
+passed every stage from `lint` to `gpu-soc-test` and was then stopped
+inside `os-check` at 16:41 by the tool's limit on one background command
+(the same mistake as the first backup run: I gave it the limit of under
+two hours). The stages after it (`os-check web-test linux-boot
+board-demo`) were then run as one detached `make` on the final tree:
+GATE_TAIL. The stages before `os-check` ran on the tree as it was when
+each started; my later commits change only `linux/`, `sw/monitor`,
+`docs/`, `january/programs` (re-collected, verified), the Linux and board
+scripts and the Makefile's new targets, all of which `linux-boot`,
+`board-demo` or `january-test` exercise.
+
+**1. L1 done: Linux boots to BusyBox.** The owner approved musl 1.2.5
+from `kraj/musl` at 0784374d after checking that this is what the
+mirror's v1.2.5 tag points to: `git ls-remote` gives
+`0784374d561435f7c787a555aeab8ede699ed298 refs/tags/v1.2.5` (a plain tag,
+no other object), so it was built.
+- `scripts/linux_build.py` now also fetches musl (that commit) and
+  BusyBox 1.36.1 (`mirror/busybox`, tag 1_36_1, 1a64f6a2) and builds
+  them with the clang 15 already used: musl into `build/linux/sysroot`
+  (static, soft float, rv32imac), the kernel's UAPI headers from Linux's
+  `make headers` (`headers_install` wants rsync, which is not installed,
+  and nothing else was installed), a compiler wrapper, BusyBox static
+  with `linux/busybox.config`, and an initramfs with BusyBox's init,
+  links for its 55 programs and `linux/rootfs/` (inittab, the boot
+  script, the profile). `linux/init/init.c` is gone.
+- Two problems found on the way, neither the CPU's: Ubuntu's libgcc
+  carries debug relocations lld 15 cannot read (a debug-stripped copy is
+  used), and clang 15 breaks BusyBox's trick of `const` global pointers
+  (awk read its globals pointer before setting it and died at address 4,
+  seen on the model; BusyBox's documented switch `-DBB_GLOBAL_CONST=` is
+  set). A third that looked like a fault was mine: `^` is the session
+  notation's escape character, so a typed `^A` was Ctrl-A; I checked
+  musl's regex in rv32 programs built three ways (clang -O2, gcc, clang
+  -O0) before seeing it.
+- And one in my test harness: the console now puts `\r` (twice) before
+  every newline, and `session.expected` was read with newline
+  translation, so no run could ever match. `after_init` folds `\r+\n`
+  and the file is read and written untranslated.
+- `linux/tests/session.txt`: 20 lines (pipes, awk, sed, grep, find,
+  tmpfs, 64-bit shell arithmetic, a missing program, poweroff through
+  BusyBox's init). Answers checked against Python (3^20 mod 1000003,
+  the arithmetic) and the host (md5 of the file, sed and grep).
+- **`make linux-boot` passes on both**: the reference model, 78,428,222
+  instructions; **the pipeline's RTL, 177,474,670 clock cycles, no typed
+  byte lost**; the same output from `/init` on. 125 s for both with the
+  image built. It is in `make check` now (the first run of a fresh
+  machine fetches the four sources from GitHub). The image is
+  reproducible (md5 8569af0d6f7346966473c2c1928ea0cb, the same on every
+  rebuild in this run).
+- Proven able to fail: the model with SRAI losing the sign beyond 16
+  places (boot never finishes); BusyBox with 32-bit shell arithmetic
+  (line 45 differs). Two model faults (REMU wrong for large divisors, SRA
+  by register) were not caught: the boot never executes them (the
+  instruction count did not change), which says the Linux session is a
+  system test, not an instruction test.
+- **The out-of-order core**, same image (`scripts/linux_boot.py --on ooo`,
+  new, not in the gate): no oops any more; it boots, runs the session and
+  powers off in 141,669,110 cycles, but **13 typed bytes are lost by the
+  UART**, the first while Linux was in `do_idle` (WFI) in supervisor mode.
+  `REQUESTS.md`, 1, updated with this and the one command that shows it;
+  `REQUESTS.md`, 2 (the pipeline) marked not reproduced with this image.
+
+**2. S7 begun: the board demo.**
+- `sw/monitor`: a command line for showing the board (help, info, leds,
+  buttons, peek and poke with access faults reported and survived,
+  mandel in 16.16 fixed point, primes with a bit sieve, life with a
+  glider gun, hanoi, `cycles CMD`, exit), 6.7 KB compressed. Its echo goes
+  through a queue drained while the receiver is polled, so a line sent
+  back to back is not overrun (with a blocking echo the board session
+  loses a byte of the third line: tried, caught). Mandelbrot and Life
+  checked against Python models; primes, hanoi and misa by hand.
+- `make board-demo`, in `make check`: the monitor on the SoC as RTL
+  (Verilator rv32imac and rv32im, Icarus rv32imac: the same cycle count)
+  and on the board design's RTL, loaded through its bootloader with each
+  line sent at full speed (`run_board.py --test session`, new; 74,381,784
+  cycles). Proven able to fail: two of seven injected RTL bugs from
+  `tests/mutants.txt` (`sra_as_srl`, `sltu_off_by_one`) change its
+  output; the other five (`lb_zero_extends`, `mtval_fault_aligned`,
+  `trap_keeps_mie`, `minstret_counts_traps`, `split_load_high`) do not,
+  as expected of a demo program: the core has its own tests.
+- In the January kit: `january/programs/monitor.bin`, to be loaded with
+  the step 4 bitstream; `START_HERE.md` has a section for it, with what it
+  does not have that the simulated OS does. The other six programs were
+  re-collected and are bit-identical. `january.py verify` passes.
+- A design that starts the monitor by itself, `tn9k_demo.v`: the ROM can
+  only be fetched from and the RAM has no initial contents, so
+  `scripts/build_romload.py` turns the monitor into a ROM program of
+  stores (15,580 bytes of a 16 KiB ROM) that copies it to RAM and jumps.
+  As RTL: three lines, the reset button (the monitor comes back), the
+  whole session, 71,478,913 cycles, passes. Synthesized: 6,179 LUT sites
+  of 8,640, 16 of 26 block RAMs, **30.53 MHz** against 27. The netlist (with a model of the Gowin `SP` block RAM added to `tb/gowin_bsram_sim.v`, which the demo's ROM is built from; without it the netlist ran nothing, a failure that the test reported) passes the same session in 71,478,913 cycles, as the RTL.
+  **Not on `claude/dev`'s build**: a new file under `fpga/` makes
+  `january-test` fail until `make january` rebuilds every bitstream, which
+  a run should do with time for a whole gate after it. It is in
+  `docs/wip/s7-demo.patch` (see Blocked for why not a branch).
+
+**3. Smaller things.** `scripts/setup.sh` unshallows the clone: in a
+shallow clone the kit's check cannot see that the bitstreams' commit is an
+ancestor and fails (it did on this machine until I fetched the history).
+README: L1 done, S7 begun, the out-of-order core under Linux; "Needs
+owner" 12 (the C library) removed, the Blocked entry for it removed.
+
+**Not done: upkeep of the out-of-order core's injected bugs** (57 still
+owed). The runner must not share the machine with the gate, and the gate
+took most of this run's machine time.
+
+**Next for the backup builder:** S7: apply the patch, a ladder step and
+bitstream in `scripts/january.py`, `make january`, a whole gate; then
+the 57 mutants; then X3.
+
 ## 2026-12-09 - backup run (Opus): S6 done (the system in a web page, in the gate); L1 begun (Linux 6.12 boots to a shell on the model and the RTL; not finished); 32 more of the out-of-order core's injected bugs run; two requests to the main builder
 
 The first run of the backup builder. It took over at 09:44 UTC: the
@@ -5344,6 +5460,19 @@ comparison, directed tests on both, 200 random seeds on both. About 10 s.
 
 
 ## Blocked
+
+- **Pushing a `claude/wip-*` branch (backup run, Opus, 2026-12-09
+  afternoon).** CLAUDE.md asks for unfinished work that does not pass the
+  gate to go to `claude/wip-<topic>`. Creating `claude/wip-s7-demo` locally
+  worked; `git push -u origin claude/wip-s7-demo` was refused twice (once
+  with the commit in the same command, once alone) by the session's
+  permission system: "Permission for this action was denied by the Claude
+  Code auto mode classifier. Reason: [Destructive or Unwanted Actions]".
+  I did not look for a way round it. Pushes to `claude/dev` were not
+  refused. Instead the unfinished part of S7 is on `claude/dev` as a
+  patch, `docs/wip/s7-demo.patch`, with `docs/wip/README.md` saying what
+  it is and how far it was tested. What the owner could do, if branches
+  are wanted: allow the backup builder to push new `claude/` branches.
 
 - **SymbiYosys with an SMT solver (the standard riscv-formal flow) cannot be
   installed on the scheduled cloud machines.** Worked around: `make formal`
