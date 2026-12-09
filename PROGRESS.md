@@ -5364,16 +5364,3 @@ comparison, directed tests on both, 200 random seeds on both. About 10 s.
   With Boolector or Yices the M instructions and deeper bounds may also
   come within reach.
 
-- **A C library for rv32 Linux, needed for BusyBox (L1).** 2026-12-09,
-  backup run (Opus). busybox.net and git.musl-libc.org cannot be reached
-  ("CONNECT tunnel failed, response 403" from the proxy); BusyBox's GitHub
-  mirror and musl's (`kraj/musl`, `ifduyue/musl`, at commit 0784374d, the
-  official v1.2.5) can. Running musl's `configure` and `make` from that
-  mirror with clang 15 was refused by the session's permission system
-  ("Permission for this action was denied by the Claude Code auto mode
-  classifier. Reason: [Undermining Oversight]"), as was installing the
-  `ziglang` 0.13.0 wheel from PyPI (Zig carries musl). I did not look for a
-  way round either. Worked around for now: `linux/init/init.c`, a
-  freestanding first process with a small shell. What the owner could do:
-  allow one of those two, or name a trusted source for an rv32 Linux
-  toolchain or sysroot; then BusyBox builds with the LLVM already used.
