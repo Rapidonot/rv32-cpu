@@ -368,13 +368,24 @@ module tb_top (
     // still required of that core: every write, and every read that is
     // not marked, belongs to a retiring instruction, in order, as above;
     // and a marked read is a read of RAM (it may not touch a device).
-    wire spec_req, spec_ret;
+    //
+    // And it has a store buffer: a store may retire first and be written
+    // afterwards (dut.wb_sb marks such a store as it retires, and
+    // dut.dbus_req_sb its write). For those the order is turned round,
+    // further down: every one of them must be followed by exactly its
+    // write, in the order they retired, and until that write has been
+    // accepted the core may put nothing else on the data bus.
+    wire spec_req, spec_ret, sb_req, sb_ret;
 `ifdef TB_OOO
     assign spec_req = dut.dbus_req_spec;
     assign spec_ret = dut.wb_spec;
+    assign sb_req   = dut.dbus_req_sb;
+    assign sb_ret   = rvfi_valid && dut.wb_sb;
 `else
     assign spec_req = 1'b0;
     assign spec_ret = 1'b0;
+    assign sb_req   = 1'b0;
+    assign sb_ret   = 1'b0;
 `endif
     wire spec_bad = d_fire && spec_req && (dbus_req_wstrb != 4'd0 || dbus_req_addr[31:28] != RAM_BASE[31:28]);
     reg [36:0] q [0:7];             // {write, wstrb, addr}
@@ -386,7 +397,7 @@ module tb_top (
     wire [2:0]  q_count = q_wr - q_rd;
     wire        q_empty = q_wr == q_rd;
     wire        ret_wr  = rvfi_mem_wmask != 4'd0;
-    wire        ret_mem = rvfi_valid && !rvfi_trap && (rvfi_mem_rmask != 4'd0 || ret_wr) && !spec_ret;
+    wire        ret_mem = rvfi_valid && !rvfi_trap && (rvfi_mem_rmask != 4'd0 || ret_wr) && !spec_ret && !sb_ret;
     wire [7:0]  ret_lanes = {4'd0, rvfi_mem_rmask | rvfi_mem_wmask} << rvfi_mem_addr[1:0];
     wire        ret_split = ret_lanes[7:4] != 4'd0;
     // The words the requests were for. Without paging: the word of the
@@ -452,7 +463,7 @@ module tb_top (
             else
                 dev_wr_out <= dev_wr_out + {2'd0, dev_wr} - ret_dev;
             // (The page-table walker's reads belong to no instruction.)
-            if (d_fire && !dbus_req_ptw && !spec_req) begin
+            if (d_fire && !dbus_req_ptw && !spec_req && !sb_req) begin
                 q[q_wr] <= {dbus_req_wstrb != 4'd0, dbus_req_wstrb, dbus_req_addr};
                 q_wr    <= q_wr + 3'd1;
                 last_refused <= !d_ok;
@@ -466,6 +477,44 @@ module tb_top (
         end
     end
 
+    // ------------------------------------ stores written after they retire
+    // (The out-of-order core's store buffer, above.) What such a store
+    // owes the bus: its word, its lanes, its data in those lanes.
+    reg  [67:0] sq [0:31];
+    reg  [4:0]  sq_wr, sq_rd;
+    wire        sq_empty = sq_wr == sq_rd;
+    wire [31:0] sb_lane_bits = {{8{ret_lanes[3]}}, {8{ret_lanes[2]}}, {8{ret_lanes[1]}}, {8{ret_lanes[0]}}};
+    wire [67:0] sb_owed  = {ret_lanes[3:0], ret_word, (rvfi_mem_wdata << {rvfi_mem_addr[1:0], 3'b000}) & sb_lane_bits};
+    // (A write may be on the bus in the very cycle its store shows at
+    // the retire port, which is a cycle after it retired.)
+    wire [67:0] sq_front = sq_empty ? sb_owed : sq[sq_rd];
+    wire        sq_any   = !sq_empty || sb_ret;
+    wire [31:0] sb_bus_bits = {{8{dbus_req_wstrb[3]}}, {8{dbus_req_wstrb[2]}}, {8{dbus_req_wstrb[1]}}, {8{dbus_req_wstrb[0]}}};
+    wire        sb_fire  = d_fire && sb_req;
+    // Its write is not the one that is owed next, or none is owed; or it
+    // is not a plain store of one word of memory.
+    wire        sb_bad   = (sb_fire && (!sq_any || sq_front != {dbus_req_wstrb, dbus_req_addr, dbus_req_wdata & sb_bus_bits})) ||
+                           (sb_ret && (rvfi_trap || !ret_wr || rvfi_mem_rmask != 4'd0 || ret_split || is_dev_word(ret_word)));
+    // Something else is put on the bus while a write is owed. (Not: is
+    // accepted. A request that was offered before the store retired, and
+    // has not been accepted since, must stay as it is.)
+    reg         sq_held;
+    wire        sb_passed = dbus_req_valid && !sq_held && !sb_req && sq_any;
+    always @(posedge clk) begin
+        sq_held <= !rst && dbus_req_valid && !dbus_req_ready;
+        if (rst) begin
+            sq_wr <= 5'd0;
+            sq_rd <= 5'd0;
+        end else begin
+            if (sb_ret) begin
+                sq[sq_wr] <= sb_owed;
+                sq_wr     <= sq_wr + 5'd1;
+            end
+            if (sb_fire)
+                sq_rd <= sq_rd + 5'd1;
+        end
+    end
+
     // ----------------------------------------- protocol: one outstanding
     // The core must not offer a request while it still waits for a response
     // (docs/ARCHITECTURE.md, rule 3). This RAM model would simply not accept
@@ -476,31 +525,29 @@ module tb_top (
     // -------------------------------------------- the memory model's latency
     // The out-of-order core can be built with a model of a slower memory
     // inside it (rtl_ooo/ooo_memlat.v, parameter MEM_LAT): every answer
-    // reaches the core that many cycles after this RAM gave it. The core
-    // has one request outstanding on a bus, so it cannot make the next
-    // request before it has the answer: a request in the cycle of an
-    // answer, or fewer than MEM_LAT cycles after one, means the answer did
-    // not take as long as the build says, and every figure measured on
-    // such a build would be quoted with a latency it did not have.
-    // (How many cycles exactly the model takes is tb/tb_memlat.v's to
-    // check; this checks that the core's buses go through it.)
+    // reaches the core that many cycles after this RAM gave it. Checked
+    // here: what the core is given as an answer on each bus (dut.il_rsp_*,
+    // dut.dl_rsp_*) is, in every cycle, what this RAM gave that many
+    // cycles before. Otherwise every figure measured on such a build
+    // would be quoted with a latency it did not have.
     wire early_req;
 `ifdef TB_OOO
-    integer i_since, d_since;           // cycles since the last answer on each bus
+    reg  [33:0] i_hist [0:63];          // {valid, err, rdata}, i cycles ago at [i-1]
+    reg  [33:0] d_hist [0:63];
+    integer     hk;
     always @(posedge clk) begin
-        if (rst) begin
-            i_since <= 1000000;
-            d_since <= 1000000;
-        end else begin
-            if (ibus_rsp_valid)         i_since <= 1;
-            else if (i_since < 1000000) i_since <= i_since + 1;
-            if (dbus_rsp_valid)         d_since <= 1;
-            else if (d_since < 1000000) d_since <= d_since + 1;
+        for (hk = 63; hk > 0; hk = hk - 1) begin
+            i_hist[hk] <= rst ? 34'd0 : i_hist[hk-1];
+            d_hist[hk] <= rst ? 34'd0 : d_hist[hk-1];
         end
+        i_hist[0] <= rst ? 34'd0 : {ibus_rsp_valid, ibus_rsp_err, ibus_rsp_rdata};
+        d_hist[0] <= rst ? 34'd0 : {dbus_rsp_valid, dbus_rsp_err, dbus_rsp_rdata};
     end
-    assign early_req = dut.MEM_LAT != 0 &&
-                       ((ibus_req_valid && (ibus_rsp_valid || i_since < dut.MEM_LAT)) ||
-                        (dbus_req_valid && (dbus_rsp_valid || d_since < dut.MEM_LAT)));
+    wire [33:0] i_due = (dut.MEM_LAT == 0) ? {ibus_rsp_valid, ibus_rsp_err, ibus_rsp_rdata} : i_hist[(dut.MEM_LAT - 1) & 63];
+    wire [33:0] d_due = (dut.MEM_LAT == 0) ? {dbus_rsp_valid, dbus_rsp_err, dbus_rsp_rdata} : d_hist[(dut.MEM_LAT - 1) & 63];
+    assign early_req = dut.il_rsp_valid != i_due[33] || dut.dl_rsp_valid != d_due[33] ||
+                       (i_due[33] && {dut.il_rsp_err, dut.il_rsp_rdata} != i_due[32:0]) ||
+                       (d_due[33] && {dut.dl_rsp_err, dut.dl_rsp_rdata} != d_due[32:0]);
 `else
     assign early_req = 1'b0;
 `endif
@@ -708,7 +755,16 @@ module tb_top (
                 $finish;
             end else if (early_req) begin
                 done <= 1;
-                $display("RESULT ERROR bus request sooner after an answer than the memory model's latency allows cycles=%0d", cycles);
+                $display("RESULT ERROR an answer reached the core sooner or later than the memory model's latency says cycles=%0d", cycles);
+                $finish;
+            end else if (sb_bad) begin
+                done <= 1;
+                $display("RESULT ERROR a write from the store buffer is not the next retired store's, or a store went there that may not cycles=%0d", cycles);
+                $finish;
+            end else if (sb_passed) begin
+                done <= 1;
+                $display("RESULT ERROR data bus request made while a retired store has not been written addr=%08x cycles=%0d",
+                         dbus_req_addr, cycles);
                 $finish;
             end else if (d_changed) begin
                 done <= 1;

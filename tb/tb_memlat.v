@@ -6,11 +6,10 @@
 // program, only the figures that are then quoted with that latency.
 //
 // For each of several latencies, 300 answers are given to a copy of the
-// model, with errors and without, each followed by other values on the
-// same wires, as close together as the bus allows (the next answer in the
-// cycle after the last one was handed on) and further apart. The model's
-// output is compared in every cycle with what it must be: nothing, except
-// exactly LAT cycles after an answer went in, and then that answer.
+// model, with errors and without, one behind the other and further
+// apart, with other values on the same wires in between. The model's
+// output is compared in every cycle with what it must be: what went in
+// exactly LAT cycles before, answer or no answer.
 `timescale 1ns/1ps
 `default_nettype none
 
@@ -34,19 +33,26 @@ module memlat_case #(
     );
 
     reg  [31:0] lfsr;
-    integer     sent, got, age, gap;
-    reg         waiting, exp_err;
-    reg  [31:0] exp_data;
+    integer     sent, got, gap, i;
+    // What went in, 1 to 64 cycles ago.
+    reg         h_valid [1:64];
+    reg         h_err   [1:64];
+    reg  [31:0] h_data  [1:64];
     // What the model must show in this cycle.
-    wire        want       = (LAT == 0) ? in_valid : (waiting && age == LAT);
-    wire        want_err   = (LAT == 0) ? in_err   : exp_err;
-    wire [31:0] want_data  = (LAT == 0) ? in_rdata : exp_data;
-    // The bus may bring the next answer in the next cycle: the core makes
-    // a request no earlier than in the cycle it is given the last answer.
-    wire        free_next  = (LAT == 0) ? 1'b1 : (!in_valid && (!waiting || age == LAT));
+    wire        want       = (LAT == 0) ? in_valid : h_valid[LAT == 0 ? 1 : LAT];
+    wire        want_err   = (LAT == 0) ? in_err   : h_err[LAT == 0 ? 1 : LAT];
+    wire [31:0] want_data  = (LAT == 0) ? in_rdata : h_data[LAT == 0 ? 1 : LAT];
 
     always @(posedge clk) begin
         lfsr <= {lfsr[30:0], lfsr[31] ^ lfsr[21] ^ lfsr[1] ^ lfsr[0]};
+        for (i = 64; i > 1; i = i - 1) begin
+            h_valid[i] <= !rst && h_valid[i-1];
+            h_err[i]   <= h_err[i-1];
+            h_data[i]  <= h_data[i-1];
+        end
+        h_valid[1] <= !rst && in_valid;
+        h_err[1]   <= in_err;
+        h_data[1]  <= in_rdata;
         if (rst) begin
             lfsr     <= 32'hc0ffee11 + LAT;
             in_valid <= 1'b0;
@@ -54,16 +60,14 @@ module memlat_case #(
             in_rdata <= 32'd0;
             sent     <= 0;
             got      <= 0;
-            age      <= 0;
             gap      <= 0;
-            waiting  <= 1'b0;
             done     <= 1'b0;
             fail     <= 1'b0;
         end else begin
             // ---- the check
             if (out_valid !== want) begin
-                if (!fail) $display("MEMLAT FAIL LAT=%0d: out_valid=%b where %b is due (answer %0d, %0d cycles after it went in)",
-                                    LAT, out_valid, want, got, age);
+                if (!fail) $display("MEMLAT FAIL LAT=%0d: out_valid=%b where %b is due (%0d answers handed on so far)",
+                                    LAT, out_valid, want, got);
                 fail <= 1'b1;
             end else if (out_valid && (out_err !== want_err || out_rdata !== want_data)) begin
                 if (!fail) $display("MEMLAT FAIL LAT=%0d: answer %0d came out as err=%b data=%h, went in as err=%b data=%h",
@@ -72,20 +76,11 @@ module memlat_case #(
             end
             if (want)
                 got <= got + 1;
-            if (in_valid && LAT != 0) begin
-                waiting  <= 1'b1;
-                age      <= 1;
-                exp_err  <= in_err;
-                exp_data <= in_rdata;
-            end else if (waiting) begin
-                if (age == LAT) waiting <= 1'b0;
-                else            age <= age + 1;
-            end
             // ---- the bus: an answer, or anything else on the same wires
             in_valid <= 1'b0;
             in_err   <= lfsr[9];
             in_rdata <= ~lfsr;
-            if (free_next && sent < N) begin
+            if (sent < N) begin
                 if (gap == 0) begin
                     in_valid <= 1'b1;
                     in_err   <= lfsr[7];
@@ -96,7 +91,7 @@ module memlat_case #(
                     gap <= gap - 1;
                 end
             end
-            if (sent == N && got == N && !in_valid && !waiting)
+            if (sent == N && got == N)
                 done <= 1'b1;
         end
     end
