@@ -354,8 +354,16 @@
 
 == f_cache_keeps_errors: a word that could not be fetched is kept in the cache as if it had been
 @rtl_ooo/ooo_fetch.v
--    assign wr      = arriving && !rsp_err && !restart && !ic_clear;
-+    assign wr      = arriving && !restart && !ic_clear;
+-    assign wr      = arriving && !rsp_err && !flush && !ic_clear;
++    assign wr      = arriving && !flush && !ic_clear;
+
+# (Twentieth run.) What the fetch unit did until then; it changes no
+# result, only cycles: the budgets are what catches it (Dhrystone took
+# 117,922 cycles with it and takes 93,406 without; tests/perf_budget.txt).
+== f_jump_word_not_kept: a word out of which a jump is taken in the cycle it arrives from the bus is not kept in the cache
+@rtl_ooo/ooo_fetch.v
+-    assign wr      = arriving && !rsp_err && !flush && !ic_clear;
++    assign wr      = arriving && !rsp_err && !restart && !ic_clear;
 
 == f_cache_never_cleared: FENCE.I and changes to translation and protection leave the cache as it is
 @rtl_ooo/ooo_fetch.v

@@ -74,41 +74,41 @@ fast-c   memcpy         20453   # measured 20052
 fast-c   spmv          875362   # measured 858199 with word-aligned jump targets; budget kept from before
 
 # The out-of-order core (roadmap X1), fourteenth run.
-ooo      dhrystone     120280   # measured 117922
-ooo      coremark    19333252   # measured 18954169
-ooo      median          3507   # measured 3439
-ooo      multiply        9758   # measured 9567
-ooo      qsort          80108   # measured 78538
-ooo      rsort          70917   # measured 69527
-ooo      towers          2905   # measured 2849
-ooo      vvadd           1572   # measured 1542
-ooo      memcpy         16409   # measured 16088
-ooo      spmv          559341   # measured 548374
-ooo      calls         185971   # measured 182325
+ooo      dhrystone      95245   # measured 93377
+ooo      coremark    18115792   # measured 17760580
+ooo      median          2816   # measured 2760
+ooo      multiply        8549   # measured 8381
+ooo      qsort          76906   # measured 75398
+ooo      rsort          69430   # measured 68068
+ooo      towers          2901   # measured 2844
+ooo      vvadd           1303   # measured 1277
+ooo      memcpy         10787   # measured 10575
+ooo      spmv          529361   # measured 518981
+ooo      calls         178308   # measured 174811
 
-ooo-fast dhrystone     118753   # measured 116425
-ooo-fast coremark    15237333   # measured 14938562
-ooo-fast median          3507   # measured 3439
-ooo-fast multiply        9758   # measured 9567
-ooo-fast qsort          80108   # measured 78538
-ooo-fast rsort          70917   # measured 69527
-ooo-fast towers          2905   # measured 2849
-ooo-fast vvadd           1572   # measured 1542
-ooo-fast memcpy         16409   # measured 16088
-ooo-fast spmv          364056   # measured 356918
-ooo-fast calls         185971   # measured 182325
+ooo-fast dhrystone      93209   # measured 91381
+ooo-fast coremark    13933992   # measured 13660776
+ooo-fast median          2816   # measured 2760
+ooo-fast multiply        8549   # measured 8381
+ooo-fast qsort          76906   # measured 75398
+ooo-fast rsort          69430   # measured 68068
+ooo-fast towers          2901   # measured 2844
+ooo-fast vvadd           1303   # measured 1277
+ooo-fast memcpy         10787   # measured 10575
+ooo-fast spmv          334076   # measured 327525
+ooo-fast calls         178308   # measured 174811
 
 # The out-of-order core with the memory model at 3: every answer on both
 # buses three cycles later than the SoC's memory gives it (rtl_ooo/ooo_memlat.v;
 # docs/OOO.md, "A memory with a latency"). Nineteenth run.
-ooo-lat3 dhrystone     175332   # measured 171894 (with the store buffer)
-ooo-lat3 coremark    21716972   # measured 21291149 (with the store buffer)
-ooo-lat3 median          5658   # measured 5547 (with the store buffer)
-ooo-lat3 multiply       12242   # measured 12001 (with the store buffer)
-ooo-lat3 qsort          91658   # measured 89860 (with the store buffer)
-ooo-lat3 rsort          89762   # measured 88001 (with the store buffer)
-ooo-lat3 towers          3756   # measured 3682 (with the store buffer)
-ooo-lat3 vvadd           3271   # measured 3206 (with the store buffer)
-ooo-lat3 memcpy         28790   # measured 28225 (with the store buffer)
-ooo-lat3 spmv          642368   # measured 629772 (with the store buffer)
-ooo-lat3 calls         203259   # measured 199273 (with the store buffer)
+ooo-lat3 dhrystone      96147   # measured 94261
+ooo-lat3 coremark    18119042   # measured 17763766
+ooo-lat3 median          4218   # measured 4135
+ooo-lat3 multiply        9203   # measured 9022
+ooo-lat3 qsort          82775   # measured 81151
+ooo-lat3 rsort          83169   # measured 81538
+ooo-lat3 towers          3671   # measured 3599
+ooo-lat3 vvadd           3271   # measured 3206
+ooo-lat3 memcpy         22125   # measured 21691
+ooo-lat3 spmv          559491   # measured 548520
+ooo-lat3 calls         178571   # measured 175069
