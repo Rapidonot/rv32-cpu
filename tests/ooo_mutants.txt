@@ -50,15 +50,15 @@
 # ------------------------------------------------------------ the issue queue
 
 == o_ready_at_dispatch: an operand counts as ready the moment its reader is renamed
--                    q_r1[n[3:0]]  <= !n_in1[i] && (prf_rdy[n_ps1[PB*i +: PB]] || `WOKEN(n_ps1[PB*i +: PB]));
-+                    q_r1[n[3:0]]  <= 1'b1;
+-                    q_r1[n[QB-1:0]]  <= !n_in1[i] && (prf_rdy[n_ps1[PB*i +: PB]] || `WOKEN(n_ps1[PB*i +: PB]));
++                    q_r1[n[QB-1:0]]  <= 1'b1;
 
 == o_wakeup_missed: a result written in the cycle its reader is renamed does not wake it
--                    q_r2[n[3:0]]  <= !n_in2[i] && (prf_rdy[n_ps2[PB*i +: PB]] || `WOKEN(n_ps2[PB*i +: PB]));
-+                    q_r2[n[3:0]]  <= !n_in2[i] && prf_rdy[n_ps2[PB*i +: PB]];
+-                    q_r2[n[QB-1:0]]  <= !n_in2[i] && (prf_rdy[n_ps2[PB*i +: PB]] || `WOKEN(n_ps2[PB*i +: PB]));
++                    q_r2[n[QB-1:0]]  <= !n_in2[i] && prf_rdy[n_ps2[PB*i +: PB]];
 
 == o_queue_overflows: the issue queue takes entries when it is full
--                          (s_athead[gk] || iq_n + {2'd0, iq} < IQ_SIZE[4:0]);
+-                          (s_athead[gk] || iq_n + {{(QB-2){1'b0}}, iq} < IQ_SIZE[QB:0]);
 +                          1'b1;
 
 == o_buffer_overflows: the reorder buffer takes entries when it is full
@@ -148,6 +148,8 @@
 == o_store_known_without_pmp: a store that PMP forbids is written from its captured address
 -                r_sknown[m_rob] <= m_one && d_good && !pmp_d_deny;
 +                r_sknown[m_rob] <= m_one && d_good;
+-                r_aok[m_rob]    <= m_one && d_good && !pmp_d_deny;
++                r_aok[m_rob]    <= m_one && d_good;
 
 == o_store_ahead_twice: a store sent to the bus a cycle early is sent again at the head
 -                hs      <= (hd_fire && p_req) ? HS_W1 : HS_IDLE;
@@ -294,8 +296,8 @@
 +                    assign p1 = by[rj-1].p1;
 
 == o_group_source_ready: an operand written by an earlier instruction of the same group counts as ready at once
--                    q_r2[n[3:0]]  <= !n_in2[i] && (prf_rdy[n_ps2[PB*i +: PB]] || `WOKEN(n_ps2[PB*i +: PB]));
-+                    q_r2[n[3:0]]  <= (prf_rdy[n_ps2[PB*i +: PB]] || `WOKEN(n_ps2[PB*i +: PB]));
+-                    q_r2[n[QB-1:0]]  <= !n_in2[i] && (prf_rdy[n_ps2[PB*i +: PB]] || `WOKEN(n_ps2[PB*i +: PB]));
++                    q_r2[n[QB-1:0]]  <= (prf_rdy[n_ps2[PB*i +: PB]] || `WOKEN(n_ps2[PB*i +: PB]));
 
 == o_group_old_mapping: of two instructions of a group that write the same register, the second remembers the mapping from before the group
 -                    assign po = ho ? ren[rj-1].np : by[rj-1].po;
@@ -336,8 +338,8 @@
 +            if (q_v[si] && q_r1[si] && q_r2[si] && q_k[si] == K_ALU) begin
 
 == o_alu2_stays_queued: an instruction an other ALU has executed stays in the issue queue
--                       !(sel_x_v[0] && sel_x[4:0] == i[4:0]) && !(sel_x_v[1] && sel_x[9:5] == i[4:0]) &&
-+                       !(sel_x_v[0] && sel_x[4:0] == i[4:0]) &&
+-                       !(sel_x_v[0] && sel_x[QB:0] == i[QB:0]) && !(sel_x_v[1] && sel_x[2*QB+1:QB+1] == i[QB:0]) &&
++                       !(sel_x_v[0] && sel_x[QB:0] == i[QB:0]) &&
 
 == o_alu2_auipc: AUIPC on the other ALUs adds the immediate to nothing
 -            assign w_x_v[32*ga +: 32]  = r_lui[rob] ? r_imm[rob] : r_auipc[rob] ? r_pc[rob] + r_imm[rob] : y;
@@ -452,3 +454,30 @@
 == d_unshifted: a word from the cache is not moved down to the load's byte
 -    wire [31:0] fwd_raw = lanes_down(m_addr[1:0], m_cached ? dc_word : o_data);
 +    wire [31:0] fwd_raw = lanes_down(m_cached ? 2'd0 : m_addr[1:0], m_cached ? dc_word : o_data);
+
+# ---- a store's address taken before its data (docs/OOO.md, "Stores:
+# the address first")
+
+== st_aok_ignored: a store whose address is not one translated, permitted word counts as known by that word
+-                if (r_amo[o_idx] || r_sc[o_idx] || (r_store[o_idx] && !(r_aknown[o_idx] && r_aok[o_idx])))
++                if (r_amo[o_idx] || r_sc[o_idx] || (r_store[o_idx] && !r_aknown[o_idx]))
+
+== st_dataless_forwarded: a store whose data has not arrived is forwarded to a load
+-                    o_lanes_t = r_sknown[o_idx] ? r_lanes[o_idx] : 4'd0;
++                    o_lanes_t = r_lanes[o_idx];
+
+== st_dataless_passed: a load does not wait for an older store to its bytes whose data has not arrived
+-                else if (r_store[o_idx] && r_pword[o_idx] == d_pword && (r_lanes[o_idx] & m_lanes8[3:0]) != 4'd0) begin
++                else if (r_store[o_idx] && r_sknown[o_idx] && r_pword[o_idx] == d_pword && (r_lanes[o_idx] & m_lanes8[3:0]) != 4'd0) begin
+
+== st_late_data_unshifted: data that arrives after the address is not moved up to the store's byte
+-    wire [31:0]   sd_data = prf[q_p2[sel_sd[QB-1:0]]] << {r_maddr[sd_rob][1:0], 3'b000};
++    wire [31:0]   sd_data = prf[q_p2[sel_sd[QB-1:0]]];
+
+== st_late_data_one_word: a store over two words whose data arrives late is written as one word
+-                r_sknown[sd_rob] <= r_aok[sd_rob];
++                r_sknown[sd_rob] <= 1'b1;
+
+== st_address_waits_for_data: a store gives its address only when its data is there too
+-            if (q_v[i] && q_r1[i] && q_k[i] == K_STORE && !q_ad[i]) begin sel_mem_v_t = 1'b1; sel_mem_t = i[QB:0]; end
++            if (q_v[i] && q_r1[i] && q_r2[i] && q_k[i] == K_STORE && !q_ad[i]) begin sel_mem_v_t = 1'b1; sel_mem_t = i[QB:0]; end

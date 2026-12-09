@@ -73,26 +73,26 @@ fast-c   memcpy         20453   # measured 20052
 fast-c   spmv          875362   # measured 858199 with word-aligned jump targets; budget kept from before
 
 # The out-of-order core (roadmap X1), fourteenth run.
-ooo      dhrystone     120285   # measured 117927
-ooo      coremark    19838130   # measured 19449148
-ooo      median          3539   # measured 3470
+ooo      dhrystone     120280   # measured 117922
+ooo      coremark    19333252   # measured 18954169
+ooo      median          3507   # measured 3439
 ooo      multiply        9758   # measured 9567
 ooo      qsort          80108   # measured 78538
-ooo      rsort          88370   # measured 86638
-ooo      towers          2909   # measured 2852
-ooo      vvadd           2178   # measured 2136
+ooo      rsort          70917   # measured 69527
+ooo      towers          2905   # measured 2849
+ooo      vvadd           1572   # measured 1542
 ooo      memcpy         16409   # measured 16088
 ooo      spmv          559341   # measured 548374
 ooo      calls         185971   # measured 182325
 
-ooo-fast dhrystone     118758   # measured 116430
-ooo-fast coremark    15429175   # measured 15126643
-ooo-fast median          3539   # measured 3470
+ooo-fast dhrystone     118753   # measured 116425
+ooo-fast coremark    15237333   # measured 14938562
+ooo-fast median          3507   # measured 3439
 ooo-fast multiply        9758   # measured 9567
 ooo-fast qsort          80108   # measured 78538
-ooo-fast rsort          88370   # measured 86638
-ooo-fast towers          2909   # measured 2852
-ooo-fast vvadd           2178   # measured 2136
+ooo-fast rsort          70917   # measured 69527
+ooo-fast towers          2905   # measured 2849
+ooo-fast vvadd           1572   # measured 1542
 ooo-fast memcpy         16409   # measured 16088
 ooo-fast spmv          364056   # measured 356918
 ooo-fast calls         185971   # measured 182325

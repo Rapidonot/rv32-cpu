@@ -96,6 +96,14 @@
 // many instructions as there are physical registers, and the free list
 // can run out before the buffer is full: `make ooo` has such a build, for
 // the checks that never bind with the default sizes.
+// Physical registers, as a power of two (64 at least), and issue queue
+// entries (a power of two).
+`ifndef OOO_PREG_BITS
+`define OOO_PREG_BITS 6
+`endif
+`ifndef OOO_IQ_SIZE
+`define OOO_IQ_SIZE 16
+`endif
 `ifndef OOO_ROB_BITS
 `define OOO_ROB_BITS 5
 `endif
@@ -112,8 +120,8 @@ module rv32_core #(
     // Reorder buffer entries (2^ROB_BITS), physical registers (2^PREG_BITS,
     // more than 32), issue queue entries.
     parameter        ROB_BITS = `OOO_ROB_BITS,
-    parameter        PREG_BITS = 6,
-    parameter        IQ_SIZE = 16,
+    parameter        PREG_BITS = `OOO_PREG_BITS,
+    parameter        IQ_SIZE = `OOO_IQ_SIZE,
     // 1: a mispredicted branch or jump is acted on when it executes; 0:
     // when it retires.
     parameter        EARLY = 1,
@@ -203,6 +211,7 @@ module rv32_core #(
     localparam NP = 1 << PREG_BITS;
     localparam RB = ROB_BITS;
     localparam PB = PREG_BITS;
+    localparam QB = $clog2(IQ_SIZE);    // (IQ_SIZE is a power of two, 8 at least)
     localparam RW = RETIRE_W;
 
     localparam [3:0] CAUSE_FETCH_MISALIGNED = 4'd0,
@@ -267,6 +276,10 @@ module rv32_core #(
     reg [NR-1:0] r_slow;                // a load that must be done when it retires
     reg [NR-1:0] r_cap;                 // a store that has been through the issue queue
     reg [NR-1:0] r_sknown;              // ... and whose word and lanes are known (one word, translated)
+    // A store's address is taken from the issue queue as soon as its
+    // register is there, before its data if need be:
+    reg [NR-1:0] r_aknown;              // the address has been looked at
+    reg [NR-1:0] r_aok;                 // ... and is one word, translated and permitted
 
     // =================================================================
     // Renaming
@@ -698,7 +711,7 @@ module rv32_core #(
     // After an instruction that will drop everything behind it, nothing
     // more is taken in until it has.
     reg  halt;
-    reg  [4:0] iq_n;                    // entries in the issue queue
+    reg  [QB:0] iq_n;                    // entries in the issue queue
     // The group: as many of the slots, from the first, as are there, may
     // be taken, and have room: an entry in the buffer, a free register if
     // one is written, an entry in the issue queue if one is needed. It
@@ -732,7 +745,7 @@ module rv32_core #(
             assign take = open && gk < DISPATCH_W && f_valid[gk] && s_ok[gk] &&
                           count + {{(RB-2){1'b0}}, n} < NR[RB:0] &&
                           (!s_dest[gk] || {{(PB-2){1'b0}}, dst} < fl_free) &&
-                          (s_athead[gk] || iq_n + {2'd0, iq} < IQ_SIZE[4:0]);
+                          (s_athead[gk] || iq_n + {{(QB-2){1'b0}}, iq} < IQ_SIZE[QB:0]);
             assign ctl  = take && (s_jal[gk] || s_jalr[gk] || s_branch[gk]);
         end
     endgenerate
@@ -799,6 +812,7 @@ module rv32_core #(
     // The issue queue: entries in order of age, the oldest at 0.
     // =================================================================
     reg [IQ_SIZE-1:0] q_v, q_r1, q_r2;
+    reg [IQ_SIZE-1:0] q_ad;             // a store whose address has been taken; it waits for its data
     reg [RB-1:0]      q_rob [0:IQ_SIZE-1];
     reg [PB-1:0]      q_p1  [0:IQ_SIZE-1];
     reg [PB-1:0]      q_p2  [0:IQ_SIZE-1];
@@ -829,45 +843,54 @@ module rv32_core #(
     // the others; the other ALUs take the next oldest that are not
     // branches or jumps.
     reg               sel_alu_v, sel_md_v, sel_mem_v;
-    reg [4:0]         sel_alu, sel_md, sel_mem;
+    reg [QB:0]        sel_alu, sel_md, sel_mem;
     reg [1:0]         sel_x_v;
-    reg [9:0]         sel_x;
+    reg [2*QB+1:0]    sel_x;
     reg               sel_ctl_v, q_ctl;
     reg [1:0]         sel_xn;
     integer           si;
     reg sel_alu_v_t;
     reg sel_md_v_t;
     reg sel_mem_v_t;
-    reg [4:0] sel_alu_t;
-    reg [4:0] sel_md_t;
-    reg [4:0] sel_mem_t;
+    // The oldest store that has given its address and whose data is now there.
+    reg               sel_sd_v;
+    reg [QB:0]        sel_sd;
+    reg sel_sd_v_t;
+    reg [QB:0] sel_sd_t;
+    reg [QB:0] sel_alu_t;
+    reg [QB:0] sel_md_t;
+    reg [QB:0] sel_mem_t;
     reg [1:0] sel_x_v_t;
-    reg [9:0] sel_x_t;
+    reg [2*QB+1:0] sel_x_t;
     always @* begin
         sel_md_v_t = 1'b0; sel_mem_v_t = 1'b0; sel_ctl_v = 1'b0;
-        sel_md_t = 5'd0; sel_mem_t = 5'd0; sel_alu_t = 5'd0;
+        sel_sd_v_t = 1'b0; sel_sd_t = {(QB+1){1'b0}};
+        sel_md_t = {(QB+1){1'b0}}; sel_mem_t = {(QB+1){1'b0}}; sel_alu_t = {(QB+1){1'b0}};
         for (i = IQ_SIZE - 1; i >= 0; i = i - 1) begin
             if (q_v[i] && q_r1[i] && q_r2[i]) begin
                 if (q_k[i] == K_ALU && (r_branch[q_rob[i]] || r_jal[q_rob[i]] || r_jalr[q_rob[i]])) begin
                     sel_ctl_v = 1'b1;
-                    sel_alu_t   = i[4:0];
+                    sel_alu_t   = i[QB:0];
                 end
-                if (q_k[i] == K_MD)  begin sel_md_v_t  = 1'b1; sel_md_t  = i[4:0]; end
-                if (q_k[i] == K_LOAD || q_k[i] == K_STORE) begin sel_mem_v_t = 1'b1; sel_mem_t = i[4:0]; end
+                if (q_k[i] == K_MD)  begin sel_md_v_t  = 1'b1; sel_md_t  = i[QB:0]; end
+                if (q_k[i] == K_LOAD) begin sel_mem_v_t = 1'b1; sel_mem_t = i[QB:0]; end
+                if (q_k[i] == K_STORE && q_ad[i]) begin sel_sd_v_t = 1'b1; sel_sd_t = i[QB:0]; end
             end
+            // A store goes to the memory port for its address alone.
+            if (q_v[i] && q_r1[i] && q_k[i] == K_STORE && !q_ad[i]) begin sel_mem_v_t = 1'b1; sel_mem_t = i[QB:0]; end
         end
         sel_alu_v_t = sel_ctl_v;
-        sel_x_v_t = 2'd0; sel_x_t = 10'd0; sel_xn = 2'd0; q_ctl = 1'b0;
+        sel_x_v_t = 2'd0; sel_x_t = {(2*QB+2){1'b0}}; sel_xn = 2'd0; q_ctl = 1'b0;
         for (si = 0; si < IQ_SIZE; si = si + 1) begin
             q_ctl = r_branch[q_rob[si]] || r_jal[q_rob[si]] || r_jalr[q_rob[si]];
             if (q_v[si] && q_r1[si] && q_r2[si] && q_k[si] == K_ALU && !q_ctl) begin
                 if (!sel_alu_v_t) begin
                     sel_alu_v_t = 1'b1;
-                    sel_alu_t   = si[4:0];
+                    sel_alu_t   = si[QB:0];
                 end else if (sel_xn < MORE_ALUS[1:0]) begin
                     sel_x_v_t[sel_xn[0]]        = 1'b1;
-                    if (sel_xn[0]) sel_x_t[9:5] = si[4:0];
-                    else           sel_x_t[4:0] = si[4:0];
+                    if (sel_xn[0]) sel_x_t[2*QB+1:QB+1] = si[QB:0];
+                    else           sel_x_t[QB:0] = si[QB:0];
                     sel_xn = sel_xn + 2'd1;
                 end
             end
@@ -878,6 +901,8 @@ module rv32_core #(
         sel_alu = sel_alu_t;
         sel_md = sel_md_t;
         sel_mem = sel_mem_t;
+        sel_sd_v = sel_sd_v_t;
+        sel_sd = sel_sd_t;
         sel_x_v = sel_x_v_t;
         sel_x = sel_x_t;
     end
@@ -887,7 +912,7 @@ module rv32_core #(
     genvar ga;
     generate
         for (ga = 0; ga < 2; ga = ga + 1) begin : xalu
-            wire [3:0]    qi   = sel_x[5*ga +: 4];
+            wire [QB-1:0] qi   = sel_x[(QB+1)*ga +: QB];
             wire [RB-1:0] rob  = q_rob[qi];
             wire [31:0]   va   = prf[q_p1[qi]];
             wire [31:0]   vb   = prf[q_p2[qi]];
@@ -911,12 +936,12 @@ module rv32_core #(
     // =================================================================
     // Execute: ALU, branches, jumps
     // =================================================================
-    wire [RB-1:0] a_rob = q_rob[sel_alu[3:0]];
+    wire [RB-1:0] a_rob = q_rob[sel_alu[QB-1:0]];
     wire [1:0]    a_insn = r_insn[a_rob][1:0];     // (all that is asked of it: is it compressed)
     wire [31:0]   a_pc  = r_pc[a_rob];
     wire [31:0]   a_imm = r_imm[a_rob];
-    wire [31:0]   a_a   = prf[q_p1[sel_alu[3:0]]];
-    wire [31:0]   a_b   = prf[q_p2[sel_alu[3:0]]];
+    wire [31:0]   a_a   = prf[q_p1[sel_alu[QB-1:0]]];
+    wire [31:0]   a_b   = prf[q_p2[sel_alu[QB-1:0]]];
     wire          a_is_c = (RVC != 0) && a_insn[1:0] != 2'b11;
     wire          a_lui = r_lui[a_rob], a_auipc = r_auipc[a_rob], a_jal = r_jal[a_rob],
                   a_jalr = r_jalr[a_rob], a_branch = r_branch[a_rob], a_opimm = r_aimm[a_rob];
@@ -1270,10 +1295,10 @@ module rv32_core #(
     // =================================================================
     // Execute: loads, speculatively; stores, captured
     // =================================================================
-    wire [RB-1:0] m_rob   = q_rob[sel_mem[3:0]];
-    wire          m_is_ld = q_k[sel_mem[3:0]] == K_LOAD;
-    wire [31:0]   m_a     = prf[q_p1[sel_mem[3:0]]];
-    wire [31:0]   m_b     = prf[q_p2[sel_mem[3:0]]];
+    wire [RB-1:0] m_rob   = q_rob[sel_mem[QB-1:0]];
+    wire          m_is_ld = q_k[sel_mem[QB-1:0]] == K_LOAD;
+    wire [31:0]   m_a     = prf[q_p1[sel_mem[QB-1:0]]];
+    wire [31:0]   m_b     = prf[q_p2[sel_mem[QB-1:0]]];
     wire [31:0]   m_addr  = m_a + r_imm[m_rob];
     wire [2:0]    m_f3    = r_f3[m_rob];
     wire [3:0]    m_mask  = (m_f3[1:0] == 2'b00) ? 4'b0001 : (m_f3[1:0] == 2'b01) ? 4'b0011 : 4'b1111;
@@ -1306,12 +1331,14 @@ module rv32_core #(
         for (j = 0; j < NR; j = j + 1) begin
             if (j[RB-1:0] < m_dist) begin
             o_idx = head + j[RB-1:0];
-                if (r_amo[o_idx] || r_sc[o_idx] || (r_store[o_idx] && !r_sknown[o_idx]))
+                if (r_amo[o_idx] || r_sc[o_idx] || (r_store[o_idx] && !(r_aknown[o_idx] && r_aok[o_idx])))
                     o_unknown_t = 1'b1;
                 else if (r_store[o_idx] && r_pword[o_idx] == d_pword && (r_lanes[o_idx] & m_lanes8[3:0]) != 4'd0) begin
                     // The youngest such store is what the load would see.
+                    // If its data is not there yet it covers nothing,
+                    // and the load waits.
                     o_hit_t   = 1'b1;
-                    o_lanes_t = r_lanes[o_idx];
+                    o_lanes_t = r_sknown[o_idx] ? r_lanes[o_idx] : 4'd0;
                     o_data_t  = r_mdata[o_idx];
                 end
             end
@@ -1377,8 +1404,12 @@ module rv32_core #(
     assign sp_req      = m_bus;
     assign sp_req_addr = {d_pword, 2'b00};
     wire m_sent   = m_bus && sp_offer;                              // on the bus, or offered to it
-    wire m_store  = m_turn && !m_is_ld;
-    assign go_mem = m_slow || m_fwd || m_sent || m_store;
+    wire m_store  = m_turn && !m_is_ld;                             // its address is taken
+    wire m_store_d = m_store && q_r2[sel_mem[QB-1:0]];              // ... and its data with it
+    assign go_mem = m_slow || m_fwd || m_sent || m_store_d;
+    // The data of a store that gave its address before.
+    wire [RB-1:0] sd_rob  = q_rob[sel_sd[QB-1:0]];
+    wire [31:0]   sd_data = prf[q_p2[sel_sd[QB-1:0]]] << {r_maddr[sd_rob][1:0], 3'b000};
 
     function [31:0] lanes_down;
         input [1:0]  off;
@@ -1652,7 +1683,7 @@ module rv32_core #(
     // =================================================================
     // The issue queue's next contents: what stays, closed up, then the
     // new entry.
-    reg [4:0] n;
+    reg [QB:0] n;
     reg       keep;
     // ... and of the loop that undoes renaming.
     reg [PB:0]   undone;
@@ -1677,10 +1708,10 @@ module rv32_core #(
                 crat[i] <= i[PB-1:0];
             end
             for (i = 0; i < NP; i = i + 1)
-                fl[i] <= i[PB-1:0] + 6'd32;     // the first NP - 32 slots are what is free
+                fl[i] <= i[PB-1:0] + {{(PB-6){1'b0}}, 6'd32};     // the first NP - 32 slots are what is free
             fl_head  <= {(PB+1){1'b0}};
             fl_chead <= {(PB+1){1'b0}};
-            fl_tail  <= NP[PB:0] - 7'd32;
+            fl_tail  <= NP[PB:0] - {{(PB-6){1'b0}}, 7'd32};
             prf_rdy  <= {NP{1'b1}};
             // All of them, not only register 0: a branch may execute on a
             // register nothing has written yet, before the trap that would
@@ -1689,7 +1720,7 @@ module rv32_core #(
             for (i = 0; i < NP; i = i + 1)
                 prf[i] <= 32'd0;
             q_v      <= {IQ_SIZE{1'b0}};
-            iq_n     <= 5'd0;
+            iq_n     <= {(QB+1){1'b0}};
             halt     <= 1'b0;
             ghr      <= {GH{1'b0}};
             cghr     <= {GH{1'b0}};
@@ -1751,12 +1782,12 @@ module rv32_core #(
                 end
             end
 
-            if (go_md && !(early && younger(q_rob[sel_md[3:0]], head, a_age))) begin
+            if (go_md && !(early && younger(q_rob[sel_md[QB-1:0]], head, a_age))) begin
                 md_busy <= 1'b1;
-                md_rob  <= q_rob[sel_md[3:0]];
-                md_a    <= prf[q_p1[sel_md[3:0]]];
-                md_b    <= prf[q_p2[sel_md[3:0]]];
-                md_f3   <= r_f3[q_rob[sel_md[3:0]]];
+                md_rob  <= q_rob[sel_md[QB-1:0]];
+                md_a    <= prf[q_p1[sel_md[QB-1:0]]];
+                md_b    <= prf[q_p2[sel_md[QB-1:0]]];
+                md_f3   <= r_f3[q_rob[sel_md[QB-1:0]]];
             end
             if (md_finish) begin
                 md_busy <= 1'b0;
@@ -1767,12 +1798,21 @@ module rv32_core #(
 
             // ---------------- loads and stores out of the issue queue
             if (m_store) begin
-                r_cap[m_rob]    <= 1'b1;
-                r_sknown[m_rob] <= m_one && d_good && !pmp_d_deny;
+                r_aknown[m_rob] <= 1'b1;
+                r_aok[m_rob]    <= m_one && d_good && !pmp_d_deny;
                 r_maddr[m_rob]  <= m_addr;
                 r_pword[m_rob]  <= d_pword;
                 r_lanes[m_rob]  <= m_lanes8[3:0];
+            end
+            if (m_store_d) begin
+                r_cap[m_rob]    <= 1'b1;
+                r_sknown[m_rob] <= m_one && d_good && !pmp_d_deny;
                 r_mdata[m_rob]  <= m_wdata8[31:0];
+            end
+            if (sel_sd_v) begin
+                r_cap[sd_rob]    <= 1'b1;
+                r_sknown[sd_rob] <= r_aok[sd_rob];
+                r_mdata[sd_rob]  <= sd_data;
             end
             if (m_slow)
                 r_slow[m_rob] <= 1'b1;
@@ -1813,40 +1853,43 @@ module rv32_core #(
             // blocking assignments are what a loop that closes a queue up
             // needs, and nothing outside can see them half-way.)
             /* verilator lint_off BLKSEQ */
-            n = 5'd0;
+            n = {(QB+1){1'b0}};
             for (i = 0; i < IQ_SIZE; i = i + 1) begin
                 keep = 1'b0;
                 if (q_v[i])
-                keep = !(go_alu && sel_alu == i[4:0]) && !(go_md && sel_md == i[4:0]) &&
-                       !(sel_x_v[0] && sel_x[4:0] == i[4:0]) && !(sel_x_v[1] && sel_x[9:5] == i[4:0]) &&
-                       !(go_mem && !(m_fwd && !m_fwd_go) && sel_mem == i[4:0]) &&
+                keep = !(go_alu && sel_alu == i[QB:0]) && !(go_md && sel_md == i[QB:0]) &&
+                       !(sel_x_v[0] && sel_x[QB:0] == i[QB:0]) && !(sel_x_v[1] && sel_x[2*QB+1:QB+1] == i[QB:0]) &&
+                       !(go_mem && !(m_fwd && !m_fwd_go) && sel_mem == i[QB:0]) &&
+                       !(sel_sd_v && sel_sd == i[QB:0]) &&
                        !(early && younger(q_rob[i], head, a_age));
                 if (keep) begin
-                    q_rob[n[3:0]] <= q_rob[i];
-                    q_p1[n[3:0]]  <= q_p1[i];
-                    q_p2[n[3:0]]  <= q_p2[i];
-                    q_k[n[3:0]]   <= q_k[i];
-                    q_r1[n[3:0]]  <= q_r1[i] || `WOKEN(q_p1[i]);
-                    q_r2[n[3:0]]  <= q_r2[i] || `WOKEN(q_p2[i]);
-                    q_v[n[3:0]]   <= 1'b1;
-                    n = n + 5'd1;
+                    q_rob[n[QB-1:0]] <= q_rob[i];
+                    q_p1[n[QB-1:0]]  <= q_p1[i];
+                    q_p2[n[QB-1:0]]  <= q_p2[i];
+                    q_k[n[QB-1:0]]   <= q_k[i];
+                    q_r1[n[QB-1:0]]  <= q_r1[i] || `WOKEN(q_p1[i]);
+                    q_r2[n[QB-1:0]]  <= q_r2[i] || `WOKEN(q_p2[i]);
+                    q_v[n[QB-1:0]]   <= 1'b1;
+                    q_ad[n[QB-1:0]]  <= q_ad[i] || (m_store && sel_mem == i[QB:0]);
+                    n = n + {{QB{1'b0}}, 1'b1};
                 end
             end
             for (i = 0; i < 4; i = i + 1) begin
                 if (go[i] && !s_athead[i]) begin
-                    q_rob[n[3:0]] <= tail + i[RB-1:0];
-                    q_p1[n[3:0]]  <= n_ps1[PB*i +: PB];
-                    q_p2[n[3:0]]  <= n_ps2[PB*i +: PB];
-                    q_k[n[3:0]]   <= s_md[i] ? K_MD : s_load[i] ? K_LOAD : s_store[i] ? K_STORE : K_ALU;
-                    q_r1[n[3:0]]  <= !n_in1[i] && (prf_rdy[n_ps1[PB*i +: PB]] || `WOKEN(n_ps1[PB*i +: PB]));
-                    q_r2[n[3:0]]  <= !n_in2[i] && (prf_rdy[n_ps2[PB*i +: PB]] || `WOKEN(n_ps2[PB*i +: PB]));
-                    q_v[n[3:0]]   <= 1'b1;
-                    n = n + 5'd1;
+                    q_rob[n[QB-1:0]] <= tail + i[RB-1:0];
+                    q_p1[n[QB-1:0]]  <= n_ps1[PB*i +: PB];
+                    q_p2[n[QB-1:0]]  <= n_ps2[PB*i +: PB];
+                    q_k[n[QB-1:0]]   <= s_md[i] ? K_MD : s_load[i] ? K_LOAD : s_store[i] ? K_STORE : K_ALU;
+                    q_r1[n[QB-1:0]]  <= !n_in1[i] && (prf_rdy[n_ps1[PB*i +: PB]] || `WOKEN(n_ps1[PB*i +: PB]));
+                    q_r2[n[QB-1:0]]  <= !n_in2[i] && (prf_rdy[n_ps2[PB*i +: PB]] || `WOKEN(n_ps2[PB*i +: PB]));
+                    q_v[n[QB-1:0]]   <= 1'b1;
+                    q_ad[n[QB-1:0]]  <= 1'b0;
+                    n = n + {{QB{1'b0}}, 1'b1};
                 end
             end
             /* verilator lint_on BLKSEQ */
             for (i = 0; i < IQ_SIZE; i = i + 1)
-                if (i[4:0] >= n)
+                if (i[QB:0] >= n)
                     q_v[i] <= 1'b0;
             iq_n <= n;
 
@@ -1905,6 +1948,8 @@ module rv32_core #(
                     r_slow[dt]   <= 1'b0;
                     r_cap[dt]    <= 1'b0;
                     r_sknown[dt] <= 1'b0;
+                    r_aknown[dt] <= 1'b0;
+                    r_aok[dt]    <= 1'b0;
                     // (In order: of two that write the same register, the
                     // later one's mapping stays.)
                     if (s_dest[i]) begin
@@ -2083,7 +2128,7 @@ module rv32_core #(
                     rat[r_rd[head]] <= r_preg[head];
                 fl_head <= fl_chead + {{PB{1'b0}}, c_ok && r_rdw[head]};
                 q_v     <= {IQ_SIZE{1'b0}};
-                iq_n    <= 5'd0;
+                iq_n    <= {(QB+1){1'b0}};
                 halt    <= 1'b0;
                 ghr     <= c_ok ? cghr_next : cghr;
                 ras_sp  <= c_ok ? r_rsp[head] : cras_sp;
@@ -2099,7 +2144,7 @@ module rv32_core #(
     // Nothing here reads these (they are for testbenches, or parts of
     // values that are only partly used).
     /* verilator lint_off UNUSEDSIGNAL */
-    wire unused = &{1'b0, irq_any, dbus_req_spec, wb_spec, x_go[0], sel_x[4], sel_x[9], sel_alu[4], sel_md[4], sel_mem[4],
+    wire unused = &{1'b0, irq_any, dbus_req_spec, wb_spec, x_go[0], sel_x[QB], sel_x[2*QB+1], sel_alu[QB], sel_md[QB], sel_mem[QB],
                     a_rs1_imm[0], ptw_fire, ptw_rsp,
                     dispatch, id_pc, if_valid, bp_u_valid, bp_u_taken, bp_u_ind, bp_u_pc, bp_u_target, bp_known, bp_taken, 1'b0};
     /* verilator lint_on UNUSEDSIGNAL */
