@@ -10,7 +10,7 @@
 //
 // Every case is a forward branch (predicted not taken until the tables
 // have learnt otherwise) that is taken one time in four, by a shift
-// register's bits, 24 times over: with 0 to 3 instructions before it in
+// register's bits, 12 times over: with 0 to 3 instructions before it in
 // the loop's body, so that it comes to stand in each slot of a group;
 // with its operand known at once, or late (behind a divide: what is
 // behind the branch has then been executed before the branch is); and
@@ -72,7 +72,7 @@
 
 .macro CASE pad, late, body
         la   s5, 4f
-4:      li   s6, 24
+4:      li   s6, 12
 3:      STEP
         andi t0, s1, 3
         .if \late
