@@ -163,7 +163,7 @@ def main():
             # programs on the SoC: a bug that only costs time is caught
             # there in a minute, and the SoC's programs take ten on Icarus.
             checks = CHECKS + [("mulslow", "mulslow"), ("norvc", "norvc"), ("smode", "smode-verilator"),
-                               ("rob64", "ooo-rob64"), ("bench", "ooo-bench"), ("soc", "soc-test")]
+                               ("rob64", "ooo-rob64"), ("late", "ooo-late"), ("bench", "ooo-bench"), ("soc", "soc-test")]
             if m["name"].startswith("s_"):
                 checks = [("smode", "smode-verilator")]
         if a.os:

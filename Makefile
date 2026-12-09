@@ -153,7 +153,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: ooo ooo-rob64 ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: ooo ooo-rob64 ooo-late ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -526,6 +526,7 @@ ooo:
 	$(OOO_MAKE) mulslow norvc
 	$(OOO_MAKE) smode
 	$(OOO_MAKE) ooo-rob64
+	$(OOO_MAKE) ooo-late
 	$(OOO_MAKE) soc-test
 	$(OOO_MAKE) ooo-bench
 	$(OOO_MAKE) ooo-os
@@ -545,6 +546,16 @@ ooo-synth-stat: $(OOO_CSR)
 # (Called with OOO=1, by the above and by scripts/run_mutants.py.)
 ooo-rob64:
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/rob64 VEXTRA=-DOOO_ROB_BITS=6 IVTOP=-DOOO_ROB_BITS=6 isa isa-iverilog directed-verilator random-verilator stall-verilator
+
+# The same core acting on a mispredicted branch only when the branch
+# retires (EARLY=0), not when it executes: only then does an instruction
+# that retires normally have executed instructions behind it in the
+# buffer that must be dropped, and not retire with it (the injected bug
+# o_wide_behind_dropper survives every check on the default build;
+# docs/OOO.md, "Injected bugs").
+# (Called with OOO=1, by the above and by scripts/run_mutants.py.)
+ooo-late:
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/late VEXTRA=-DOOO_EARLY=0 IVTOP=-DOOO_EARLY=0 isa isa-iverilog directed-verilator random-verilator stall-verilator
 
 # (Called with OOO=1, by the above.)
 ooo-bench: sim-soc

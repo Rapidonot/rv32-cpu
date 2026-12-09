@@ -107,6 +107,14 @@
 `ifndef OOO_ROB_BITS
 `define OOO_ROB_BITS 5
 `endif
+// 1: a mispredicted branch or jump is acted on when it executes; 0: only
+// when it retires (the mechanism that traps and the instructions done at
+// the head use anyway). `make ooo` has a build with 0: only there does an
+// instruction that retires normally drop instructions that are behind it
+// in the buffer, already executed.
+`ifndef OOO_EARLY
+`define OOO_EARLY 1
+`endif
 
 module rv32_core #(
     parameter [31:0] RESET_PC = 32'h8000_0000,
@@ -124,7 +132,7 @@ module rv32_core #(
     parameter        IQ_SIZE = `OOO_IQ_SIZE,
     // 1: a mispredicted branch or jump is acted on when it executes; 0:
     // when it retires.
-    parameter        EARLY = 1,
+    parameter        EARLY = `OOO_EARLY,
     // Branch prediction beyond the pipeline's static rule (all of it only
     // if BPRED is on): the direction of branches by TAGE, returns by a
     // stack of 2^RAS_BITS return addresses, other indirect jumps by a
