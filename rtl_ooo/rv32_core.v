@@ -126,6 +126,18 @@
 `ifndef OOO_EARLY
 `define OOO_EARLY 1
 `endif
+// 1: a load over two words is answered from the data cache when both
+// words are there (docs/OOO.md, "Loads over two words"); 0: every such
+// load is done at retirement, with two requests on the bus.
+`ifndef OOO_LD2
+`define OOO_LD2 1
+`endif
+// 1: the words that an instruction at the head of the reorder buffer
+// reads from plain memory are kept in the data cache too, not only the
+// words read ahead of retirement.
+`ifndef OOO_HFILL
+`define OOO_HFILL 1
+`endif
 
 module rv32_core #(
     parameter [31:0] RESET_PC = 32'h8000_0000,
@@ -178,6 +190,8 @@ module rv32_core #(
     // The store buffer: stores that have retired and are not yet on the
     // bus (a power of two; 0: none).
     parameter        SB = `OOO_SB,
+    parameter        LD2 = `OOO_LD2,
+    parameter        HFILL = `OOO_HFILL,
     parameter        GH = 64,
     // Where a load may be made before it is known to retire: physical
     // addresses a with (a & SPEC_MASK) == SPEC_BASE. That must be memory:
@@ -1401,13 +1415,28 @@ module rv32_core #(
     wire [7:0]    m_lanes8 = {4'b0000, m_mask} << m_addr[1:0];
     wire [31:0]   m_wdata8 = m_b << {m_addr[1:0], 3'b000};  // (one word: a store over two is not captured)
     wire          m_one   = m_lanes8[7:4] == 4'b0000;
-    assign        s_word  = m_addr[31:2];
+    // A load over two words that both are in the data cache takes the
+    // memory port twice, in two cycles one after the other: once for its
+    // low word, which is kept here, and once for its high word (m_hi), so
+    // that one TLB port, one PMP port and one port of the cache do for
+    // it. Nothing can change the low word's bytes between the two: every
+    // older store's address was known when the low word was taken, none
+    // of them writes those bytes, and no younger store is written before
+    // this load retires.
+    reg           l2_v;                 // the low word of l2_rob's load was taken in the last cycle
+    reg [RB-1:0]  l2_rob;
+    reg [31:0]    l2_lo;
+    wire          m_hi    = (LD2 != 0) && (DCACHE != 0) && l2_v && sel_mem_v && m_is_ld && m_rob == l2_rob;
+    // The lanes of the word this side is asking about.
+    wire [3:0]    m_lanes = m_hi ? m_lanes8[7:4] : m_lanes8[3:0];
+    assign        s_word  = m_addr[31:2] + {29'd0, m_hi};
     assign        s_write = !m_is_ld;
     // The ports are this side's when the retiring instruction is not asking.
     wire          m_turn  = sel_mem_v && !h_asking;
     wire          m_inspec = ({d_pword, 2'b00} & SPEC_MASK) == SPEC_BASE;
     // The address is one word, translated, permitted and plain memory.
-    wire          m_easy  = m_one && d_good && !pmp_d_deny && m_inspec;
+    wire          m_plain = d_good && !pmp_d_deny && m_inspec;
+    wire          m_easy  = m_one && m_plain;
 
     // Older stores still in the buffer, against this load. An AMO or SC
     // counts as a store nobody knows the address of.
@@ -1429,7 +1458,7 @@ module rv32_core #(
             o_idx = head + j[RB-1:0];
                 if (r_amo[o_idx] || r_sc[o_idx] || (r_store[o_idx] && !(r_aknown[o_idx] && r_aok[o_idx])))
                     o_unknown_t = 1'b1;
-                else if (r_store[o_idx] && r_pword[o_idx] == d_pword && (r_lanes[o_idx] & m_lanes8[3:0]) != 4'd0) begin
+                else if (r_store[o_idx] && r_pword[o_idx] == d_pword && (r_lanes[o_idx] & m_lanes) != 4'd0) begin
                     // The youngest such store is what the load would see.
                     // If its data is not there yet it covers nothing,
                     // and the load waits.
@@ -1444,7 +1473,7 @@ module rv32_core #(
         o_lanes = o_lanes_t;
         o_data = o_data_t;
     end
-    wire          o_covers = o_hit && (o_lanes & m_lanes8[3:0]) == m_lanes8[3:0];
+    wire          o_covers = o_hit && (o_lanes & m_lanes) == m_lanes;
 
     // The data cache: the word, if it is there. Asked only when no older
     // store in the buffer touches the load's bytes; what the buffer's
@@ -1452,6 +1481,17 @@ module rv32_core #(
     wire          dc_hit;
     wire [31:0]   dc_word;
     wire          dc_fill;              // a speculative read's answer: a word of memory
+    // The answer to a read of the instruction at the head (a load done at
+    // retirement, either of its words; LR; an AMO's read) is a word of
+    // memory as well, if it is plain memory's. It is not older than
+    // anything the cache has: the stores before it were written to the
+    // cache when they retired and to the bus before this read (the store
+    // buffer goes first), and nothing retires behind it until it has its
+    // answer. (A write accepted in the very cycle of the answer, the
+    // store behind it sent ahead, the cache sees to itself.)
+    wire          h_fill  = (HFILL != 0) && h_memop && hd_rsp && !dl_rsp_err && !h_store &&
+                            (r_amo[head] ? hs == HS_W1 : h_loadop) &&
+                            ({req_pword, 2'b00} & SPEC_MASK) == SPEC_BASE;
     reg  [29:0]   ld_pword;
     generate
         if (DCACHE != 0) begin : dcache
@@ -1469,8 +1509,8 @@ module rv32_core #(
                 .q_lword (r_pword[nx][29:3]),
                 .q_here  (dc_nx_here),
                 // (Also if the load it was read for has been dropped.)
-                .f_en    (dc_fill),
-                .f_word  (ld_pword),
+                .f_en    (dc_fill || h_fill),
+                .f_word  (h_fill ? req_pword : ld_pword),
                 .f_data  (dl_rsp_rdata),
                 // A store's write: as it goes into the store buffer,
                 // or else as the bus accepts it (never both in a cycle:
@@ -1488,7 +1528,7 @@ module rv32_core #(
             assign dc_line_here = 1'b0;
             assign dc_nx_here = 1'b0;
             /* verilator lint_off UNUSEDSIGNAL */
-            wire unused_dc = &{1'b0, dc_fill, ld_pword, 1'b0};
+            wire unused_dc = &{1'b0, dc_fill, h_fill, ld_pword, 1'b0};
             /* verilator lint_on UNUSEDSIGNAL */
         end
     endgenerate
@@ -1504,9 +1544,18 @@ module rv32_core #(
     reg           ld_stale;
 
     wire m_load   = m_turn && m_is_ld;
-    wire m_slow   = m_load && !m_easy;                              // to be done at retirement
+    // Over two words (and plain memory, as far as this pass's word says):
+    // it waits while an older store's address is not known, as a load of
+    // one word does; then this pass's word is taken from the cache if it
+    // is there and no older store in the buffer writes any of its bytes.
+    // Otherwise the load is done at retirement after all.
+    wire m_two    = m_load && !m_one && (LD2 != 0) && (DCACHE != 0) && m_plain;
+    wire m_half   = m_two && !o_unknown && !o_hit && dc_hit;
+    wire m_lo_ok  = m_half && !m_hi;                                // the low word: the load stays in the queue
+    wire m_hi_ok  = m_half && m_hi;                                 // the high word: the load has its value
+    wire m_slow   = m_load && !m_easy && !(m_two && (o_unknown || m_half));    // to be done at retirement
     wire m_cached = m_load && m_easy && !o_unknown && !o_hit && dc_hit;    // from the cache
-    wire m_fwd    = (m_load && m_easy && !o_unknown && o_covers) || m_cached;     // from the store, or the cache
+    wire m_fwd    = (m_load && m_easy && !o_unknown && o_covers) || m_cached || m_hi_ok;     // from the store, or the cache
     wire m_bus    = m_load && m_easy && !o_unknown && !o_hit && !dc_hit && ld_state == LD_IDLE;
     assign sp_req      = m_bus;
     assign sp_req_addr = {d_pword, 2'b00};
@@ -1530,7 +1579,21 @@ module rv32_core #(
             endcase
         end
     endfunction
-    wire [31:0] fwd_raw = lanes_down(m_addr[1:0], m_cached ? dc_word : o_data);
+    function [31:0] lanes_two;
+        input [1:0]  off;
+        input [31:0] lo;
+        input [23:0] hi;
+        begin
+            case (off)
+                2'd0:    lanes_two = lo;
+                2'd1:    lanes_two = {hi[7:0],  lo[31:8]};
+                2'd2:    lanes_two = {hi[15:0], lo[31:16]};
+                default: lanes_two = {hi[23:0], lo[31:24]};
+            endcase
+        end
+    endfunction
+    wire [31:0] one_raw = lanes_down(m_addr[1:0], m_cached ? dc_word : o_data);
+    wire [31:0] fwd_raw = m_hi_ok ? lanes_two(m_addr[1:0], l2_lo, dc_word[23:0]) : one_raw;
     wire [31:0] ld_raw  = lanes_down(ld_off, dl_rsp_rdata);
     wire        ld_back = sp_rsp && !ld_kill && !flush;
     // (Not if a store to that word went into the store buffer after the
@@ -1856,6 +1919,7 @@ module rv32_core #(
             resv_valid <= 1'b0;
             ld_state <= LD_IDLE;
             ld_kill  <= 1'b0;
+            l2_v     <= 1'b0;
             wb_valid <= 1'b0;
             wbx_valid <= {RW{1'b0}};
         end else begin
@@ -1962,6 +2026,13 @@ module rv32_core #(
             end
             if (m_slow)
                 r_slow[m_rob] <= 1'b1;
+            // (The high word's pass may have to wait a cycle for the
+            // result port, m_fwd_go: the low word is kept for it.)
+            l2_v <= m_lo_ok || (m_hi_ok && !m_fwd_go);
+            if (m_lo_ok) begin
+                l2_rob <= m_rob;
+                l2_lo  <= dc_word;
+            end
             if (m_fwd_go) begin
                 r_done[m_rob]  <= 1'b1;
                 r_maddr[m_rob] <= m_addr;
@@ -2264,6 +2335,9 @@ module rv32_core #(
                 if ((ld_state != LD_IDLE && !sp_rsp && younger(ld_rob, head, a_age)) ||
                     (m_sent && younger(m_rob, head, a_age)))
                     ld_kill <= 1'b1;
+                // (Its load may be among those dropped, and its place in
+                // the buffer given to another.)
+                l2_v <= 1'b0;
             end
 
             // ---------------- dropping everything younger
@@ -2284,6 +2358,7 @@ module rv32_core #(
                 // (Also a read that goes out in this very cycle.)
                 if ((ld_state != LD_IDLE && !sp_rsp) || m_sent)
                     ld_kill <= 1'b1;
+                l2_v <= 1'b0;
             end
         end
     end
