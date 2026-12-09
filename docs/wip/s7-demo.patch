@@ -167,6 +167,199 @@ index f27f148..10ebf7d 100755
  
      chparam = "".join(f"chparam -set {p.split('=')[0]} {p.split('=')[1]} {TOP}; " for p in a.param)
      srcs = " ".join(str(s.relative_to(ROOT)) for s in sources())
+diff --git a/tb/gowin_bsram_sim.v b/tb/gowin_bsram_sim.v
+index 869c49d..f53d414 100644
+--- a/tb/gowin_bsram_sim.v
++++ b/tb/gowin_bsram_sim.v
+@@ -18,6 +18,8 @@
+ //         a write stops the simulation. Word n is at address n * 16.
+ //   DPX9B true dual port, 18,432 bits, width 9 only (at the end of the
+ //         file; for the fallback design with 2048 x 8 blocks).
++//   SP    single port, 16,384 bits, read only, widths up to 8 (at the end;
++//         for the board demo's ROM).
+ //
+ // In both, CE gates everything, RESET clears the output synchronously, and
+ // BLKSEL must equal BLK_SEL for the block to respond. INIT_RAM_00 holds the
+@@ -595,4 +597,179 @@ module DPX9B #(
+     wire unused = &{1'b0, OCEA, OCEB, DIA[17:9], DIB[17:9], ADA[2:0], ADB[2:0]};
+ endmodule
+ 
++// SP: single port, 16,384 bits, read only here (the board demo's ROM,
++// fpga/tangnano9k/tn9k_demo.v, is built from it): widths up to 8,
++// READ_MODE 0; a write stops the simulation. The address counts bits, as
++// in DPB.
++module SP #(
++    parameter        READ_MODE  = 1'b0,
++    parameter [1:0]  WRITE_MODE = 2'b00,
++    parameter        BIT_WIDTH  = 32,
++    parameter [2:0]  BLK_SEL    = 3'b000,
++    parameter        RESET_MODE = "SYNC",
++    parameter [255:0] INIT_RAM_00 = 256'd0,
++    parameter [255:0] INIT_RAM_01 = 256'd0,
++    parameter [255:0] INIT_RAM_02 = 256'd0,
++    parameter [255:0] INIT_RAM_03 = 256'd0,
++    parameter [255:0] INIT_RAM_04 = 256'd0,
++    parameter [255:0] INIT_RAM_05 = 256'd0,
++    parameter [255:0] INIT_RAM_06 = 256'd0,
++    parameter [255:0] INIT_RAM_07 = 256'd0,
++    parameter [255:0] INIT_RAM_08 = 256'd0,
++    parameter [255:0] INIT_RAM_09 = 256'd0,
++    parameter [255:0] INIT_RAM_0A = 256'd0,
++    parameter [255:0] INIT_RAM_0B = 256'd0,
++    parameter [255:0] INIT_RAM_0C = 256'd0,
++    parameter [255:0] INIT_RAM_0D = 256'd0,
++    parameter [255:0] INIT_RAM_0E = 256'd0,
++    parameter [255:0] INIT_RAM_0F = 256'd0,
++    parameter [255:0] INIT_RAM_10 = 256'd0,
++    parameter [255:0] INIT_RAM_11 = 256'd0,
++    parameter [255:0] INIT_RAM_12 = 256'd0,
++    parameter [255:0] INIT_RAM_13 = 256'd0,
++    parameter [255:0] INIT_RAM_14 = 256'd0,
++    parameter [255:0] INIT_RAM_15 = 256'd0,
++    parameter [255:0] INIT_RAM_16 = 256'd0,
++    parameter [255:0] INIT_RAM_17 = 256'd0,
++    parameter [255:0] INIT_RAM_18 = 256'd0,
++    parameter [255:0] INIT_RAM_19 = 256'd0,
++    parameter [255:0] INIT_RAM_1A = 256'd0,
++    parameter [255:0] INIT_RAM_1B = 256'd0,
++    parameter [255:0] INIT_RAM_1C = 256'd0,
++    parameter [255:0] INIT_RAM_1D = 256'd0,
++    parameter [255:0] INIT_RAM_1E = 256'd0,
++    parameter [255:0] INIT_RAM_1F = 256'd0,
++    parameter [255:0] INIT_RAM_20 = 256'd0,
++    parameter [255:0] INIT_RAM_21 = 256'd0,
++    parameter [255:0] INIT_RAM_22 = 256'd0,
++    parameter [255:0] INIT_RAM_23 = 256'd0,
++    parameter [255:0] INIT_RAM_24 = 256'd0,
++    parameter [255:0] INIT_RAM_25 = 256'd0,
++    parameter [255:0] INIT_RAM_26 = 256'd0,
++    parameter [255:0] INIT_RAM_27 = 256'd0,
++    parameter [255:0] INIT_RAM_28 = 256'd0,
++    parameter [255:0] INIT_RAM_29 = 256'd0,
++    parameter [255:0] INIT_RAM_2A = 256'd0,
++    parameter [255:0] INIT_RAM_2B = 256'd0,
++    parameter [255:0] INIT_RAM_2C = 256'd0,
++    parameter [255:0] INIT_RAM_2D = 256'd0,
++    parameter [255:0] INIT_RAM_2E = 256'd0,
++    parameter [255:0] INIT_RAM_2F = 256'd0,
++    parameter [255:0] INIT_RAM_30 = 256'd0,
++    parameter [255:0] INIT_RAM_31 = 256'd0,
++    parameter [255:0] INIT_RAM_32 = 256'd0,
++    parameter [255:0] INIT_RAM_33 = 256'd0,
++    parameter [255:0] INIT_RAM_34 = 256'd0,
++    parameter [255:0] INIT_RAM_35 = 256'd0,
++    parameter [255:0] INIT_RAM_36 = 256'd0,
++    parameter [255:0] INIT_RAM_37 = 256'd0,
++    parameter [255:0] INIT_RAM_38 = 256'd0,
++    parameter [255:0] INIT_RAM_39 = 256'd0,
++    parameter [255:0] INIT_RAM_3A = 256'd0,
++    parameter [255:0] INIT_RAM_3B = 256'd0,
++    parameter [255:0] INIT_RAM_3C = 256'd0,
++    parameter [255:0] INIT_RAM_3D = 256'd0,
++    parameter [255:0] INIT_RAM_3E = 256'd0,
++    parameter [255:0] INIT_RAM_3F = 256'd0
++) (
++    output reg  [31:0] DO,
++    input  wire [31:0] DI,
++    input  wire [2:0]  BLKSEL,
++    input  wire [13:0] AD,
++    input  wire        WRE, CLK, CE, OCE, RESET
++);
++    reg [16383:0] mem;
++    integer       i;
++
++    initial begin
++        mem[256*0 +: 256] = INIT_RAM_00;
++        mem[256*1 +: 256] = INIT_RAM_01;
++        mem[256*2 +: 256] = INIT_RAM_02;
++        mem[256*3 +: 256] = INIT_RAM_03;
++        mem[256*4 +: 256] = INIT_RAM_04;
++        mem[256*5 +: 256] = INIT_RAM_05;
++        mem[256*6 +: 256] = INIT_RAM_06;
++        mem[256*7 +: 256] = INIT_RAM_07;
++        mem[256*8 +: 256] = INIT_RAM_08;
++        mem[256*9 +: 256] = INIT_RAM_09;
++        mem[256*10 +: 256] = INIT_RAM_0A;
++        mem[256*11 +: 256] = INIT_RAM_0B;
++        mem[256*12 +: 256] = INIT_RAM_0C;
++        mem[256*13 +: 256] = INIT_RAM_0D;
++        mem[256*14 +: 256] = INIT_RAM_0E;
++        mem[256*15 +: 256] = INIT_RAM_0F;
++        mem[256*16 +: 256] = INIT_RAM_10;
++        mem[256*17 +: 256] = INIT_RAM_11;
++        mem[256*18 +: 256] = INIT_RAM_12;
++        mem[256*19 +: 256] = INIT_RAM_13;
++        mem[256*20 +: 256] = INIT_RAM_14;
++        mem[256*21 +: 256] = INIT_RAM_15;
++        mem[256*22 +: 256] = INIT_RAM_16;
++        mem[256*23 +: 256] = INIT_RAM_17;
++        mem[256*24 +: 256] = INIT_RAM_18;
++        mem[256*25 +: 256] = INIT_RAM_19;
++        mem[256*26 +: 256] = INIT_RAM_1A;
++        mem[256*27 +: 256] = INIT_RAM_1B;
++        mem[256*28 +: 256] = INIT_RAM_1C;
++        mem[256*29 +: 256] = INIT_RAM_1D;
++        mem[256*30 +: 256] = INIT_RAM_1E;
++        mem[256*31 +: 256] = INIT_RAM_1F;
++        mem[256*32 +: 256] = INIT_RAM_20;
++        mem[256*33 +: 256] = INIT_RAM_21;
++        mem[256*34 +: 256] = INIT_RAM_22;
++        mem[256*35 +: 256] = INIT_RAM_23;
++        mem[256*36 +: 256] = INIT_RAM_24;
++        mem[256*37 +: 256] = INIT_RAM_25;
++        mem[256*38 +: 256] = INIT_RAM_26;
++        mem[256*39 +: 256] = INIT_RAM_27;
++        mem[256*40 +: 256] = INIT_RAM_28;
++        mem[256*41 +: 256] = INIT_RAM_29;
++        mem[256*42 +: 256] = INIT_RAM_2A;
++        mem[256*43 +: 256] = INIT_RAM_2B;
++        mem[256*44 +: 256] = INIT_RAM_2C;
++        mem[256*45 +: 256] = INIT_RAM_2D;
++        mem[256*46 +: 256] = INIT_RAM_2E;
++        mem[256*47 +: 256] = INIT_RAM_2F;
++        mem[256*48 +: 256] = INIT_RAM_30;
++        mem[256*49 +: 256] = INIT_RAM_31;
++        mem[256*50 +: 256] = INIT_RAM_32;
++        mem[256*51 +: 256] = INIT_RAM_33;
++        mem[256*52 +: 256] = INIT_RAM_34;
++        mem[256*53 +: 256] = INIT_RAM_35;
++        mem[256*54 +: 256] = INIT_RAM_36;
++        mem[256*55 +: 256] = INIT_RAM_37;
++        mem[256*56 +: 256] = INIT_RAM_38;
++        mem[256*57 +: 256] = INIT_RAM_39;
++        mem[256*58 +: 256] = INIT_RAM_3A;
++        mem[256*59 +: 256] = INIT_RAM_3B;
++        mem[256*60 +: 256] = INIT_RAM_3C;
++        mem[256*61 +: 256] = INIT_RAM_3D;
++        mem[256*62 +: 256] = INIT_RAM_3E;
++        mem[256*63 +: 256] = INIT_RAM_3F;
++        DO = 32'd0;
++        if (READ_MODE != 1'b0 || BIT_WIDTH > 8) begin
++            $display("RESULT ERROR SP model: configuration not supported (%m)");
++            $finish;
++        end
++    end
++
++    wire [13:0] off = AD & ~(BIT_WIDTH - 1);
++
++    always @(posedge CLK) begin
++        if (CE && BLKSEL == BLK_SEL) begin
++            if (RESET) begin
++                DO <= 32'd0;
++            end else if (WRE) begin
++                $display("RESULT ERROR SP model: writing is not supported (%m)");
++                $finish;
++            end else begin
++                for (i = 0; i < BIT_WIDTH; i = i + 1)
++                    DO[i] <= mem[off + i];
++            end
++        end
++    end
++
++    wire unused = &{1'b0, OCE, DI, WRITE_MODE};
++endmodule
++
+ `default_nettype wire
 diff --git a/tb/tb_board.v b/tb/tb_board.v
 index 24aec7a..07f5125 100644
 --- a/tb/tb_board.v
