@@ -1,7 +1,7 @@
 # Programs for the Tang Nano 9K designs of steps 4 and 5: raw binaries linked at
 # 0x80000000 for 32 KiB of RAM, to be sent with scripts/upload.py PORT --bin FILE.
 # Written by scripts/january.py collect.
-# Built from commit b721f2ed1aa54db776c62bf801cba72d622f4c62
+# Built from commit f49905c1391cf07a0e371352e4f4956ae89bbf8a
 # Compiler: riscv64-unknown-elf-gcc (13.2.0-11ubuntu1+12) 13.2.0
 #
 # sha256  file  bytes  what
@@ -11,3 +11,4 @@ be070b2f48493d7c6466b3c3c948b9476ba57bcd42a50ba801d373c541f558ba  echo.bin  1978
 dfa7553cca0cf44292de75f5cedb448a593caffcda2d9189c62bffbed5b21438  memtest.bin  1797  sw/memtest: writes and reads back all of RAM above itself
 3605a6229210e1140de883a334e4936b58a8f86530ef7e79e87de920eed05191  fbtest.bin  2209  sw/fbtest: the video test pattern, two pictures (step 5)
 9ee77a09df1f52eea269d563cded9072af36c14097e61220aacf3724362ceb14  demo.bin  3540  sw/demo, repeating until reset (step 5)
+d5a2ff15c781a41542ec264dd4e199a3ac7c723b3851902b62ec2a055206d1c9  monitor.bin  6460  sw/monitor: a command line with small programs, the board demo (S7)
