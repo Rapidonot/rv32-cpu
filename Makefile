@@ -695,7 +695,7 @@ $(BUILD)/sim_vboard/Vtb_vboard: $(RTL) $(SOC) $(FPGA_TOP) $(FPGA_VIDEO) $(TB_VID
 
 # The fallback designs (fpga/tangnano9k/tn9k_fallbacks.v): the same
 # testbench with another board in it. $(1): name, $(2): FALLBACK in tb_board.v.
-FPGA_FB := fpga/tangnano9k/tn9k_fallbacks.v
+FPGA_FB := fpga/tangnano9k/tn9k_fallbacks.v fpga/tangnano9k/tn9k_demo.v
 define SIM_FALLBACK
 $(BUILD)/sim_board_$(1)/Vtb_board: $(RTL) $(SOC) $(FPGA_TOP) $(FPGA_FB) tb/tb_board.v tb/sim_board.cpp
 	@mkdir -p $(BUILD)/sim_board_$(1)
@@ -706,6 +706,7 @@ endef
 $(eval $(call SIM_FALLBACK,banks,1))
 $(eval $(call SIM_FALLBACK,lut,2))
 $(eval $(call SIM_FALLBACK,slow,3))
+$(eval $(call SIM_FALLBACK,demo,4))
 sim-board-fallbacks: $(BUILD)/sim_board_banks/Vtb_board $(BUILD)/sim_board_lut/Vtb_board $(BUILD)/sim_board_slow/Vtb_board
 
 # The fallbacks as RTL: the full bootloader test on the two that have the
@@ -724,6 +725,7 @@ fallback-synth:
 	python3 scripts/synth.py --design banks
 	python3 scripts/synth.py --design lut
 	python3 scripts/synth.py --design slow
+	python3 scripts/synth.py --design demo
 
 define GATE_FALLBACK
 	@mkdir -p $(BUILD)/sim_board_$(1)_gate
@@ -738,6 +740,8 @@ fallback-gate: fallback-synth
 	$(call GATE_FALLBACK,banks,1,full)
 	$(call GATE_FALLBACK,slow,3,full)
 	$(call GATE_FALLBACK,lut,2,quick)
+	@# The board demo (tn9k_demo.v): the monitor started from the ROM.
+	$(call GATE_FALLBACK,demo,4,session --prog monitor --max-cycles 150000000)
 
 sim-board-iverilog: $(BUILD)/sim_board_iverilog/tb.vvp
 $(BUILD)/sim_board_iverilog/tb.vvp: $(RTL) $(SOC) $(FPGA_TOP) tb/tb_board.v tb/tb_board_iverilog.v

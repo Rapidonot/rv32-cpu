@@ -45,7 +45,7 @@ module tb_board (
     parameter [15:0] BIT   = 16'd234;
     parameter        VIDEO = 0;
     // 1, 2, 3: one of the fallback designs of tn9k_fallbacks.v instead
-    // (banks, lut, slow).
+    // (banks, lut, slow); 4: the board demo, tn9k_demo.v.
     parameter        FALLBACK = 0;
 
     wire       uart_tx;             // from the board
@@ -79,6 +79,15 @@ module tb_board (
             );
         end else if (FALLBACK == 2) begin : g_lut
             tn9k_lut board (
+                .clk        (clk),
+                .btn_rst_n  (btn_rst_n),
+                .btn_user_n (user_btn),
+                .uart_tx    (uart_tx),
+                .uart_rx    (uart_rx),
+                .led_n      (led_n)
+            );
+        end else if (FALLBACK == 4) begin : g_demo
+            tn9k_demo board (
                 .clk        (clk),
                 .btn_rst_n  (btn_rst_n),
                 .btn_user_n (user_btn),

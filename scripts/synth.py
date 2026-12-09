@@ -107,12 +107,22 @@ FALLBACKS = {
     # oscillator drives nothing but that flip-flop). It is held to the same
     # 27 MHz as the design although it runs at 13.5.
     "slow": ("tn9k_slow", BSRAM_EXPECTED, 1),
+    # The board demo (tn9k_demo.v, ROADMAP S7): 16 KiB of RAM as 8 true
+    # dual-port blocks of 4096 x 4 (as the design's, but half as many and
+    # twice as wide), and a ROM of 16 KiB holding the monitor's copying
+    # program (scripts/build_romload.py) as 8 single-port blocks of 4096 x 4,
+    # never written. Measured 2026-12-09: 16 of 26 blocks.
+    "demo": ("tn9k_demo", [("DPB", 8, {"BIT_WIDTH_0": 4, "BIT_WIDTH_1": 4, "READ_MODE0": 0,
+                                       "READ_MODE1": 0, "WRITE_MODE0": 0}),
+                           ("SP", 8, {"BIT_WIDTH": 4, "READ_MODE": 0})], 1),
 }
 LUT_RAM_BYTES = 512         # RAM_WORDS of tn9k_lut
 
 
 def sources():
     common = sorted((ROOT / "rtl").glob("*.v")) + sorted((ROOT / "soc").glob("*.v"))
+    if TOP == "tn9k_demo":
+        return common + [ROOT / "fpga/tangnano9k/tn9k_demo.v"]
     if TOP in [f[0] for f in FALLBACKS.values()]:
         return common + [ROOT / "fpga/tangnano9k/tn9k_top.v", ROOT / "fpga/tangnano9k/tn9k_fallbacks.v"]
     if TOP == VIDEO_TOP:
@@ -196,6 +206,9 @@ def main():
     boot_bytes = build_boot.build(RAM_BYTES, BOOT_AW, ROOT / "build/boot")
     if a.design == "lut":
         build_boot.build(LUT_RAM_BYTES, BOOT_AW, ROOT / "build/boot-lut")
+    if a.design == "demo":
+        import build_romload
+        build_romload.build("monitor", 16384, 12)
 
     chparam = "".join(f"chparam -set {p.split('=')[0]} {p.split('=')[1]} {TOP}; " for p in a.param)
     srcs = " ".join(str(s.relative_to(ROOT)) for s in sources())
