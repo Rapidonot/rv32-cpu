@@ -6,8 +6,8 @@ itself (CLAUDE.md, "Two tracks"). Remove an item when it is dealt with.
 ## 1. The out-of-order core oopses while Linux boots (2026-12-09)
 
 **What.** Linux 6.12 under OpenSBI 1.5.1 (ROADMAP L1, `make linux`,
-`docs/LINUX.md`) boots to its shell and powers off on the reference model
-and on the pipeline's RTL. On the out-of-order core (`OOO=1`), same SoC,
+`docs/LINUX.md`) boots to its shell and powers off on the reference model,
+and boots to its shell on the pipeline's RTL. On the out-of-order core (`OOO=1`), same SoC,
 same parameters, same image, the kernel dies 1.3 s (kernel time) into the
 boot, before `/init` runs, every time:
 
@@ -21,7 +21,9 @@ boot, before `/init` runs, every time:
 `ret_from_fork`; symbols from `build/linux/kernel/System.map`). The CFS run
 queue it walks holds a bad pointer: some value the core computed or loaded
 differs from the architecture's. Since the reference model and the pipeline
-run the same image to the end, the out-of-order core is the suspect.
+boot the same image past this point to the shell (the pipeline's session
+has an input problem of its own later, `docs/LINUX.md`, not a crash), the
+out-of-order core is the suspect.
 
 **To reproduce (a test that fails now):**
 
