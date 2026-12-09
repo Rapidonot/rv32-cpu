@@ -31,7 +31,7 @@ ROOT = linux_build.ROOT
 OUT = linux_build.OUT
 TESTS = ROOT / "linux/tests"
 IDLE = 2_000_000                # cycles (instructions on the model) of silence after a prompt
-MAX_CYCLES = 2_000_000_000
+MAX_CYCLES = 400_000_000     # a whole session takes under 100 million on the RTL
 VEXTRA = (f"-GSUPERVISOR=1 -GPMP_ENTRIES=4 -GRAM_WORDS={linux_build.RAM_BYTES // 4} "
           f"-GRAM_AW={(linux_build.RAM_BYTES // 4).bit_length() - 1}")
 
