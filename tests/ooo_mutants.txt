@@ -517,8 +517,13 @@
 
 # ------------------------------------------------------------ the store buffer
 # (docs/OOO.md, "The store buffer": stores that retire before they are
-# written. NOT YET RUN: written with the buffer in the nineteenth run, on
-# the branch claude/wip-ooo-sb; none has been tried.)
+# written. Nineteenth run, by hand, not through the runner: each on a copy
+# of the core through the official and directed tests and all of them
+# with wait states, then the directed tests at latency 3 with and without
+# wait states. 11 failed something (sb_overflow, sb_cache_written_twice
+# and sb_fencei_does_not_wait only tests/directed/ooo_store_buffer.S, and
+# only with wait states); sb_sent_ahead_too and sb_never change no result
+# and are the budgets' to catch, which has not been tried.)
 
 == sb_any_address: a store goes into the store buffer whether or not the cache has its line
 -                            !(held && held_who == B_HEAD) && dc_line_here;

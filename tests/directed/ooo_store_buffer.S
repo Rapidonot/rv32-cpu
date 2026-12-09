@@ -16,7 +16,8 @@
 //      instructions themselves arrive too slowly to fill anything;
 //   C  two stores to the same bytes one behind the other, read back at
 //      once (from the stores), later (from the cache) and from memory:
-//      the later store's value every time;
+//      the later store's value every time; and with the read timed to
+//      the moment the two have just retired;
 //   D  a store of one byte that waits to retire behind a divide, and a
 //      load of that byte whose address is the divide's result, zero to
 //      seven cycles on: it is read from the bus (the cache has the line
@@ -26,8 +27,8 @@
 //      answer is older than the store, or not, and when the store's byte
 //      is read later it must be the store's (whatever the cache kept);
 //   F  the instruction behind a FENCE.I, written by the store in front of
-//      the FENCE.I (into a line the data cache has): the new instruction
-//      runs.
+//      the FENCE.I (into a line the data cache has), with six more stores
+//      in front of that one: the new instruction runs.
 //
 // The cases of D and E meet their moment only on some bus timings; the
 // gate runs this test with bus wait states and with the memory model's
@@ -79,6 +80,25 @@
         LATE_A1 0                       // behind another divide: both have long retired
         lbu t2, 0(a1)
         bne t2, t1, bad
+.endm
+
+// C, timed: two stores to the same word behind a divide, and a load of
+// the word whose address is the divide's result, STAGES cycles on: when
+// both stores have just left for the buffer the load is answered by the
+// cache, which must have the second one's value whichever of their
+// writes the bus has taken by then.
+.macro TWICE_LATE n, stages
+        FRESH(\n)
+        li t1, 0xe1e1e1e1
+        li t2, 0xe2e2e200 + \stages
+        divu a1, a0, t6
+        sw t1, 0(a0)
+        sw t2, 0(a0)
+        .rept \stages
+        addi a1, a1, 0
+        .endr
+        lw t5, 0(a1)
+        bne t5, t2, bad
 .endm
 
 // C: two stores to the same bytes.
@@ -141,6 +161,14 @@ TEST_BEGIN
         TWICE 21
         TWICE 22
         TWICE 23
+        TWICE_LATE 24, 0
+        TWICE_LATE 25, 1
+        TWICE_LATE 26, 2
+        TWICE_LATE 27, 3
+        TWICE_LATE 28, 4
+        TWICE_LATE 29, 5
+        TWICE_LATE 30, 6
+        TWICE_LATE 31, 7
 
         // ---- D
         OVERTAKE 5, 0
@@ -164,12 +192,20 @@ TEST_BEGIN
 
         // ---- F
         la s1, target
+        la s4, lines + 32 * 32
+        lw t0, 28(s4)
         li s2, 1
 2:      lw t0, 0(s1)                    // the line of `target` is in the data cache
         slli t1, s2, 20
         li t2, 0x00000613               // addi a2, x0, 0
         or t2, t2, t1
         li a2, 0
+        sw s2, 0(s4)                    // six stores in front of it: the buffer has
+        sw s2, 4(s4)                    // them to write first, if the bus is slow
+        sw s2, 8(s4)
+        sw s2, 12(s4)
+        sw s2, 16(s4)
+        sw s2, 20(s4)
         sw t2, 0(s1)
         fence.i
 target: addi a2, x0, 0x7ff              // never run as it stands here
@@ -209,4 +245,4 @@ burst:  la a0, lines + 32 * 1
         ret
 TEST_DATA
         .balign 32
-lines:  .fill 8 * 24, 4, 0x5a5a5a5a
+lines:  .fill 8 * 33, 4, 0x5a5a5a5a
