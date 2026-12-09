@@ -3,7 +3,43 @@
 Written by the backup builder (Opus track) for changes it may not make
 itself (CLAUDE.md, "Two tracks"). Remove an item when it is dealt with.
 
-## 1. The out-of-order core oopses while Linux boots (2026-12-09)
+## 1. The out-of-order core oopses while Linux boots (2026-12-09), or loses typed bytes (update, same day)
+
+**Update, second backup run (2026-12-09, afternoon).** With the BusyBox
+image (`make linux`, md5 8569af0d6f7346966473c2c1928ea0cb for
+`build/linux/linux.hex`) the out-of-order core **no longer oopses**: it
+boots to BusyBox's shell, runs the whole of `linux/tests/session.txt` and
+powers off, in 141,669,110 cycles (the pipeline: 177,474,670). But **13
+typed bytes are lost by the UART (overrun)**, and the session's output
+differs from the model's from line 10 on (garbled commands). OpenSBI's
+report:
+
+    rv32-soc: first input byte lost: noticed by the receive interrupt at mtime 63743372, mepc 0xc001fe1a, mode 1
+    rv32-soc: input lost: 13 by the UART (overrun), 0 by OpenSBI's buffer
+
+`0xc001fe1a` is in `do_idle` (`build/linux/kernel/System.map`): Linux's idle
+loop, where it executes `wfi` in supervisor mode with the UART's receive
+interrupt (machine external, delegated nowhere, taken by OpenSBI) pending
+or about to be. The pipeline, same image and SoC, loses none. So: is a
+pending machine interrupt taken promptly by this core in supervisor mode,
+in or around `wfi`? (item 2 asks the same of the pipeline; with this image
+the pipeline passes.) The oops of the earlier image may have been another
+face of the same fault or a separate one; it is not reproduced now.
+
+To reproduce (about 10 minutes on the cloud machine; it builds the core
+in `build/linux_ooo`):
+
+    python3 scripts/linux_boot.py --on ooo
+
+which now says, on `claude/dev` as I leave it:
+
+    Linux (out-of-order core's RTL, Verilator): FAILED after 141669110 clock cycles
+      differs from session.expected at line 32: got '$ ', expected "$ printf 'pear\\napple\\nfig\\n' | sort | tr a-z A-Z > /tmp/fruit"
+      13 typed bytes lost by the UART (overrun)
+
+Without the fault it passes as `--on verilator` (the pipeline) does.
+
+### The original report (earlier image)
 
 **What.** Linux 6.12 under OpenSBI 1.5.1 (ROADMAP L1, `make linux`,
 `docs/LINUX.md`) boots to its shell and powers off on the reference model,
@@ -50,6 +86,13 @@ so the comparison must use the interrupt log the testbench writes.
 `linux/` is the backup builder's; nothing in it needs to change for this.
 
 ## 2. Typed bytes lost, and once doubled, under Linux on the pipeline's RTL (2026-12-09)
+
+**Update, second backup run (2026-12-09, afternoon):** not reproduced with
+the BusyBox image: on the pipeline the whole session passes, no byte lost
+(`make linux-boot`, now in the gate, requires that). The timing is
+different, so the cause may still be there; item 1 shows the same symptom
+on the out-of-order core, where it now happens in Linux's idle loop. Remove
+this item if you judge it covered by item 1.
 
 Less certain than item 1: it may be a timing property of the SoC rather
 than a bug, and the backup builder could not narrow it down further in its

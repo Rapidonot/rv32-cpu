@@ -16,6 +16,13 @@ with yosys' simulation models of the Gowin cells, instead of the RTL.
               and survive; then sw/tiny is loaded and run, the reset button
               is pressed, the loader must be back, and --prog (default
               hello) is loaded and must produce its expected.txt and LEDs.
+--test session  --prog is loaded and the lines of its uart_in.txt are typed
+              at it the way a person would: a byte at a time with a pause
+              after each, and after each line a pause long enough for the
+              answer expected.txt gives, at the board's bit rate, plus a
+              margin (the board's receiver holds one byte, so typing into a
+              program that is still printing loses bytes, and the test
+              fails). For sw/monitor, the board demo (ROADMAP S7).
 """
 import argparse
 import struct
@@ -50,6 +57,23 @@ def program(name, march):
     return data, (run_soc.SW / name / "expected.txt").read_text(), leds.read_text().strip() if leds.exists() else None
 
 
+MARGIN = 3_000_000          # clock cycles of thinking allowed per line (sw/monitor's longest: mandel)
+
+
+def synth_uart_div():
+    """UART_DIV of the board design (fpga/tangnano9k/tn9k_top.v)."""
+    import re
+    top = (isa.ROOT / "fpga/tangnano9k/tn9k_top.v").read_text()
+    return re.search(r"UART_DIV\s*=\s*16'd(\d+)", top)[1]
+
+
+def pause(cycles):
+    """A script word: send nothing for at least this many clock cycles."""
+    k = -(-cycles // 1024)
+    assert k < 0x8000
+    return 0x8000 | k
+
+
 FALLBACKS = {"banks": 1, "lut": 2, "slow": 3}    # FALLBACK in tb/tb_board.v
 LUT_RAM_BYTES = 512         # RAM_WORDS of tn9k_lut in fpga/tangnano9k/tn9k_fallbacks.v
 
@@ -70,7 +94,7 @@ def simulator(sim, video=False, fallback=None):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sim", default="verilator", choices=["verilator", "iverilog", "gate"])
-    ap.add_argument("--test", default="full", choices=["quick", "full", "load"])
+    ap.add_argument("--test", default="full", choices=["quick", "full", "load", "session"])
     ap.add_argument("--video", action="store_true",
                     help="the design with HDMI (tn9k_video_top.v); with --test load --prog "
                          "fbtest the frames decoded from its HDMI pins are checked as "
@@ -110,6 +134,20 @@ def main():
         data, out, leds = program(a.prog, a.march)
         script += list(frame(data))
         expected += "K\n" + out
+    elif a.test == "session":
+        data, out, leds = program(a.prog, a.march)
+        script += list(frame(data))
+        expected += "K\n" + out
+        typed = (run_soc.SW / a.prog / "uart_in.txt").read_text().rstrip("\n").split("|")
+        answers = out.split("\n> ")     # [banner, echo + answer of line 1, ...]
+        if len(answers) != len(typed) + 1:
+            sys.exit(f"error: {len(typed)} lines in uart_in.txt, {len(answers) - 1} prompts in expected.txt")
+        byte_time = 10 * (int(synth_uart_div()) + 1)
+        for n, line in enumerate(typed):
+            script.append(pause(len(answers[n]) * byte_time + MARGIN))
+            for ch in line.encode("latin-1") + b"\n":
+                script += [ch, pause(byte_time)]
+        script.append(pause(len(answers[-1]) * byte_time + MARGIN))
     else:
         script += list(frame(tiny)) + WAIT_LINE + WAIT_LINE + [ord("q")]
         expected += "K\n" + tiny_out
@@ -164,7 +202,7 @@ def main():
             print("  " + p)
         sys.exit(1)
     loaded = f"sw/tiny ({len(tiny)} bytes)" + (f" and sw/{a.prog} ({len(data)} bytes, {a.march})" if a.test == "full" else "")
-    if a.test == "load":
+    if a.test in ("load", "session"):
         loaded = f"sw/{a.prog} ({len(data)} bytes, {a.march})"
     print(f"{label}: loaded {loaded} over the UART, {len(expected)} bytes of output as expected, "
           f"{result.split('cycles=')[-1]} cycles{seen}")

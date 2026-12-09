@@ -157,12 +157,12 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-memlat ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-memlat ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
 
-check: lint mutants-apply ooo isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test linux-boot
+check: lint mutants-apply ooo isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test linux-boot board-demo
 	@echo "CHECK PASSED"
 
 lint: $(OOO_CSR)
@@ -762,6 +762,16 @@ board-test: sim-board sim-board-iverilog sim-vboard fallback-test
 	iverilog -g2005 -o $(BUILD)/sim_blinky/tb.vvp tb/tb_blinky.v fpga/tangnano9k/tn9k_blinky.v
 	vvp -n $(BUILD)/sim_blinky/tb.vvp | grep RESULT | tee $(BUILD)/sim_blinky/result.txt
 	@grep -q "RESULT PASS" $(BUILD)/sim_blinky/result.txt
+
+# The board demo (ROADMAP S7, begun): sw/monitor, a command line with a few
+# small programs, on the SoC as RTL (both simulators, both instruction
+# sets) and on the board design's RTL, loaded through its bootloader and
+# typed at a byte at a time (scripts/run_board.py --test session).
+board-demo: sim-soc sim-soc-iverilog sim-board
+	python3 scripts/run_soc.py monitor --march rv32imac --max-cycles 40000000
+	python3 scripts/run_soc.py monitor --max-cycles 40000000
+	python3 scripts/run_soc.py monitor --march rv32imac --sim iverilog --max-cycles 40000000
+	python3 scripts/run_board.py --test session --prog monitor
 
 # Bitstream and report: build/fpga/tn9k.fs, build/fpga/summary.txt.
 synth:

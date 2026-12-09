@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Boot Linux on the SoC and type at its shell (ROADMAP L1; make linux-boot).
 
-Usage: scripts/linux_boot.py [--on ref|verilator|both] [--update] [-v]
+Usage: scripts/linux_boot.py [--on ref|verilator|both|ooo] [--update] [-v]
 
 Builds everything (scripts/linux_build.py), then boots build/linux/linux.hex
 (OpenSBI, the kernel, its initramfs) on the reference model and/or the RTL
@@ -16,6 +16,8 @@ Checked on each:
   - everything from "Run /init as init process" on, with the kernel's
     timestamps written [<t>], equals linux/tests/session.expected.
 --update writes session.expected from the reference model's run instead.
+--on ooo runs the out-of-order core (OOO=1) in the same SoC instead, built
+in build/linux_ooo (not part of make linux-boot: REQUESTS.md, 1).
 """
 import argparse
 import re
@@ -30,6 +32,7 @@ import os_session  # noqa: E402
 ROOT = linux_build.ROOT
 OUT = linux_build.OUT
 TESTS = ROOT / "linux/tests"
+OOO_OUT = linux_build.BUILD / "linux_ooo"
 IDLE = 2_000_000                # cycles (instructions on the model) of silence after a prompt
 MAX_CYCLES = 400_000_000     # a whole session takes under 100 million on the RTL
 VEXTRA = (f"-GSUPERVISOR=1 -GPMP_ENTRIES=4 -GRAM_WORDS={linux_build.RAM_BYTES // 4} "
@@ -41,6 +44,8 @@ def run(on, hexf, typed, timeout):
             f"+uart_idle={IDLE}", "+uart_prompt=$", f"+uart_idle_unasked={IDLE}"]
     if on == "ref":
         cmd = [linux_build.BUILD / "ref/rv32_ref", "+soc=1", "+smode=1", f"+ram={linux_build.RAM_BYTES}"] + args
+    elif on == "ooo":
+        cmd = [OOO_OUT / "sim_soc/Vtb_soc"] + args
     else:
         cmd = [OUT / "sim_soc/Vtb_soc"] + args
     r = subprocess.run([str(c) for c in cmd], capture_output=True, timeout=timeout)
@@ -65,7 +70,7 @@ def after_init(output):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--on", choices=["ref", "verilator", "both"], default="both")
+    ap.add_argument("--on", choices=["ref", "verilator", "both", "ooo"], default="both")
     ap.add_argument("--update", action="store_true")
     ap.add_argument("-v", action="store_true")
     a = ap.parse_args()
@@ -75,11 +80,15 @@ def main():
     if "verilator" in ons:
         subprocess.run(["make", "--no-print-directory", "-s", f"BUILD={OUT}", f"VEXTRA={VEXTRA}", "sim-soc"],
                        cwd=ROOT, check=True)
+    if "ooo" in ons:
+        subprocess.run(["make", "--no-print-directory", "-s", "OOO=1", f"BUILD={OOO_OUT}", f"VEXTRA={VEXTRA}",
+                        "sim-soc"], cwd=ROOT, check=True)
     typed = os_session.typed_text((TESTS / "session.txt").read_text())
     expected = TESTS / "session.expected"
     failed = False
     for on in ons:
-        what = {"ref": "reference model", "verilator": "RTL, Verilator"}[on]
+        what = {"ref": "reference model", "verilator": "RTL, Verilator",
+                "ooo": "out-of-order core's RTL, Verilator"}[on]
         result, output = run(on, hexf, typed, timeout=3 * 3600)
         if a.v:
             sys.stdout.write(output)
@@ -103,6 +112,9 @@ def main():
                                 f"{got_l[i] if i < len(got_l) else None!r}, expected {want_l[i] if i < len(want_l) else None!r}")
         cycles = result.split("cycles=")[-1] if "cycles=" in result else "?"
         unit = "instructions" if on == "ref" else "clock cycles"
+        lost = re.search(r"input lost: (\d+) by the UART", output)
+        if lost and lost[1] != "0":
+            problems.append(f"{lost[1]} typed bytes lost by the UART (overrun)")
         if problems:
             failed = True
             print(f"Linux ({what}): FAILED after {cycles} {unit}")

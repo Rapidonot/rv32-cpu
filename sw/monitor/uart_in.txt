@@ -1,0 +1,1 @@
+help|info|lxeds 2a|buttons|poke 80004000 c0ffee|peek 80004000|peek 0|poke 0 5|mandel|primes 100|primes 20000|life|hanoi 3|hanoi 10|cycles primes 1000|frob 1|exit
