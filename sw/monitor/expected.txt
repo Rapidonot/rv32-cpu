@@ -11,10 +11,10 @@ clock 27000000 Hz (assumed), uptime <n> s
 leds 2a
 > buttons
 buttons 0 1 (1: not pressed)
-> poke 80004000 c0ffee
-80004000 <- 00c0ffee
-> peek 80004000
-80004000: 00c0ffee
+> poke 80003000 c0ffee
+80003000 <- 00c0ffee
+> peek 80003000
+80003000: 00c0ffee
 > peek 0
 fault: load at 00000000
 > poke 0 5
