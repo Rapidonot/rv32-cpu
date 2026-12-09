@@ -65,7 +65,9 @@ that added this item), so the failure is the same every run.
 
 **Evidence.** OpenSBI's platform (`linux/opensbi/platform.c`) takes the
 UART's receive interrupt (CTRL bit 0, mip.MEIP) in machine mode and reads
-RXDATA until it says empty. It reports the first overrun it sees:
+RXDATA until it says empty. It reports the first overrun it sees; in a run
+with two more debugging prints in the platform (not committed, so the
+image differed slightly) it said:
 
     rv32-soc: first input byte lost: noticed by the receive interrupt at mtime 80278996, mepc 0xc00f8872, mode 1
 
