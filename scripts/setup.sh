@@ -174,4 +174,10 @@ formal_tools
 fpga_tools
 web_tools
 linux_tools
+# The January kit's check (scripts/january.py verify, in make check) asks git
+# whether the commit its files were built from is an ancestor of HEAD; in a
+# shallow clone (the cloud machines make one) it cannot know and says no.
+if [ "$(git -C "$(dirname "$0")/.." rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
+    git -C "$(dirname "$0")/.." fetch -q --unshallow origin || echo "setup: could not unshallow the clone; january-test will fail"
+fi
 echo "setup: all tools present"
