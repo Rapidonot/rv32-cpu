@@ -1,5 +1,5 @@
 diff --git a/Makefile b/Makefile
-index 2e2e809..34e7951 100644
+index 2e2e809..9e86362 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -695,7 +695,7 @@ $(BUILD)/sim_vboard/Vtb_vboard: $(RTL) $(SOC) $(FPGA_TOP) $(FPGA_VIDEO) $(TB_VID
@@ -19,6 +19,23 @@ index 2e2e809..34e7951 100644
  sim-board-fallbacks: $(BUILD)/sim_board_banks/Vtb_board $(BUILD)/sim_board_lut/Vtb_board $(BUILD)/sim_board_slow/Vtb_board
  
  # The fallbacks as RTL: the full bootloader test on the two that have the
+@@ -724,6 +725,7 @@ fallback-synth:
+ 	python3 scripts/synth.py --design banks
+ 	python3 scripts/synth.py --design lut
+ 	python3 scripts/synth.py --design slow
++	python3 scripts/synth.py --design demo
+ 
+ define GATE_FALLBACK
+ 	@mkdir -p $(BUILD)/sim_board_$(1)_gate
+@@ -738,6 +740,8 @@ fallback-gate: fallback-synth
+ 	$(call GATE_FALLBACK,banks,1,full)
+ 	$(call GATE_FALLBACK,slow,3,full)
+ 	$(call GATE_FALLBACK,lut,2,quick)
++	@# The board demo (tn9k_demo.v): the monitor started from the ROM.
++	$(call GATE_FALLBACK,demo,4,session --prog monitor --max-cycles 150000000)
+ 
+ sim-board-iverilog: $(BUILD)/sim_board_iverilog/tb.vvp
+ $(BUILD)/sim_board_iverilog/tb.vvp: $(RTL) $(SOC) $(FPGA_TOP) tb/tb_board.v tb/tb_board_iverilog.v
 diff --git a/fpga/tangnano9k/tn9k_demo.v b/fpga/tangnano9k/tn9k_demo.v
 new file mode 100644
 index 0000000..741bb4f
@@ -113,6 +130,43 @@ index 0000000..741bb4f
 +endmodule
 +
 +`default_nettype wire
+diff --git a/scripts/synth.py b/scripts/synth.py
+index f27f148..10ebf7d 100755
+--- a/scripts/synth.py
++++ b/scripts/synth.py
+@@ -107,12 +107,22 @@ FALLBACKS = {
+     # oscillator drives nothing but that flip-flop). It is held to the same
+     # 27 MHz as the design although it runs at 13.5.
+     "slow": ("tn9k_slow", BSRAM_EXPECTED, 1),
++    # The board demo (tn9k_demo.v, ROADMAP S7): 16 KiB of RAM as 8 true
++    # dual-port blocks of 4096 x 4 (as the design's, but half as many and
++    # twice as wide), and a ROM of 16 KiB holding the monitor's copying
++    # program (scripts/build_romload.py) as 8 single-port blocks of 4096 x 4,
++    # never written. Measured 2026-12-09: 16 of 26 blocks.
++    "demo": ("tn9k_demo", [("DPB", 8, {"BIT_WIDTH_0": 4, "BIT_WIDTH_1": 4, "READ_MODE0": 0,
++                                       "READ_MODE1": 0, "WRITE_MODE0": 0}),
++                           ("SP", 8, {"BIT_WIDTH": 4, "READ_MODE": 0})], 1),
+ }
+ LUT_RAM_BYTES = 512         # RAM_WORDS of tn9k_lut
+ 
+ 
+ def sources():
+     common = sorted((ROOT / "rtl").glob("*.v")) + sorted((ROOT / "soc").glob("*.v"))
++    if TOP == "tn9k_demo":
++        return common + [ROOT / "fpga/tangnano9k/tn9k_demo.v"]
+     if TOP in [f[0] for f in FALLBACKS.values()]:
+         return common + [ROOT / "fpga/tangnano9k/tn9k_top.v", ROOT / "fpga/tangnano9k/tn9k_fallbacks.v"]
+     if TOP == VIDEO_TOP:
+@@ -196,6 +206,9 @@ def main():
+     boot_bytes = build_boot.build(RAM_BYTES, BOOT_AW, ROOT / "build/boot")
+     if a.design == "lut":
+         build_boot.build(LUT_RAM_BYTES, BOOT_AW, ROOT / "build/boot-lut")
++    if a.design == "demo":
++        import build_romload
++        build_romload.build("monitor", 16384, 12)
+ 
+     chparam = "".join(f"chparam -set {p.split('=')[0]} {p.split('=')[1]} {TOP}; " for p in a.param)
+     srcs = " ".join(str(s.relative_to(ROOT)) for s in sources())
 diff --git a/tb/tb_board.v b/tb/tb_board.v
 index 24aec7a..07f5125 100644
 --- a/tb/tb_board.v

@@ -4,10 +4,10 @@ Mainline Linux 6.12, unmodified, boots on this project's SoC under OpenSBI
 1.5.1, unmodified, to a BusyBox 1.36.1 shell linked with musl 1.2.5, runs
 a typed session (pipes, awk, sed, grep, find, files in tmpfs, shell
 arithmetic) and powers off, on the reference model and on the pipeline's
-RTL, with the same output from the first process on. All three userland
-and firmware sources are unmodified, fetched at fixed commits. Built by the
-backup builder, 2026-12-09 (two runs). The out-of-order core does not boot
-it yet (`REQUESTS.md`, 1).
+RTL, with the same output from the first process on. All four sources
+(OpenSBI, Linux, musl, BusyBox) are unmodified, fetched at fixed commits.
+Built by the backup builder, 2026-12-09 (two runs). The out-of-order core
+boots it but loses typed input (`REQUESTS.md`, 1).
 
 ## What is where
 
@@ -82,7 +82,7 @@ counts):
 |---|---|
 | reference model | 78,428,222 instructions |
 | RTL (the pipeline), Verilator, 32 MiB of RAM | 177,474,670 clock cycles; 0 typed bytes lost |
-| out-of-order core (`OOO=1`), same SoC | the kernel oopses 1.3 s into the boot with the earlier image (`REQUESTS.md`, 1) |
+| out-of-order core (`OOO=1`), same SoC (`scripts/linux_boot.py --on ooo`, not in the gate) | 141,669,110 clock cycles, but 13 typed bytes lost and the session garbled from its tenth line (`REQUESTS.md`, 1); with the earlier image the kernel oopsed instead |
 
 Both runs together took 125 s of wall-clock time on the cloud machine
 with the image already built (sharing the machine with `make check`); a
@@ -120,5 +120,6 @@ is different. The request stays open for the main builder to judge.
 
 ## Not done
 
-- The out-of-order core does not boot Linux (`REQUESTS.md`, 1).
+- On the out-of-order core Linux boots and runs the session but loses
+  typed bytes (`REQUESTS.md`, 1): `--on ooo` shows it.
 - No disk, no network, no framebuffer under Linux; no drivers were written.
