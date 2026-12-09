@@ -3,6 +3,21 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+
+## 2026-12-09 - seventh note from the owner (not a scheduled run)
+
+Answer to "Needs owner" 10, which memory latency to call realistic: do not
+pick one. Always report the whole table (the SoC's ideal memory, and
+memories answering after 4, 10 and 30 cycles), each figure beside its
+latency, and never quote the ideal-memory figure alone as the core's
+figure. Once a second-level cache exists, the headline row is the one with
+main memory at 30 cycles behind the caches, with each cache's own hit
+latency stated. Until then no row is the headline. Remove item 10 from
+"Needs owner". Also noted: 89 of the 109 injected bugs of the out-of-order
+core have not been run on the core as it is; that is upkeep for the backup
+builder (it may run them and write tests, but not change `rtl_ooo/`).
+Only ROADMAP.md and this file changed.
+
 ## 2026-12-09 - nineteenth scheduled run: the stores' change merged; a model of a memory with a latency (Dhrystone 2.4 DMIPS/MHz with the ideal memory, 1.4 at four cycles, 0.27 at thirty); the three surviving injected bugs dealt with and a fourth found; a store buffer on a branch
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not

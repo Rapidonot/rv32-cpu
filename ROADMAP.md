@@ -633,6 +633,12 @@ core's.
   OS boots on 2 and 4 cores and its tests pass, and a parallel workload
   shows a measured speed-up, given in the README.
 
+Owner's ruling on memory latency (2026-12-09): every benchmark figure of
+the out-of-order core is reported as a table over the ideal memory and
+memories answering after 4, 10 and 30 cycles; the ideal figure is never
+quoted alone. With a second-level cache in place, the headline row is main
+memory at 30 cycles behind the caches.
+
 ### Opus track
 
 Between items, and first of all at the start of each run: upkeep. Run the
