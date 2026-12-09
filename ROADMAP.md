@@ -598,18 +598,21 @@ core's.
   what each technique gained, and the memory model's latencies are stated
   beside every figure.
   *Begun 2026-12-08 (sixteenth run), not done.* On `claude/dev` since
-  the seventeenth run (2026-12-08): branch prediction (TAGE, return
-  stack, indirect targets); a fetch unit with an instruction cache;
-  four instructions renamed and retired a cycle; three ALUs. Dhrystone
-  2.216 DMIPS/MHz, CoreMark 4.569 per MHz, with memory answering in the
-  next cycle. All of X1's checks pass on it (`make ooo`, in the gate)
-  **except that its injected bugs have hardly been run**: 8 of 83 on
-  the wide core (7 caught; `o_group_no_free_check` survives and needs a
-  build with other sizes to be caught). Not begun: a branch target buffer, the
-  larger window, everything on the data side (data cache, second level,
-  memory latency, prefetcher, loads past unresolved stores), move
-  elimination. `docs/OOO.md`, "X4: the plan and what each step gained",
-  has the table and the order.
+  the eighteenth run: branch prediction (TAGE, return stack, indirect
+  targets); a fetch unit with an instruction cache; four instructions
+  renamed and retired a cycle; three ALUs; **a data cache**
+  (write-through, a word at a time; no refill of lines). Dhrystone
+  2.413 DMIPS/MHz, CoreMark 5.142 per MHz, **with memory answering in
+  the next cycle**. All of X1's checks pass on it (`make ooo`, in the
+  gate). Its injected bugs: 49 of 97 run on it, 46 caught, **3 survive
+  and need tests**; 48 older ones not run on the wide core. On the
+  branch `claude/wip-ooo-stores`, not through the gate: a store's
+  address before its data (CoreMark 5.276). Not begun: the memory model
+  with a stated latency and the refill of lines, a second level, the
+  prefetcher, several loads and stores a cycle, a branch target buffer,
+  loads past unresolved stores, move elimination; and the README's
+  table of what each technique gained (it is in `docs/OOO.md`, "X4: the
+  plan and what each step gained").
 
 - [ ] **X5 - Multi-core.** Several cores (a parameter; test with 2 and 4)
   sharing memory: an interrupt controller with inter-processor interrupts,

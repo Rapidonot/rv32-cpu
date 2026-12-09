@@ -27,11 +27,12 @@ between, instructions execute as their operands arrive.
 |---|---|
 | front end | `ooo_fetch.v`: an instruction cache read four words a cycle, a buffer of 16-bit parcels, up to four instructions cut from its head a cycle ("The front end" below). The translation of the fetch address and `rv32_decode` are the pipeline's, the decoder four times. Prediction at decode by `ooo_bpred.v`, a return stack and, where those know nothing, the pipeline's static rule ("Branch prediction") |
 | rename | up to four a cycle ("Renaming several"): 32 registers onto 64 physical ones (`rat`, a free list that is a ring); an entry in the reorder buffer (`rob`, 32); for most instructions an entry in the issue queue (16, kept in order of age) |
-| execute | out of the issue queue, the oldest ready entries of each kind: three ALUs, the first of which also does branches and jumps and takes the oldest of those that is ready; multiply and divide in `rv32_muldiv`, one at a time; loads and stores below, one a cycle |
+| execute | out of the issue queue, the oldest ready entries of each kind: three ALUs, the first of which also does branches and jumps and takes the oldest of those that is ready; multiply and divide in `rv32_muldiv`, one at a time; loads and stores one a cycle: a load takes its word from an older store in the buffer, else from the data cache, else from the bus ("The data cache"); stores are written when they retire |
 | retire | at the head of the reorder buffer, in order, up to four a cycle ("Retiring several"); the retire port (`rvfi_*`) one cycle later, as in the pipeline, and the other three in `wbx_*` |
 
 Each width is a switch (`OOO_FETCH`, `OOO_DISPATCH_W`, `OOO_MORE_ALUS`,
-`OOO_RETIRE_W`, as `VEXTRA="-D..."`); with the pipeline's fetch unit,
+`OOO_RETIRE_W`, as `VEXTRA="-D..."`), and so are the data cache
+(`OOO_DCACHE`) and the reorder buffer's size (`OOO_ROB_BITS`); with the pipeline's fetch unit,
 one renamed, one ALU and one retired, the core is the one-wide core of
 X1 with branch prediction.
 
@@ -171,6 +172,38 @@ behind a store of some of its bytes that is not yet written) and
 ("Injected bugs"). That the cache does anything at all only the
 budgets see: `tests/perf_budget.txt` was lowered to what the core with
 the cache takes.
+
+### Stores: the address first
+
+*(Eighteenth run. On the branch `claude/wip-ooo-stores`, not on
+`claude/dev`: it has passed the official, directed and random tests on
+Verilator, with and without wait states, and nothing else yet.)*
+
+A store used to wait in the issue queue until both its registers were
+there, and until then nothing was known about it: every load behind it
+waited, whatever its address. In CoreMark a load at the memory port was
+waiting for such a store in 1.9 of 19.5 million cycles, and while it
+waited it kept the port from everything behind it.
+
+Now a store goes to the memory port as soon as its address register is
+there. Its word and byte lanes are kept (`r_aknown`; `r_aok` if it is
+one word, translated and permitted), and it stays in the queue, marked
+(`q_ad`), until its data register is there; the data is then taken
+without the port (the oldest such store a cycle). A load behind it:
+
+- goes ahead if the store's bytes are not its own;
+- waits if they are and the data is not there yet (the store counts as
+  one that covers none of the load's bytes);
+- is served from the store, as before, once the data is there;
+- waits, as before, behind a store whose address is not known or is not
+  one plain word (and behind an AMO or SC).
+
+`tests/directed/ooo_store_split.S`: stores of every size and place whose
+data waits for a divide with loads right behind them, the same with the
+address late, a store over two words, a load that takes bytes from two
+stores. Six injected bugs (`st_*`); five are caught by the official or
+directed tests, tried by hand; the sixth (`st_address_waits_for_data`,
+the old behaviour) changes no result and is the budgets' to catch.
 
 ## Branch prediction
 
@@ -429,21 +462,22 @@ speculative would be caught only by the new check on the address.
 
 ## What has been run
 
-`make ooo`, which `make check` runs. In the seventeenth run, on the
-wide core, it printed, with nothing failing (the numbers are that
-run's):
+`make ooo`, which `make check` runs. In the eighteenth run, on the
+wide core with the data cache, it printed, with nothing failing (the
+numbers are that run's):
 
 | part of `make ooo` | what passed |
 |---|---|
 | `isa isa-iverilog` | 78 of 78 official tests (rv32ui, mi, um, ua, uc), traces compared with the reference model, on both simulators |
-| `directed` | 68 of 68 directed tests on both simulators |
-| `random coverage` | 200 of 200 random programs with interrupts match the reference model on both simulators (605,582 instructions, 17,024 interrupts); every coverage bin that is not waived is hit |
-| `stall` | all of the above again with random bus wait states, on both simulators (the random programs: 658,772 instructions, 20,839 interrupts) |
-| `mulslow norvc` | official, directed and random again with the four-bit multiplier and no branch prediction, and on a build without C with the one-bit multiplier (77 official, 70 directed, 200 random) |
-| `smode` | the supervisor build: 146 of 146 official tests (with the `v` environment), 67 directed, 200 random programs, 200 random paging programs (1,861,465 instructions, 33,953 interrupts) with and without wait states, on both simulators; on Verilator again with a TLB of two entries |
+| `directed` | 70 of 70 directed tests on both simulators |
+| `random coverage` | 200 of 200 random programs with interrupts match the reference model on both simulators (604,745 instructions, 16,960 interrupts); every coverage bin that is not waived is hit |
+| `stall` | all of the above again with random bus wait states, on both simulators (the random programs: 657,454 instructions, 20,740 interrupts) |
+| `mulslow norvc` | official, directed and random again with the four-bit multiplier and no branch prediction, and on a build without C with the one-bit multiplier (77 official, 72 directed, 200 random) |
+| `smode` | the supervisor build: 146 of 146 official tests (with the `v` environment), 69 directed, 200 random programs, 200 random paging programs (1,842,611 instructions, 33,052 interrupts) with and without wait states, on both simulators; on Verilator again with a TLB of two entries |
+| `ooo-rob64` | new: the core with a reorder buffer of 64 entries: the 78 official tests on both simulators, 70 directed and 200 random programs with and without wait states on Verilator |
 | `soc-test` | the four C programs on the SoC, with and without compressed code, UART output compared (`strtest` on Icarus: 1,126,804 clock cycles) |
 | `ooo-bench` | Dhrystone, CoreMark, the eight small benchmarks and `calls` with verified results, cycle counts within the budgets `ooo` and `ooo-fast` of `tests/perf_budget.txt` |
-| `ooo-os` | the operating system on the SoC with this core: the 21 kernel tests (24,232,983 clock cycles), the boot, the 7 sessions typed at its shell and the 5 sets of pictures (115 pictures) that are run on the RTL, each as expected |
+| `ooo-os` | the operating system on the SoC with this core: the 21 kernel tests (23,078,369 clock cycles), the boot, the 7 sessions typed at its shell and the 5 sets of pictures (115 pictures) that are run on the RTL, each as expected |
 
 (The random programs' instruction counts differ from the one-wide
 core's. Interrupts are timed in clock cycles there, so a core that is
@@ -458,39 +492,55 @@ anything on a netlist, and the formal checks (riscv-formal runs on
 
 ## Injected bugs
 
-`make ooo-mutants` (`tests/ooo_mutants.txt`, 83 deliberate bugs in
+`make ooo-mutants` (`tests/ooo_mutants.txt`, 97 deliberate bugs in
 `rtl_ooo/`; `scripts/run_mutants.py --ooo --first` builds the core with
 each and requires one of its checks to fail). `make check` itself only
 checks that all of them still apply.
 
-**On the wide core nearly none of this has been done yet, and that is
-the largest hole in what is known about it.** Of the 83, 30 are new
-with it (9 for retiring several, 21 for renaming several, the other
-ALUs and the fetch unit); of the 53 older ones, 9 had to be ported to lines the wide
-core rewrote (7 in the sixteenth run, 2 in the seventeenth). In the
-seventeenth run 8 were ported, when renaming and the forming of the
-group became continuous assignments: those 2 and 6 of the 30.
-**Through the runner on the wide core so far: those 8, at the end of
-the seventeenth run** (`--match` with
-their names, one at a time, with the gate running beside it, after the
-unchanged core passed every check in the same machinery): 7 caught, all
-by the official tests (`o_queue_overflows`, `o_buffer_overflows`,
-`o_group_source_stale`, `o_group_old_mapping`, `o_group_same_register`,
-`o_group_past_jump`, `f_take_ignored`), and **one survived:
-`o_group_no_free_check`** (a group takes registers the free list does
-not have). I believe no test can catch that one in the core as it is
-built: there are 64 physical registers for 32 architectural ones and 32
-entries in the reorder buffer, every entry holds at most one register,
-so the free list cannot run out before the buffer is full, and the
-buffer's own check comes first. The check matters only for other sizes
-(`ROB_BITS=6` with `PREG_BITS=6`). That is reasoning, not a test: the
-bug stays in the list, and what is owed is a build with such sizes in
-`make ooo`, in which it must be caught. The other 75 have not been run
-on the wide core. One of them is known by hand:
-`o_return_stack_not_restored`, the survivor below, was caught on the
-wide core by `calls`' budget in the sixteenth run (188,284 cycles
-against 187,965), before the seventeenth run's rewriting. What follows
-is about the one-wide core of the fifteenth and sixteenth runs.
+**Eighteenth run, on the wide core with the data cache: 49 of the 97
+through the runner, 46 caught, 3 survive. The other 48 have not been
+run on the wide core.** The 49 are every bug that came with the wide
+core and with the data cache, and five older ones about loads behind
+stores; they were run in three goes of the runner (none ran to its end: I
+stopped two, and the machine was restarted under one), each after the unchanged core had passed every check in the
+same machinery, with the gate running beside the runner.
+
+| | run | caught | by |
+|---|---|---|---|
+| retiring several (`o_wide_`) | 9 | 7 | 5 by the official tests, 2 by the random programs |
+| renaming several (`o_group_`) | 9 | 9 | 6 by the official tests, 2 by directed tests, `o_group_no_free_check` by the build with a reorder buffer of 64 (`make ooo-rob64`, written for it: with the default sizes nothing can catch it) |
+| the other ALUs (`o_alu2_`) | 4 | 4 | 3 by the official tests, `o_alu2_stays_queued` by the benchmarks' budgets |
+| the fetch unit (`f_`) | 8 | 7 | 3 by the official tests, 3 by directed tests, `f_killed_answer_used` only with bus wait states |
+| the data cache (`d_`) | 14 | 14 | 6 by the official tests, 6 by directed tests, `d_fill_over_write` only with wait states, `d_never_hit` by the budgets |
+| loads behind stores (older ones) | 5 | 5 | 3 by the official tests, 2 by directed tests |
+
+**The three survivors. Each passed every check of the out-of-order
+core, and each is a test that is owed:**
+
+- `o_wide_behind_dropper`: instructions retire in the same cycle behind
+  one that drops them.
+- `o_wide_store_sent_for_wrong`: the store sent to the bus a cycle
+  ahead is the one right behind the head, whatever else retires in that
+  cycle.
+- `f_cache_any_mode`: a word fetched in one privilege mode is handed
+  out by the instruction cache in another.
+
+I have not looked into why. For each, either a test is missing, or the
+bug cannot do harm in the core as built (as `o_group_no_free_check`
+could not), which then has to be shown and not assumed. With the known
+survivor from the sixteenth run (`o_return_stack_not_restored`, below,
+not run again) `make ooo-mutants` fails on at least these four.
+
+`o_forward_oldest` was mended in this run: since the seventeenth run's
+rewriting it read a signal inside the block that computes it, the
+simulator stopped with "did not converge", and the runner called that
+broken, rightly. It now reads the block's own variable and is caught by
+the official tests.
+
+**Not run on the wide core: 48.** The 43 other bugs of X1 (rename
+table, free list, recovery, the bus, traps, LR/SC and AMOs, the four of
+the supervisor build) and the 5 for branch prediction. They were last
+run on the one-wide core, as follows.
 
 **The 48 of X1** were run in full in the fifteenth run on the core as it
 then was: 48 of 48 caught (30 by the official tests, 4 by the directed
@@ -560,38 +610,45 @@ registers are now reset to zero.
 From `scripts/bench.py` on the SoC with this core (`make ooo-bench`),
 iterative multiplier, rv32im code, beside the pipeline's from `make
 bench`. Simulation; per clock cycle; nothing is known about the clock.
-Memory answers in the cycle after the request and there are no caches.
+**The memory behind these figures: it answers every request in the
+cycle after it, one word a request, and is always ready.** That is the
+SoC's RAM as it is built, and it is kinder than any memory a core of
+this kind would really have; a model with a stated latency is still to
+come (roadmap X4), and these figures will not survive it unchanged.
+The instruction cache and, since the eighteenth run, the data cache
+stand in front of that memory.
 
-| | pipeline | out-of-order, X1 (fifteenth run) | + branch prediction (sixteenth run) | **four wide (now)** |
-|---|---|---|---|---|
-| Dhrystone, cycles per run | 484.1 | 478.1 | 432.2 | **256.8** |
-| Dhrystone, cycles per instruction | 1.12 | 1.11 | 1.00 | **0.59** |
-| Dhrystone, DMIPS/MHz | 1.176 | 1.191 | 1.317 | **2.216** |
-| CoreMark, cycles per iteration (not a reportable score: the run is too short) | 393,567 | 343,834 | 327,023 | **218,868** |
-| CoreMark, iterations/s per MHz | 2.541 | 2.908 | 3.058 | **4.569** |
+| | pipeline | out-of-order, X1 (fifteenth run) | + branch prediction (sixteenth run) | four wide (seventeenth run) | **+ data cache (now)** |
+|---|---|---|---|---|---|
+| Dhrystone, cycles per run | 484.1 | 478.1 | 432.2 | 256.8 | **235.9** |
+| Dhrystone, cycles per instruction | 1.12 | 1.11 | 1.00 | 0.59 | **0.55** |
+| Dhrystone, DMIPS/MHz | 1.176 | 1.191 | 1.317 | 2.216 | **2.413** |
+| CoreMark, cycles per iteration (not a reportable score: the run is too short) | 393,567 | 343,834 | 327,023 | 218,868 | **194,491** |
+| CoreMark, iterations/s per MHz | 2.541 | 2.908 | 3.058 | 4.569 | **5.142** |
 
 The pipeline's and the last column are this tree's (`make bench`, `make
 ooo-bench`; CoreMark runs 100 iterations since the seventeenth run,
 because 40 fell under CoreMark's own ten-second rule on the wide core);
-the two columns between are what those runs measured on the core as it
-then was, with 40 iterations, and can be had again with the switches in
-"X4: the plan and what each step gained".
+the columns between are what those runs measured on the core as it
+then was (the first two with 40 iterations), and can be had again with
+the switches in "X4: the plan and what each step gained".
 
 Cycles per instruction on the small benchmarks: `multiply` 0.46,
-`rsort` 0.71, `spmv` 0.71, `memcpy` 0.80, `qsort` 0.82, `vvadd` 0.88,
-`median` 0.97, `towers` 1.10, and `calls`, which is made of branches
-nobody can predict, 1.18. The memory side is still X1's (one load, one
-store and one bus request at a time), which is what holds `memcpy`,
-`vvadd` and `towers` where they are.
+`rsort` 0.51, `qsort` 0.64, `spmv` 0.68, `towers` 0.76, `memcpy` 0.80,
+`median` 0.82, `vvadd` 0.88, and `calls`, which is made of branches
+nobody can predict, 1.17. `memcpy` and `vvadd` are where they were
+before the data cache: they read memory they have not read before, and
+are held by the bus, which carries one word a cycle for a loop that
+needs a read and a write for every word.
 
-With the single-cycle multiplier (`ooo-fast`): Dhrystone 252.9 cycles a run, 2.251
-DMIPS/MHz (the pipeline: 479.1, 1.188); CoreMark 179,160 cycles an
-iteration, 5.582 iterations/s per MHz, against the pipeline's 346,587
+With the single-cycle multiplier (`ooo-fast`): Dhrystone 232.9 cycles a run, 2.444
+DMIPS/MHz (the pipeline: 479.1, 1.188); CoreMark 151,266 cycles an
+iteration, 6.611 iterations/s per MHz, against the pipeline's 346,587
 and 2.885.
 
-The operating system's 21 kernel tests take 24,232,983 clock cycles with
-this core (31,473,775 one wide with branch prediction, 32,741,141
-before it) and 32,805,161 with the pipeline.
+The operating system's 21 kernel tests take 23,078,369 clock cycles with
+this core (24,232,983 before the data cache, 31,473,775 one wide with
+branch prediction, 32,741,141 before it) and 32,805,161 with the pipeline.
 
 ## Size
 
@@ -599,7 +656,9 @@ before it) and 32,805,161 with the pipeline.
 measured again since**: the predictor's tables, the fetch unit with its
 instruction cache, three more decoders, two more ALUs and everything
 that renames and retires four are on top of what follows. The wide core
-is certainly much larger than this.)*
+is certainly much larger than this. Tried in the eighteenth run and
+not got: yosys stopped with an exception after 28 minutes on the wide
+core with its caches as flip-flops.)*
 
 `make ooo-synth-stat` (not in the gate; `scripts/synth_lut6.py`): both
 cores through yosys 0.71 `synth -flatten; abc -lut 6`, with
@@ -729,6 +788,37 @@ cycle). CoreMark at 100 iterations.
 | the same, one retired a cycle | `OOO_RETIRE_W=1` | 432.3 | 319,792 | (shows that retiring several is what the rest stands on) |
 | two renamed, two ALUs, two retired | `OOO_DISPATCH_W=2 OOO_MORE_ALUS=1 OOO_RETIRE_W=2` | 292.7 | 238,037 | (for comparison) |
 
+**The memory side** (eighteenth run). Memory answers in the next cycle;
+the bus carries one word a request.
+
+| step | switches | Dhrystone | CoreMark | kept |
+|---|---|---|---|---|
+| the wide core as above | `OOO_DCACHE=0` | 256.8 | 218,868 | |
+| **+ a data cache** ("The data cache") | the default on `claude/dev` | **235.9** | **194,491** | **yes: Dhrystone 8% fewer cycles, CoreMark 11%; `towers` 31%, `rsort` 29%, `qsort` 22%, `median` 16%; `memcpy`, `vvadd`, `multiply` nothing** |
+| + a store's address before its data ("Stores: the address first") | on `claude/wip-ooo-stores` | 235.8 | 189,542 | to be merged when it has been through the gate: CoreMark 2.5%, `rsort` 20% (86,638 to 69,527 cycles), `vvadd` 28% (2,136 to 1,542) |
+| a larger window on top of that: reorder buffer 64, issue queue 32 | `-DOOO_ROB_BITS=6 -DOOO_IQ_SIZE=32` (the queue's size is a switch only on that branch) | 221.9 | 194,121 (before the stores' change) | not as a default: CoreMark 0.2%, Dhrystone 6%, `calls` 6%; with 128 physical registers as well Dhrystone was 227.9, and with those and the queue left at 16 it was 241.9, worse than the default. Nothing here says the window is what is short |
+| reorder buffer 128, 256 registers, issue queue 64 | `-DOOO_ROB_BITS=7 -DOOO_PREG_BITS=8 -DOOO_IQ_SIZE=64`, Verilator with `--unroll-count 512` | 221.9 | 192,360 (before the stores' change) | no: `spmv` 9%, CoreMark 1% |
+
+With the single-cycle multiplier: the data cache 232.9 and 151,266
+(2.444 DMIPS/MHz, 6.611 CoreMark/MHz); with the stores' change 232.8
+and 149,386.
+
+**Where the cycles go now** (counters in a copy of the core, on the core
+with the data cache; CoreMark, 19.5 million cycles): four instructions
+were renamed in 13% of the cycles, none in 21%, one in 33%. A group was
+cut short because the reorder buffer or the issue queue had no room in
+44% of all cycles, because the fetch unit had no more in 17%, behind a
+jump predicted taken in 14% and behind a branch predicted not taken in
+12%. Making the buffer and the queue larger did not change that (the
+rows above): the back end is not short of room but of something that
+drains it. Two instructions for the memory port were ready at once in
+25% of the cycles; the multiplier does one multiplication at a time,
+over several cycles (with the single-cycle one CoreMark takes 22% fewer
+cycles). Mispredicted branches are few (675 an iteration). So, in the
+order I would try them: a second load a cycle (the port needs a second
+translation and PMP check); more than one multiplication under way; a
+group that does not end at a branch predicted not taken.
+
 What the wide core is: "The front end", "Renaming several" and
 "Retiring several" above. Loads, stores, the multiplier and the data bus
 are as in X1: one of each at a time.
@@ -744,29 +834,49 @@ side.
 
 **What is still owed on the wide core:**
 
-1. **Its injected bugs** ("Injected bugs" above): 8 of 83 run, 75 not;
-   one survivor that needs a build with other sizes to be caught.
-   Through the runner, with nothing else on the machine.
-2. Its size (`make ooo-synth-stat`), and the loop variable two blocks
-   share ("Size").
+1. **Tests for the three injected bugs that survive** ("Injected
+   bugs"), and the 48 that have not been through the runner on the wide
+   core (`python3 scripts/run_mutants.py --ooo --first`, with `--match`
+   for the ones not yet run).
+2. Its size. `make ooo-synth-stat` was tried on it in the eighteenth
+   run: yosys (the WebAssembly build this project installs) stopped
+   with an exception after 28 minutes, with the two caches and the
+   predictor's tables as flip-flops. A count needs the memories kept as
+   memories, which `scripts/synth_lut6.py` does not do.
 
-**Then, in this order:**
+**Then, in this order** (as the eighteenth run left it):
 
-1. The memory side, which is now what holds the wide core back
-   (`memcpy` and `vvadd` did not gain from the third ALU): a data cache
-   with several loads a cycle; stores leaving the reorder buffer into a
-   buffer that writes them afterwards, so that they retire several a
-   cycle too; a second-level cache; a memory model with a stated latency
-   behind them in the testbench and the SoC; a stride prefetcher. The
-   testbench's rule for writes must then be turned round: today a write
-   on the bus is matched with the instruction that retires after it;
-   then, a retired store must be followed by its write, in order.
-2. More than one branch a cycle: a branch target buffer in the fetch
+1. **Merge `claude/wip-ooo-stores`** ("Stores: the address first"): it
+   needs `make ooo` whole, its six injected bugs and the ported ones
+   through the runner, and the gate.
+2. **A memory that is not ideal.** Everything measured so far has a
+   memory that answers in the next cycle. A model with a stated latency
+   behind the caches, in the testbench and the SoC, with the refill of a
+   whole line in one request (the bus carries one word a request today,
+   which is what holds `memcpy` and `vvadd`), then a second-level cache
+   and a stride prefetcher. The figures will fall when the memory
+   becomes real, and the table must then show both. With it: stores
+   leaving the reorder buffer into a buffer that writes them afterwards,
+   so that they retire several a cycle; the testbench's rule for writes
+   must then be turned round (today a write on the bus is matched with
+   the instruction that retires after it; then, a retired store must be
+   followed by its write, in order). And a cache hit that takes more
+   than the cycle the address is formed in.
+3. A second load a cycle. Tried as a sketch in the eighteenth run, on
+   top of the stores' change, without translation or PMP for the second
+   one (so: machine mode only, and not kept anywhere): Dhrystone 235.8
+   to 230.9, CoreMark 189,542 to 184,492 (2.7%), `towers` 13%, `median`
+   7%. The real thing needs a second translation and a second PMP check
+   (`rtl/rv32_mmu.v` has one data port and cannot change; a second
+   `rv32_pmp` written to alongside the first would do for PMP).
+4. More than one branch a cycle: a branch target buffer in the fetch
    unit (a predicted jump still costs the words fetched behind it), two
-   predictions and two trainings a cycle.
-3. A larger window (the issue queue's indices are written for 16
-   entries), loads past stores whose address is not known with a
-   predictor of which may not, move elimination.
+   predictions and two trainings a cycle, a group that goes on behind a
+   branch predicted not taken (12% of CoreMark's cycles end a group
+   there, 14% behind a jump predicted taken).
+5. Loads past stores whose address is not known, with a predictor of
+   which may not; move elimination. A larger window only if something
+   then says it is short (the table above: it is not now).
 
 Things learnt in the sixteenth run that bind all of this:
 

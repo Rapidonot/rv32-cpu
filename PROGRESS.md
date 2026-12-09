@@ -3,6 +3,244 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-08 - eighteenth scheduled run: a data cache for the out-of-order core (2.4 DMIPS/MHz, 5.1 CoreMark/MHz), and the wide core's injected bugs run at last: 46 of the 49 tried are caught, 3 are not, 48 are still to run
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
+done**: on `claude/dev` the wide core now has a data cache; on a branch
+(`claude/wip-ooo-stores`) a further step that is not through the gate.
+`REQUESTS.md` does not exist; nothing was asked of the main builder.
+**Nothing has been on a board or a monitor.**
+
+Read these first:
+
+**1. The injected bugs of the wide core, which the last run left owed.**
+97 are in `tests/ooo_mutants.txt` now (83, and 14 for the data cache).
+**49 went through the runner on the core as it now is: 46 caught, 3
+survive.** The 49 are every bug that came with the wide core (30) and
+with the cache (14), and five older ones about loads behind stores.
+
+| | run | caught |
+|---|---|---|
+| retiring several | 9 | 7 |
+| renaming several | 9 | 9 (one by the new build of item 4) |
+| the other ALUs | 4 | 4 |
+| the fetch unit and instruction cache | 8 | 7 |
+| the data cache | 14 | 14 |
+| loads behind stores | 5 | 5 |
+
+**The survivors, each through every check of the out-of-order core:**
+`o_wide_behind_dropper` (instructions retire in the same cycle behind
+one that drops them), `o_wide_store_sent_for_wrong` (the store written
+a cycle early is the one right behind the head, whatever else retires)
+and `f_cache_any_mode` (the instruction cache hands a word fetched in
+one privilege mode to another). **I did not find out why and wrote no
+test for them**: they came out late in the run. Each is either a
+missing test or a bug that cannot do harm in the core as built, and
+the second has to be shown, not assumed.
+
+**48 have not been run on the wide core at all**: X1's other 43 and the
+branch predictor's 5, last run on the one-wide core.
+
+How it was run, since it was not as the last run prescribed: not alone
+on the machine but beside the gate, and in three goes, none of which
+ran to its end (I stopped the first to change the order of two checks
+and the last when the time was up; the machine was restarted under the
+second). Each go began with the unchanged core passing every check in
+the same machinery. Some of the first eleven results were on the core before a
+change to a comment in its header, and one earlier go, on the core
+without the cache, was thrown away when I decided to run them on the
+core that would be merged. The runner counts a check that the machine
+failed as broken, not as a catch, and none came out broken but item
+5's.
+
+**2. The data cache** (`rtl_ooo/ooo_dcache.v`; `docs/OOO.md`, "The data
+cache"). 512 lines of eight words, direct-mapped, a valid bit a word. A
+load whose word is there has it in the cycle its address is formed and
+does not go to the bus; every store still goes to the bus when it
+retires, so the cache is only ever a copy. All from `scripts/bench.py`
+in simulation, per clock cycle, **with a memory that answers every
+request in the next cycle**:
+
+| | Dhrystone, cycles a run | DMIPS/MHz | CoreMark, cycles an iteration | iterations/s per MHz |
+|---|---|---|---|---|
+| pipeline | 484.1 | 1.176 | 393,567 | 2.541 |
+| wide core, last run | 256.8 | 2.216 | 218,868 | 4.569 |
+| **+ data cache (`claude/dev` now)** | **235.9** | **2.413** | **194,491** | **5.142** |
+| + a store's address before its data (the branch) | 235.8 | 2.413 | 189,542 | 5.276 |
+
+With the single-cycle multiplier: 2.444 and 6.611 on `claude/dev`
+(2.444 and 6.694 on the branch). `towers` takes 31% fewer cycles with
+the cache, `rsort` 29%, `qsort` 22%, `median` 16%; `memcpy` and `vvadd`
+gain nothing: they read memory they have not read before, a miss costs
+what a load cost before, and the bus carries one word a cycle.
+
+**Two things about these figures that you should hold against them.**
+The memory is ideal (the SoC's RAM, always ready, answering in the next
+cycle); the roadmap asks for a memory with a realistic latency behind
+the caches, that is not built, and the figures will fall when it is.
+And a cache hit costs no cycle of its own here: the word is there in
+the cycle the address is formed, as a value forwarded from a store in
+the buffer already was. Real caches take two to four cycles. The figure
+is what this design does per clock cycle and says nothing about how
+long that cycle would be.
+
+**3. How the cache is tested.** Its results are in every test there
+already was (every load's value is compared with the reference
+model's). Written for it: `tests/directed/ooo_dcache.S` and
+`ooo_dcache_race.S`, and 14 injected bugs. Tried by hand before the
+runner had them, each on a copy of the core through the official,
+directed and random tests with and without wait states: 10 were caught
+at once; **3 survived and showed where the tests were thin**, and the
+directed tests were extended until each was caught:
+
+- a load taking the cache's word although an older store to some of its
+  bytes was still waiting (`d_cache_past_store`; and the same hole let
+  the old `o_load_past_matching_store` through, which the one-wide core's
+  tests had caught: with the cache, loads rarely go to the bus): a store
+  of one byte kept waiting behind a divide, with the load of its word
+  right behind it;
+- a word written into a line that held another address's words leaving
+  those marked valid (`d_line_mixed_by_write`): my first test for lines
+  shared by two addresses did not do what I thought, because the core
+  ran its loads in another order than they were written; each load now
+  waits for a divide of its own;
+- a read's answer kept although a write to the same word was accepted
+  in the same cycle (`d_fill_over_write`): this needs a read on a
+  mispredicted path still on the bus when a store at the branch's real
+  target gets the bus. It happens only with wait states;
+  `ooo_dcache_race` has 224 cases of it and the gate's seed catches the
+  bug there.
+
+The fourteenth (`d_never_hit`: the cache never has anything) changes no
+result. It is caught by the budgets in `tests/perf_budget.txt`, which
+were lowered to what the core with the cache takes.
+
+**4. The build that the last run's survivor needed.** `make ooo-rob64`,
+in `make ooo` and in the mutant runner: the core with a reorder buffer
+of 64 entries (`-DOOO_ROB_BITS=6`), through the official tests on both
+simulators and the directed and random tests with and without wait
+states. With as many entries as physical registers the free list can
+run out before the buffer is full, and `o_group_no_free_check` fails
+110 of 200 random programs there. Through the runner it is
+caught by that build and by nothing else.
+
+**5. One of the old injected bugs was not testing anything.**
+`o_forward_oldest` (of several older stores to the same bytes the
+oldest is forwarded) read, since the seventeenth run's rewriting of
+that block, a signal inside the block that computes it. Verilator
+stopped with "did not converge", and the runner rightly called that
+broken, not caught. Its text now reads the block's own variable; by
+hand it fails one official test. Through the runner: caught, by
+the official tests.
+
+**6. The gate.** **Green on this run's tree, in one invocation of `make check`**
+(commit `7df5f97`: last run's tree with the data cache, its tests and
+the build of item 4; started 23:42 UTC, `CHECK PASSED` at 01:42, two
+hours, with the mutant runner beside it at low priority, one bug at a
+time). After it: the runner's order of two checks and the text of one
+injected bug (`make mutants-apply` again: 97 of 97 and 367 of 367), and
+documents.
+
+**There was no complete gate on arrival, and the run went over its
+three hours** (it took three and a half). What happened, in order:
+
+- 22:15 UTC: the arrival gate started, detached, on last run's tree.
+  Beside it I ran the mutant runner (two at a time), then this run's
+  checks and experiments, then a full `make ooo` on the work branch.
+  The machine has four processors and had a load of eleven.
+- 22:55: I stopped the arrival gate. It had passed lint, the checks
+  that every injected bug applies, and of `make ooo` the official,
+  directed and random tests with and without wait states on both
+  simulators, both other multipliers and the supervisor build as far as
+  its random paging programs on Icarus; nothing had failed. It was
+  checking a tree that differs from the one last run's gate passed by
+  the `RUNLOCK` file only, and it was not going to finish in time with
+  a second gate still to come. I started the gate on this run's tree in
+  its place.
+- 23:41: **the machine was restarted** under that gate, 46 minutes in
+  (it had passed everything up to the SoC's programs), and under the
+  runner. Files and branches survived; processes did not.
+- 23:42: the gate again from the start: the one above.
+
+While it ran, the merged tree was on `claude/wip-ooo-gate` and
+`claude/dev` stayed at last run's commit; `claude/dev` moved when the
+gate was green.
+
+**7. On a branch, not merged: `claude/wip-ooo-stores`.** A store used
+to be unknown to the loads behind it until both its address and its
+data were ready. There a store's address is taken from the issue queue
+as soon as it is ready, and loads to other bytes go ahead (`docs/OOO.md`
+on that branch, "Stores: the address first"). CoreMark 2.5% fewer
+cycles, `rsort` 20%, `vvadd` 28%. It also makes the issue queue's size
+and the number of physical registers switches. It has passed the
+official, directed and random tests on Verilator with and without wait
+states, the official and directed tests on Icarus, and the supervisor build's official, directed and random
+paging tests on Verilator, with a
+directed test (`ooo_store_split`) and six injected bugs of its own,
+five caught by hand and one that is the budgets' to catch. Not run on
+it: the rest of `make ooo`, the runner, the gate. It is the next run's
+first merge.
+
+**8. What I measured and did not keep** (`docs/OOO.md`, "X4: the plan",
+has the table):
+
+- **A larger window does not help.** Reorder buffer 64 with issue queue
+  32: CoreMark 0.2%, Dhrystone 6%; buffer 128, 256 registers, queue 64:
+  CoreMark 1%. Some combinations were slower than the default.
+- **Where CoreMark's cycles go** (counters in a copy of the core): a
+  group of renamed instructions is cut short for lack of room in the
+  buffer or the queue in 44% of all cycles, and making them larger did
+  not change it. Loads waited behind stores of unknown address in a
+  tenth of the cycles (the branch above removes that); two instructions
+  wanted the one memory port in a quarter; the multiplier does one
+  multiplication at a time.
+- **A second load a cycle**, as a sketch without translation or PMP
+  (machine mode only; kept nowhere): CoreMark 2.7%, `towers` 13%.
+
+**9. The core's size is still not measured.** `make ooo-synth-stat`
+counted the pipeline again (10,605 LUT6 cells, 2,806 flip-flops, as
+before) and then yosys stopped with an exception after 28 minutes on
+the out-of-order core: with two caches and the predictor's tables as
+flip-flops it is too much for the WebAssembly build of yosys that this
+project installs. The README's 76,743 are still the one-wide core's.
+
+### What was done
+
+- `rtl_ooo/ooo_dcache.v` (new); `rtl_ooo/rv32_core.v`: the cache's
+  lookup beside the search for an older store, its fill from the answers
+  to speculative reads, every accepted write passed to it; switches
+  `OOO_DCACHE` and `OOO_ROB_BITS`.
+- `tests/directed/ooo_dcache.S`, `ooo_dcache_race.S` (new; they run on
+  the pipeline too, as more loads and stores).
+- `tests/ooo_mutants.txt`: 14 for the cache (97 in all); three ported
+  to lines the cache changed, with the same meaning; `o_forward_oldest`
+  mended.
+- `Makefile`: `ooo-rob64`, in `make ooo`. `scripts/run_mutants.py`: that
+  build among the out-of-order core's checks; `--sooner REGEX`, to test
+  some mutants before the others.
+- `tests/perf_budget.txt`: the out-of-order core's budgets lowered to
+  what it takes with the cache (none raised).
+- `docs/OOO.md`: "The data cache", "Stores: the address first" (marked
+  as the branch's), the memory side's table and the experiments in "X4:
+  the plan", "Figures", "Injected bugs", "What has been run". README,
+  ROADMAP.
+
+### Next
+
+1. **The three survivors**: for each, the test that catches it or the
+   reason it cannot matter. Then the 48 not yet run on the wide core
+   (`python3 scripts/run_mutants.py --ooo --first -j 2 --match ...`;
+   start it detached, like the gate).
+2. **Merge `claude/wip-ooo-stores`**: `make ooo` whole, its injected
+   bugs through the runner, the gate.
+3. **The memory model with a stated latency** and the refill of whole
+   lines: `docs/OOO.md`, "X4: the plan", "Then, in this order". Until
+   that exists every figure of this core flatters it.
+4. The gate takes about two hours on this machine even alone. Start it
+   first, detached, and put nothing heavy beside it; this run put too
+   much beside it and paid for that (item 6).
+
+
 ## 2026-12-08 - seventeenth scheduled run: the wide out-of-order core is on `claude/dev` (2.2 DMIPS/MHz, 4.6 CoreMark/MHz), after Icarus Verilog was given 2.35 times less to do with it. Its injected bugs are still owed
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
