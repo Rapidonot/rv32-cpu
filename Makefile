@@ -707,7 +707,7 @@ $(eval $(call SIM_FALLBACK,banks,1))
 $(eval $(call SIM_FALLBACK,lut,2))
 $(eval $(call SIM_FALLBACK,slow,3))
 $(eval $(call SIM_FALLBACK,demo,4))
-sim-board-fallbacks: $(BUILD)/sim_board_banks/Vtb_board $(BUILD)/sim_board_lut/Vtb_board $(BUILD)/sim_board_slow/Vtb_board
+sim-board-fallbacks: $(BUILD)/sim_board_banks/Vtb_board $(BUILD)/sim_board_lut/Vtb_board $(BUILD)/sim_board_slow/Vtb_board $(BUILD)/sim_board_demo/Vtb_board
 
 # The fallbacks as RTL: the full bootloader test on the two that have the
 # design's memory size, and sw/tiny on the one with 512 bytes of LUT RAM.
@@ -771,11 +771,13 @@ board-test: sim-board sim-board-iverilog sim-vboard fallback-test
 # small programs, on the SoC as RTL (both simulators, both instruction
 # sets) and on the board design's RTL, loaded through its bootloader and
 # typed at a byte at a time (scripts/run_board.py --test session).
-board-demo: sim-soc sim-soc-iverilog sim-board
+board-demo: sim-soc sim-soc-iverilog sim-board $(BUILD)/sim_board_demo/Vtb_board
 	python3 scripts/run_soc.py monitor --march rv32imac --max-cycles 40000000
 	python3 scripts/run_soc.py monitor --max-cycles 40000000
 	python3 scripts/run_soc.py monitor --march rv32imac --sim iverilog --max-cycles 40000000
 	python3 scripts/run_board.py --test session --prog monitor
+	@# The board demo's own design (tn9k_demo.v): the monitor started from its ROM.
+	python3 scripts/run_board.py --fallback demo --test session --prog monitor --max-cycles 150000000
 
 # Bitstream and report: build/fpga/tn9k.fs, build/fpga/summary.txt.
 synth:

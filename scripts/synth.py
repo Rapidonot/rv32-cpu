@@ -141,7 +141,13 @@ def version(tool):
 
 def digest(versions):
     h = hashlib.sha256("\n".join(versions).encode())
-    for f in sources() + [CST, ROOT / "sw/boot/boot.S", ROOT / "scripts/build_boot.py", Path(__file__)]:
+    extra = []
+    if TOP == "tn9k_demo":
+        # The demo's ROM holds sw/monitor (scripts/build_romload.py), so a
+        # change to the monitor or its library must rebuild the bitstream.
+        extra = sorted(f for d in ("sw/monitor", "sw/common") for f in (ROOT / d).rglob("*") if f.is_file())
+        extra += [ROOT / "scripts/build_romload.py"]
+    for f in sources() + [CST, ROOT / "sw/boot/boot.S", ROOT / "scripts/build_boot.py", Path(__file__)] + extra:
         h.update(f.name.encode() + b"\0" + f.read_bytes())
     return h.hexdigest()
 
