@@ -162,7 +162,7 @@
 # ---------------------------------------------------------------- the bus
 
 == o_bus_two_requests: a request is offered while an answer is outstanding
--    wire        bus_free = !bus_wait || dl_rsp_valid;
+-    wire        bus_free = !bus_wait || rsp_n;
 +    wire        bus_free = 1'b1;
 
 == o_bus_request_changes: a request that was not accepted is not held
@@ -434,8 +434,8 @@
 +                .clear   (1'b0),
 
 == d_fill_error: the answer to a read is kept even if it is an error
--    assign      dc_fill = sp_rsp && !dl_rsp_err;
-+    assign      dc_fill = sp_rsp;
+-    assign      dc_fill = sp_rsp && !dl_rsp_err && !ld_stale;
++    assign      dc_fill = sp_rsp && !ld_stale;
 
 == d_fill_wrong_word: a read's answer is kept under the address being looked up when it arrives
 -                .f_word  (ld_pword),
@@ -489,22 +489,22 @@
 
 == ml_a_cycle_early: every answer is handed on a cycle sooner than the latency says
 @rtl_ooo/ooo_memlat.v
--                    left  <= LAST;
-+                    left  <= LAST - 16'd1;
+-            assign out_valid = v[LAST];
++            assign out_valid = v[LAST == 0 ? 0 : LAST - 1] || (LAST == 0 && in_valid);
 
-== ml_shown_twice: an answer is shown for two cycles, the first a cycle early
+== ml_second_answer_lost: an answer right behind another is not handed on
 @rtl_ooo/ooo_memlat.v
--            assign out_valid = busy && left == 16'd0;
-+            assign out_valid = busy && left <= 16'd1;
+-                v[0] <= !rst && in_valid;
++                v[0] <= !rst && in_valid && !v[0];
 
 == ml_data_not_kept: the answer handed on is whatever was kept before
 @rtl_ooo/ooo_memlat.v
--                    rdata <= in_rdata;
-+                    rdata <= rdata;
+-                d[0] <= in_rdata;
++                d[0] <= d[0];
 
 == ml_error_lost: an answer that was an error is handed on as none
 @rtl_ooo/ooo_memlat.v
--            assign out_err   = err;
+-            assign out_err   = e[LAST];
 +            assign out_err   = 1'b0;
 
 == ml_data_bus_not_delayed: the data bus's answers do not go through the memory model
@@ -514,3 +514,60 @@
 == ml_fetch_not_delayed: the instruction bus's answers do not go through the memory model
 -    ooo_memlat #(.LAT(MEM_LAT)) ilat (
 +    ooo_memlat #(.LAT(0)) ilat (
+
+# ------------------------------------------------------------ the store buffer
+# (docs/OOO.md, "The store buffer": stores that retire before they are
+# written. NOT YET RUN: written with the buffer in the nineteenth run, on
+# the branch claude/wip-ooo-sb; none has been tried.)
+
+== sb_any_address: a store goes into the store buffer whether or not the cache has its line
+-                            !(held && held_who == B_HEAD) && dc_line_here;
++                            !(held && held_who == B_HEAD);
+
+== sb_overflow: a store goes into the store buffer when it is full
+-    wire        h_sb_go  = h_sb_elig && sb_n != SBN[SBB:0];
++    wire        h_sb_go  = h_sb_elig;
+
+== sb_cache_not_written: a store that goes into the store buffer is not written to the data cache
+-                .w_en    (sb_push || (bus_fire && dbus_req_wstrb != 4'b0000 && req_who != B_SB)),
++                .w_en    (bus_fire && dbus_req_wstrb != 4'b0000 && req_who != B_SB),
+
+== sb_cache_written_twice: the store buffer's writes change the data cache again when the bus accepts them
+-                .w_en    (sb_push || (bus_fire && dbus_req_wstrb != 4'b0000 && req_who != B_SB)),
++                .w_en    (sb_push || (bus_fire && dbus_req_wstrb != 4'b0000)),
+
+== sb_read_overtakes: a speculative read goes to the bus before the stores in the buffer
+-    wire [1:0]  pick     = sb_req ? B_SB : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
++    wire [1:0]  pick     = (sb_req && !sp_req) ? B_SB : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
+
+== sb_head_overtakes: the instruction at the head goes to the bus before the stores in the buffer
+-    wire [1:0]  pick     = sb_req ? B_SB : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
++    wire [1:0]  pick     = hd_req ? B_HEAD : sb_req ? B_SB : mmu_req_valid ? B_PTW : B_SPEC;
+
+== sb_stale_fill: the answer to a read that a buffered store has overtaken is kept in the cache
+-    assign      dc_fill = sp_rsp && !dl_rsp_err && !ld_stale;
++    assign      dc_fill = sp_rsp && !dl_rsp_err;
+
+== sb_fencei_does_not_wait: FENCE.I retires while stores before it are still in the buffer
+-    wire h_simple_go = h_simple && !(r_fencei[head] && !sb_quiet);
++    wire h_simple_go = h_simple;
+
+== sb_answer_taken_for_another: the answer to a buffered store's write is taken for the answer somebody waits for
+-    wire        rsp_n    = dl_rsp_valid && !oq_sb[oq_h];     // an answer somebody waits for
++    wire        rsp_n    = dl_rsp_valid;
+
+== sb_wrong_order: the store buffer gives the bus its newest store first
+-    assign dbus_req_wdata = held ? held_wdata : sb_req ? sb_data[sb_h] : hd_req ? hd_req_wdata : 32'd0;
++    assign dbus_req_wdata = held ? held_wdata : sb_req ? sb_data[sb_t - {{(SBB-1){1'b0}}, 1'b1}] : hd_req ? hd_req_wdata : 32'd0;
+
+== sb_sent_ahead_too: a store that will go into the buffer is also sent to the bus a cycle ahead
+-                           !((SB != 0) && dc_nx_here);
++                           1'b1;
+
+== sb_never: no store ever goes into the store buffer
+-    wire        h_sb_elig = (SB != 0) && h_memop && h_known && hs == HS_IDLE && !irq_now &&
++    wire        h_sb_elig = 1'b0 && h_memop && h_known && hs == HS_IDLE && !irq_now &&
+
+== sb_bus_two_requests: the store buffer puts a write on the bus before the bus has answered the last request
+-    wire        p_free   = !p_wait || dbus_rsp_valid;
++    wire        p_free   = 1'b1;

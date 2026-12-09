@@ -9,10 +9,14 @@
 // in the testbench or the SoC, because the SoC's files are what the board
 // designs are built from and must not change for this core.
 //
-// The core has one request outstanding on a bus at a time (bus rule 3),
-// and makes the next one no earlier than in the cycle it is given the
-// answer, so one answer at a time is all that is ever held here. LAT = 0:
-// wires.
+// Answers follow each other as closely as the bus gives them, each
+// exactly LAT cycles late, in order: a line of LAT registers. So the
+// memory this stands for takes a new request while earlier ones are
+// still on their way (as a cache level or a memory controller with a
+// pipeline does): its latency is LAT + 1 cycles, and it carries one word
+// a cycle. Whoever uses that must know which answer is whose; the
+// instruction side of the core does not use it (one request at a time),
+// the data side does for the writes of its store buffer. LAT = 0: wires.
 `default_nettype none
 
 module ooo_memlat #(
@@ -36,29 +40,24 @@ module ooo_memlat #(
             wire unused = &{1'b0, clk, rst, 1'b0};
             /* verilator lint_on UNUSEDSIGNAL */
         end else begin : slow
-            localparam [15:0] LAST = LAT - 1;
-            reg        busy;
-            reg [15:0] left;            // cycles still to wait
-            reg        err;
-            reg [31:0] rdata;
+            localparam LAST = LAT - 1;
+            reg [LAST:0] v;             // v[i]: an answer that arrived i + 1 cycles ago
+            reg [LAST:0] e;
+            reg [31:0]   d [0:LAST];
+            integer      i;
             always @(posedge clk) begin
-                if (rst) begin
-                    busy <= 1'b0;
-                end else if (in_valid) begin
-                    busy  <= 1'b1;
-                    left  <= LAST;
-                    err   <= in_err;
-                    rdata <= in_rdata;
-                end else if (busy) begin
-                    if (left == 16'd0)
-                        busy <= 1'b0;
-                    else
-                        left <= left - 16'd1;
+                for (i = LAST; i > 0; i = i - 1) begin
+                    v[i] <= !rst && v[i-1];
+                    e[i] <= e[i-1];
+                    d[i] <= d[i-1];
                 end
+                v[0] <= !rst && in_valid;
+                e[0] <= in_err;
+                d[0] <= in_rdata;
             end
-            assign out_valid = busy && left == 16'd0;
-            assign out_err   = err;
-            assign out_rdata = rdata;
+            assign out_valid = v[LAST];
+            assign out_err   = e[LAST];
+            assign out_rdata = d[LAST];
         end
     endgenerate
 endmodule
