@@ -162,7 +162,7 @@ endif
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
 
-check: lint mutants-apply ooo isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test
+check: lint mutants-apply ooo isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test linux-boot
 	@echo "CHECK PASSED"
 
 lint: $(OOO_CSR)
@@ -258,11 +258,12 @@ OS_MAX_CYCLES ?= 400000000
 # a disk that the model and the testbench provide (-GDISK=1 is not needed:
 # tb_soc always has one, empty without +disk). On the RTL with fewer cuts.
 OS_FS_RTL_CUTS ?= 12
-# Linux (ROADMAP L1, linux/): OpenSBI and Linux 6.12 fetched at fixed
-# commits into build/linux/src and built with LLVM (scripts/linux_build.py);
-# linux-boot boots them on the reference model and on the RTL (32 MiB of
-# RAM) and types linux/tests/session.txt at the shell. Not in check yet:
-# on the RTL the session loses typed bytes (REQUESTS.md, 2).
+# Linux (ROADMAP L1, linux/, docs/LINUX.md): OpenSBI 1.5.1, Linux 6.12,
+# musl 1.2.5 and BusyBox 1.36.1 fetched at fixed commits into
+# build/linux/src (the first run needs the network) and built with LLVM
+# (scripts/linux_build.py); linux-boot boots them on the reference model
+# and on the RTL (32 MiB of RAM) and types linux/tests/session.txt at
+# BusyBox's shell; both must print linux/tests/session.expected.
 linux:
 	python3 scripts/linux_build.py
 

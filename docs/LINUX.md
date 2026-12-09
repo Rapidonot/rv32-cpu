@@ -1,20 +1,24 @@
-# Linux on the SoC (ROADMAP L1, begun)
+# Linux on the SoC (ROADMAP L1)
 
 Mainline Linux 6.12, unmodified, boots on this project's SoC under OpenSBI
-1.5.1, unmodified, to a shell, and powers off when told. Begun 2026-12-09
-by the backup builder; **not finished**: the shell is a small program of
-this project's (`linux/init/init.c`), not BusyBox, because no C library for
-rv32 Linux could be built here (PROGRESS.md, Blocked).
+1.5.1, unmodified, to a BusyBox 1.36.1 shell linked with musl 1.2.5, runs
+a typed session (pipes, awk, sed, grep, find, files in tmpfs, shell
+arithmetic) and powers off, on the reference model and on the pipeline's
+RTL, with the same output from the first process on. All three userland
+and firmware sources are unmodified, fetched at fixed commits. Built by the
+backup builder, 2026-12-09 (two runs). The out-of-order core does not boot
+it yet (`REQUESTS.md`, 1).
 
 ## What is where
 
 | | |
 |---|---|
-| `scripts/linux_build.py` (`make linux`) | fetches OpenSBI v1.5.1 and Linux v6.12 from GitHub at fixed commits into `build/linux/src` (shallow clones, checked against the commits, never changed), builds everything with LLVM 15, writes `build/linux/linux.hex` |
+| `scripts/linux_build.py` (`make linux`) | fetches OpenSBI v1.5.1, Linux v6.12, musl v1.2.5 and BusyBox 1_36_1 from GitHub at fixed commits into `build/linux/src` (shallow clones, checked against the commits, never changed), builds everything with LLVM 15, writes `build/linux/linux.hex` |
 | `linux/opensbi/` | an OpenSBI platform for the SoC, built with `PLATFORM_DIR` (OpenSBI's tree is not changed) |
 | `linux/kernel.config` | merged into `make tinyconfig`; the initramfs is built into the kernel |
 | `linux/rv32soc.dts` | the device tree: one hart, Sv32, 32 MiB of RAM |
-| `linux/init/init.c` | the first process: mounts `/proc` and `/sys`, a shell with `echo ls cat cd pwd mkdir uname poweroff` |
+| `linux/busybox.config` | BusyBox's configuration: `allnoconfig` plus these values (init, ash, about 55 programs), static |
+| `linux/rootfs/` | copied into the initramfs: init's table, the boot script (mounts `/proc`, `/sys`, a tmpfs on `/tmp`), the shell's profile |
 | `scripts/linux_boot.py` (`make linux-boot`) | boots the image on the reference model and on the RTL (Verilator) and types `linux/tests/session.txt`; the output from `/init` on must equal `linux/tests/session.expected` |
 
 ## How the pieces fit the SoC
@@ -44,48 +48,77 @@ rv32 Linux could be built here (PROGRESS.md, Blocked).
   instead, which the privileged architecture allows); Linux handles those
   faults.
 
+## The userland
+
+- **musl 1.2.5** (`kraj/musl`, the GitHub mirror, at the commit of its
+  v1.2.5 tag, 0784374d; the owner approved this source on 2026-12-09) is
+  built by clang 15 for `riscv32-linux-musl`, soft float (`rv32imac`,
+  `ilp32`), static only, into `build/linux/sysroot`. The kernel's UAPI
+  headers are added from Linux's `make headers` (`headers_install` wants
+  rsync, which is not installed). The compiler's runtime is Ubuntu's
+  rv32imac libgcc with its debug sections removed: lld 15 cannot read
+  their relocations.
+- `build/linux/bin/rv32-linux-cc` (written by the build) is clang with
+  musl's start files and libraries around the program.
+- **BusyBox 1.36.1** (`mirror/busybox`, tag 1_36_1) is built with it,
+  static, about 320 KB. One switch matters: `-DBB_GLOBAL_CONST=`, which
+  BusyBox's `libbb.h` names for toolchains that break its trick of
+  declaring global pointers `const`. With clang 15 the trick does break:
+  `awk` read its globals pointer before setting it and died at address 4
+  (found on the model; the disassembly showed the stale load).
+- `/init` is BusyBox's init; `poweroff` signals it, it stops every
+  process and asks the kernel to power off, which asks OpenSBI.
+- In the session files `^` is the notation's escape character
+  (`tb/tb_soc.v`): a caret is typed as `^^`. A typed `^A` is Ctrl-A, which
+  made `sed 's/^A/a/'` look broken for a while.
+
 ## Measured
 
-| | instructions or cycles to boot, run the session and power off | time on this machine |
-|---|---|---|
-| reference model (`make linux-boot`) | about 52 million instructions | about 11 s |
-| RTL, Verilator, 32 MiB of RAM | 70,177,886 clock cycles for a shorter session (three commands and power-off), with an earlier build of the image; the full session does not pass on the RTL (below) | 38 s |
-| out-of-order core (`OOO=1`), same SoC | the kernel oopses 1.3 s into the boot (`REQUESTS.md`, 1) | |
+`make linux-boot` (image md5 8569af0d6f7346966473c2c1928ea0cb; the build
+is reproducible, so the same tree gives the same image and the same
+counts):
 
-## Typed input on the RTL: an open problem
+| | to boot, run the 20-line session and power off |
+|---|---|
+| reference model | 78,428,222 instructions |
+| RTL (the pipeline), Verilator, 32 MiB of RAM | 177,474,670 clock cycles; 0 typed bytes lost |
+| out-of-order core (`OOO=1`), same SoC | the kernel oopses 1.3 s into the boot with the earlier image (`REQUESTS.md`, 1) |
+
+Both runs together took 125 s of wall-clock time on the cloud machine
+with the image already built (sharing the machine with `make check`); a
+build from nothing (fetching, musl, BusyBox, the kernel, OpenSBI) took
+about 3 minutes.
+
+## How the test can fail
+
+Proven by hand on 2026-12-09, each caught by `make linux-boot`'s
+comparison: the reference model with arithmetic shifts by immediate
+losing the sign above 16 places (the boot never finishes); BusyBox built
+with 32-bit shell arithmetic (`$((1 << 40))` printed 256, line 45). Two
+other injected faults in the model (REMU wrong for large divisors, SRA by
+register) were not exercised by the boot at all: the instruction count
+did not change. The comparison itself had a fault, caught before it
+mattered: the expected file had been read with newline translation, so
+the console's carriage returns made every run differ.
+
+## Typed input on the RTL
 
 The SoC's UART holds one received byte, and the testbench types a byte
 every 2,340 clock cycles. Linux reads the console through SBI only when its
-poll timer fires, so at first all but one byte per poll were lost on the RTL
-(the reference model's receiver never loses a byte, so the model did not
-show it). The platform now takes the UART's receive interrupt in machine
-mode into a buffer of 256 bytes, and also drains the receiver while it waits
-for the transmitter. That made most sessions on the RTL work, but **not
-all: depending on the timing (changing the firmware's code moved it),
-bytes at the start of a typed line are still sometimes lost by the UART
-(overrun)**, which means the receive interrupt was not served within a
-byte's time. Not explained yet. The core takes machine interrupts in
-supervisor mode as the specification says (`rtl/rv32_csr.v`), and its WFI
-does not sleep. To see it: OpenSBI prints a line at the first lost byte
-(the interrupted pc and the time) and, at power-off, how many bytes were
-lost; `linux/tests/session.expected` requires none.
+poll timer fires, so the platform takes the UART's receive interrupt in
+machine mode into a buffer of 256 bytes, and also drains the receiver
+while it waits for the transmitter. OpenSBI prints a line at the first lost
+byte and, at power-off, how many were lost; `linux/tests/session.expected`
+requires none.
 
-With the image built reproducibly (`scripts/linux_build.py` fixes the
-kernel's build number, time, user and host), the failure is the same every
-time: the first seven lines of the session pass on the RTL and the eighth
-loses bytes, its newline among them. The first late interrupt came while
-Linux was reading the time (`rdtime`, emulated by OpenSBI, so a trap every
-few instructions), and once a byte arrived twice. Both are written up for
-the main builder in `REQUESTS.md`, 2; the backup builder may not change
-the design and could not narrow it further.
+With the earlier first process (`linux/init/init.c`, removed) bytes were
+lost on the RTL at the eighth line of the session, while Linux was reading
+the time (`rdtime`, emulated by OpenSBI, a trap every few instructions);
+written up as `REQUESTS.md`, 2. With BusyBox the whole session passes on
+the RTL with no byte lost. That does not prove the cause gone: the timing
+is different. The request stays open for the main builder to judge.
 
-## Not done (L1's "Done when" is not met)
+## Not done
 
-- **BusyBox.** The cloud machines cannot reach busybox.net or musl's own
-  git server, and building musl from a GitHub mirror and installing Zig
-  (which carries musl) from PyPI were refused by the session's safety
-  policy. A C library for rv32 Linux is what is missing; with one, BusyBox
-  builds with the same LLVM.
-- `make linux-boot` is not in `make check`: it fetches sources over the
-  network and takes minutes to build; it belongs there once L1 is done.
+- The out-of-order core does not boot Linux (`REQUESTS.md`, 1).
 - No disk, no network, no framebuffer under Linux; no drivers were written.
