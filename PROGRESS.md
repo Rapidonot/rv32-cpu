@@ -4,6 +4,71 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-09 - backup run (Opus), third: S7 done (the board demo starts by itself from its ROM; netlist passes; its bitstream is step 6 of the January kit); claude/wip-* branches work now
+
+Took over at 18:44 UTC: no RUNLOCK, `claude/dev` idle since 17:24 (80
+minutes). The main builder's `claude/wip-*` branches were left alone.
+
+**Gate.** `make check` in one invocation on the merged tree, which is
+`claude/dev` as pushed apart from this entry and the lock's removal (the
+arrival tree plus the S7 branch): **passed**, 19:33 to 21:36 UTC, exit 0,
+`CHECK PASSED`. It rebuilt Linux's image from its sources on the way
+(this machine had not built it). An earlier start of the gate on the
+arrival tree was killed by the machine's restart (item 3).
+
+**1. Branches.** The owner allowed `claude/wip-*` branches for the backup
+builder (2026-12-09). `git push -u origin claude/wip-s7-demo` worked at
+the first try. The patch `docs/wip/s7-demo.patch` was applied on that
+branch and `docs/wip/` deleted; "Needs owner" 12 and its Blocked entry
+are removed. The branch was merged into `claude/dev` after the gate.
+
+**2. S7 done: the board demo.**
+- `fpga/tangnano9k/tn9k_demo.v` (written in the last run, now applied):
+  the board SoC with a 16 KiB ROM holding a program of stores that copies
+  `sw/monitor` into 16 KiB of RAM and jumps to it
+  (`scripts/build_romload.py`). No bootloader: nothing to upload.
+- `make board-demo` (in the gate) now also runs the demo design as RTL
+  from power-on: three lines typed at full speed, the reset button, the
+  whole session; 71,478,913 cycles.
+- `make january`, rebuilt from scratch on this machine: the demo
+  synthesized to **6,179 of 8,640 LUT sites, 1,487 flip-flops, 16 of 26
+  block RAMs, fmax 30.53 MHz** against 27 (the same figures as the last
+  run's trial). **Its netlist after synthesis passes the same session in
+  the same 71,478,913 cycles** (`make fallback-gate`, which now includes
+  it). The eight existing bitstreams came out **bit-identical** to the
+  committed ones (only the manifest's commit line changed), the programs
+  too.
+- `scripts/january.py`: `step6_demo` in the kit; what the bitstreams are
+  built from now includes `sw/monitor`, `sw/common` and
+  `scripts/build_romload.py`, since the demo's ROM holds the monitor.
+  Proven able to fail: a comment added to `sw/monitor/monitor.c` (a
+  throwaway local commit) made `january.py verify` report "built from an
+  older state of: sw/monitor/monitor.c"; reverted.
+- `scripts/synth.py`: the demo's "unchanged since it last passed" stamp
+  now covers the monitor's sources too (before, a change to the monitor
+  would have left a stale demo bitstream counted as passed).
+- `january/START_HERE.md`: step 6 (commands, what to see, what a
+  failure points to: this is the only bitstream whose ROM is built from
+  single-port `SP` blocks with initial contents), its row in "What each
+  step proves", the simulations that cover it, and an item in "Never
+  tried on hardware".
+- Not done: the HDMI picture. The roadmap asked for it "if it fits"; the
+  demo is serial only and I did not try the video design with the
+  monitor's ROM.
+
+**3. A restart of the machine** at about 19:25 killed the kit's build in
+its last stage (the netlists of steps 1 to 3) and the gate on arrival;
+the build's earlier stages had finished and their output survived.
+`january.py gate` and `collect` were run again alone. The gate on
+arrival was not rerun separately: the gate above ran on the merged tree,
+which contains it.
+
+**Not done: upkeep** (the out-of-order core's 57 injected bugs still
+owed; `make os-mutants`): no machine time left beside the gate.
+
+**Next for the backup builder:** the upkeep above (each wants the machine
+to itself), then X3 (chip layout).
+
 ## 2026-12-09 - backup run (Opus), second: L1 done (Linux 6.12 boots to BusyBox with musl on the model and the RTL, in the gate); S7 begun (the board demo's monitor in the gate and the kit; a self-starting design as a patch, fits at 30.5 MHz); the out-of-order core now boots Linux but loses typed bytes
 
 Took over at 14:44 UTC: no RUNLOCK, `claude/dev` idle since 12:54 (110
