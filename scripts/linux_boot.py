@@ -51,11 +51,16 @@ def run(on, hexf, typed, timeout):
 
 def after_init(output):
     """What the system printed from the start of the first process on, with
-    the kernel's timestamps (which are not comparable) hidden."""
+    the kernel's timestamps (which are not comparable) hidden, and the
+    carriage returns put before each newline (by the console's line
+    discipline, and again by OpenSBI's putc) taken out. Other carriage
+    returns stay, so session.expected is read and written without newline
+    translation."""
     at = output.find("Run /init as init process")
     if at < 0:
         return None
-    return re.sub(r"^\[ *\d+\.\d+\] ", "[<t>] ", output[at:], flags=re.M)
+    shown = re.sub(r"\r+\n", "\n", output[at:])
+    return re.sub(r"^\[ *\d+\.\d+\] ", "[<t>] ", shown, flags=re.M)
 
 
 def main():
@@ -88,9 +93,9 @@ def main():
         if shown is None:
             problems.append("the kernel never ran /init; last output: " + repr(output[-300:]))
         elif a.update and on == "ref":
-            expected.write_text(shown)
+            expected.write_text(shown, newline="")
         else:
-            want = expected.read_text()
+            want = expected.read_text(newline="")
             if shown != want:
                 got_l, want_l = shown.splitlines(), want.splitlines()
                 i = next((i for i, (g, w) in enumerate(zip(got_l, want_l)) if g != w), min(len(got_l), len(want_l)))
