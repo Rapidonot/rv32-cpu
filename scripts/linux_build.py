@@ -66,7 +66,12 @@ def fetch():
 
 
 def build():
-    env = dict(os.environ, PATH=LLVM_BIN + os.pathsep + os.environ["PATH"])
+    # The same tree must give the same image: the kernel otherwise puts a
+    # build count, the time and the machine's name in its version string,
+    # and a different image is a different timing on the RTL.
+    env = dict(os.environ, PATH=LLVM_BIN + os.pathsep + os.environ["PATH"], KBUILD_BUILD_VERSION="1",
+               KBUILD_BUILD_TIMESTAMP="2026-12-09", KBUILD_BUILD_USER="rv32-cpu", KBUILD_BUILD_HOST="build",
+               SOURCE_DATE_EPOCH="1796774400")
     fetch()
 
     # The first process and the initramfs.
