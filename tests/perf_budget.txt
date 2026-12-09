@@ -8,6 +8,7 @@
 #         fast-c   the same with compressed code
 #         ooo      the out-of-order core (rtl_ooo/, 'make ooo'), iterative multiplier, rv32im code
 #         ooo-fast the same with the single-cycle multiplier
+#         ooo-lat3 as ooo, with every memory answer three cycles later (the memory model)
 # cycles: Dhrystone: the 500 timed runs; CoreMark: its "Total ticks" (100
 #         iterations); the others: their measured region.
 #
@@ -96,3 +97,18 @@ ooo-fast vvadd           1572   # measured 1542
 ooo-fast memcpy         16409   # measured 16088
 ooo-fast spmv          364056   # measured 356918
 ooo-fast calls         185971   # measured 182325
+
+# The out-of-order core with the memory model at 3: every answer on both
+# buses three cycles later than the SoC's memory gives it (rtl_ooo/ooo_memlat.v;
+# docs/OOO.md, "A memory with a latency"). Nineteenth run.
+ooo-lat3 dhrystone     204819   # measured 200802
+ooo-lat3 coremark    22481205   # measured 22040397
+ooo-lat3 median          5912   # measured 5796
+ooo-lat3 multiply       12242   # measured 12001
+ooo-lat3 qsort          96989   # measured 95087
+ooo-lat3 rsort         154197   # measured 151173
+ooo-lat3 towers          6209   # measured 6087
+ooo-lat3 vvadd           4076   # measured 3996
+ooo-lat3 memcpy         32835   # measured 32191
+ooo-lat3 spmv          723707   # measured 709516
+ooo-lat3 calls         204942   # measured 200923

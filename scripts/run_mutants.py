@@ -163,7 +163,7 @@ def main():
             # programs on the SoC: a bug that only costs time is caught
             # there in a minute, and the SoC's programs take ten on Icarus.
             checks = CHECKS + [("mulslow", "mulslow"), ("norvc", "norvc"), ("smode", "smode-verilator"),
-                               ("rob64", "ooo-rob64"), ("late", "ooo-late"), ("bench", "ooo-bench"), ("soc", "soc-test")]
+                               ("rob64", "ooo-rob64"), ("late", "ooo-late"), ("memlat", "ooo-memlat"), ("bench", "ooo-bench"), ("soc", "soc-test")]
             if m["name"].startswith("s_"):
                 checks = [("smode", "smode-verilator")]
         if a.os:
@@ -196,7 +196,7 @@ def main():
                     return "BROKEN", f"'{goal}' hit an infrastructure error: {sign} (see {work}/{label}.log)"
             if r.returncode != 0:
                 # A mutant that does not even build proves nothing.
-                if not any(sign in r.stdout for sign in ("passed", "seeds match", "SoC program", "Dhrystone", "Board, ", "Video test", "OS ktest", "Lua s", "GPU in the SoC")):
+                if not any(sign in r.stdout for sign in ("passed", "seeds match", "MEMLAT", "SoC program", "Dhrystone", "Board, ", "Video test", "OS ktest", "Lua s", "GPU in the SoC")):
                     return "BROKEN", f"'{goal}' did not run (see {work}/{label}.log)"
                 caught.append(label)
                 if a.first:

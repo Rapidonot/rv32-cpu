@@ -153,7 +153,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: ooo ooo-rob64 ooo-late ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: ooo ooo-rob64 ooo-late ooo-memlat ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -527,6 +527,7 @@ ooo:
 	$(OOO_MAKE) smode
 	$(OOO_MAKE) ooo-rob64
 	$(OOO_MAKE) ooo-late
+	$(OOO_MAKE) ooo-memlat
 	$(OOO_MAKE) soc-test
 	$(OOO_MAKE) ooo-bench
 	$(OOO_MAKE) ooo-os
@@ -557,11 +558,39 @@ ooo-rob64:
 ooo-late:
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/late VEXTRA=-DOOO_EARLY=0 IVTOP=-DOOO_EARLY=0 isa isa-iverilog directed-verilator random-verilator stall-verilator
 
+# The memory model (rtl_ooo/ooo_memlat.v; docs/OOO.md, "A memory with a
+# latency"). First the model by itself, on both simulators: that it hands
+# every answer on exactly as many cycles later as it says (nothing else
+# can tell: the figures quoted with a latency rest on it). Then the core
+# with every answer on both buses three cycles later, through the
+# official tests on both simulators and the directed and random tests
+# with and without wait states.
+# (Called with OOO=1, by the above and by scripts/run_mutants.py.)
+ooo-memlat:
+	@mkdir -p $(BUILD)/memlat_unit
+	iverilog -g2005 -o $(BUILD)/memlat_unit/tb.vvp tb/tb_memlat.v $(OOO_DIR)/ooo_memlat.v
+	vvp -n $(BUILD)/memlat_unit/tb.vvp > $(BUILD)/memlat_unit/iverilog.log; grep "^MEMLAT" $(BUILD)/memlat_unit/iverilog.log; grep -q "^MEMLAT PASS" $(BUILD)/memlat_unit/iverilog.log
+	verilator --binary --timing -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-MULTITOP --top-module tb_memlat -Mdir $(BUILD)/memlat_unit/verilator \
+		tb/tb_memlat.v $(OOO_DIR)/ooo_memlat.v > $(BUILD)/memlat_unit/verilate.log 2>&1 || (cat $(BUILD)/memlat_unit/verilate.log; exit 1)
+	$(BUILD)/memlat_unit/verilator/Vtb_memlat > $(BUILD)/memlat_unit/verilator.log; grep "^MEMLAT" $(BUILD)/memlat_unit/verilator.log; grep -q "^MEMLAT PASS" $(BUILD)/memlat_unit/verilator.log
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/memlat VEXTRA=-DOOO_MEM_LAT=3 IVTOP=-DOOO_MEM_LAT=3 isa isa-iverilog directed-verilator random-verilator stall-verilator
+
 # (Called with OOO=1, by the above.)
 ooo-bench: sim-soc
 	python3 scripts/bench.py --config ooo --label "out-of-order core, iterative multiplier"
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/soc_mulfast VEXTRA=-GMUL_FAST=1 sim-soc
 	python3 scripts/bench.py --config ooo-fast --sim-dir $(BUILD)/soc_mulfast/sim_soc --label "out-of-order core, single-cycle multiplier"
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/soc_lat3 VEXTRA=-DOOO_MEM_LAT=3 sim-soc
+	python3 scripts/bench.py --config ooo-lat3 --sim-dir $(BUILD)/soc_lat3/sim_soc --label "out-of-order core, iterative multiplier, every memory answer 3 cycles later"
+
+# Not in check (minutes of simulation): the benchmarks with the memory
+# model at another latency, LAT cycles added to every answer. No budgets:
+# it prints what it measures.
+#   make ooo-bench-lat LAT=29
+LAT ?= 29
+ooo-bench-lat:
+	$(OOO_MAKE)/soc_lat$(LAT) VEXTRA=-DOOO_MEM_LAT=$(LAT) sim-soc
+	python3 scripts/bench.py --sim-dir $(BUILD)/ooo/soc_lat$(LAT)/sim_soc --label "out-of-order core, iterative multiplier, every memory answer $(LAT) cycles later"
 
 # Not in check: every deliberate bug in tests/ooo_mutants.txt, injected
 # into a copy of the out-of-order core, must make one of its checks fail.

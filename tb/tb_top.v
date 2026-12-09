@@ -473,6 +473,38 @@ module tb_top (
     wire i_overlap = ibus_req_valid && i_busy && !ibus_rsp_valid;
     wire d_overlap = dbus_req_valid && d_busy && !dbus_rsp_valid;
 
+    // -------------------------------------------- the memory model's latency
+    // The out-of-order core can be built with a model of a slower memory
+    // inside it (rtl_ooo/ooo_memlat.v, parameter MEM_LAT): every answer
+    // reaches the core that many cycles after this RAM gave it. The core
+    // has one request outstanding on a bus, so it cannot make the next
+    // request before it has the answer: a request in the cycle of an
+    // answer, or fewer than MEM_LAT cycles after one, means the answer did
+    // not take as long as the build says, and every figure measured on
+    // such a build would be quoted with a latency it did not have.
+    // (How many cycles exactly the model takes is tb/tb_memlat.v's to
+    // check; this checks that the core's buses go through it.)
+    wire early_req;
+`ifdef TB_OOO
+    integer i_since, d_since;           // cycles since the last answer on each bus
+    always @(posedge clk) begin
+        if (rst) begin
+            i_since <= 1000000;
+            d_since <= 1000000;
+        end else begin
+            if (ibus_rsp_valid)         i_since <= 1;
+            else if (i_since < 1000000) i_since <= i_since + 1;
+            if (dbus_rsp_valid)         d_since <= 1;
+            else if (d_since < 1000000) d_since <= d_since + 1;
+        end
+    end
+    assign early_req = dut.MEM_LAT != 0 &&
+                       ((ibus_req_valid && (ibus_rsp_valid || i_since < dut.MEM_LAT)) ||
+                        (dbus_req_valid && (dbus_rsp_valid || d_since < dut.MEM_LAT)));
+`else
+    assign early_req = 1'b0;
+`endif
+
     // ------------------------------------------------ protocol: stability
     // A data-bus request that was offered but not accepted must be offered
     // again, unchanged, in the next cycle (docs/ARCHITECTURE.md, rule 5).
@@ -673,6 +705,10 @@ module tb_top (
                 done <= 1;
                 $display("RESULT ERROR %0s bus request offered while a response is outstanding cycles=%0d",
                          d_overlap ? "data" : "instruction", cycles);
+                $finish;
+            end else if (early_req) begin
+                done <= 1;
+                $display("RESULT ERROR bus request sooner after an answer than the memory model's latency allows cycles=%0d", cycles);
                 $finish;
             end else if (d_changed) begin
                 done <= 1;

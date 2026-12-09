@@ -112,6 +112,12 @@
 // the head use anyway). `make ooo` has a build with 0: only there does an
 // instruction that retires normally drop instructions that are behind it
 // in the buffer, already executed.
+// Cycles the memory model adds to every answer on the instruction and
+// data buses (docs/OOO.md, "A memory with a latency"). Every figure of
+// this core says which value it was measured with.
+`ifndef OOO_MEM_LAT
+`define OOO_MEM_LAT 0
+`endif
 `ifndef OOO_EARLY
 `define OOO_EARLY 1
 `endif
@@ -159,6 +165,11 @@ module rv32_core #(
     // 32 bytes, or none.
     parameter        DCACHE = `OOO_DCACHE,
     parameter        DC_BITS = 9,
+    // The memory model: every answer on either bus reaches the core this
+    // many cycles later than the bus gives it (rtl_ooo/ooo_memlat.v). 0: a
+    // memory that answers in the cycle after the request, as the SoC's
+    // and the testbench's do.
+    parameter        MEM_LAT = `OOO_MEM_LAT,
     parameter        GH = 64,
     // Where a load may be made before it is known to retire: physical
     // addresses a with (a & SPEC_MASK) == SPEC_BASE. That must be memory:
@@ -214,6 +225,21 @@ module rv32_core #(
     output wire [29:0] rvfi_mem_pword1,
     output wire [29:0] rvfi_mem_pword2
 );
+    // The answers of both buses, as late as the memory model makes them
+    // (rtl_ooo/ooo_memlat.v; MEM_LAT = 0: as they come). Everything below
+    // reads these, not the ports.
+    wire        il_rsp_valid, il_rsp_err, dl_rsp_valid, dl_rsp_err;
+    wire [31:0] il_rsp_rdata, dl_rsp_rdata;
+    ooo_memlat #(.LAT(MEM_LAT)) ilat (
+        .clk (clk), .rst (rst),
+        .in_valid  (ibus_rsp_valid), .in_err  (ibus_rsp_err), .in_rdata  (ibus_rsp_rdata),
+        .out_valid (il_rsp_valid),   .out_err (il_rsp_err),   .out_rdata (il_rsp_rdata)
+    );
+    ooo_memlat #(.LAT(MEM_LAT)) dlat (
+        .clk (clk), .rst (rst),
+        .in_valid  (dbus_rsp_valid), .in_err  (dbus_rsp_err), .in_rdata  (dbus_rsp_rdata),
+        .out_valid (dl_rsp_valid),   .out_err (dl_rsp_err),   .out_rdata (dl_rsp_rdata)
+    );
     localparam S  = SUPERVISOR != 0;
     localparam NR = 1 << ROB_BITS;
     localparam NP = 1 << PREG_BITS;
@@ -424,9 +450,9 @@ module rv32_core #(
             assign ibus_req_valid = fq_valid;
             assign ibus_req_addr  = fq_addr;
             assign fq_ready       = ibus_req_ready;
-            assign fr_valid       = ibus_rsp_valid;
-            assign fr_err         = ibus_rsp_err || pmp_f_deny;
-            assign fr_rdata       = ibus_rsp_rdata;
+            assign fr_valid       = il_rsp_valid;
+            assign fr_err         = il_rsp_err || pmp_f_deny;
+            assign fr_rdata       = il_rsp_rdata;
             assign f_pmp_word     = if_rsp_word;
             assign f_vpn          = 20'd0;
             assign f_walk         = 1'b0;
@@ -448,10 +474,10 @@ module rv32_core #(
             assign ibus_req_valid = fq_valid && !f_hold && f_ok;
             assign ibus_req_addr  = f_xlate ? {f_ppn[19:0], fq_addr[11:0]} : fq_addr;
             assign fq_ready       = f_fake || (ibus_req_valid && ibus_req_ready);
-            assign fr_valid       = ibus_rsp_valid || fake_rsp;
-            assign fr_err         = fake_rsp || ibus_rsp_err || pmp_f_deny;
+            assign fr_valid       = il_rsp_valid || fake_rsp;
+            assign fr_err         = fake_rsp || il_rsp_err || pmp_f_deny;
             assign fr_rdata       = fake_rsp ? (fake_pf ? 32'h0001_0001 : 32'd0) :
-                                    (ibus_rsp_err || pmp_f_deny) ? 32'd0 : ibus_rsp_rdata;
+                                    (il_rsp_err || pmp_f_deny) ? 32'd0 : il_rsp_rdata;
             assign f_pmp_word     = if_pword;
             always @(posedge clk) begin
                 if (rst) begin
@@ -1037,7 +1063,7 @@ module rv32_core #(
     reg  [1:0]  held_who;
     reg  [31:0] held_addr, held_wdata;
     reg  [3:0]  held_wstrb;
-    wire        bus_free = !bus_wait || dbus_rsp_valid;
+    wire        bus_free = !bus_wait || dl_rsp_valid;
     wire        hd_req;                 // the retiring instruction wants the bus
     wire [31:0] hd_req_addr, hd_req_wdata;
     wire [3:0]  hd_req_wstrb;
@@ -1056,9 +1082,9 @@ module rv32_core #(
     wire        ptw_fire  = bus_fire && req_who == B_PTW;
     wire        sp_offer  = dbus_req_valid && req_who == B_SPEC && !held;   // offered now for the first time
     wire        sp_fire   = bus_fire && req_who == B_SPEC;
-    wire        hd_rsp    = bus_wait && dbus_rsp_valid && bus_owner == B_HEAD;
-    wire        ptw_rsp   = bus_wait && dbus_rsp_valid && bus_owner == B_PTW;
-    wire        sp_rsp    = bus_wait && dbus_rsp_valid && bus_owner == B_SPEC;
+    wire        hd_rsp    = bus_wait && dl_rsp_valid && bus_owner == B_HEAD;
+    wire        ptw_rsp   = bus_wait && dl_rsp_valid && bus_owner == B_PTW;
+    wire        sp_rsp    = bus_wait && dl_rsp_valid && bus_owner == B_SPEC;
     // For testbenches: this request is a speculative read.
     wire        dbus_req_spec = dbus_req_valid && req_who == B_SPEC;
 
@@ -1157,7 +1183,7 @@ module rv32_core #(
                                              (h_loadop ? CAUSE_LOAD_ACCESS : CAUSE_STORE_ACCESS);
     wire [31:0] h_mem_tval  = h_a_mis ? h_addr : h_fault_addr;
     // The answer to its request is an error.
-    wire        h_bus_err = h_memop && hd_rsp && dbus_rsp_err;
+    wire        h_bus_err = h_memop && hd_rsp && dl_rsp_err;
     wire [31:0] h_bus_err_addr = (hs == HS_W2 && !r_amo[head]) ? {h_addr[31:2] + 30'd1, 2'b00} : h_addr;
 
     // An interrupt is taken on whatever is at the head, before it does
@@ -1196,11 +1222,11 @@ module rv32_core #(
                           h_second    ? h_wdata8[63:32] : h_wdata8[31:0];
 
     // The access is complete with this answer (or without one: a failing SC).
-    wire        h_last_rsp = h_memop && hd_rsp && !dbus_rsp_err && (hs == HS_W2 || (hs == HS_W1 && !h_split));
-    wire        h_first_rsp = h_memop && hd_rsp && !dbus_rsp_err && hs == HS_W1 && h_split;
+    wire        h_last_rsp = h_memop && hd_rsp && !dl_rsp_err && (hs == HS_W2 || (hs == HS_W1 && !h_split));
+    wire        h_first_rsp = h_memop && hd_rsp && !dl_rsp_err && hs == HS_W1 && h_split;
     wire        h_sc_skip  = h_asking && hs == HS_IDLE && r_sc[head] && h_sc_fail && !h_a_mis;
-    wire [31:0] load_lo  = (hs == HS_W2) ? first_rdata : dbus_rsp_rdata;
-    wire [23:0] load_hi  = (hs == HS_W2) ? dbus_rsp_rdata[23:0] : 24'd0;
+    wire [31:0] load_lo  = (hs == HS_W2) ? first_rdata : dl_rsp_rdata;
+    wire [23:0] load_hi  = (hs == HS_W2) ? dl_rsp_rdata[23:0] : 24'd0;
     reg  [31:0] h_load_raw;
     always @* begin
         case (h_off)
@@ -1372,14 +1398,14 @@ module rv32_core #(
                 .rst     (rst),
                 // A write answered with an error: what memory holds now
                 // is not known here.
-                .clear   (hd_rsp && dbus_rsp_err),
+                .clear   (hd_rsp && dl_rsp_err),
                 .l_word  (d_pword),
                 .l_hit   (dc_hit),
                 .l_data  (dc_word),
                 // (Also if the load it was read for has been dropped.)
                 .f_en    (dc_fill),
                 .f_word  (ld_pword),
-                .f_data  (dbus_rsp_rdata),
+                .f_data  (dl_rsp_rdata),
                 .w_en    (bus_fire && dbus_req_wstrb != 4'b0000),
                 .w_alloc ((dbus_req_addr & SPEC_MASK) == SPEC_BASE),
                 .w_word  (dbus_req_addr[31:2]),
@@ -1432,13 +1458,13 @@ module rv32_core #(
         end
     endfunction
     wire [31:0] fwd_raw = lanes_down(m_addr[1:0], m_cached ? dc_word : o_data);
-    wire [31:0] ld_raw  = lanes_down(ld_off, dbus_rsp_rdata);
+    wire [31:0] ld_raw  = lanes_down(ld_off, dl_rsp_rdata);
     wire        ld_back = sp_rsp && !ld_kill && !flush;
-    assign      dc_fill = sp_rsp && !dbus_rsp_err;
+    assign      dc_fill = sp_rsp && !dl_rsp_err;
     // One result a cycle from this side: an answer from the bus comes
     // first, and a load that could be served from a store waits a cycle.
     wire        m_fwd_go = m_fwd && !ld_back;
-    assign w_ld   = (ld_back && !dbus_rsp_err && r_rdw[ld_rob]) || (m_fwd_go && r_rdw[m_rob]);
+    assign w_ld   = (ld_back && !dl_rsp_err && r_rdw[ld_rob]) || (m_fwd_go && r_rdw[m_rob]);
     assign w_ld_p = ld_back ? r_preg[ld_rob] : r_preg[m_rob];
     assign w_ld_v = ld_back ? extend(ld_f3, ld_raw) : extend(m_f3, fwd_raw);
 
@@ -1472,8 +1498,8 @@ module rv32_core #(
                 .req_addr   (mmu_req_addr),
                 .req_ready  (ptw_fire),
                 .rsp_valid  (ptw_rsp),
-                .rsp_err    (dbus_rsp_err),
-                .rsp_rdata  (dbus_rsp_rdata),
+                .rsp_err    (dl_rsp_err),
+                .rsp_rdata  (dl_rsp_rdata),
                 .pmp_word   (mmu_pmp_word),
                 .pmp_deny   (pmp_w_deny)
             );
@@ -1758,7 +1784,7 @@ module rv32_core #(
             if (bus_fire) begin
                 bus_wait  <= 1'b1;
                 bus_owner <= req_who;
-            end else if (dbus_rsp_valid) begin
+            end else if (dl_rsp_valid) begin
                 bus_wait  <= 1'b0;
             end
 
@@ -1848,7 +1874,7 @@ module rv32_core #(
                 if (ld_back) begin
                     r_done[ld_rob]  <= 1'b1;
                     r_mdata[ld_rob] <= ld_raw;
-                    if (dbus_rsp_err) begin
+                    if (dl_rsp_err) begin
                         r_exc[ld_rob]    <= 1'b1;
                         r_ecause[ld_rob] <= CAUSE_LOAD_ACCESS;
                         r_etval[ld_rob]  <= ld_addr;
@@ -1991,7 +2017,7 @@ module rv32_core #(
                 hs <= (hs == HS_IDLE) ? HS_W1 : HS_W2;
             end
             if (h_first_rsp) begin
-                first_rdata <= dbus_rsp_rdata;
+                first_rdata <= dl_rsp_rdata;
                 first_pword <= req_pword;
                 hs <= HS_GAP;
             end
