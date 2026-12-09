@@ -332,6 +332,7 @@ PROGRAMS = {
     "memtest": ("memtest", "rv32imac", "", "sw/memtest: writes and reads back all of RAM above itself"),
     "fbtest": ("fbtest", "rv32imac", "", "sw/fbtest: the video test pattern, two pictures (step 5)"),
     "demo": ("demo", "rv32imac", "-DDEMO_FOREVER", "sw/demo, repeating until reset (step 5)"),
+    "monitor": ("monitor", "rv32imac", "", "sw/monitor: a command line with small programs, the board demo (S7)"),
 }
 PROGRAM_SOURCES = ["sw/common"] + sorted({"sw/" + v[0] for v in PROGRAMS.values()}) + ["scripts/run_soc.py"]
 
