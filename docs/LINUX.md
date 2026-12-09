@@ -49,7 +49,8 @@ rv32 Linux could be built here (PROGRESS.md, Blocked).
 | | instructions or cycles to boot, run the session and power off | time on this machine |
 |---|---|---|
 | reference model (`make linux-boot`) | about 52 million instructions | about 11 s |
-| RTL, Verilator, 32 MiB of RAM | 70,177,886 clock cycles (a shorter session: three commands and power-off) | 38 s |
+| RTL, Verilator, 32 MiB of RAM | 70,177,886 clock cycles for a shorter session (three commands and power-off), with an earlier build of the image; the full session does not pass on the RTL (below) | 38 s |
+| out-of-order core (`OOO=1`), same SoC | the kernel oopses 1.3 s into the boot (`REQUESTS.md`, 1) | |
 
 ## Typed input on the RTL: an open problem
 
@@ -68,6 +69,15 @@ supervisor mode as the specification says (`rtl/rv32_csr.v`), and its WFI
 does not sleep. To see it: OpenSBI prints a line at the first lost byte
 (the interrupted pc and the time) and, at power-off, how many bytes were
 lost; `linux/tests/session.expected` requires none.
+
+With the image built reproducibly (`scripts/linux_build.py` fixes the
+kernel's build number, time, user and host), the failure is the same every
+time: the first seven lines of the session pass on the RTL and the eighth
+loses bytes, its newline among them. The first late interrupt came while
+Linux was reading the time (`rdtime`, emulated by OpenSBI, so a trap every
+few instructions), and once a byte arrived twice. Both are written up for
+the main builder in `REQUESTS.md`, 2; the backup builder may not change
+the design and could not narrow it further.
 
 ## Not done (L1's "Done when" is not met)
 

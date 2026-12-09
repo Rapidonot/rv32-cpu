@@ -537,6 +537,22 @@ anything on a netlist, and the formal checks (riscv-formal runs on
 each and requires one of its checks to fail). `make check` itself only
 checks that all of them still apply.
 
+**Backup run (Opus), 2026-12-09: 32 more of the 89 through the runner on
+the core as it is on `claude/dev`, 31 caught, 1 survives.** The runner
+(`--ooo --first -j 1`) was given the 89 that had not been through it, in
+the file's order from `o_early_muldiv_survives`; the unchanged core passed
+every check first (twice: the run was restarted once). Caught, by the
+first check that failed: 14 by the official tests, 6 by directed tests,
+4 by the random programs with bus wait states, 4 by the supervisor build,
+2 by the benchmarks' budgets (`o_history_not_restored`,
+`o_trained_backwards`), 1 by the build with the slow multiplier
+(`o_early_muldiv_survives`). **`o_return_stack_not_restored` survives**
+every check of the wide core, as it did on the one-wide core (README,
+"Needs owner", 10). The runner was stopped after it to let the gate
+finish; **57 have still not been through it**, from `o_returns_not_predicted`
+on in the file's order (among them the stores' six, the memory model's
+six and the three former survivors).
+
 **Nineteenth run: what became of the three survivors, one more
 survivor found, and the runner cut off again.** There are 109 bugs in
 the list now (97, six that came with the stores' change, six for the
