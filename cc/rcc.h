@@ -174,7 +174,7 @@ void opt_line(char *line);
 void opt_flush(FILE *out, int fn);
 void opt_begin(int save_base, int wide_result);  /* a function: where s1..s11 may be saved (0: nowhere);
                                                    whether it returns 8 bytes in a0:a1 */
-void opt_local(int offset);              /* a local that may be kept in a register */
+void opt_local(int offset, int size, int is_unsigned);   /* a local that may be kept in a register */
 
 /* ---- errors ---- */
 void error(char *fmt, ...);

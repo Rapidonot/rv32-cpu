@@ -922,7 +922,8 @@ static void gen_function(Obj *f) {
         int al = v->ty->align < 4 ? 4 : v->ty->align;
         off = align_to(off + v->ty->size, al);
         v->offset = -off;
-        if (promote && v->ty->size == 4 && !is_aggregate(v->ty)) opt_local(v->offset);
+        if (promote && (v->ty->size == 4 || v->ty->size == 2 || v->ty->size == 1) && !is_aggregate(v->ty))
+            opt_local(v->offset, v->ty->size, v->ty->is_unsigned || v->ty->kind == TY_BOOL);
     }
     int frame = align_to(off - 8 - va, 16);
     if (!f->is_static) outf("\t.globl %s\n", f->name);

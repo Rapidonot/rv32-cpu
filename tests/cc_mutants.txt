@@ -473,7 +473,7 @@
 
 == opt_promote_byte_access: a local also read a byte at a time is kept in a register
 @cc/opt.c
--                if (o != k0 || sz != 4) uses[c] = -1;
+-                if (o != k0 || sz != csz) uses[c] = -1;
 +                if (o != k0) uses[c] = -1;
 
 == opt_promote_not_restored: the registers given to locals are not restored on return
@@ -482,3 +482,42 @@
 -                if (promoted & (1u << sreg[n]))
 +            for (int n = 0; n < 11; n++)
 +                if (promoted & (1u << sreg[n]) && !restore)
+
+== opt_narrow_short_cut_to_byte: a short kept in a register is cut to 8 bits when stored
+# (two guards of promote have no mutant: the store's own cut of an unsigned
+# char, and refusing a narrow local loaded with the other signedness; gen.c
+# converts every value to the variable's type before storing it and loads a
+# variable only as its type, so neither changes an instruction rcc writes)
+@cc/opt.c
+-                char *sh = csz == 1 ? "24" : "16";
++                char *sh = "24";
+
+== opt_narrow_signed_zero_extended: a signed char or short kept in a register is zero-extended
+@cc/opt.c
+-                make(i + 1, cuns[best] ? "srli" : "srai", s, s, sh);
++                make(i + 1, "srli", s, s, sh);
+
+== opt_fold_srai_logical: a constant shifted right arithmetically is folded as a logical shift
+@cc/opt.c
+-    else if (!strcmp(op, "srai")) *r = a < 0 ? (int)~(~u >> (ci & 31)) : (int)(u >> (ci & 31));
++    else if (!strcmp(op, "srai")) *r = (int)(u >> (ci & 31));
+
+== opt_fold_sltiu_signed: a constant compared unsigned is folded as a signed comparison
+@cc/opt.c
+-    else if (!strcmp(op, "sltiu")) *r = u < (unsigned)ci;
++    else if (!strcmp(op, "sltiu")) *r = a < ci;
+
+== opt_thread_opposite_taken: a branch to a branch on the opposite condition takes that one's target
+@cc/opt.c
+-    if (!strcmp(ins[k].op, b->op)) {
++    if (1) {
+
+== opt_bool_any_value: snez of any value is taken to be a copy
+@cc/opt.c
+-    if (!in(d->op, "snez seqz slt sltu slti sltiu")) return 0;
++    if (0) return 0;
+
+== opt_offset_base_live: an addi folded into the next access although its result is read later
+@cc/opt.c
+-    if (!(y->cls == C_LD && reg(y->a[0]) == x) && (y->live & (1u << x))) return 0;
++    if (0) return 0;

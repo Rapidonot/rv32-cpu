@@ -549,6 +549,24 @@ static int rule_addr(int i) {
 }
 
 /* -- imm -- */
+
+/* *r = k op c for an operation with an immediate, as the machine does it */
+static int fold(char *op, long long k, long long c, long long *r) {
+    int a = (int)k;
+    unsigned u = (unsigned)a;
+    int ci = (int)c;
+    if (!strcmp(op, "addi")) *r = (int)(u + (unsigned)ci);
+    else if (!strcmp(op, "andi")) *r = a & ci;
+    else if (!strcmp(op, "ori")) *r = a | ci;
+    else if (!strcmp(op, "xori")) *r = a ^ ci;
+    else if (!strcmp(op, "slli")) *r = (int)(u << (ci & 31));
+    else if (!strcmp(op, "srli")) *r = (int)(u >> (ci & 31));
+    else if (!strcmp(op, "srai")) *r = a < 0 ? (int)~(~u >> (ci & 31)) : (int)(u >> (ci & 31));
+    else if (!strcmp(op, "slti")) *r = a < ci;
+    else if (!strcmp(op, "sltiu")) *r = u < (unsigned)ci;
+    else return 0;
+    return 1;
+}
 static int rule_imm(int i) {
     Ins *l = &ins[i];
     if (!is_op(l, "li", 0, 0, 0) || l->cls != C_U1) return 0;
@@ -560,7 +578,15 @@ static int rule_imm(int i) {
     int any = 0;
     for (int j = next_in_run(i); j >= 0; j = next_in_run(j)) {
         Ins *y = &ins[j];
-        if (k == 0) {
+        long long c;
+        if (y->cls == C_I2 && reg(y->a[1]) == x && parse_imm(y->a[2], &c) && fold(y->op, k, c, &c)) {
+            /* both operands known: the result is a constant */
+            char num[24], d[48];
+            snprintf(num, sizeof num, "%d", (int)c);
+            strcpy(d, y->a[0]);
+            make(j, "li", d, num, 0);
+            any = 1;
+        } else if (k == 0) {
             any |= replace_uses(y, xs, "zero");
         } else if (y->cls == C_R3) {
             int r1 = reg(y->a[1]) == x, r2 = reg(y->a[2]) == x;
@@ -676,6 +702,16 @@ static int rule_canon(int i) {
     if (x->cls == C_R3 && in(x->op, "add or xor sub sll srl sra") && !strcmp(x->a[2], "zero")) strcpy(src, x->a[1]);
     else if (x->cls == C_R3 && in(x->op, "add or xor") && !strcmp(x->a[1], "zero")) strcpy(src, x->a[2]);
     else if (x->cls == C_I2 && in(x->op, "addi ori xori slli srli srai") && !strcmp(x->a[2], "0")) strcpy(src, x->a[1]);
+    else if (x->cls == C_I2 && !strcmp(x->a[1], "zero")) {
+        long long c, r;
+        if (!parse_imm(x->a[2], &c) || !fold(x->op, 0, c, &r)) return 0;
+        char num[24];
+        snprintf(num, sizeof num, "%d", (int)r);
+        strcpy(d, x->a[0]);
+        make(i, "li", d, num, 0);
+        relive(i);
+        return 1;
+    }
     else return 0;
     strcpy(d, x->a[0]);
     make(i, "mv", d, src, 0);
@@ -725,6 +761,88 @@ static int rule_far(int i) {
     return 1;
 }
 
+/* -- thread: a branch to a branch on the same register and the same
+ * condition goes straight to that one's target (the && and || of gen.c
+ * branch to a label where their value is tested again) -- */
+static int rule_thread(int i) {
+    Ins *b = &ins[i];
+    if (b->cls != C_BR1 || tgt[i] < 0) return 0;
+    int k = tgt[i];
+    while (k < nins && ins[k].kind != K_INSN) k++;
+    if (k >= nins || ins[k].cls != C_BR1 || strcmp(ins[k].a[0], b->a[0]) || tgt[k] < 0) return 0;
+    int nt;
+    if (!strcmp(ins[k].op, b->op)) {
+        nt = tgt[k];                         /* taken there too */
+    } else {
+        /* not taken there: go on after it, to a label that follows it */
+        nt = k + 1;
+        while (nt < nins && ins[nt].kind == K_DEAD) nt++;
+        if (nt >= nins || ins[nt].kind != K_LABEL) return 0;
+    }
+    if (nt == tgt[i]) return 0;
+    int lo = i < nt ? i : nt, hi = i < nt ? nt : i, lines = 0;
+    for (int q = lo; q <= hi; q++)
+        if (ins[q].kind == K_INSN) lines++;
+    if (lines * 8 > 4000) return 0;
+    /* the label's name, as a jump names it */
+    char lab[48];
+    int n = strlen(ins[nt].text) - 1;
+    if (n >= 47) return 0;
+    memcpy(lab, ins[nt].text, n);
+    lab[n] = 0;
+    if (lab[0] >= '0' && lab[0] <= '9') {
+        /* a numeric label: only if it is the next of its name after i */
+        if (nt < i) return 0;
+        for (int q = i + 1; q < nt; q++)
+            if (ins[q].kind == K_LABEL && !strcmp(ins[q].text, ins[nt].text)) return 0;
+        lab[n] = 'f';
+        lab[n + 1] = 0;
+    }
+    strcpy(b->a[1], lab);
+    set_text(b);
+    tgt[i] = nt;
+    return 1;
+}
+
+/* -- bool: snez or seqz of a value that is already 0 or 1 -- */
+static int rule_bool(int i) {
+    Ins *x = &ins[i];
+    if (x->cls != C_M2 || strcmp(x->op, "snez")) return 0;
+    int p = prev_in_run(i);
+    if (p < 0) return 0;
+    Ins *d = &ins[p];
+    if (reg(d->a[0]) != reg(x->a[1]) || reg(d->a[0]) <= 0) return 0;
+    if (!in(d->op, "snez seqz slt sltu slti sltiu")) return 0;
+    if (d->cls != C_M2 && d->cls != C_R3 && d->cls != C_I2) return 0;
+    char a[48], b[48];
+    strcpy(a, x->a[0]);
+    strcpy(b, x->a[1]);
+    make(i, "mv", a, b, 0);
+    relive(i);
+    return 1;
+}
+
+/* -- offset: "addi X, X, K" then a load or store at 0(X), X not read after
+ * (or the load replaces it): the offset takes K -- */
+static int rule_offset(int i) {
+    Ins *a = &ins[i];
+    if (a->cls != C_I2 || strcmp(a->op, "addi") || strcmp(a->a[0], a->a[1])) return 0;
+    int x = reg(a->a[0]);
+    long long k, o;
+    if (x <= 0 || x == R_SP || x == R_FP || !parse_imm(a->a[2], &k)) return 0;
+    int j = next_in_run(i);
+    if (j < 0) return 0;
+    Ins *y = &ins[j];
+    if ((y->cls != C_LD && y->cls != C_ST) || reg(y->a[2]) != x || !parse_imm(y->a[1], &o) || !fits12(k + o)) return 0;
+    if (y->cls == C_ST && reg(y->a[0]) == x) return 0;          /* stores X itself */
+    if (!(y->cls == C_LD && reg(y->a[0]) == x) && (y->live & (1u << x))) return 0;
+    snprintf(y->a[1], 48, "%d", (int)(k + o));
+    set_text(y);
+    kill(i);
+    relive(j);
+    return 1;
+}
+
 /* -- jump -- */
 static int rule_jump(int i) {
     Ins *j = &ins[i];
@@ -771,7 +889,7 @@ static int sweep(int (*rule)(int)) {
  * become moves, the rules run again, and the registers used are saved and
  * restored where gen.c left the markers #rcc-save and #rcc-restore. */
 static int save_base;          /* fp offset of the save area; 0: do not promote */
-static int *cands, ncands, capc;
+static int *cands, *csize, *cuns, ncands, capc;
 static unsigned promoted;      /* s registers given out */
 static int sreg[11] = {9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27};
 
@@ -782,12 +900,29 @@ void opt_begin(int base, int wide_result) {
     promoted = 0;
 }
 
-void opt_local(int offset) {
+void opt_local(int offset, int size, int is_unsigned) {
     if (ncands == capc) {
         capc = capc ? capc * 2 : 32;
         cands = xrealloc(cands, sizeof(int) * capc);
+        csize = xrealloc(csize, sizeof(int) * capc);
+        cuns = xrealloc(cuns, sizeof(int) * capc);
     }
-    cands[ncands++] = offset;
+    cands[ncands] = offset;
+    csize[ncands] = size;
+    cuns[ncands++] = is_unsigned;
+}
+
+/* room for one more line after i (the jump targets are found again after) */
+static void insert_after(int i) {
+    if (nins == cap) {
+        cap = cap * 2;
+        ins = xrealloc(ins, sizeof(Ins) * cap);
+    }
+    memmove(&ins[i + 2], &ins[i + 1], sizeof(Ins) * (nins - i - 1));
+    nins++;
+    memset(&ins[i + 1], 0, sizeof(Ins));
+    ins[i + 1].kind = K_DEAD;
+    ins[i + 1].text = "";
 }
 
 static int promote(void) {
@@ -806,7 +941,7 @@ static int promote(void) {
     }
     int *uses = xcalloc(ncands + 1, sizeof(int));
     for (int c = 0; c < ncands; c++) {
-        int k0 = cands[c];
+        int k0 = cands[c], csz = csize[c];
         for (int i = 0; i < nins && uses[c] >= 0; i++) {
             Ins *x = &ins[i];
             long long o;
@@ -814,8 +949,10 @@ static int promote(void) {
             if ((x->cls == C_LD || x->cls == C_ST) && reg(x->a[2]) == R_FP) {
                 if (!parse_imm(x->a[1], &o)) { uses[c] = -1; break; }
                 int sz = x->op[1] == 'w' ? 4 : x->op[1] == 'h' ? 2 : 1;
-                if (o + sz <= k0 || o >= k0 + 4) continue;
-                if (o != k0 || sz != 4) uses[c] = -1;
+                if (o + sz <= k0 || o >= k0 + csz) continue;
+                /* only whole accesses of its own size; loads extended as its type is */
+                if (o != k0 || sz != csz) uses[c] = -1;
+                else if (x->cls == C_LD && csz < 4 && (x->op[2] == 'u') != (cuns[c] != 0)) uses[c] = -1;
                 else uses[c]++;
             } else if (x->cls == C_I2 && !strcmp(x->op, "addi") && reg(x->a[1]) == R_FP) {
                 if (!parse_imm(x->a[2], &o)) { uses[c] = -1; break; }
@@ -833,13 +970,28 @@ static int promote(void) {
         char off[24];
         snprintf(off, sizeof off, "%d", cands[best]);
         char *s = regnames[sreg[n]];
+        int csz = csize[best];
         for (int i = 0; i < nins; i++) {
             Ins *x = &ins[i];
-            if (x->kind != K_INSN || reg(x->a[2]) != R_FP || strcmp(x->a[1], off)) continue;
+            if (x->kind != K_INSN || (x->cls != C_LD && x->cls != C_ST) || reg(x->a[2]) != R_FP ||
+                strcmp(x->a[1], off))
+                continue;
             char r[48];
             strcpy(r, x->a[0]);
-            if (!strcmp(x->op, "lw")) make(i, "mv", r, s, 0);
-            else if (!strcmp(x->op, "sw")) make(i, "mv", s, r, 0);
+            if (x->cls == C_LD) {
+                make(i, "mv", r, s, 0);
+            } else if (csz == 4) {
+                make(i, "mv", s, r, 0);
+            } else if (csz == 1 && cuns[best]) {
+                make(i, "andi", s, r, "255");
+            } else {
+                /* the register holds the value as a load of its type would give it */
+                char *sh = csz == 1 ? "24" : "16";
+                make(i, "slli", s, r, sh);
+                insert_after(i);
+                make(i + 1, cuns[best] ? "srli" : "srai", s, s, sh);
+                i++;
+            }
         }
         promoted |= 1u << sreg[n];
         uses[best] = 0;
@@ -863,7 +1015,10 @@ static void optimize(void) {
         }
         any |= sweep(rule_far);
         if (any) liveness();
+        any |= sweep(rule_thread);
         any |= sweep(rule_canon);
+        any |= sweep(rule_bool);
+        any |= sweep(rule_offset);
         any |= sweep(rule_pushpop);
         any |= sweep(rule_addr);
         any |= sweep(rule_imm);

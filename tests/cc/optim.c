@@ -65,6 +65,11 @@ static void constants(void) {
         mix(x < 100); mix(u < 100u); mix(x < -1); mix(u < 0xfffff000u); mix(x == 2047); mix(x != 0);
         mix(5 - x); mix(16 * x); mix(3 + x); mix(0x7f0 & x);
     }
+    /* locals whose values are known where they are used: folded */
+    unsigned big = 0xfffffff0u;
+    int neg = -5;
+    mix(big < 7u); mix(neg < 3); mix((unsigned)neg < 3u); mix(big >> 4); mix(neg >> 1);
+    mix(neg & 0xff); mix(big | 3); mix(neg ^ 0x7ff); mix(neg + 2047); mix(big << 3);
     printf("constants %x\n", hash);
 }
 
@@ -106,14 +111,39 @@ static void addressed(void) {
     printf("addressed %x\n", hash);
 }
 
+/* narrow locals: each store wraps the value as memory would */
+static void narrow(void) {
+    hash = 0;
+    signed char sc = 100;
+    unsigned char uc = 200;
+    short ss = 30000;
+    unsigned short us = 65000;
+    _Bool b = 0;
+    for (int i = 0; i < 7; i++) {
+        sc += 45;
+        uc += 77;
+        ss += 9000;
+        us = us * 3 + 7;
+        b = sc;
+        mix(sc);
+        mix(uc);
+        mix(ss);
+        mix(us);
+        mix(b);
+        mix((sc < 0) + (ss < 0) * 2 + (uc > 128) * 4 + (us > 40000) * 8);
+    }
+    for (unsigned char k = 250; k != 4; k++) mix(k);
+    for (signed char k = 120; k > 0; k += 3) mix(k);
+    printf("narrow %x\n", hash);
+}
+
 /* a local read a byte at a time and nowhere else through its address */
 static void bytes(void) {
     hash = 0;
     int x = 0x11223344;
     for (int i = 0; i < 5; i++) {
         x = x * 5 + 0x01010101;
-        unsigned char low = *(unsigned char *)&x;
-        mix(low);
+        mix(*(unsigned char *)&x);     /* no conversion after the load */
         mix(x);
     }
     printf("bytes %x\n", hash);
@@ -166,6 +196,7 @@ int main(void) {
     printf("many %x\n", hash);
     addressed();
     bytes();
+    narrow();
     hash = 0;
     for (int i = 0; i < NV; i++)
         for (int j = 0; j < 4; j++) mix(nest(vals[i], vals[(i + j) % NV], j * 7 - 3));
