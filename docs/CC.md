@@ -16,7 +16,8 @@ About 3,700 lines in four files, and 330 lines of headers:
 | `cc/lex.c` | tokens, and the preprocessor: `#include`, `#define` with and without parameters, `#` and `##`, variadic macros, `#if`/`#ifdef`/`#elif`/`#else`/`#endif` with `defined` and full integer expressions, `#undef`, `#error`, `__FILE__`, `__LINE__`. A macro is not expanded inside its own expansion (each token carries the set of macros it came from) |
 | `cc/parse.c` | a recursive-descent parser building a typed syntax tree. Every implicit conversion of C (integer promotion, the usual arithmetic conversions, conversion on assignment, return and argument passing) is made an explicit cast node here, and pointer arithmetic is scaled here, so the code generator never decides a conversion |
 | `cc/gen.c` | the code generator: a stack machine whose top is `a0`; nothing is kept in registers between statements. Slow code, simple to check |
-| `cc/main.c` | the command line: `-I`, `-D`, `-o` |
+| `cc/opt.c` | the optimiser: a peephole pass over each function's assembly with a liveness analysis, then locals in registers (below, "Optimisation") |
+| `cc/main.c` | the command line: `-I`, `-D`, `-o`, `-O0` |
 
 `cc/include/` has the headers a freestanding program needs (`stdarg.h`,
 `stddef.h`, `stdint.h`, `stdbool.h`, `limits.h`).
@@ -67,10 +68,48 @@ A floating constant with an `f` suffix is read as a double and rounded to
 float, which for a few decimal constants differs in the last bit from
 rounding the decimal once (gcc does the latter).
 
-What it does not do: optimise. Every expression goes through the stack.
-On the test programs rcc's code runs from 1.1 times (`preproc.c`, mostly
-in the library's printf) to 12.6 times (`arith.c`) as many instructions
-as gcc `-O2`'s; `scripts/cc_test.py` prints both counts.
+## Optimisation (`cc/opt.c`, roadmap X2b)
+
+gen.c still writes a stack machine's code; `cc/opt.c` rewrites it, one
+function at a time, before it is written out. It reads the function's
+lines into instructions it understands (anything else is taken to read
+and write every register), works out which registers are live after
+each instruction (a backward data-flow over the function's jumps and
+branches; a call reads a0..a7 and writes every caller-saved register; a
+return reads a0, and a1 only for an 8-byte result), and applies rules
+until none applies, each inside a straight run of code:
+
+| rule | what |
+|---|---|
+| pushpop | a push of a0 and its pop, with only code between that neither touches sp nor jumps nor calls, become register moves (into the pop's register when the code between does not use it, else into a temporary it does not use and that is dead after) |
+| copy, coalesce | after `mv R, X` later reads of R read X; `op X, ...; mv R, X` with X dead becomes `op R, ...` |
+| dead | an instruction whose result is not live is deleted (never a load: it may read a device) |
+| addr, offset | `addi X, B, K` folds into the offset of loads and stores through X |
+| imm, fold, canon | `li X, K` then an operation reading X becomes its immediate form (`add` → `addi`, `mul` by 2ⁿ → `slli`, ...), or a constant when both operands are; `add X, Y, zero` becomes `mv` |
+| forward | a load of a word at K(fp) after a store or load of it there, with no store or call between, becomes a move |
+| branch, far, thread, bool | `slt a0, X, Y; bnez a0, L` becomes `blt X, Y, L` (and the like for every comparison); `bCC ...; j L` over one line becomes `b!CC ..., L` when L is surely within a branch's reach (counted as 8 bytes a line); a branch to a branch on the same register and condition goes to that one's target (the `&&` and `||` of gen.c); `snez` of a value already 0 or 1 is a copy |
+| jump | a jump to the next label, and code no jump reaches, are deleted |
+
+Then **promote**: gen.c names the locals that may live in a register
+(`opt_local`: 1, 2 or 4 bytes, not an aggregate, not on the caller's
+stack; none in a function that calls `setjmp`). One qualifies if every
+access to it is a whole access of its own size at its own offset from
+fp and no `addi R, fp, ...` computes an address inside it (its address
+is not taken, or every use of the address was folded into an access).
+The most used get a register each, the accesses become moves (a store
+into a `char` or `short` cuts and extends the value as memory would),
+and the rules run again. A function that calls nothing first uses
+temporaries it does not use otherwise; then s1..s11, saved and restored
+in a save area gen.c reserves in every frame. A function that calls
+nothing and then uses neither sp nor fp loses its frame altogether.
+
+`rcc -O0` turns all this off and writes gen.c's code as before.
+
+On the test programs rcc's code now runs from 1.0 times (`preproc.c`,
+mostly in the library's printf) to 6.6 times (`arith.c`, mostly
+libgcc's 64-bit routines... see `scripts/cc_test.py`'s counts) as many
+instructions as gcc `-O2`'s; before the optimiser it was 1.1 to 12.6
+times. On the benchmarks, below.
 
 ## How it is tested (`make cc-test`, in `make check`)
 
@@ -208,5 +247,9 @@ what `make cc-test`'s `arith.c` is for.
 ## Left to do
 
 - Structs passed and returned by value; `long double`.
-- Optimisation: keeping values in registers would be the first step.
+- Optimisation, further: values kept in registers across statements
+  other than locals (common subexpressions), inlining, a real register
+  allocator in place of the stack machine; the self-compile test now
+  takes about 3.6 of its 4 billion instructions, so the optimiser's own
+  speed matters too.
 

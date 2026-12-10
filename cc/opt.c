@@ -892,6 +892,37 @@ static int save_base;          /* fp offset of the save area; 0: do not promote 
 static int *cands, *csize, *cuns, ncands, capc;
 static unsigned promoted;      /* s registers given out */
 static int sreg[11] = {9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27};
+/* temporaries a function that calls nothing may keep locals in (not t0 and
+ * t5, which the epilogue and large frames use, nor a0 and a1, the result) */
+static char *leaf_regs[] = {"t3", "t4", "t6", "a7", "a6", "a5", "a4", "a3", "a2", "t2", "t1", 0};
+
+/* A function that calls nothing and, once its locals are in temporaries,
+ * touches neither sp nor fp needs no frame: its prologue (before the
+ * #rcc-save marker) and epilogue (after #rcc-restore, but the ret) go. */
+static void frameless(void) {
+    for (int n = 0; n < 11; n++)
+        if (promoted & (1u << sreg[n])) return;
+    int ms = -1, mr = -1;
+    for (int i = 0; i < nins; i++) {
+        if (ins[i].kind == K_OTHER && !strcmp(ins[i].text, "#rcc-save")) ms = i;
+        if (ins[i].kind == K_OTHER && !strcmp(ins[i].text, "#rcc-restore")) mr = i;
+    }
+    if (ms < 0 || mr < ms) return;
+    for (int i = ms + 1; i < mr; i++) {
+        Ins *x = &ins[i];
+        if (x->kind != K_INSN) continue;
+        if (x->cls == C_CALL || x->cls == C_JALR || x->cls == C_UNKNOWN) return;
+        if ((x->use | x->def) & ((1u << R_SP) | (1u << R_FP))) return;
+    }
+    int ret = -1;
+    for (int i = mr + 1; i < nins; i++)
+        if (ins[i].kind == K_INSN && ins[i].cls == C_RET) { ret = i; break; }
+    if (ret < 0) return;
+    for (int i = 0; i < ms; i++)
+        if (ins[i].kind == K_INSN) kill(i);
+    for (int i = mr + 1; i < ret; i++)
+        if (ins[i].kind == K_INSN) kill(i);
+}
 
 void opt_begin(int base, int wide_result) {
     save_base = base;
@@ -960,16 +991,31 @@ static int promote(void) {
             }
         }
     }
+    /* the registers to give out: in a function that calls nothing, first
+     * the temporaries it does not use at all (nothing else can change them
+     * and they need not be saved), then s1..s11 */
+    int give[32], ngive = 0, leaf = 1;
+    unsigned refd = 0;
+    for (int i = 0; i < nins; i++) {
+        Ins *x = &ins[i];
+        if (x->kind != K_INSN) continue;
+        refd |= x->use | x->def;
+        if (x->cls == C_CALL || x->cls == C_JALR || x->cls == C_UNKNOWN) leaf = 0;
+    }
+    if (leaf)
+        for (int k = 0; leaf_regs[k]; k++)
+            if (!(refd & (1u << reg(leaf_regs[k])))) give[ngive++] = reg(leaf_regs[k]);
+    for (int k = 0; k < 11; k++) give[ngive++] = sreg[k];
     /* the most used first */
     int any = 0;
-    for (int n = 0; n < 11; n++) {
+    for (int n = 0; n < ngive; n++) {
         int best = -1;
         for (int c = 0; c < ncands; c++)
             if (uses[c] > 0 && (best < 0 || uses[c] > uses[best])) best = c;
         if (best < 0) break;
         char off[24];
         snprintf(off, sizeof off, "%d", cands[best]);
-        char *s = regnames[sreg[n]];
+        char *s = regnames[give[n]];
         int csz = csize[best];
         for (int i = 0; i < nins; i++) {
             Ins *x = &ins[i];
@@ -993,7 +1039,7 @@ static int promote(void) {
                 i++;
             }
         }
-        promoted |= 1u << sreg[n];
+        promoted |= 1u << give[n];
         uses[best] = 0;
         any = 1;
     }
@@ -1036,9 +1082,12 @@ static void optimize(void) {
 void opt_flush(FILE *out, int fn) {
     if (fn && opt_level > 0) {
         optimize();
-        if (save_base && promote()) {
-            find_targets();
-            optimize();
+        if (save_base) {
+            if (promote()) {
+                find_targets();
+                optimize();
+            }
+            frameless();
         }
     }
     for (int i = 0; i < nins; i++) {
@@ -1046,7 +1095,7 @@ void opt_flush(FILE *out, int fn) {
         if (!strncmp(ins[i].text, "#rcc-", 5)) {
             int restore = !strcmp(ins[i].text, "#rcc-restore");
             for (int n = 0; n < 11; n++)
-                if (promoted & (1u << sreg[n]))
+                if (promoted & (1u << sreg[n]) && ins[i].kind == K_OTHER)
                     fprintf(out, "\t%s %s, %d(fp)\n", restore ? "lw" : "sw", regnames[sreg[n]], save_base + 4 * n);
             continue;
         }

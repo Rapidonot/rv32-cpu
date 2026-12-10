@@ -479,7 +479,7 @@
 == opt_promote_not_restored: the registers given to locals are not restored on return
 @cc/opt.c
 -            for (int n = 0; n < 11; n++)
--                if (promoted & (1u << sreg[n]))
+-                if (promoted & (1u << sreg[n]) && ins[i].kind == K_OTHER)
 +            for (int n = 0; n < 11; n++)
 +                if (promoted & (1u << sreg[n]) && !restore)
 
@@ -521,3 +521,24 @@
 @cc/opt.c
 -    if (!(y->cls == C_LD && reg(y->a[0]) == x) && (y->live & (1u << x))) return 0;
 +    if (0) return 0;
+
+== opt_leaf_register_in_use: a local of a function that calls nothing is given a temporary the function also uses
+@cc/opt.c
+-            if (!(refd & (1u << reg(leaf_regs[k])))) give[ngive++] = reg(leaf_regs[k]);
++            give[ngive++] = reg(leaf_regs[k]);
+
+# (the test that a function calls nothing before giving its locals
+# temporaries has no mutant: a call counts as writing every temporary, so
+# a function with calls has none left to give; the test stays as a guard)
+
+== opt_frameless_with_fp: the frame is dropped though the body still uses fp
+@cc/opt.c
+-        if ((x->use | x->def) & ((1u << R_SP) | (1u << R_FP))) return;
++        if ((x->use | x->def) & (1u << R_SP)) return;
+
+== opt_frameless_keeps_sregs: the frame is dropped though s registers were given out
+@cc/opt.c
+-        if (promoted & (1u << sreg[n])) return;
+-    int ms = -1, mr = -1;
++        if (promoted & (1u << sreg[n]) & 0) return;
++    int ms = -1, mr = -1;

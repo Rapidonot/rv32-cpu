@@ -186,6 +186,51 @@ static void forward(void) {
     printf("forward %x\n", hash);
 }
 
+/* functions that call nothing: locals in temporaries, frames dropped, or
+ * kept when there are too many locals or one lives in memory */
+static int leaf0(void) { return 42; }
+static int leaf2(int a, int b) { return a * b - (a ^ b); }
+static unsigned leafloop(const unsigned char *p, int n) {
+    unsigned h = 5381;
+    for (int i = 0; i < n; i++) h = h * 33 + p[i];
+    return h;
+}
+static int leafmany(int a) {
+    int b = a + 1, c = b * 2, d = c - 3, e = d ^ a, f = e + b, g = f * c, h = g - d, i = h + e;
+    int j = i ^ f, k = j + g, l = k - h, m = l * i, n = m + j, o = n ^ k, p = o + l, q = p - m;
+    for (int t = 0; t < 3; t++) { a += q; q ^= b; b += c; c ^= d; d += e; e -= f; f += g; g ^= h; }
+    return a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + p + q;
+}
+static int leafarray(int x) {
+    int v[6];
+    for (int i = 0; i < 6; i++) v[i] = x * i + 1;
+    int s = 0;
+    for (int i = 5; i >= 0; i--) s = s * 3 + v[i];
+    return s;
+}
+/* more locals than free temporaries, each used simply: some in s registers */
+static int leafsimple(int a) {
+    int b = a + 1, c = b + 2, d = c + 3, e = d + 4, f = e + 5, g = f + 6, h = g + 7;
+    int i = h + 8, j = i + 9, k = j + 10, l = k + 11, m = l + 12, n = m + 13, o = n + 14;
+    for (int t = 0; t < 2; t++) {
+        a += b; b += c; c += d; d += e; e += f; f += g; g += h;
+        h += i; i += j; j += k; k += l; l += m; m += n; n += o;
+    }
+    int r = a;
+    r ^= b; r += c; r ^= d; r += e; r ^= f; r += g; r ^= h;
+    r += i; r ^= j; r += k; r ^= l; r += m; r ^= n; r += o;
+    return r;
+}
+
+/* a caller of leafmany that keeps its own locals in s registers, called
+ * from a loop whose counter is in one too */
+static int middle(int x) {
+    int k = x * 3, r = 0;
+    for (int i = 0; i < 3; i++) r += (leafmany(k + i) ^ k) + leafsimple(r);
+    return r + k;
+}
+static long long leafwide(long long a, long long b) { return a * 3 + (b >> 2); }
+
 static long long wide(long long a, int b) { return a * b - (a >> 3); }
 
 int main(void) {
@@ -204,5 +249,19 @@ int main(void) {
     forward();
     long long w = wide(0x100000001LL, 3);
     printf("wide %x %x\n", (unsigned)w, (unsigned)(w >> 32));
+    hash = 0;
+    unsigned char bytes[9] = {1, 200, 3, 77, 5, 255, 0, 8, 9};
+    for (int i = -3; i < 9; i++) {
+        mix(leaf0());
+        mix(leaf2(i, 7 - i));
+        mix(leafloop(bytes, i < 0 ? 0 : i));
+        mix(leafmany(i));
+        mix(middle(i));
+        mix(leafarray(i));
+        long long lw = leafwide(0x100000003LL * i, -1000000000000LL + i);
+        mix((unsigned)lw);
+        mix((unsigned)(lw >> 32));
+    }
+    printf("leaves %x\n", hash);
     exit(0);
 }
