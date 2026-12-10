@@ -20,8 +20,19 @@ void add_include_dir(char *dir) {
     if (ninc < 32) inc_dirs[ninc++] = dir;
 }
 
+static void *checked(void *p) {
+    if (!p) {
+        fprintf(stderr, "rcc: out of memory\n");
+        exit(1);
+    }
+    return p;
+}
+void *xmalloc(size_t n) { return checked(malloc(n)); }
+void *xcalloc(size_t n, size_t size) { return checked(calloc(n, size)); }
+void *xrealloc(void *p, size_t n) { return checked(realloc(p, n)); }
+
 char *strndup_(char *s, int n) {
-    char *p = malloc(n + 1);
+    char *p = xmalloc(n + 1);
     memcpy(p, s, n);
     p[n] = 0;
     return p;
@@ -78,7 +89,7 @@ static char *puncts[] = {
 };
 
 static Token *new_token(int kind, char *start, int len, char *file, int line) {
-    Token *t = calloc(1, sizeof(Token));
+    Token *t = xcalloc(1, sizeof(Token));
     t->kind = kind;
     t->text = start;
     t->len = len;
@@ -139,11 +150,11 @@ static char *read_file(char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
     int cap = 4096, n = 0;
-    char *buf = malloc(cap);
+    char *buf = xmalloc(cap);
     for (;;) {
         if (n + 4096 + 2 > cap) {
             cap *= 2;
-            buf = realloc(buf, cap);
+            buf = xrealloc(buf, cap);
         }
         int r = fread(buf + n, 1, 4096, f);
         if (r <= 0) break;
@@ -154,7 +165,7 @@ static char *read_file(char *path) {
     buf[n] = 0;
     /* Splice lines ending in a backslash, keeping the line count by
      * moving the newlines to the end of the joined line. */
-    char *out = malloc(n + 1);
+    char *out = xmalloc(n + 1);
     int j = 0, pending = 0;
     for (int i = 0; i < n; i++) {
         if (buf[i] == '\\' && buf[i + 1] == '\n') { i++; pending++; continue; }
@@ -199,7 +210,7 @@ static Token *tokenize(char *file, char *p) {
         } else if (*p == '"' || (*p == 'L' && p[1] == '"')) {
             if (*p == 'L') error("%s:%d: wide strings are not supported", file, line);
             p++;
-            char *buf = malloc(strlen(p) + 1);
+            char *buf = xmalloc(strlen(p) + 1);
             int n = 0;
             while (*p != '"') {
                 if (*p == '\n' || !*p) error("%s:%d: unterminated string", file, line);
@@ -274,7 +285,7 @@ static Macro *find_macro(Token *t) {
 }
 
 static Token *copy_token(Token *t) {
-    Token *c = malloc(sizeof(Token));
+    Token *c = xmalloc(sizeof(Token));
     *c = *t;
     c->next = 0;
     return c;
@@ -324,7 +335,7 @@ static void push_macro(Macro *m) {
 }
 
 void define_macro(char *name, char *body) {
-    Macro *m = calloc(1, sizeof(Macro));
+    Macro *m = xcalloc(1, sizeof(Macro));
     m->name = name;
     m->body = tokenize("<command line>", body);
     push_macro(m);
@@ -332,12 +343,12 @@ void define_macro(char *name, char *body) {
 
 static void read_define(Token *t, Token **rest) {
     if (t->kind != TK_IDENT) error_tok(t, "macro name must be an identifier");
-    Macro *m = calloc(1, sizeof(Macro));
+    Macro *m = xcalloc(1, sizeof(Macro));
     m->name = strndup_(t->text, t->len);
     t = t->next;
     if (!t->bol && is(t, "(") && !t->space) {
         m->funclike = 1;
-        m->params = malloc(sizeof(char *) * 64);
+        m->params = xmalloc(sizeof(char *) * 64);
         t = t->next;
         while (!is(t, ")")) {
             if (m->nparams) {
@@ -363,7 +374,7 @@ static void read_define(Token *t, Token **rest) {
 /* Arguments of a function-like macro call; t is at '('. */
 static Token **read_args(Macro *m, Token *t, Token **rest, Token **rparen) {
     int want = m->nparams + m->variadic;
-    Token **args = calloc(want + 1, sizeof(Token *));
+    Token **args = xcalloc(want + 1, sizeof(Token *));
     int n = 0;
     t = t->next;
     for (;;) {
@@ -716,7 +727,7 @@ static Token *preprocess_list(Token *t) {
                     v = (find_macro(d->next) != 0) == is(d, "ifdef");
                     rest = skip_line(d->next);
                 }
-                Cond *c = calloc(1, sizeof(Cond));
+                Cond *c = xcalloc(1, sizeof(Cond));
                 c->next = conds;
                 c->taken = v;
                 c->tok = d;
@@ -862,12 +873,12 @@ static void float_literal(Token *t) {
 
 static void convert_tokens(Token *t) {
     int cap = 1024;
-    toks = malloc(sizeof(Token) * cap);
+    toks = xmalloc(sizeof(Token) * cap);
     ntoks = 0;
     for (; t; t = t->next) {
         if (ntoks + 2 > cap) {
             cap *= 2;
-            toks = realloc(toks, sizeof(Token) * cap);
+            toks = xrealloc(toks, sizeof(Token) * cap);
         }
         if (t->kind == TK_IDENT) {
             for (int i = 0; keywords[i]; i++)
@@ -930,7 +941,7 @@ static void convert_tokens(Token *t) {
     for (int i = 0; i < ntoks; i++) {
         if (j > 0 && toks[i].kind == TK_STR && toks[j - 1].kind == TK_STR) {
             Token *a = &toks[j - 1], *b = &toks[i];
-            char *s = malloc(a->str_len + b->str_len + 1);
+            char *s = xmalloc(a->str_len + b->str_len + 1);
             memcpy(s, a->str, a->str_len);
             memcpy(s + a->str_len, b->str, b->str_len + 1);
             a->str = s;
@@ -945,11 +956,11 @@ static void convert_tokens(Token *t) {
 void tokenize_file(char *path) {
     char *src = read_file(path);
     if (!src) error("cannot open %s", path);
-    Macro *f = calloc(1, sizeof(Macro));
+    Macro *f = xcalloc(1, sizeof(Macro));
     f->name = "__FILE__";
     f->builtin = 1;
     push_macro(f);
-    Macro *l = calloc(1, sizeof(Macro));
+    Macro *l = xcalloc(1, sizeof(Macro));
     l->name = "__LINE__";
     l->builtin = 2;
     push_macro(l);

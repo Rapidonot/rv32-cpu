@@ -173,5 +173,9 @@ void error(char *fmt, ...);
 void error_tok(Token *tok, char *fmt, ...);
 char *format(char *fmt, ...);
 char *strndup_(char *s, int n);
+/* malloc, calloc and realloc that stop with a message when memory runs out */
+void *xmalloc(size_t n);
+void *xcalloc(size_t n, size_t size);
+void *xrealloc(void *p, size_t n);
 
 #endif

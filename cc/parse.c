@@ -22,7 +22,7 @@ static Node *cur_switch;
 /* ------------------------------------------------------------- types */
 
 static Type *new_type(int kind, int size, int align) {
-    Type *t = calloc(1, sizeof(Type));
+    Type *t = xcalloc(1, sizeof(Type));
     t->kind = kind;
     t->size = size;
     t->align = align;
@@ -101,7 +101,7 @@ static char *ident_name(Token *t) {
 }
 
 static Node *new_node(int kind, Token *tok) {
-    Node *n = calloc(1, sizeof(Node));
+    Node *n = xcalloc(1, sizeof(Node));
     n->kind = kind;
     n->tok = tok;
     return n;
@@ -153,7 +153,7 @@ static void leave_scope(void) {
 }
 
 static VarScope *push_scope(char *name) {
-    VarScope *s = calloc(1, sizeof(VarScope));
+    VarScope *s = xcalloc(1, sizeof(VarScope));
     s->name = name;
     s->depth = depth;
     s->next = vscope;
@@ -180,7 +180,7 @@ static Type *find_typedef(Token *t) {
 }
 
 static Obj *new_var(char *name, Type *ty) {
-    Obj *v = calloc(1, sizeof(Obj));
+    Obj *v = xcalloc(1, sizeof(Obj));
     v->name = name;
     v->ty = ty;
     push_scope(name)->var = v;
@@ -203,7 +203,7 @@ static Obj *new_gvar(char *name, Type *ty) {
 }
 
 static Obj *new_anon_gvar(Type *ty) {
-    Obj *v = calloc(1, sizeof(Obj));
+    Obj *v = xcalloc(1, sizeof(Obj));
     v->name = format(".L.anon.%d", label_count++);
     v->ty = ty;
     v->is_static = 1;
@@ -295,7 +295,7 @@ static Type *struct_decl(int is_union) {
         if (s) return s->ty;
         Type *t = new_type(is_union ? TY_UNION : TY_STRUCT, 0, 1);
         t->complete = 0;
-        TagScope *ts2 = calloc(1, sizeof(TagScope));
+        TagScope *ts2 = xcalloc(1, sizeof(TagScope));
         ts2->name = ident_name(tag);
         ts2->depth = depth;
         ts2->ty = t;
@@ -313,7 +313,7 @@ static Type *struct_decl(int is_union) {
     if (!t) {
         t = new_type(is_union ? TY_UNION : TY_STRUCT, 0, 1);
         if (tag) {
-            TagScope *ts2 = calloc(1, sizeof(TagScope));
+            TagScope *ts2 = xcalloc(1, sizeof(TagScope));
             ts2->name = ident_name(tag);
             ts2->depth = depth;
             ts2->ty = t;
@@ -330,7 +330,7 @@ static Type *struct_decl(int is_union) {
         if (consume(";")) {
             /* an anonymous struct or union member */
             if (base->kind != TY_STRUCT && base->kind != TY_UNION) error_tok(TOK, "declaration declares nothing");
-            Member *m = calloc(1, sizeof(Member));
+            Member *m = xcalloc(1, sizeof(Member));
             m->name = 0;
             m->ty = base;
             int o = is_union ? 0 : align_to(offset, base->align);
@@ -351,7 +351,7 @@ static Type *struct_decl(int is_union) {
                 mt = array_of(mt->base, 0);       /* flexible array member */
             }
             if (!mt->complete) error_tok(name, "member of incomplete type");
-            Member *m = calloc(1, sizeof(Member));
+            Member *m = xcalloc(1, sizeof(Member));
             m->name = name ? ident_name(name) : 0;
             m->ty = mt;
             if (is_union) {
@@ -396,7 +396,7 @@ static Type *enum_decl(void) {
         }
     }
     if (tag) {
-        TagScope *ts2 = calloc(1, sizeof(TagScope));
+        TagScope *ts2 = xcalloc(1, sizeof(TagScope));
         ts2->name = ident_name(tag);
         ts2->depth = depth;
         ts2->ty = t;
@@ -484,7 +484,7 @@ static Type *declspec(VarAttr *attr) {
 static Type *func_params(Type *ret) {
     Type *f = new_type(TY_FUNC, 1, 1);
     f->ret = ret;
-    f->params = malloc(sizeof(Type *) * 128);
+    f->params = xmalloc(sizeof(Type *) * 128);
     if (peek("void") && equal(&toks[pos + 1], ")")) {
         pos += 2;
         return f;
@@ -735,23 +735,23 @@ struct Init {
 };
 
 static Init *new_init(Type *ty, int flex) {
-    Init *i = calloc(1, sizeof(Init));
+    Init *i = xcalloc(1, sizeof(Init));
     i->ty = ty;
     if (ty->kind == TY_ARRAY) {
         if (flex && ty->len < 0) {
             i->is_flex = 1;
             i->nchild = 0;
-            i->child = calloc(16, sizeof(Init *));
+            i->child = xcalloc(16, sizeof(Init *));
         } else {
             i->nchild = ty->len < 0 ? 0 : ty->len;
-            i->child = calloc(i->nchild + 1, sizeof(Init *));
+            i->child = xcalloc(i->nchild + 1, sizeof(Init *));
             for (int k = 0; k < i->nchild; k++) i->child[k] = new_init(ty->base, 0);
         }
     } else if (ty->kind == TY_STRUCT || ty->kind == TY_UNION) {
         int n = 0;
         for (Member *m = ty->members; m; m = m->next) n++;
         i->nchild = n;
-        i->child = calloc(n + 1, sizeof(Init *));
+        i->child = xcalloc(n + 1, sizeof(Init *));
         int k = 0;
         for (Member *m = ty->members; m; m = m->next) i->child[k++] = new_init(m->ty, 0);
     }
@@ -763,7 +763,7 @@ static void grow(Init *in, int n) {
     if (n < in->nchild) return;
     int cap = 16;
     while (cap <= n) cap *= 2;
-    Init **c = calloc(cap, sizeof(Init *));
+    Init **c = xcalloc(cap, sizeof(Init *));
     memcpy(c, in->child, sizeof(Init *) * in->nchild);
     for (int k = in->nchild; k <= n; k++) c[k] = new_init(in->ty->base, 0);
     in->child = c;
@@ -953,7 +953,7 @@ static void lower_global(Init *in, Obj *var, int offset) {
     long long v = eval(in->expr, &label);
     if (label) {
         if (ty->size != 4) error_tok(in->expr->tok, "an address does not fit");
-        Reloc *r = calloc(1, sizeof(Reloc));
+        Reloc *r = xcalloc(1, sizeof(Reloc));
         r->offset = offset;
         r->label = label;
         r->addend = v;
@@ -1192,7 +1192,7 @@ static Node *declaration(Type *base, VarAttr *attr) {
                 push_scope(g->var->name)->var = g->var;
             } else {
                 int d = depth;
-                Obj *v = calloc(1, sizeof(Obj));
+                Obj *v = xcalloc(1, sizeof(Obj));
                 v->name = ident_name(name);
                 v->ty = ty;
                 v->is_func = ty->kind == TY_FUNC;
@@ -1205,7 +1205,7 @@ static Node *declaration(Type *base, VarAttr *attr) {
             continue;
         }
         if (attr->is_static) {
-            Obj *v = calloc(1, sizeof(Obj));
+            Obj *v = xcalloc(1, sizeof(Obj));
             v->name = ident_name(name);
             v->asm_name = format(".L.static.%s.%d", v->name, static_count++);
             v->is_static = 1;
@@ -1214,7 +1214,7 @@ static Node *declaration(Type *base, VarAttr *attr) {
             if (consume("=")) {
                 Init *in = initializer(&ty);
                 v->ty = ty;
-                v->init = calloc(1, ty->size + 1);
+                v->init = xcalloc(1, ty->size + 1);
                 lower_global(in, v, 0);
             } else {
                 v->ty = ty;
@@ -1597,7 +1597,7 @@ static Node *member_ref(Node *e, Token *name, Token *tok) {
     int off = 0;
     Member *m = find_member(e->ty, name, &off);
     if (!m) error_tok(name, "no such member");
-    Member *mm = calloc(1, sizeof(Member));
+    Member *mm = xcalloc(1, sizeof(Member));
     *mm = *m;
     mm->offset = off;
     Node *n = new_node(ND_MEMBER, tok);
@@ -1745,7 +1745,7 @@ static Node *primary(void) {
         pos++;
         Type *ty = array_of(ty_char, tok->str_len + 1);
         Obj *v = new_anon_gvar(ty);
-        v->init = calloc(1, tok->str_len + 2);
+        v->init = xcalloc(1, tok->str_len + 2);
         memcpy(v->init, tok->str, tok->str_len);
         Node *n = new_node(ND_VAR, tok);
         n->var = v;
@@ -2126,7 +2126,7 @@ static void global_var(Type *base, VarAttr *attr) {
             if (v->init) error_tok(name, "%s initialized twice", v->name);
             Init *in = initializer(&ty);
             v->ty = ty;
-            v->init = calloc(1, ty->size + 1);
+            v->init = xcalloc(1, ty->size + 1);
             lower_global(in, v, 0);
         }
         v->is_def = 1;

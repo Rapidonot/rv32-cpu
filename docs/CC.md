@@ -116,7 +116,8 @@ as gcc `-O2`'s; `scripts/cc_test.py` prints both counts.
    session is 1,157 million instructions on a 64 MiB machine (rcc never
    frees memory, and compiling its `parse.c` needs about 8 MiB; on the
    16 MiB machine it ran out and died with a segmentation fault, because
-   rcc does not check what `malloc` returns: a known weakness). rcc's own
+   rcc did not check what `malloc` returns; it does now, and says "out of
+   memory"). rcc's own
    source uses `long long` for constants, so this also runs 64-bit code
    compiled by rcc.
 

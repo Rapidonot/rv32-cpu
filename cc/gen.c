@@ -411,9 +411,9 @@ static void gen_call(Node *n) {
     int nargs = n->nargs;
     int sj = n->lhs->kind == ND_FUNCREF && is_setjmp(n->lhs->name) ? depth : 0;
     if (sj) setjmp_copy(1, 0, sj);
-    Node **args = malloc(sizeof(Node *) * (nargs + 1));
-    Type **types = malloc(sizeof(Type *) * (nargs + 1));
-    ArgLoc *loc = malloc(sizeof(ArgLoc) * (nargs + 1));
+    Node **args = xmalloc(sizeof(Node *) * (nargs + 1));
+    Type **types = xmalloc(sizeof(Type *) * (nargs + 1));
+    ArgLoc *loc = xmalloc(sizeof(ArgLoc) * (nargs + 1));
     int k = 0;
     for (Node *a = n->args; a; a = a->next) {
         types[k] = a->ty;
@@ -876,8 +876,8 @@ static void gen_function(Obj *f) {
     int off = 8 + va;
     int k = 0, np = 0;
     for (Obj *p = f->params; p; p = p->next_param) np++;
-    Type **types = malloc(sizeof(Type *) * (np + 1));
-    ArgLoc *loc = malloc(sizeof(ArgLoc) * (np + 1));
+    Type **types = xmalloc(sizeof(Type *) * (np + 1));
+    ArgLoc *loc = xmalloc(sizeof(ArgLoc) * (np + 1));
     for (Obj *p = f->params; p; p = p->next_param) types[k++] = p->ty;
     int stack_used = layout(types, np, np, loc, &f->va_area);
     if (f->va_area >= 8) f->va_area = 32 + stack_used;   /* va_start: fp - 32 + this */
@@ -981,7 +981,7 @@ void codegen(Obj *prog, FILE *o) {
     /* the list is newest first: emit in source order */
     int n = 0;
     for (Obj *v = prog; v; v = v->next) n++;
-    Obj **all = malloc(sizeof(Obj *) * (n + 1));
+    Obj **all = xmalloc(sizeof(Obj *) * (n + 1));
     int k = n;
     for (Obj *v = prog; v; v = v->next) all[--k] = v;
     fprintf(out, "\t.option nopic\n");
