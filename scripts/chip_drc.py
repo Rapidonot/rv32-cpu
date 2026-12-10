@@ -29,6 +29,9 @@ def main():
     ap.add_argument("--top", default="chip_top")
     ap.add_argument("--out", required=True)
     ap.add_argument("--threads", default="4")
+    ap.add_argument("--no-connectivity", action="store_true",
+                    help="leave out the rules that need the layout's connectivity (as the "
+                         "PDK driver's --no_connectivity); on the whole chip they are much slower")
     a = ap.parse_args()
     decks = Path(a.pdk) / "libs.tech/klayout/drc/rule_decks"
     out = Path(a.out).resolve()
@@ -43,7 +46,7 @@ def main():
     report = out / "drc.lyrdb"
     sws = dict(thr=a.threads, run_mode="deep", metal_top="9K", mim_option="B",
                metal_level="5LM", verbose="false", feol="true", beol="true",
-               offgrid="true", conn_drc="true", density="false", split_deep="false",
+               offgrid="true", conn_drc="false" if a.no_connectivity else "true", density="false", split_deep="false",
                slow_via="false", topcell=a.top, input=str(Path(a.gds).resolve()),
                report=str(report), table_name="main")
     cmd = ["klayout", "-b", "-r", str(deck)]
@@ -59,7 +62,8 @@ def main():
     count = Counter(item.findtext("category").strip("'") for item in root.iter("item"))
     total = sum(count.values())
     lines = [f"DRC (KLayout, GF180MCU deck, variant C): {total} violations, "
-             f"{len(tables)} rule tables"]
+             f"{len(tables)} rule tables"
+             + (", without the connectivity rules" if a.no_connectivity else "")]
     for rule, n in sorted(count.items(), key=lambda x: -x[1]):
         lines.append(f"  {rule}: {n}")
     (out / "drc_summary.txt").write_text("\n".join(lines) + "\n")

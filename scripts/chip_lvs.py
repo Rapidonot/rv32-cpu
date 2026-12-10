@@ -234,7 +234,7 @@ def main():
           f"{len(phys)} physical cells, {len(ports)} port bits; {skipped} cells "
           f"without devices left out")
 
-    deck = Path(a.pdk) / "libs.tech/klayout/lvs/gf180mcu.lvs"
+    deck = Path(a.pdk).resolve() / "libs.tech/klayout/lvs/gf180mcu.lvs"
     sws = dict(input=str(Path(a.gds).resolve()), report=str(out / "lvs.lvsdb"),
                schematic=str(sch), target_netlist=str(out / f"{top}_extracted.cir"),
                thr=a.threads, run_mode="deep", lvs_sub=a.sub, topcell=top,

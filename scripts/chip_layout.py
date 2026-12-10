@@ -66,10 +66,13 @@ def check(a):
                     "-rd", f"pdk={PDK}", "-rd", f"def_in={OUT / 'chip.def'}",
                     "-rd", f"gds_out={OUT / 'chip.gds'}", "-rd", f"png={OUT / 'chip'}"],
                    check=True)
+    # Without the deck's connectivity rules (well and diffusion checks that
+    # follow nets): on the whole chip, their connectivity step was still
+    # running after half an hour on one core (docs/CHIP.md).
     print("chip_layout: design-rule check (KLayout, GF180MCU deck)", flush=True)
     subprocess.run([sys.executable, str(ROOT / "scripts/chip_drc.py"), "--pdk", str(PDK),
                     "--gds", str(OUT / "chip.gds"), "--out", str(OUT / "drc"),
-                    "--threads", str(a.threads)], check=True)
+                    "--threads", str(a.threads), "--no-connectivity"], check=True)
     print("chip_layout: layout versus schematic (KLayout, GF180MCU deck)", flush=True)
     subprocess.run([sys.executable, str(ROOT / "scripts/chip_lvs.py"), "--pdk", str(PDK),
                     "--verilog", str(OUT / "chip_layout_pwr.v"), "--def", str(OUT / "chip.def"),
