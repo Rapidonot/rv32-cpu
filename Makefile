@@ -916,7 +916,8 @@ chip-layout-selftest:
 # (scripts/chip_tools.py) on the netlist of `make chip`; then the GDS, the
 # design-rule check and LVS with KLayout (apt), and the routed netlist
 # through the same two bootloader tests as the synthesized one.
-# About 40 minutes on four cores.
+# About 1 h 40 min with NPROC=2 beside the gate (2026-12-10): OpenROAD 24
+# minutes, DRC 22, LVS 46 (extraction 6, comparison 40), simulations 2.
 chip-layout: chip
 	python3 scripts/chip_tools.py
 	python3 scripts/chip_pdk.py --signoff

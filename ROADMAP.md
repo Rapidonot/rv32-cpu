@@ -709,7 +709,7 @@ January kit, the docs and the README figures current.
   RAMs, 30.53 MHz against 27. `january/bitstreams/step6_demo.fs`, step 6
   of `START_HERE.md`. Not done: the HDMI picture.
 
-- [ ] **X3 - Chip layout.** Take the pipeline SoC through an
+- [x] **X3 - Chip layout.** Take the pipeline SoC through an
   open-source ASIC flow (OpenROAD/OpenLane or equivalent) on an open
   process (SkyWater 130 nm, GF180 or IHP 130 nm) to a layout: synthesis,
   floorplan, placement, clock tree, routing, timing and design-rule
@@ -732,7 +732,13 @@ January kit, the docs and the README figures current.
   LVS matching (with the bodies tied to the supplies: the wells' ties are not checked); remaining: 189 antenna nets, 736 fan-out and 1
   capacitance violations, no pads or fill. `make chip-layout-selftest`, in
   the gate, proves the DRC and LVS catch injected faults. `docs/CHIP.md`
-  says what a submission would still need. Not ticked: `make chip-layout` has not been run end to end in one piece (PROGRESS.md); the next backup run does that.
+  says what a submission would still need.
+  *Done 2026-12-10 (backup run, Opus, seventh run):* `make chip-layout`
+  run end to end in one piece, from a clean checkout (OpenROAD, PDK and
+  synthesis installed and built from nothing), exit 0 in 1 h 38 min on two
+  threads beside the gate: every figure above reproduced exactly (the flow
+  is deterministic), DRC 0, LVS matching, the routed netlist's two
+  bootloader tests passing.
 
 - [x] **X2 - Own C compiler (last, if time remains).** A C compiler written for
   this project targeting the CPU, good enough to build programs for the OS.

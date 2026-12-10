@@ -210,6 +210,15 @@ From the run of 2026-12-10 (backup run, Opus): OpenROAD's part took about
 passes), the GDS a minute, the design-rule check 24 minutes; the two simulations of the routed
 netlist about 15 minutes with their build.
 
+**Reproduced in one piece (2026-12-10, seventh backup run).** `make
+chip-layout NPROC=2` in a fresh checkout of commit 843e815 (nothing under
+`build/`: micromamba, OpenROAD and the PDK fetched, the SoC synthesized),
+beside `make check`: exit 0, 10:48 to 12:26 UTC. OpenROAD 24 minutes
+(detailed routing 18), the GDS under a minute, the design-rule check 22
+minutes, LVS 46 (the deck's extraction 6, the comparison 40), the two
+simulations 2. Every figure below came out the same as in the run before:
+the flow is deterministic on this machine.
+
 | | |
 |---|---|
 | Instances | 165,399: 41,303 logic cells (buffers, clock tree and antenna diodes included) and 124,096 taps, end caps, fillers and decoupling cells |
