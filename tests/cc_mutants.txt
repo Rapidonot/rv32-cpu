@@ -151,8 +151,8 @@
 +        emit("neg a0, a0");
 
 == cond64_low_word_only: a 64-bit condition tests only the low word
--    if (is64(n->ty)) emit("or a0, a0, a1");
-+    if (0) emit("or a0, a0, a1");
+-    else if (is64(n->ty)) emit("or a0, a0, a1");
++    else if (0) emit("or a0, a0, a1");
 
 == inc64_no_carry: ++ on a long long loses the carry
 -            emit("add a1, a1, t0");
@@ -188,6 +188,40 @@
 -                emit("bne a1, a2, 1f");
 +                emit("nop");
 
+== setjmp_not_saved: values pending on the stack across setjmp are not saved
+-    int sj = n->lhs->kind == ND_FUNCREF && is_setjmp(n->lhs->name) ? depth : 0;
++    int sj = 0;
+
+== float_lt_as_le: floating < computes <=
+-    else if (kind == ND_LT) { libcall(format("__lt%s2", fs)); emit("slti a0, a0, 0"); }
++    else if (kind == ND_LT) { libcall(format("__le%s2", fs)); emit("slti a0, a0, 1"); }
+
+== dneg_low_word: negating a double flips a bit of its low word
+-            emit(n->ty->size == 4 ? "xor a0, a0, t0" : "xor a1, a1, t0");
++            emit("xor a0, a0, t0");
+
+== fix_unsigned_as_signed: floating to unsigned converts as to signed
+-        snprintf(buf, sizeof buf, "__fix%s%s%s", i->is_unsigned ? "uns" : "", fs, is64(i) ? "di" : "si");
++        snprintf(buf, sizeof buf, "__fix%s%s%s", "", fs, is64(i) ? "di" : "si");
+
+== float_from_unsigned_signed: unsigned to floating converts as from signed
+-    char *is_ = is64(i) ? (i->is_unsigned ? "undi" : "di") : (i->is_unsigned ? "unsi" : "si");
++    char *is_ = is64(i) ? (i->is_unsigned ? "undi" : "di") : "si";
+
+== float_double_same: float and double values are not converted into each other
+-            if (from->size == to->size) return;
+-            libcall(from->size == 4 ? "__extendsfdf2" : "__truncdfsf2");
++            return;
++            libcall(from->size == 4 ? "__extendsfdf2" : "__truncdfsf2");
+
+== finc_half: ++ on a float adds 0.5
+-            if (sz == 4) emit("li a1, 0x3f800000");                 /* 1.0f */
++            if (sz == 4) emit("li a1, 0x3f000000");                 /* 1.0f */
+
+== fcond_low_word: a double as a condition tests only its low word
+-    if (is_flonum(n->ty)) cast(n->ty, ty_bool);
++    if (is_flonum(n->ty)) emit("nop");
+
 # ------------------------------------------------------------------ parser
 
 == llong_common_unsigned: long long op unsigned int done in unsigned long long
@@ -199,6 +233,25 @@
 @cc/lex.c
 -                    if (base == 10 && !is_u) is_ll = 1;
 +                    if (0) is_ll = 1;
+
+== fold_float_unrounded: constant float arithmetic not rounded to float
+@cc/parse.c
+-        r = n->kind == ND_ADD ? a + b : n->kind == ND_SUB ? a - b : n->kind == ND_MUL ? a * b : a / b;
+-        return n->ty->size == 4 ? (float)r : r;
++        r = n->kind == ND_ADD ? a + b : n->kind == ND_SUB ? a - b : n->kind == ND_MUL ? a * b : a / b;
++        return r;
+
+== va_float_not_promoted: a float through ... is not made a double
+@cc/parse.c
+-        else a = new_cast(a, is_flonum(a->ty) ? ty_double : promote(decay(a->ty)));
++        else a = new_cast(a, promote(decay(a->ty)));
+
+== float_int_common_int: int op float done in int
+@cc/parse.c
+-        if ((is_flonum(a) && a->size == 8) || (is_flonum(b) && b->size == 8)) return ty_double;
+-        return ty_float;
++        if ((is_flonum(a) && a->size == 8) || (is_flonum(b) && b->size == 8)) return ty_double;
++        return is_flonum(a) && is_flonum(b) ? ty_float : ty_int;
 
 == char_signed: plain char is signed
 @cc/parse.c
@@ -279,6 +332,11 @@
 @cc/lex.c
 -            if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) { base = 16; p += 2; }
 +            if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) { base = 10; p += 2; }
+
+== literal_f_ignored: a constant with an f suffix is a double
+@cc/lex.c
+-    if (*end == 'f' || *end == 'F') { is_f = 1; end++; }
++    if (*end == 'f' || *end == 'F') { is_f = 0; end++; }
 
 == strings_not_joined: adjacent string literals not joined
 @cc/lex.c

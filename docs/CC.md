@@ -23,26 +23,45 @@ About 3,700 lines in four files, and 330 lines of headers:
 
 ## What it accepts
 
-C99 without floating point: every integer type, signed and unsigned,
-including `long long` (64-bit values travel in `a0:a1`; multiply, divide
-and 64-bit shifts call libgcc's `__muldi3` and its siblings), `_Bool`,
-enums, pointers, arrays
+C99: every integer type, signed and unsigned, including `long long`
+(64-bit values travel in `a0:a1`; multiply, divide and 64-bit shifts call
+libgcc's `__muldi3` and its siblings); `float` and `double`, as gcc does
+them for this ABI (ilp32, no floating-point unit): the values travel in
+integer registers and every operation and conversion is a call to
+libgcc's soft-float routines (`__adddf3`, `__ltsf2`, `__fixunsdfsi`, ...),
+constants are folded at compile time in IEEE arithmetic, and `math.h`'s
+builtins (`__builtin_huge_val`, `__builtin_nan`, `__builtin_isnan`,
+`__builtin_isinf`, `__builtin_isfinite`) are understood; `_Bool`, enums,
+pointers, arrays
 of any dimension, structs and unions (nested, anonymous members, flexible
 array members), typedef, function pointers, variadic functions (defined
 and called), `static` locals, initializers with designators and brace
-elision, compound literals, `goto`, `switch`, string concatenation, GNU
+elision, compound literals, `goto`, `switch`, `setjmp` (see below),
+string concatenation, GNU
 statement expressions and `__attribute__((aligned(n)))` on globals (other
 attributes are read and ignored, except `packed`, which is refused because
 it would change layouts silently).
 
 Refused with a message naming the file and line:
 
-- `float` and `double`, except in prototypes, so that headers declaring
-  such functions can be included; any use of one is refused;
-- a `long long` passed through `...`, or as an argument past the eighth
-  register;
+- `long double`;
 - passing or returning a struct by value;
 - bit-fields; `packed`; inline assembly.
+
+Arguments follow the ilp32 calling convention whole (`layout()` in
+`cc/gen.c`): a 64-bit value takes two registers, or `a7` and the stack;
+through `...` it starts at an even register; on the stack it is 8-byte
+aligned. This is tested against gcc's code, both ways.
+
+`setjmp` returns a second time after other code has reused the stack
+below the frame, where this stack machine may have values pending (as in
+`int r = setjmp(env)`, where the address of `r` is pushed before the
+call). Around a call of a function named `setjmp`, rcc copies what is
+pending into a save area in the frame and back after the call returns.
+
+A floating constant with an `f` suffix is read as a double and rounded to
+float, which for a few decimal constants differs in the last bit from
+rounding the decimal once (gcc does the latter).
 
 What it does not do: optimise. Every expression goes through the stack.
 On the test programs rcc's code runs from 1.1 times (`preproc.c`, mostly
@@ -59,6 +78,13 @@ as gcc `-O2`'s; `scripts/cc_test.py` prints both counts.
    result of every operator in `int` and `unsigned` over 256 pairs of edge
    values, and of every conversion; `longlong.c` the same for both 64-bit
    types, with arguments in odd registers and 8-byte struct members;
+   `float.c` the same for `float` and `double` over zeros, infinities,
+   NaN, subnormals and the extremes, with constants folded, `++`, and
+   calls each way; `abi.c` and `float.c` are linked with a file that is
+   always gcc's (`tests/cc/helpers/`), so their calls cross between the
+   two compilers' code both ways (64-bit and floating arguments in
+   registers, split, on the stack, through `...`); `setjmp.c` uses
+   `setjmp` in every place rcc has values pending across it;
    `pointers.c`, `structs.c`,
    `control.c`, `funcs.c` (recursion, 12 arguments, narrow argument and
    return types, function pointer tables, variadic functions, static
@@ -66,12 +92,13 @@ as gcc `-O2`'s; `scripts/cc_test.py` prints both counts.
    junk) and `preproc.c` the rest. `tests/cc/errors/*.c` are 12 programs
    rcc must refuse, each with its message.
 2. **The operating system's userland** (`scripts/os_session.py --rcc`,
-   `scripts/os_gfx.py --rcc`). 29 of the 30 programs of `os/bin` (the
-   shell, 1,335 lines; the editor; the game; the GPU's test; every tool)
-   are compiled by rcc and linked with the OS's C library (gcc's), and the
-   OS's seven shell sessions and six of its eight graphics sessions (857
-   pictures) must give exactly their stored output and pictures, as they do
-   with gcc's programs. Left to gcc: `libtest` (floating point). Not run
+   `scripts/os_gfx.py --rcc`). All 30 programs of `os/bin` (the shell,
+   1,335 lines; the editor; the game; the GPU's test; `libtest`, which
+   tests the C library function by function, doubles and `math.h`
+   included; every tool) are compiled by rcc and linked with the OS's C
+   library (gcc's), and the OS's seven shell sessions and six of its eight
+   graphics sessions (857 pictures) must give exactly their stored output
+   and pictures, as they do with gcc's programs. Not run
    with rcc's programs: the graphics sessions `boot` and `gpu`, which
    show the free memory, and that depends on the size of the programs'
    code. The session that plays the whole game drawing with the processor
@@ -82,17 +109,21 @@ as gcc `-O2`'s; `scripts/cc_test.py` prints both counts.
    `/bin/rcc`, the OS is booted on the reference model with it and the
    test programs on its disk, and at the shell `/bin/rcc` compiles each
    test program. The console must show exactly the assembly the host's rcc
-   writes for it (about 12,000 lines; 132 million instructions). rcc's own
+   writes for it (about 17,000 lines; 202 million instructions). rcc's own
    source uses `long long` for constants, so this also runs 64-bit code
    compiled by rcc.
 
 **Proven able to fail** (`make cc-mutants`, not in the gate, about a
-minute): 51 deliberate bugs in `tests/cc_mutants.txt` (in the code
-generator, 32-bit and 64-bit, the parser's types and conversions, the
+minute): 67 deliberate bugs in `tests/cc_mutants.txt` (in the code
+generator, 32-bit, 64-bit and floating, the calling convention, `setjmp`, the parser's types and conversions, the
 lexer and the preprocessor), each put into a copy of `cc/`, must make
-`cc_test.py` fail: 51 of 51 are caught. One of the 64-bit ones
+`cc_test.py` fail: 67 of 67 are caught. One of the 64-bit ones
 (`long long` with `unsigned int` done in `unsigned long long`) survived
-until `longlong.c` mixed the two. Two of the first list had seemed caught only
+until `longlong.c` mixed the two; five of the floating ones survived the
+first `float.c` (a `++` and a `--` that cancelled a wrong constant, no
+`float` through `...`, no conversion to unsigned above 2^31, no `f`
+constant that is not exact, no folded float sum used as a double) and are
+caught since it was extended. Two of the first list had seemed caught only
 because parallel runs shared a build directory (fixed: `cc_test.py --out`);
 two were equivalent to the unchanged compiler (a struct copy and a zero
 fill whose byte loop made up for the word loop) and were replaced by bugs
@@ -104,10 +135,7 @@ failed with all four tried.
 
 ## Left to do
 
-- Floating point (`libtest`): soft-float through libgcc, as `long long`
-  goes; it needs the general argument layout of the ABI first (a `double`
-  through `...` goes in an even-odd register pair or on the stack).
-- Structs passed and returned by value.
+- Structs passed and returned by value; `long double`.
 - Optimisation: keeping values in registers would be the first step.
 - A test of rcc's programs on the RTL (everything above runs on the
   reference model, which the RTL is checked against elsewhere).

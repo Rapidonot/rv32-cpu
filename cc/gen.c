@@ -62,7 +62,7 @@ static void pop64(char *lo, char *hi) {
 }
 
 static void push_t(Type *t) {
-    if (is64(t)) push64();
+    if (is8(t)) push64();
     else push();
 }
 
@@ -107,7 +107,7 @@ static int is_aggregate(Type *t) {
 /* a0 holds an address: load the value of type t from it. */
 static void load(Type *t) {
     if (is_aggregate(t)) return;
-    if (is64(t)) {
+    if (is8(t)) {
         emit("lw a1, 4(a0)");
         emit("lw a0, 0(a0)");
         return;
@@ -133,7 +133,7 @@ static void store(Type *t) {
         emit("mv a0, t1");
         return;
     }
-    if (is64(t)) {
+    if (is8(t)) {
         emit("sw a0, 0(t1)");
         emit("sw a1, 4(t1)");
         return;
@@ -144,8 +144,50 @@ static void store(Type *t) {
 }
 
 /* Convert the value in a0 from type 'from' to type 'to'. */
+/* The libgcc routine that converts between a floating type and another
+ * type, the integer side as int, unsigned, long long or unsigned long long. */
+static char *conv_name(Type *from, Type *to) {
+    static char buf[32];
+    Type *f = is_flonum(from) ? from : to;      /* the floating side */
+    Type *i = is_flonum(from) ? to : from;      /* the other */
+    char *fs = f->size == 4 ? "sf" : "df";
+    char *is_ = is64(i) ? (i->is_unsigned ? "undi" : "di") : (i->is_unsigned ? "unsi" : "si");
+    if (is_flonum(from)) snprintf(buf, sizeof buf, "__fix%s%s", i->is_unsigned ? "uns" : "", fs);
+    else snprintf(buf, sizeof buf, "__float%s%s", is_, fs);
+    if (is_flonum(from)) {
+        /* __fixsfsi, __fixunsdfdi, ...: the integer kind last */
+        snprintf(buf, sizeof buf, "__fix%s%s%s", i->is_unsigned ? "uns" : "", fs, is64(i) ? "di" : "si");
+    }
+    return buf;
+}
+
 static void cast(Type *from, Type *to) {
     if (to->kind == TY_VOID) return;
+    if (is_flonum(from) || is_flonum(to)) {
+        if (is_flonum(from) && is_flonum(to)) {
+            if (from->size == to->size) return;
+            libcall(from->size == 4 ? "__extendsfdf2" : "__truncdfsf2");
+            return;
+        }
+        if (is_flonum(from)) {
+            if (to->kind == TY_BOOL) {
+                /* not equal to zero (a NaN is) */
+                if (from->size == 4) { emit("li a1, 0"); libcall("__nesf2"); }
+                else { emit("li a2, 0"); emit("li a3, 0"); libcall("__nedf2"); }
+                emit("snez a0, a0");
+                return;
+            }
+            Type *mid = is64(to) ? to : (to->is_unsigned ? ty_uint : ty_int);
+            libcall(conv_name(from, mid));
+            cast(mid, to);                       /* to a narrower integer */
+            return;
+        }
+        /* an integer (or pointer) to floating: through int, unsigned or 64 bits */
+        Type *mid = is64(from) ? from : (from->is_unsigned || from->kind == TY_PTR ? ty_uint : ty_int);
+        if (!is64(from)) cast(from, mid);
+        libcall(conv_name(mid, to));
+        return;
+    }
     if (is64(from) && !is64(to)) {
         if (to->kind == TY_BOOL) {
             emit("or a0, a0, a1");
@@ -262,6 +304,24 @@ static void binop64(int kind, Type *t) {
     }
 }
 
+/* Floating arithmetic: a0 op a1 (float) or a0:a1 op a2:a3 (double). */
+static void binop_float(int kind, Type *t) {
+    char *op = kind == ND_ADD ? "add" : kind == ND_SUB ? "sub" : kind == ND_MUL ? "mul" : kind == ND_DIV ? "div" : 0;
+    if (!op) error("internal: bad floating operator %d", kind);
+    libcall(format("__%s%s3", op, t->size == 4 ? "sf" : "df"));
+}
+
+/* Floating comparison of the same operands; a0 becomes 0 or 1. libgcc's
+ * routines return a number whose sign says the answer, and give "false"
+ * for every ordered comparison with a NaN. */
+static void compare_float(int kind, Type *t) {
+    char *fs = t->size == 4 ? "sf" : "df";
+    if (kind == ND_EQ) { libcall(format("__eq%s2", fs)); emit("seqz a0, a0"); }
+    else if (kind == ND_NE) { libcall(format("__ne%s2", fs)); emit("snez a0, a0"); }
+    else if (kind == ND_LT) { libcall(format("__lt%s2", fs)); emit("slti a0, a0, 0"); }
+    else { libcall(format("__le%s2", fs)); emit("slti a0, a0, 1"); }
+}
+
 /* a0 = a0:a1 < a2:a3 (or <= with le), signed or unsigned */
 static void less64(int u, int le) {
     if (le) {
@@ -281,7 +341,8 @@ static void less64(int u, int le) {
 /* A condition: a0 non-zero when the value of n is. */
 static void gen_cond(Node *n) {
     gen(n);
-    if (is64(n->ty)) emit("or a0, a0, a1");
+    if (is_flonum(n->ty)) cast(n->ty, ty_bool);
+    else if (is64(n->ty)) emit("or a0, a0, a1");
 }
 
 /* Where each argument goes, by the ilp32 calling convention: integer
@@ -324,8 +385,32 @@ static int layout(Type **types, int n, int nfixed, ArgLoc *loc, int *regs_used) 
     return so;
 }
 
+/* setjmp returns a second time, from longjmp, after code that ran in
+ * between may have reused the stack below the frame: the values this stack
+ * machine had pushed before the call (pending: from sp up) would be lost.
+ * So around a call of setjmp they are copied to a save area in the frame
+ * and copied back after the call returns, either time. */
+#define SETJMP_SAVE 128
+
+static void setjmp_copy(int to_frame, int sp_off, int bytes) {
+    if (bytes > SETJMP_SAVE) error("%s: too much pending around setjmp", fn->name);
+    for (int k = 0; k < bytes; k += 4) {
+        if (to_frame) {
+            emit("lw t0, %d(sp)", sp_off + k);
+            fp_addr("t1", fn->setjmp_save + k);
+            emit("sw t0, 0(t1)");
+        } else {
+            fp_addr("t1", fn->setjmp_save + k);
+            emit("lw t0, 0(t1)");
+            emit("sw t0, %d(sp)", sp_off + k);
+        }
+    }
+}
+
 static void gen_call(Node *n) {
     int nargs = n->nargs;
+    int sj = n->lhs->kind == ND_FUNCREF && is_setjmp(n->lhs->name) ? depth : 0;
+    if (sj) setjmp_copy(1, 0, sj);
     Node **args = malloc(sizeof(Node *) * (nargs + 1));
     Type **types = malloc(sizeof(Type *) * (nargs + 1));
     ArgLoc *loc = malloc(sizeof(ArgLoc) * (nargs + 1));
@@ -373,6 +458,11 @@ static void gen_call(Node *n) {
     }
     if (direct) emit("call %s", n->lhs->name);
     else emit("jalr t3");
+    if (sj) {
+        emit("mv t2, a0");
+        setjmp_copy(0, pad + area, sj);
+        emit("mv a0, t2");
+    }
     if (pad + area) emit("addi sp, sp, %d", pad + area);
     depth -= pad + area;
     free(args);
@@ -386,7 +476,7 @@ static void gen(Node *n) {
     switch (n->kind) {
     case ND_NUM:
         emit("li a0, %d", (int)n->val);
-        if (is64(n->ty)) emit("li a1, %d", (int)(n->val >> 32));
+        if (is8(n->ty)) emit("li a1, %d", (int)(n->val >> 32));
         return;
     case ND_VAR:
     case ND_MEMBER:
@@ -406,6 +496,12 @@ static void gen(Node *n) {
         return;
     case ND_NEG:
         gen(n->lhs);
+        if (is_flonum(n->ty)) {
+            /* flip the sign bit (also of a zero or a NaN, as gcc does) */
+            emit("li t0, 0x80000000");
+            emit(n->ty->size == 4 ? "xor a0, a0, t0" : "xor a1, a1, t0");
+            return;
+        }
         if (is64(n->ty)) {
             emit("snez t0, a0");
             emit("neg a1, a1");
@@ -462,7 +558,7 @@ static void gen(Node *n) {
     case ND_OPASSIGN: {
         Type *opt = n->functy;        /* the type the operation is done in */
         Type *lt = n->lhs->ty;
-        int wide = is64(opt);
+        int wide = is8(opt);
         gen_addr(n->lhs);
         push();
         load(lt);
@@ -473,11 +569,13 @@ static void gen(Node *n) {
             emit("mv a2, a0");
             emit("mv a3, a1");
             pop64("a0", "a1");
-            binop64(n->val, opt);
+            if (is_flonum(opt)) binop_float(n->val, opt);
+            else binop64(n->val, opt);
         } else {
             emit("mv a1, a0");
             pop("a0");
-            binop(n->val, opt->kind == TY_PTR ? ty_uint : opt);
+            if (is_flonum(opt)) binop_float(n->val, opt);
+            else binop(n->val, opt->kind == TY_PTR ? ty_uint : opt);
         }
         cast(opt->kind == TY_PTR ? lt : opt, lt);
         pop("t1");
@@ -486,6 +584,29 @@ static void gen(Node *n) {
     }
     case ND_PREINC:
     case ND_POSTINC:
+        if (is_flonum(n->ty)) {
+            /* the old value is kept on the stack: the call clobbers t* */
+            int sz = n->ty->size;
+            gen_addr(n->lhs);
+            push();
+            load(n->ty);
+            push_t(n->ty);
+            if (sz == 4) emit("li a1, 0x3f800000");                 /* 1.0f */
+            else { emit("li a2, 0"); emit("li a3, 0x3ff00000"); }  /* 1.0 */
+            binop_float(n->val > 0 ? ND_ADD : ND_SUB, n->ty);
+            emit("lw t1, %d(sp)", sz == 8 ? 8 : 4);
+            store(n->ty);
+            if (n->kind == ND_POSTINC) {
+                if (sz == 8) pop64("a0", "a1");
+                else pop("a0");
+            } else {
+                emit("addi sp, sp, %d", sz == 8 ? 8 : 4);
+                depth -= sz == 8 ? 8 : 4;
+            }
+            emit("addi sp, sp, 4");
+            depth -= 4;
+            return;
+        }
         gen_addr(n->lhs);
         push();
         load(n->ty);
@@ -538,6 +659,15 @@ static void gen(Node *n) {
     case ND_NE:
     case ND_LT:
     case ND_LE:
+        if (is_flonum(n->lhs->ty)) {
+            gen(n->rhs);
+            push_t(n->rhs->ty);
+            gen(n->lhs);
+            if (n->lhs->ty->size == 8) pop64("a2", "a3");
+            else pop("a1");
+            compare_float(n->kind, n->lhs->ty);
+            return;
+        }
         if (is64(n->lhs->ty)) {
             gen(n->rhs);
             push64();
@@ -575,6 +705,15 @@ static void gen(Node *n) {
         return;
     default:
         break;
+    }
+    if (n->kind >= ND_ADD && n->kind <= ND_DIV && is_flonum(n->ty)) {
+        gen(n->rhs);
+        push_t(n->ty);
+        gen(n->lhs);
+        if (n->ty->size == 8) pop64("a2", "a3");
+        else pop("a1");
+        binop_float(n->kind, n->ty);
+        return;
     }
     if (n->kind >= ND_ADD && n->kind <= ND_SHR && is64(n->ty)) {
         gen(n->rhs);
@@ -749,6 +888,10 @@ static void gen_function(Obj *f) {
             p->offset = loc[k].stack;      /* where the caller put it */
             p->stack_param = 1;
         }
+    }
+    if (f->calls_setjmp) {
+        off = align_to(off + SETJMP_SAVE, 4);
+        f->setjmp_save = -off;
     }
     for (Obj *v = f->locals; v; v = v->next) {
         if (v->stack_param) continue;

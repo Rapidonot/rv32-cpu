@@ -861,14 +861,13 @@ clean:
 $(BUILD)/cc/rcc: cc/rcc.h cc/lex.c cc/parse.c cc/gen.c cc/main.c
 	@mkdir -p $(BUILD)/cc
 	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -o $@ cc/lex.c cc/parse.c cc/gen.c cc/main.c
-# RCC_SKIP: the programs of os/bin that rcc cannot compile yet (libtest:
-# floating point).
-RCC_SKIP := libtest
+# RCC_SKIP: programs of os/bin to leave to gcc (none: rcc compiles all).
+RCC_SKIP :=
 cc-test: ref $(BUILD)/cc/rcc
 	python3 scripts/cc_mutants.py --check
 	python3 scripts/cc_test.py
-	python3 scripts/os_session.py --rcc $(BUILD)/cc/rcc --rcc-skip $(RCC_SKIP)
-	python3 scripts/os_gfx.py --rcc $(BUILD)/cc/rcc --rcc-skip $(RCC_SKIP)
+	python3 scripts/os_session.py --rcc $(BUILD)/cc/rcc --rcc-skip=$(RCC_SKIP)
+	python3 scripts/os_gfx.py --rcc $(BUILD)/cc/rcc --rcc-skip=$(RCC_SKIP)
 	python3 scripts/cc_self_test.py
 cc-mutants: ref
 	python3 scripts/cc_mutants.py

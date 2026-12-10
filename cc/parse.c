@@ -31,7 +31,7 @@ static Type *new_type(int kind, int size, int align) {
 }
 
 Type *ty_void, *ty_bool, *ty_char, *ty_schar, *ty_uchar, *ty_short, *ty_ushort, *ty_int, *ty_uint, *ty_llong,
-    *ty_ullong;
+    *ty_ullong, *ty_float, *ty_double;
 
 static Type *basic(int kind, int size, int is_unsigned) {
     Type *t = new_type(kind, size, size);
@@ -52,6 +52,8 @@ static void init_types(void) {
     ty_uint = basic(TY_INT, 4, 1);
     ty_llong = basic(TY_LLONG, 8, 0);
     ty_ullong = basic(TY_LLONG, 8, 1);
+    ty_float = basic(TY_FLOAT, 4, 0);
+    ty_double = basic(TY_FLOAT, 8, 0);
 }
 
 Type *pointer_to(Type *base) {
@@ -74,7 +76,10 @@ int is_integer(Type *t) {
 }
 int is64(Type *t) { return t->kind == TY_LLONG; }
 int is_pointerish(Type *t) { return t->kind == TY_PTR || t->kind == TY_ARRAY; }
-int is_scalar(Type *t) { return is_integer(t) || t->kind == TY_PTR; }
+int is_flonum(Type *t) { return t->kind == TY_FLOAT; }
+int is_scalar(Type *t) { return is_integer(t) || is_flonum(t) || t->kind == TY_PTR; }
+int is8(Type *t) { return (is_integer(t) || is_flonum(t)) && t->size == 8; }
+static int is_arith(Type *t) { return is_integer(t) || is_flonum(t); }
 
 /* ------------------------------------------------------------ helpers */
 
@@ -243,18 +248,6 @@ static int is_typename(Token *t) {
 
 static int align_to(int n, int a) { return (n + a - 1) / a * a; }
 
-static int has_float(Type *t) {
-    while (t->kind == TY_ARRAY || t->kind == TY_PTR) {
-        if (t->kind == TY_PTR) return 0;     /* a pointer to double is fine */
-        t = t->base;
-    }
-    return t->kind == TY_FLOAT;
-}
-
-static void no_float(Type *t, Token *tok) {
-    if (has_float(t)) error_tok(tok, "floating point is not supported");
-}
-
 /* GNU attributes: __attribute__((a, b(args), ...)). All are ignored except
  * aligned(n), whose largest n is left in pending_align for the declaration
  * that reads it, and packed, which is refused (it would change layouts). */
@@ -358,7 +351,6 @@ static Type *struct_decl(int is_union) {
                 mt = array_of(mt->base, 0);       /* flexible array member */
             }
             if (!mt->complete) error_tok(name, "member of incomplete type");
-            no_float(mt, name);
             Member *m = calloc(1, sizeof(Member));
             m->name = name ? ident_name(name) : 0;
             m->ty = mt;
@@ -440,12 +432,11 @@ static Type *declspec(VarAttr *attr) {
             continue;
         }
         if (equal(t, "float") || equal(t, "double")) {
-            /* Accepted so that headers can declare functions that take or
-             * return them; any use is refused (no_float()). */
-            if (counter & ~LONG) error_tok(t, "invalid type");
+            if (counter == LONG) error_tok(t, "long double is not supported");
+            if (counter) error_tok(t, "invalid type");
             pos++;
             counter = OTHER;
-            ty = new_type(TY_FLOAT, equal(t, "float") ? 4 : 8, equal(t, "float") ? 4 : 8);
+            ty = equal(t, "float") ? ty_float : ty_double;
             continue;
         }
         Type *td = find_typedef(t);
@@ -602,6 +593,10 @@ static Type *promote(Type *t) {
 }
 
 static Type *common_type(Type *a, Type *b) {
+    if (is_flonum(a) || is_flonum(b)) {
+        if ((is_flonum(a) && a->size == 8) || (is_flonum(b) && b->size == 8)) return ty_double;
+        return ty_float;
+    }
     a = promote(a);
     b = promote(b);
     if (is64(a) || is64(b)) {
@@ -636,7 +631,9 @@ static Node *new_binary(int kind, Node *l, Node *r, Token *tok) {
 
 /* Arithmetic on two integers in their common type. */
 static Node *arith(int kind, Node *l, Node *r, Token *tok) {
-    if (!is_integer(l->ty) || !is_integer(r->ty)) error_tok(tok, "invalid operands");
+    int fl_ok = kind == ND_ADD || kind == ND_SUB || kind == ND_MUL || kind == ND_DIV;
+    if (fl_ok ? !is_arith(l->ty) || !is_arith(r->ty) : !is_integer(l->ty) || !is_integer(r->ty))
+        error_tok(tok, "invalid operands");
     Type *t = common_type(l->ty, r->ty);
     Node *n = new_binary(kind, new_cast(l, t), new_cast(r, t), tok);
     n->ty = t;
@@ -644,7 +641,7 @@ static Node *arith(int kind, Node *l, Node *r, Token *tok) {
 }
 
 static Node *new_add(Node *l, Node *r, Token *tok) {
-    if (is_integer(l->ty) && is_integer(r->ty)) return arith(ND_ADD, l, r, tok);
+    if (is_arith(l->ty) && is_arith(r->ty)) return arith(ND_ADD, l, r, tok);
     if (is_pointerish(r->ty) && is_integer(l->ty)) {
         Node *t = l;
         l = r;
@@ -660,7 +657,7 @@ static Node *new_add(Node *l, Node *r, Token *tok) {
 }
 
 static Node *new_sub(Node *l, Node *r, Token *tok) {
-    if (is_integer(l->ty) && is_integer(r->ty)) return arith(ND_SUB, l, r, tok);
+    if (is_arith(l->ty) && is_arith(r->ty)) return arith(ND_SUB, l, r, tok);
     if (is_pointerish(l->ty) && is_integer(r->ty)) {
         Type *pt = decay(l->ty);
         int sz = pt->base->kind == TY_VOID ? 1 : pt->base->size;
@@ -684,7 +681,7 @@ static Node *new_sub(Node *l, Node *r, Token *tok) {
 
 static Node *compare(int kind, Node *l, Node *r, Token *tok) {
     Node *n;
-    if (is_integer(l->ty) && is_integer(r->ty)) {
+    if (is_arith(l->ty) && is_arith(r->ty)) {
         Type *t = common_type(l->ty, r->ty);
         n = new_binary(kind, new_cast(l, t), new_cast(r, t), tok);
     } else {
@@ -1185,7 +1182,6 @@ static Node *declaration(Type *base, VarAttr *attr) {
         Type *ty = declarator(base, &name);
         if (!name) error_tok(TOK, "a variable needs a name");
         if (ty->kind == TY_VOID) error_tok(name, "variable of type void");
-        if (ty->kind != TY_FUNC) no_float(ty, name);
         if (ty->kind == TY_FUNC || attr->is_extern) {
             /* a function or extern declared inside a function */
             VarScope *g = 0;
@@ -1291,7 +1287,9 @@ static Node *assign(void) {
             a->rhs = sz == 1 ? new_cast(r, promote(r->ty)) : arith(ND_MUL, r, new_num(sz, tok), tok);
             a->functy = n->ty;
         } else {
-            if (!is_integer(n->ty) || !is_integer(r->ty)) error_tok(tok, "invalid operands");
+            int fl_ok = k == ND_ADD || k == ND_SUB || k == ND_MUL || k == ND_DIV;
+            if (fl_ok ? !is_arith(n->ty) || !is_arith(r->ty) : !is_integer(n->ty) || !is_integer(r->ty))
+                error_tok(tok, "invalid operands");
             if (k == ND_SHL || k == ND_SHR) {
                 a->functy = promote(n->ty);
                 a->rhs = new_cast(r, promote(r->ty));
@@ -1317,7 +1315,7 @@ static Node *conditional(void) {
     Node *n = new_node(ND_COND, tok);
     n->cond = to_bool(c);
     Type *ta = decay(a->ty), *tb2 = decay(b->ty);
-    if (is_integer(ta) && is_integer(tb2)) {
+    if (is_arith(ta) && is_arith(tb2)) {
         Type *t = common_type(ta, tb2);
         a = new_cast(a, t);
         b = new_cast(b, t);
@@ -1518,12 +1516,12 @@ static Node *unary(void) {
     Token *tok = TOK;
     if (consume("+")) {
         Node *e = cast();
-        if (!is_integer(e->ty)) error_tok(tok, "unary + of a non-integer");
+        if (!is_arith(e->ty)) error_tok(tok, "unary + of a non-number");
         return new_cast(e, promote(e->ty));
     }
     if (consume("-")) {
         Node *e = cast();
-        if (!is_integer(e->ty)) error_tok(tok, "unary - of a non-integer");
+        if (!is_arith(e->ty)) error_tok(tok, "unary - of a non-number");
         Node *n = new_node(ND_NEG, tok);
         n->ty = promote(e->ty);
         n->lhs = new_cast(e, n->ty);
@@ -1609,6 +1607,11 @@ static Node *member_ref(Node *e, Token *name, Token *tok) {
     return n;
 }
 
+int is_setjmp(char *name) {
+    return !strcmp(name, "setjmp") || !strcmp(name, "_setjmp") || !strcmp(name, "sigsetjmp") ||
+           !strcmp(name, "__sigsetjmp");
+}
+
 static Node *funcall(Node *fn, Token *tok) {
     Type *ft = fn->ty;
     if (ft->kind == TY_PTR && ft->base->kind == TY_FUNC) ft = ft->base;
@@ -1616,11 +1619,10 @@ static Node *funcall(Node *fn, Token *tok) {
     Node *n = new_node(ND_CALL, tok);
     n->lhs = fn;
     n->functy = ft;
+    if (fn->kind == ND_FUNCREF && is_setjmp(fn->name) && cur_fn) cur_fn->calls_setjmp = 1;
     n->ty = ft->ret;
     if (ft->ret->kind == TY_STRUCT || ft->ret->kind == TY_UNION)
         error_tok(tok, "returning a struct by value is not supported");
-    no_float(ft->ret, tok);
-    for (int i = 0; i < ft->nparams; i++) no_float(ft->params[i], tok);
     Node head = {0}, *cur = &head;
     int k = 0;
     while (!consume(")")) {
@@ -1630,7 +1632,7 @@ static Node *funcall(Node *fn, Token *tok) {
             error_tok(a->tok, "passing a struct by value is not supported");
         if (k < ft->nparams) a = assign_conv(a, ft->params[k], a->tok);
         else if (!ft->variadic && !ft->old_style) error_tok(a->tok, "too many arguments");
-        else a = new_cast(a, promote(decay(a->ty)));
+        else a = new_cast(a, is_flonum(a->ty) ? ty_double : promote(decay(a->ty)));
         cur = cur->next = a;
         k++;
     }
@@ -1729,7 +1731,9 @@ static Node *primary(void) {
     if (tok->kind == TK_NUM) {
         pos++;
         Node *n = new_num(tok->val, tok);
-        if (tok->is_unsigned & 2) n->ty = (tok->is_unsigned & 1) ? ty_ullong : ty_llong;
+        if (tok->is_unsigned & 4) n->ty = ty_float;
+        else if (tok->is_unsigned & 8) n->ty = ty_double;
+        else if (tok->is_unsigned & 2) n->ty = (tok->is_unsigned & 1) ? ty_ullong : ty_llong;
         else if (tok->is_unsigned & 1) n->ty = ty_uint;
         return n;
     }
@@ -1746,6 +1750,53 @@ static Node *primary(void) {
         Node *n = new_node(ND_VAR, tok);
         n->var = v;
         n->ty = ty;
+        return n;
+    }
+    if (equal(tok, "__builtin_huge_val") || equal(tok, "__builtin_inff") || equal(tok, "__builtin_nanf") ||
+        equal(tok, "__builtin_inf") || equal(tok, "__builtin_nan")) {
+        pos++;
+        expect("(");
+        if (!peek(")")) assign();          /* nan's string: only "" is meant */
+        expect(")");
+        Node *n = new_num(0, tok);
+        if (equal(tok, "__builtin_inff")) { n->ty = ty_float; n->val = 0x7f800000; }
+        else if (equal(tok, "__builtin_nanf")) { n->ty = ty_float; n->val = 0x7fc00000; }
+        else if (equal(tok, "__builtin_nan")) { n->ty = ty_double; n->val = 0x7ff8000000000000LL; }
+        else { n->ty = ty_double; n->val = 0x7ff0000000000000LL; }
+        return n;
+    }
+    if (equal(tok, "__builtin_isnan") || equal(tok, "__builtin_isinf") || equal(tok, "__builtin_isfinite")) {
+        /* these evaluate their argument more than once */
+        pos++;
+        expect("(");
+        int save = pos;
+        Node *x = assign();
+        if (!is_flonum(x->ty)) error_tok(tok, "%.*s of a non-floating value", tok->len, tok->text);
+        expect(")");
+        int end = pos;
+        if (equal(tok, "__builtin_isnan")) {
+            pos = save;
+            Node *y = assign();
+            pos = end;
+            return compare(ND_NE, x, y, tok);
+        }
+        if (equal(tok, "__builtin_isfinite")) {
+            /* x - x is 0 for a finite x, NaN otherwise */
+            pos = save;
+            Node *y = assign();
+            pos = end;
+            return compare(ND_EQ, new_sub(x, y, tok), new_num(0, tok), tok);
+        }
+        Node *inf = new_num(0x7ff0000000000000LL, tok);
+        inf->ty = ty_double;
+        pos = save;
+        Node *y = assign();
+        pos = end;
+        Node *ninf = new_node(ND_NEG, tok);
+        ninf->lhs = inf;
+        ninf->ty = ty_double;
+        Node *n = new_binary(ND_LOGOR, compare(ND_EQ, x, inf, tok), compare(ND_EQ, y, ninf, tok), tok);
+        n->ty = ty_int;
         return n;
     }
     if (equal(tok, "__builtin_va_start")) {
@@ -1829,7 +1880,62 @@ static long long normalize(Type *t, long long v) {
 
 static long long eval2(Node *n, char **label);
 
+/* Floating constants are folded in double, and in float where the type is
+ * float (a float operation done in double and then rounded gives the
+ * float result exactly: a double has more than twice a float's bits). */
+static double bits_to_double(Type *t, long long bits) {
+    if (t->size == 4) {
+        unsigned b = (unsigned)bits;
+        float f;
+        memcpy(&f, &b, 4);
+        return f;
+    }
+    unsigned long long b = (unsigned long long)bits;
+    double d;
+    memcpy(&d, &b, 8);
+    return d;
+}
+
+static long long double_to_bits(Type *t, double d) {
+    if (t->size == 4) {
+        float f = (float)d;
+        unsigned b;
+        memcpy(&b, &f, 4);
+        return b;
+    }
+    unsigned long long b;
+    memcpy(&b, &d, 8);
+    return (long long)b;
+}
+
+static double eval_double(Node *n) {
+    double a, b, r;
+    switch (n->kind) {
+    case ND_NUM: return bits_to_double(n->ty, n->val);
+    case ND_CAST:
+        if (is_flonum(n->lhs->ty)) {
+            r = eval_double(n->lhs);
+        } else {
+            long long v = eval(n->lhs, 0);
+            if (n->lhs->ty->is_unsigned && is64(n->lhs->ty)) r = (double)(unsigned long long)v;
+            else r = (double)v;
+        }
+        return n->ty->size == 4 ? (float)r : r;
+    case ND_ADD: case ND_SUB: case ND_MUL: case ND_DIV:
+        a = eval_double(n->lhs);
+        b = eval_double(n->rhs);
+        r = n->kind == ND_ADD ? a + b : n->kind == ND_SUB ? a - b : n->kind == ND_MUL ? a * b : a / b;
+        return n->ty->size == 4 ? (float)r : r;
+    case ND_NEG: return -eval_double(n->lhs);
+    case ND_COND: return eval(n->cond, 0) ? eval_double(n->then) : eval_double(n->els);
+    case ND_COMMA: return eval_double(n->rhs);
+    }
+    error_tok(n->tok, "not a constant expression");
+    return 0;
+}
+
 static long long eval(Node *n, char **label) {
+    if (is_flonum(n->ty)) return double_to_bits(n->ty, eval_double(n));
     char *l = 0;
     long long v = eval2(n, label ? &l : 0);
     if (l) {
@@ -1845,6 +1951,13 @@ static long long eval2(Node *n, char **label) {
     switch (n->kind) {
     case ND_NUM: return n->val;
     case ND_CAST:
+        if (is_flonum(n->lhs->ty)) {
+            double d = eval_double(n->lhs);
+            if (n->ty->kind == TY_BOOL) return d != 0;
+            if (is64(n->ty) && n->ty->is_unsigned) return (long long)(unsigned long long)d;
+            if (!is64(n->ty) && n->ty->is_unsigned) return (long long)(unsigned)d;
+            return (long long)d;
+        }
         a = eval(n->lhs, label);
         if (label && *label) return a;
         if (n->ty->kind == TY_VOID) return 0;
@@ -1872,10 +1985,18 @@ static long long eval2(Node *n, char **label) {
         b = eval(n->rhs, 0) & (is64(n->ty) ? 63 : 31);
         if (u64) return (long long)((unsigned long long)a >> b);
         return a >> b;      /* a 32-bit unsigned value is normalized non-negative */
-    case ND_EQ: return eval(n->lhs, 0) == eval(n->rhs, 0);
-    case ND_NE: return eval(n->lhs, 0) != eval(n->rhs, 0);
+    case ND_EQ:
+        if (is_flonum(n->lhs->ty)) return eval_double(n->lhs) == eval_double(n->rhs);
+        return eval(n->lhs, 0) == eval(n->rhs, 0);
+    case ND_NE:
+        if (is_flonum(n->lhs->ty)) return eval_double(n->lhs) != eval_double(n->rhs);
+        return eval(n->lhs, 0) != eval(n->rhs, 0);
     case ND_LT:
     case ND_LE:
+        if (is_flonum(n->lhs->ty)) {
+            double x = eval_double(n->lhs), y = eval_double(n->rhs);
+            return n->kind == ND_LT ? x < y : x <= y;
+        }
         a = eval(n->lhs, 0);
         b = eval(n->rhs, 0);
         if (is64(n->lhs->ty) && n->lhs->ty->is_unsigned) {
@@ -1885,7 +2006,9 @@ static long long eval2(Node *n, char **label) {
         return n->kind == ND_LT ? a < b : a <= b;
     case ND_COND: return eval(n->cond, 0) ? eval(n->then, label) : eval(n->els, label);
     case ND_COMMA: eval(n->lhs, 0); return eval(n->rhs, label);
-    case ND_NOT: return !eval(n->lhs, 0);
+    case ND_NOT:
+        if (is_flonum(n->lhs->ty)) return !eval_double(n->lhs);
+        return !eval(n->lhs, 0);
     case ND_BITNOT: return ~eval(n->lhs, 0);
     case ND_NEG: return (long long)(0 - (unsigned long long)eval(n->lhs, 0));
     case ND_LOGAND: return eval(n->lhs, 0) && eval(n->rhs, 0);
@@ -1936,8 +2059,6 @@ static void function_def(Type *ty, Token *name, VarAttr *attr) {
     }
     if (ty->ret->kind == TY_STRUCT || ty->ret->kind == TY_UNION)
         error_tok(name, "returning a struct by value is not supported");
-    no_float(ty->ret, name);
-    for (int i = 0; i < ty->nparams; i++) no_float(ty->params[i], name);
     fn->is_def = 1;
     cur_fn = fn;
     locals = 0;
@@ -1986,7 +2107,6 @@ static void global_var(Type *base, VarAttr *attr) {
             }
             continue;
         }
-        no_float(ty, name);
         VarScope *s = find_var(name);
         Obj *v;
         if (s && s->var && s->depth == 0) {

@@ -190,8 +190,10 @@ static Token *tokenize(char *file, char *p) {
         Token *t;
         char *start = p;
         if ((*p >= '0' && *p <= '9') || (*p == '.' && p[1] >= '0' && p[1] <= '9')) {
+            int hex = start[0] == '0' && (start[1] == 'x' || start[1] == 'X');
             while (is_ident2(*p) || *p == '.' ||
-                   ((*p == '+' || *p == '-') && (p[-1] == 'e' || p[-1] == 'E') && start[0] != '0'))
+                   ((*p == '+' || *p == '-') &&
+                    (hex ? (p[-1] == 'p' || p[-1] == 'P') : (p[-1] == 'e' || p[-1] == 'E'))))
                 p++;
             t = new_token(TK_NUM, start, p - start, file, line);
         } else if (*p == '"' || (*p == 'L' && p[1] == '"')) {
@@ -821,6 +823,43 @@ static Token *preprocess_list(Token *t) {
     return head.next ? head.next : t;
 }
 
+/* A floating constant: a '.', or an exponent (e, or p in hex). */
+static int is_float_literal(Token *t) {
+    int hex = t->len > 1 && t->text[0] == '0' && (t->text[1] == 'x' || t->text[1] == 'X');
+    for (int i = 0; i < t->len; i++) {
+        char c = t->text[i];
+        if (c == '.') return 1;
+        if (!hex && (c == 'e' || c == 'E')) return 1;
+        if (hex && (c == 'p' || c == 'P')) return 1;
+    }
+    return 0;
+}
+
+/* Its value by the C library's strtod (correctly rounded on the host and
+ * in the OS's library), kept as the bits of a double, or of a float with
+ * an f suffix. */
+static void float_literal(Token *t) {
+    char *text = strndup_(t->text, t->len);
+    char *end;
+    double d = strtod(text, &end);
+    int is_f = 0;
+    if (*end == 'f' || *end == 'F') { is_f = 1; end++; }
+    else if (*end == 'l' || *end == 'L') error_tok(t, "long double is not supported");
+    if (*end) error_tok(t, "bad floating constant");
+    if (is_f) {
+        float f = (float)d;
+        unsigned bits;
+        memcpy(&bits, &f, 4);
+        t->val = bits;
+        t->is_unsigned = 4;
+    } else {
+        unsigned long long bits;
+        memcpy(&bits, &d, 8);
+        t->val = (long long)bits;
+        t->is_unsigned = 8;
+    }
+}
+
 static void convert_tokens(Token *t) {
     int cap = 1024;
     toks = malloc(sizeof(Token) * cap);
@@ -834,7 +873,9 @@ static void convert_tokens(Token *t) {
             for (int i = 0; keywords[i]; i++)
                 if (is(t, keywords[i])) t->kind = TK_KEYWORD;
         }
-        if (t->kind == TK_NUM) {
+        if (t->kind == TK_NUM && is_float_literal(t)) {
+            float_literal(t);
+        } else if (t->kind == TK_NUM) {
             /* Read by hand rather than with strtoull, so that rcc needs
              * no more of a C library than the OS's has. */
             char *p = t->text, *end = t->text + t->len;

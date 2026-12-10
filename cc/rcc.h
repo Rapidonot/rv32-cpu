@@ -23,7 +23,8 @@ struct Token {
     char *text;          /* the spelling (identifiers, punctuators, keywords) */
     int len;
     long long val;       /* TK_NUM, TK_CHAR */
-    int is_unsigned;     /* TK_NUM: bit 0 unsigned, bit 1 long long */
+    int is_unsigned;     /* TK_NUM: bit 0 unsigned, bit 1 long long, bit 2 float, bit 3 double
+                            (val then holds the bits) */
     char *str;           /* TK_STR: the bytes, escapes resolved */
     int str_len;         /* without the terminating zero */
     char *file;
@@ -44,7 +45,7 @@ void define_macro(char *name, char *body);
 /* ---- types ---- */
 enum { TY_VOID, TY_BOOL, TY_CHAR, TY_SHORT, TY_INT, TY_LLONG, TY_PTR, TY_ARRAY,
        TY_STRUCT, TY_UNION, TY_FUNC, TY_ENUM,
-       TY_FLOAT };          /* float and double: only in prototypes (see parse.c) */
+       TY_FLOAT };          /* float (size 4) and double (size 8), soft-float */
 
 typedef struct Type Type;
 typedef struct Member Member;
@@ -73,7 +74,7 @@ struct Type {
 };
 
 extern Type *ty_void, *ty_bool, *ty_char, *ty_schar, *ty_uchar, *ty_short,
-    *ty_ushort, *ty_int, *ty_uint, *ty_llong, *ty_ullong;
+    *ty_ushort, *ty_int, *ty_uint, *ty_llong, *ty_ullong, *ty_float, *ty_double;
 
 Type *pointer_to(Type *base);
 Type *array_of(Type *base, int len);
@@ -81,6 +82,8 @@ int is_integer(Type *t);
 int is_pointerish(Type *t);   /* pointer or array */
 int is_scalar(Type *t);
 int is64(Type *t);            /* long long */
+int is_flonum(Type *t);       /* float or double */
+int is8(Type *t);             /* a scalar of 8 bytes: long long or double (in a0:a1) */
 
 /* ---- syntax tree ---- */
 enum {
@@ -145,6 +148,8 @@ struct Obj {
     Obj *locals;
     Node *body;
     int stack_size;
+    int calls_setjmp;    /* function: calls setjmp (gen.c keeps a save area) */
+    int setjmp_save;     /* its offset from fp */
     int va_area;         /* variadic: where the first unnamed argument is, from fp - 32 */
     char *asm_name;      /* static locals get a unique name */
 };
@@ -160,6 +165,7 @@ struct Reloc {
 extern Obj *globals;
 
 Obj *parse(void);
+int is_setjmp(char *name);
 void codegen(Obj *prog, FILE *out);
 
 /* ---- errors ---- */
