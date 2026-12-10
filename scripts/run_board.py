@@ -77,7 +77,9 @@ def pause(cycles):
 
 FALLBACKS = {"banks": 1, "lut": 2, "slow": 3, "demo": 4,      # FALLBACK in tb/tb_board.v
              "chip": 2,     # the chip (asic/chip_top.v, make chip): tn9k_lut's SoC, gate level only
-             "chip_layout": 2}  # the same chip's netlist after layout (make chip-layout)
+             "chip_layout": 2,  # the same chip's netlist after layout (make chip-layout)
+             "chip2": 2,        # the chip with the GPU (asic/chip2_top.v, make chip2): RTL or netlist
+             "chip2_layout": 2}  # its netlist after layout
 DEMO_RAM_BYTES, DEMO_BOOT_AW = 4096 * 4, 12   # RAM_WORDS, BOOT_AW in tn9k_demo.v
 LUT_RAM_BYTES = 512         # RAM_WORDS of tn9k_lut in fpga/tangnano9k/tn9k_fallbacks.v
 
@@ -175,7 +177,9 @@ def main():
                          "of RAM: use --test quick, which loads only sw/tiny. 'demo' is the board "
                          "demo (tn9k_demo.v), which has no bootloader: only --test session. 'chip' is "
                          "the GF180 netlist of asic/chip_top.v (make chip): --sim gate --test quick; "
-                         "'chip_layout' the same chip's netlist after layout (make chip-layout)")
+                         "'chip_layout' the same chip's netlist after layout (make chip-layout). 'chip2' the chip "
+                         "with the GPU (asic/chip2_top.v, make chip2), as RTL (--sim verilator) or "
+                         "netlist (--sim gate); 'chip2_layout' its netlist after layout")
     ap.add_argument("--max-cycles", type=int, default=80_000_000)
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
@@ -268,7 +272,7 @@ def main():
         seen = "; 2 frames decoded from the HDMI pins have the mode's timing and the expected pictures"
     what = {"verilator": "RTL, Verilator", "iverilog": "RTL, Icarus",
             "gate": "netlist after synthesis, Verilator"}[a.sim]
-    if a.fallback == "chip_layout":
+    if a.fallback in ("chip_layout", "chip2_layout"):
         what = "netlist after layout, Verilator"
     which = " with HDMI," if a.video else f", fallback '{a.fallback}'," if a.fallback else ","
     label = f"Board{which} {a.test} bootloader test ({what})"

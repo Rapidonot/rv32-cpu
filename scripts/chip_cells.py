@@ -95,6 +95,16 @@ def check(names, cells, ours, pdk_dir, work):
     for k, n in enumerate(names):
         c = cells[n]
         ins, outs = c["inputs"], list(c["outputs"])
+        if not ins:
+            # A tie cell (tieh, tiel): no inputs, a constant to compare.
+            for side in ("a", "b"):
+                for o in outs:
+                    tb.append(f"wire {side}{k}_{o};")
+            tb.append(f"{n} a{k} (" + ", ".join(f".{o}(a{k}_{o})" for o in outs) + ");")
+            tb.append(f"pdk_{n} b{k} (" + ", ".join(f".{o}(b{k}_{o})" for o in outs) + ");")
+            cmp = " || ".join(f"a{k}_{o} !== b{k}_{o}" for o in outs)
+            stim.append(f"  #1; if ({cmp}) begin errors = errors + 1; if (errors < 6) $display(\"MISMATCH {n}\"); end")
+            continue
         tb.append(f"reg [{len(ins) - 1}:0] i{k};")
         for side in ("a", "b"):
             for o in outs:

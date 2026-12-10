@@ -1,6 +1,7 @@
 # layout.tcl - the chip's layout with OpenROAD (make chip-layout, docs/CHIP.md):
 # floorplan, power grid, placement, clock tree, routing, parasitics and timing.
-# Reads the netlist of `make chip` (build/chip/chip_synth.v). Settings follow
+# Reads the netlist of `make chip` (build/chip/chip_synth.v), or with TOP,
+# NETLIST and REGIONS the second chip's (make chip2-layout). Settings follow
 # the PDK's own OpenLane configuration for these cells
 # (libs.tech/openlane/config.tcl and gf180mcu_fd_sc_mcu7t5v0/config.tcl).
 #
@@ -26,7 +27,7 @@ read_liberty -corner tt $ref/lib/${lib}__tt_025C_5v00.lib
 read_liberty -corner ss $ref/lib/${lib}__ss_125C_4v50.lib
 read_liberty -corner ff $ref/lib/${lib}__ff_n40C_5v50.lib
 read_verilog $::env(NETLIST)
-link_design chip_top
+link_design [expr {[info exists ::env(TOP)] ? $::env(TOP) : "chip_top"}]
 
 create_clock -name clk -period $period [get_ports clk]
 set_clock_uncertainty 0.25 [get_clocks clk]
@@ -78,6 +79,11 @@ add_pdn_stripe -grid grid -layer Metal5 -width 1.6 -pitch 153.18 -offset 16.65 -
 add_pdn_connect -grid grid -layers {Metal1 Metal4}
 add_pdn_connect -grid grid -layers {Metal4 Metal5}
 pdngen
+
+# Regions for the blocks, if the chip has them (asic/regions2.tcl).
+if {[info exists ::env(REGIONS)]} {
+    source $::env(REGIONS)
+}
 
 # ---- placement -----------------------------------------------------------
 stage placement

@@ -161,7 +161,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip-layout chip-layout-selftest chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-memlat ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip-layout chip-layout-selftest chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-memlat ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -907,6 +907,33 @@ chip: ref
 	python3 scripts/chip_expected.py
 	python3 scripts/run_board.py --sim gate --fallback chip --test load --prog chipcheck --march rv32imac --max-cycles 3000000
 	python3 scripts/chip_report.py
+
+# The second chip (roadmap X6, docs/CHIP.md, "The second chip"): the
+# pipeline core and the GPU (asic/chip2_top.v, SOC_GPU), synthesized to
+# GF180MCU cells with the core, the GPU, the RAM and the video device kept
+# as blocks of their own (asic/synth2.ys). sw/chip2gpu has the GPU draw and
+# prints the picture read back through the bus; its output must be the
+# reference model's, on the RTL and on the netlist. About 15 minutes.
+CHIP2_SRC := $(RTL) soc/rv32_soc.v soc/soc_bootrom.v soc/soc_bootrom_logic.v soc/soc_ram.v soc/soc_ram_banks.v soc/soc_ram_lut.v soc/soc_timer.v soc/soc_uart.v soc/soc_video.v $(GPU_RTL)
+chip2: ref
+	python3 scripts/chip_pdk.py
+	python3 -c "import sys; sys.path.insert(0, 'scripts'); import build_boot, pathlib; build_boot.build(1024, 8, pathlib.Path('$(BUILD)/boot-chip2'))"
+	python3 scripts/chip2_expected.py
+	@mkdir -p $(BUILD)/chip2 $(BUILD)/sim_board_chip2 $(BUILD)/sim_board_chip2_gate
+	rm -f $(BUILD)/sim_board_chip2/Vtb_board
+	verilator --cc --exe -O2 -Wall -Wno-fatal -DSOC_GPU --top-module tb_board -GFALLBACK=2 -Mdir $(BUILD)/sim_board_chip2 -o Vtb_board \
+		tb/tb_board.v tb/chip2_shim.v asic/chip2_top.v $(CHIP2_SRC) $(abspath tb/sim_board.cpp) > $(BUILD)/sim_board_chip2/verilate.log 2>&1 || (tail -30 $(BUILD)/sim_board_chip2/verilate.log; exit 1)
+	$(MAKE) -s -C $(BUILD)/sim_board_chip2 -f Vtb_board.mk -j $(NPROC) > $(BUILD)/sim_board_chip2/compile.log 2>&1 || (tail -30 $(BUILD)/sim_board_chip2/compile.log; exit 1)
+	python3 scripts/run_board.py --sim verilator --fallback chip2 --test load --prog chip2gpu --march rv32imac --max-cycles 6000000
+	$(BUILD)/fpga-venv/bin/yowasp-yosys -q -l $(BUILD)/chip2/yosys.log asic/synth2.ys > $(BUILD)/chip2/yosys.out 2>&1 || (tail -20 $(BUILD)/chip2/yosys.log; exit 1)
+	python3 scripts/chip_cells.py --lib $(CHIP_LIB)/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib --netlist $(BUILD)/chip2/chip2_synth.v --out $(BUILD)/chip2/cells.v --check $(CHIP_LIB)/verilog
+	rm -f $(BUILD)/sim_board_chip2_gate/Vtb_board
+	verilator --cc --exe -O2 -Wno-fatal -Wno-lint -Wno-style --top-module tb_board -GFALLBACK=2 -Mdir $(BUILD)/sim_board_chip2_gate -o Vtb_board \
+		tb/tb_board.v tb/chip2_shim.v $(BUILD)/chip2/chip2_synth.v $(BUILD)/chip2/cells.v $(abspath tb/sim_board.cpp) > $(BUILD)/sim_board_chip2_gate/verilate.log 2>&1 || (tail -30 $(BUILD)/sim_board_chip2_gate/verilate.log; exit 1)
+	$(MAKE) -s -C $(BUILD)/sim_board_chip2_gate -f Vtb_board.mk -j $(NPROC) > $(BUILD)/sim_board_chip2_gate/compile.log 2>&1 || (tail -30 $(BUILD)/sim_board_chip2_gate/compile.log; exit 1)
+	python3 scripts/run_board.py --sim gate --fallback chip2 --test quick --max-cycles 3000000
+	python3 scripts/run_board.py --sim gate --fallback chip2 --test load --prog chip2gpu --march rv32imac --max-cycles 6000000
+	python3 scripts/chip2_report.py
 
 # The layout flow's self-test (in the gate, about 2 minutes): asic/selftest.v,
 # a small block, through the same synthesis steps, asic/layout.tcl, the GDS,

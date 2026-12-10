@@ -1,0 +1,43 @@
+# synth2.ys - synthesis of the second chip (asic/chip2_top.v: the CPU and
+# the GPU) to GF180MCU standard cells (make chip2, docs/CHIP.md). As
+# asic/synth.ys, but SOC_GPU is defined and four blocks keep their own
+# module, so that the layout can place each in a region of its own and the
+# die picture can name them from the netlist: the core, the GPU (with its
+# depth buffer), the RAM, and the video device (with the framebuffer).
+# Everything else (the bus, the ROM, the UART, timer, GPIO, reset) is the
+# top level.
+read_verilog -DSOC_GPU -defer rtl/rv32_alu.v rtl/rv32_cexpand.v rtl/rv32_core.v rtl/rv32_csr.v rtl/rv32_decode.v rtl/rv32_fetch.v rtl/rv32_mmu.v rtl/rv32_muldiv.v rtl/rv32_pmp.v rtl/rv32_pmp_match.v
+read_verilog -DSOC_GPU -defer soc/rv32_soc.v soc/soc_bootrom.v soc/soc_bootrom_logic.v soc/soc_ram.v soc/soc_ram_banks.v soc/soc_ram_lut.v soc/soc_timer.v soc/soc_uart.v soc/soc_video.v gpu/rtl/gpu.v
+read_verilog -DSOC_GPU -defer asic/chip2_top.v
+read_liberty -lib build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib
+hierarchy -top chip2_top
+# The parameterised modules' names begin with $paramod and end with the
+# module's own name.
+setattr -mod -set keep_hierarchy 1 $paramod*rv32_core $paramod*gpu $paramod*soc_ram_lut $paramod*soc_video
+synth -top chip2_top -flatten
+# The generic netlist is written out and read back before the cells are
+# mapped. Mapped straight from memory (as asic/synth.ys does for the first
+# chip, one module), the GPU came out wrong: its triangles' texture
+# coordinates stepped by other amounts than the RTL's, so the textured
+# pixels of sw/chip2gpu differed (PROGRESS.md, 2026-12-10, ninth backup
+# run). The generic netlist itself, and the same mapping applied to it after
+# this round trip, simulate exactly as the RTL does; the cause in memory was
+# not found. The netlist tests of make chip2 are what show the result right.
+write_verilog -noattr build/chip2/chip2_generic.v
+design -reset
+read_verilog build/chip2/chip2_generic.v
+read_liberty -lib build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib
+hierarchy -top chip2_top
+proc
+opt_clean
+dfflibmap -liberty build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib -dont_use *sdff* -dont_use *icgt*
+abc -D 20000 -liberty build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib -dont_use *sdff* -dont_use *icgt* -script asic/abc.script
+opt_clean -purge
+hilomap -singleton -hicell gf180mcu_fd_sc_mcu7t5v0__tieh Z -locell gf180mcu_fd_sc_mcu7t5v0__tiel ZN
+opt_clean
+check -assert
+tee -o build/chip2/stat.txt stat -liberty build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib
+write_verilog -noattr -noexpr build/chip2/chip2_synth.v
+# A flat copy for scripts/chip_sta.py, which reads one module.
+flatten
+write_verilog -noattr -noexpr build/chip2/chip2_flat.v
