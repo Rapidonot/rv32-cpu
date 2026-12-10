@@ -558,7 +558,7 @@ static void gen_function(Obj *f) {
 static void gen_data(Obj *v) {
     char *name = sym(v);
     int size = v->ty->size;
-    int al = v->ty->align;
+    int al = v->ty->align > v->align ? v->ty->align : v->align;
     if (!v->is_static) fprintf(out, "\t.globl %s\n", name);
     if (v->init) {
         fprintf(out, "\t.section %s\n", !strncmp(name, ".L.anon.", 8) ? ".rodata" : ".data");

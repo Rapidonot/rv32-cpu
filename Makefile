@@ -850,15 +850,24 @@ clean:
 # rcc, the project's own C compiler (cc/, docs/CC.md; ROADMAP X2), built
 # for the host. cc-test: every program in tests/cc/ compiled by rcc and by
 # gcc, both run on the reference model as the SoC, must print the same;
-# every program in tests/cc/errors/ must be refused with its message.
+# every program in tests/cc/errors/ must be refused with its message; and
+# the operating system's shell sessions (scripts/os_session.py) must pass
+# with os/bin's programs compiled by rcc; and rcc compiled by rcc, run as a
+# program of the OS, must turn every test program into the same assembly
+# as the host's rcc (scripts/cc_self_test.py).
 # cc-mutants (not in check): every deliberate bug in tests/cc_mutants.txt,
 # put into a copy of cc/, must make cc-test fail.
 $(BUILD)/cc/rcc: cc/rcc.h cc/lex.c cc/parse.c cc/gen.c cc/main.c
 	@mkdir -p $(BUILD)/cc
 	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -o $@ cc/lex.c cc/parse.c cc/gen.c cc/main.c
+# RCC_SKIP: the programs of os/bin that rcc cannot compile yet (libtest:
+# floating point; gputest and lamps: 64-bit integers, through gpu_cmd.h).
+RCC_SKIP := libtest,gputest,lamps
 cc-test: ref $(BUILD)/cc/rcc
 	python3 scripts/cc_mutants.py --check
 	python3 scripts/cc_test.py
+	python3 scripts/os_session.py --rcc $(BUILD)/cc/rcc --rcc-skip $(RCC_SKIP)
+	python3 scripts/cc_self_test.py
 cc-mutants: ref
 	python3 scripts/cc_mutants.py
 

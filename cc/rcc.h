@@ -43,7 +43,8 @@ void define_macro(char *name, char *body);
 
 /* ---- types ---- */
 enum { TY_VOID, TY_BOOL, TY_CHAR, TY_SHORT, TY_INT, TY_PTR, TY_ARRAY,
-       TY_STRUCT, TY_UNION, TY_FUNC, TY_ENUM };
+       TY_STRUCT, TY_UNION, TY_FUNC, TY_ENUM,
+       TY_FLOAT };          /* float and double: only in prototypes (see parse.c) */
 
 typedef struct Type Type;
 typedef struct Member Member;
@@ -132,6 +133,7 @@ struct Obj {
     int is_extern;
     int is_def;          /* global: defined here (storage emitted) */
     int is_func;
+    int align;           /* global: alignment asked for by __attribute__((aligned)) */
     /* global initial value: bytes plus relocations */
     unsigned char *init;
     struct Reloc *relocs;

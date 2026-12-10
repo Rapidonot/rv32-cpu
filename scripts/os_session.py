@@ -172,10 +172,16 @@ def main():
     ap.add_argument("--update", action="store_true")
     ap.add_argument("--fail-fast", action="store_true")
     ap.add_argument("-v", action="store_true")
+    ap.add_argument("--rcc", help="compile os/bin with this rcc (scripts/cc_os_test.py)")
+    ap.add_argument("--rcc-skip", default="", help="programs left to gcc with --rcc, comma-separated")
     a = ap.parse_args()
 
     try:
-        hexf, _ = run_os.build("init")
+        if a.rcc:
+            hexf, _ = run_os.build("init", out=run_os.OUTDIR / "init-rcc", rcc=a.rcc,
+                                   rcc_skip=[x for x in a.rcc_skip.split(",") if x])
+        else:
+            hexf, _ = run_os.build("init")
     except run_os.BuildError as e:
         sys.exit(f"error: {e}")
     diskdir = run_os.OS / "tests/disk"

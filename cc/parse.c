@@ -228,6 +228,7 @@ static int is_typename(Token *t) {
                          "struct", "union", "enum", "typedef", "static", "extern", "const",
                          "volatile", "register", "auto", "inline", "restrict", "__restrict",
                          "__inline", "__inline__", "float", "double", 0};
+    if (equal(t, "__attribute__")) return 1;
     if (t->kind == TK_KEYWORD) {
         for (int i = 0; kw[i]; i++)
             if (equal(t, kw[i])) return 1;
@@ -238,8 +239,59 @@ static int is_typename(Token *t) {
 
 static int align_to(int n, int a) { return (n + a - 1) / a * a; }
 
+static int has_float(Type *t) {
+    while (t->kind == TY_ARRAY || t->kind == TY_PTR) {
+        if (t->kind == TY_PTR) return 0;     /* a pointer to double is fine */
+        t = t->base;
+    }
+    return t->kind == TY_FLOAT;
+}
+
+static void no_float(Type *t, Token *tok) {
+    if (has_float(t)) error_tok(tok, "floating point is not supported");
+}
+
+/* GNU attributes: __attribute__((a, b(args), ...)). All are ignored except
+ * aligned(n), whose largest n is left in pending_align for the declaration
+ * that reads it, and packed, which is refused (it would change layouts). */
+static int pending_align;
+
+static void attributes(void) {
+    while (peek("__attribute__")) {
+        pos++;
+        expect("(");
+        expect("(");
+        while (!consume(")")) {
+            if (consume(",")) continue;
+            Token *name = TOK;
+            if (name->kind != TK_IDENT && name->kind != TK_KEYWORD) error_tok(name, "expected an attribute");
+            pos++;
+            if (equal(name, "packed") || equal(name, "__packed__")) error_tok(name, "packed is not supported");
+            if ((equal(name, "aligned") || equal(name, "__aligned__")) && peek("(")) {
+                pos++;
+                int a = (int)const_expr();
+                expect(")");
+                if (a <= 0 || (a & (a - 1))) error_tok(name, "alignment must be a power of 2");
+                if (a > pending_align) pending_align = a;
+                continue;
+            }
+            if (consume("(")) {
+                int d = 1;
+                while (d) {
+                    if (TOK->kind == TK_EOF) error_tok(name, "unbalanced attribute");
+                    if (peek("(")) d++;
+                    if (peek(")")) d--;
+                    pos++;
+                }
+            }
+        }
+        expect(")");
+    }
+}
+
 static Type *struct_decl(int is_union) {
     Token *tag = 0;
+    attributes();
     if (TOK->kind == TK_IDENT) tag = &toks[pos++];
     if (tag && !peek("{")) {
         TagScope *s = find_tag(tag);
@@ -302,6 +354,7 @@ static Type *struct_decl(int is_union) {
                 mt = array_of(mt->base, 0);       /* flexible array member */
             }
             if (!mt->complete) error_tok(name, "member of incomplete type");
+            no_float(mt, name);
             Member *m = calloc(1, sizeof(Member));
             m->name = name ? ident_name(name) : 0;
             m->ty = mt;
@@ -364,6 +417,10 @@ static Type *declspec(VarAttr *attr) {
     int counter = 0;
     while (is_typename(TOK)) {
         Token *t = TOK;
+        if (equal(t, "__attribute__")) {
+            attributes();
+            continue;
+        }
         if (equal(t, "typedef") || equal(t, "static") || equal(t, "extern")) {
             if (!attr) error_tok(t, "storage class not allowed here");
             if (equal(t, "typedef")) attr->is_typedef = 1;
@@ -378,7 +435,15 @@ static Type *declspec(VarAttr *attr) {
             pos++;
             continue;
         }
-        if (equal(t, "float") || equal(t, "double")) error_tok(t, "floating point is not supported");
+        if (equal(t, "float") || equal(t, "double")) {
+            /* Accepted so that headers can declare functions that take or
+             * return them; any use is refused (no_float()). */
+            if (counter & ~LONG) error_tok(t, "invalid type");
+            pos++;
+            counter = OTHER;
+            ty = new_type(TY_FLOAT, equal(t, "float") ? 4 : 8, equal(t, "float") ? 4 : 8);
+            continue;
+        }
         Type *td = find_typedef(t);
         if (equal(t, "struct") || equal(t, "union") || equal(t, "enum") || td) {
             if (counter) break;
@@ -505,8 +570,11 @@ static Type *declarator(Type *ty, Token **name) {
         return ty;
     }
     *name = 0;
-    if (TOK->kind == TK_IDENT) *name = &toks[pos++];
-    return type_suffix(ty);
+    attributes();
+    if (TOK->kind == TK_IDENT && !peek("__attribute__")) *name = &toks[pos++];
+    ty = type_suffix(ty);
+    attributes();
+    return ty;
 }
 
 static Type *abstract_declarator(Type *ty) {
@@ -1108,6 +1176,7 @@ static Node *declaration(Type *base, VarAttr *attr) {
         Type *ty = declarator(base, &name);
         if (!name) error_tok(TOK, "a variable needs a name");
         if (ty->kind == TY_VOID) error_tok(name, "variable of type void");
+        if (ty->kind != TY_FUNC) no_float(ty, name);
         if (ty->kind == TY_FUNC || attr->is_extern) {
             /* a function or extern declared inside a function */
             VarScope *g = 0;
@@ -1541,6 +1610,8 @@ static Node *funcall(Node *fn, Token *tok) {
     n->ty = ft->ret;
     if (ft->ret->kind == TY_STRUCT || ft->ret->kind == TY_UNION)
         error_tok(tok, "returning a struct by value is not supported");
+    no_float(ft->ret, tok);
+    for (int i = 0; i < ft->nparams; i++) no_float(ft->params[i], tok);
     Node head = {0}, *cur = &head;
     int k = 0;
     while (!consume(")")) {
@@ -1829,6 +1900,8 @@ static void function_def(Type *ty, Token *name, VarAttr *attr) {
     }
     if (ty->ret->kind == TY_STRUCT || ty->ret->kind == TY_UNION)
         error_tok(name, "returning a struct by value is not supported");
+    no_float(ty->ret, name);
+    for (int i = 0; i < ty->nparams; i++) no_float(ty->params[i], name);
     fn->is_def = 1;
     cur_fn = fn;
     locals = 0;
@@ -1858,7 +1931,10 @@ static void global_var(Type *base, VarAttr *attr) {
         if (!first && !consume(",")) error_tok(TOK, "expected ',' or ';'");
         first = 0;
         Token *name = 0;
+        int align0 = pending_align;
         Type *ty = declarator(base, &name);
+        int align = pending_align;
+        pending_align = align0;
         if (!name) error_tok(TOK, "a variable needs a name");
         if (attr->is_typedef) {
             push_scope(ident_name(name))->type_def = ty;
@@ -1874,6 +1950,7 @@ static void global_var(Type *base, VarAttr *attr) {
             }
             continue;
         }
+        no_float(ty, name);
         VarScope *s = find_var(name);
         Obj *v;
         if (s && s->var && s->depth == 0) {
@@ -1883,6 +1960,7 @@ static void global_var(Type *base, VarAttr *attr) {
             v = new_gvar(ident_name(name), ty);
         }
         if (attr->is_static) v->is_static = 1;
+        if (align > v->align) v->align = align;
         if (attr->is_extern && !peek("=")) {
             if (!v->is_def) v->is_extern = 1;
             continue;
@@ -1905,6 +1983,7 @@ Obj *parse(void) {
     push_scope("__builtin_va_list")->type_def = pointer_to(ty_char);
     while (TOK->kind != TK_EOF) {
         VarAttr attr = {0};
+        pending_align = 0;
         Type *base = declspec(&attr);
         if (consume(";")) continue;
         int save = pos;
