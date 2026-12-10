@@ -559,6 +559,26 @@ caught; `o_early_load_survives`, `o_return_stack_not_restored` and
 the chip's layout; no timeout was counted as a catch (the runner's check
 for that, sixteenth run, is in place).
 
+**Backup run (Opus), 2026-12-10 (eighth): why the two return-stack bugs
+survive, and a correction.** A return the stack does not predict is
+*not* left to the indirect-target table (`id_ind_ok` requires
+`!id_pop`): it is not predicted at all, and is found out when it
+executes. Both bugs survive because **they make the core faster**: on
+`sw/calls`, 182,325 cycles as it is, 184,951 with
+`o_return_stack_not_restored` and 181,167 with `o_returns_not_predicted`
+(memory in the next cycle); the core's own switch `OOO_BP_RAS=0` gives
+Dhrystone 215.9 cycles a run against 235.8, and 359.6 against 401.6 with
+every memory answer three cycles later. The new benchmark `sw/returns`
+(short calls from four sites in turn, whose returns only a return stack
+can predict; in `make bench` with budgets) shows it most: 233,647
+cycles with the stack, 203,322 without. A probe in a scratch copy found
+none of the stack's 19,989 predictions on `returns` wrong, so the cycles
+are lost elsewhere. Passed to the main builder (`REQUESTS.md`, 3); until
+the stack pays, no budget can catch either bug. `sw/returns`' budget does
+catch a stack that predicts wrongly: with calls pushing their own address
+instead of the next one, 255,785 cycles against its budget of 238,319
+(`calls` notices that by 0.5%).
+
 **Backup run (Opus), 2026-12-09: 32 more of the 89 through the runner on
 the core as it is on `claude/dev`, 31 caught, 1 survives.** The runner
 (`--ooo --first -j 1`) was given the 89 that had not been through it, in
@@ -926,6 +946,12 @@ OOO_RETIRE_W=1` now), CoreMark at 40 iterations:
 | + indirect targets | `OOO_BP_TAGE=0` | 465.1 | 341,785 | yes (CoreMark 0.1%; nothing else here has indirect jumps that are not returns) |
 | TAGE alone | `OOO_BP_RAS=0 OOO_BP_IND=0` | 451.2 | 329,180 | |
 | **all three** | the default | **432.2** | **327,023** | **yes: Dhrystone 9.6% fewer cycles, CoreMark 4.9%** |
+
+(Re-measured on the four-wide core of 2026-12-10, memory in the next
+cycle, by the backup builder: without the return stack, `OOO_BP_RAS=0`,
+Dhrystone takes 215.9 cycles a run against 235.8 with it, CoreMark
+187,172 cycles an iteration against 189,542. On the wide core the stack
+is a loss; `REQUESTS.md`, 3.)
 
 With all three, Dhrystone runs at 1.00 cycles per instruction: the
 floor of a core that renames one instruction a cycle.

@@ -126,8 +126,9 @@ def main():
               f"{cycles / instret:.2f} cycles per instruction")
         budget(name, cycles)
     # This project's own: sw/calls (calls and returns around branches that
-    # cannot be predicted; its source says why it exists).
-    for name in ("calls",):
+    # cannot be predicted) and sw/returns (short calls whose returns only a
+    # return stack predicts); their sources say why they exist.
+    for name in ("calls", "returns"):
         result, output, _, problems = run_soc.run_program(
             name, "verilator", max_cycles=50_000_000,
             sim_dir=Path(a.sim_dir) if a.sim_dir else None, march=a.march)

@@ -138,3 +138,58 @@ passes, the RTL fails after 400 million cycles, about 3 minutes). To see
 the overrun line: `build/linux/sim_soc/Vtb_soc +hex=build/linux/linux.hex
 +max_cycles=200000000` with the `+uart_in`, `+uart_idle=2000000` and
 `+uart_prompt=$` arguments `scripts/linux_boot.py` passes.
+
+## 3. The out-of-order core is faster with its return stack switched off (2026-12-10)
+
+Found by the backup builder while writing a benchmark to catch the two
+injected bugs in the return stack that nothing catches
+(`o_return_stack_not_restored`, `o_returns_not_predicted`): **both make
+the core faster**, so no cycle budget can catch them. The core's own
+switch says the same. `scripts/bench.py` on the default four-wide core,
+against the same core built with `VEXTRA="-DOOO_BP_RAS=0"` (cycles;
+Dhrystone a run, CoreMark an iteration; tree at commit 655b136 plus
+`sw/returns`):
+
+| memory | benchmark | return stack on (default) | `OOO_BP_RAS=0` |
+|---|---|---|---|
+| next cycle | Dhrystone | 235.8 (2.413 DMIPS/MHz) | **215.9 (2.636)** |
+| next cycle | CoreMark | 189,542 (5.276/MHz) | **187,172 (5.343)** |
+| next cycle | `calls` | 182,325 | **177,857** |
+| next cycle | `returns` | 233,647 | **203,322** |
+| next cycle, `MUL_FAST=1` | `returns` | 197,885 | **169,430** |
+| 3 cycles later | Dhrystone | 401.6 | **359.6** |
+| 3 cycles later | CoreMark | 220,404 | **215,766** |
+| 3 cycles later | `calls` | 200,923 | **187,929** |
+| 3 cycles later | `returns` | 359,719 | **270,363** |
+
+(`spmv`, `multiply` slightly better without it too; the other rvbench
+programs within a few cycles.) The stack's predictions are not wrong: a
+probe in a scratch copy counted, on `returns` at three cycles of
+latency, 19,989 returns predicted by the stack, **none of them
+mispredicted**, 1 other JALR and 3,999 branches mispredicted (the
+benchmark's unpredictable branch, half of its 8,000 calls of `mid`). So
+the cycles are lost elsewhere while the core runs ahead past correctly
+predicted returns; I did not find where (the design is not mine to
+change). `docs/OOO.md`, "X4: the plan", measured the stack's gain on the
+one-wide core (Dhrystone 478.1 to 465.1); on the wide core it has turned
+into a loss.
+
+`sw/returns` (new, in `make bench` with budgets for `ooo`, `ooo-fast`
+and `ooo-lat3` at today's figures + 2%) is the test: short calls from
+four call sites in turn, whose returns only a return stack can predict.
+**Test that fails without the fix** (not in the gate, which must stay
+green): with the stack doing what it should, `returns` should be
+clearly faster than with `OOO_BP_RAS=0`, e.g. a budget of
+`ooo returns 207388` (the `OOO_BP_RAS=0` figure + 2%), which the core
+today misses by 13%. Once the stack pays, lower the three `returns`
+budgets in `tests/perf_budget.txt` to the new figures; then
+`o_returns_not_predicted` will be caught by them, and probably
+`o_return_stack_not_restored` too (the benchmark's wrong paths push the
+return address of `leaf`).
+
+To reproduce:
+
+    make OOO=1 BUILD=build/ooo sim-soc
+    python3 scripts/bench.py --sim-dir build/ooo/sim_soc --label "return stack on"
+    make OOO=1 BUILD=build/noras VEXTRA=-DOOO_BP_RAS=0 sim-soc
+    python3 scripts/bench.py --sim-dir build/noras/sim_soc --label "OOO_BP_RAS=0"

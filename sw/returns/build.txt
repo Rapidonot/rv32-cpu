@@ -1,0 +1,2 @@
+# mid() and leaf() must stay calls (returns.c says why).
+cflags -O2 -Wall -Wextra -Werror -fno-optimize-sibling-calls
