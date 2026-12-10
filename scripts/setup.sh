@@ -142,12 +142,32 @@ linux_tools() {
         echo "setup: note: LLVM 15, flex, bison, bc or dtc missing; 'make linux' will not work"
 }
 
+# For the chip's layout (ROADMAP X3, make chip-layout and, in the gate, make
+# chip-layout-selftest): KLayout from apt (Ubuntu 24.04: 0.28.16) for the GDS,
+# the design-rule check and LVS with the PDK's decks. OpenROAD itself comes
+# from conda into build/eda (scripts/chip_tools.py), as approved by the owner
+# on 2026-12-10. Magic and Netgen from apt (8.3.105, 1.5.133) were tried and
+# are not used: that Magic is too old for the PDK's technology file.
+chip_tools() {
+    if ! have klayout; then
+        if have apt-get; then
+            local sudo=""
+            [ "$(id -u)" -ne 0 ] && have sudo && sudo="sudo"
+            $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq klayout >/dev/null 2>&1
+        elif have brew; then
+            brew install --cask klayout >/dev/null 2>&1
+        fi
+    fi
+    have klayout || echo "setup: note: klayout missing; 'make chip-layout' will not work"
+}
+
 if [ -z "$(missing)" ]; then
     optional
     formal_tools
     fpga_tools
     web_tools
     linux_tools
+    chip_tools
     echo "setup: all tools present"
     exit 0
 fi
@@ -174,6 +194,7 @@ formal_tools
 fpga_tools
 web_tools
 linux_tools
+chip_tools
 # The January kit's check (scripts/january.py verify, in make check) asks git
 # whether the commit its files were built from is an ancestor of HEAD; in a
 # shallow clone (the cloud machines make one) it cannot know and says no.

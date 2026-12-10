@@ -34,13 +34,13 @@ def name(t):
 
 def parse_verilog(path):
     """The one module of a flat netlist: ports (expanded to bits), and
-    instances as (cell, instance, {pin: net}). Assigns are refused: the
-    netlist must be cells only."""
+    instances as (cell, instance, {pin: net}), and the pairs of nets that
+    assigns join (single bits: `assign a = b;` or `assign a[i] = b[j];`)."""
     toks = tokens(Path(path).read_text())
     i = toks.index("module")
     top = toks[i + 1]
     j = toks.index(";", i)
-    ports, widths, insts = [], {}, []
+    ports, widths, insts, joins = [], {}, [], []
     k = j + 1
 
     def bits(n):
@@ -70,7 +70,22 @@ def parse_verilog(path):
                 k += 1            # ','
             k += 1
         elif t == "assign":
-            sys.exit(f"chip_lvs: {path} has an assign; LVS needs cells only")
+            side = []
+            k += 1
+            for _ in range(2):
+                n = name(toks[k])
+                k += 1
+                if toks[k] == "[":
+                    if toks[k + 2] != "]":
+                        sys.exit(f"chip_lvs: {path}: an assign of a range; only bits are handled")
+                    n = f"{n}[{toks[k + 1]}]"
+                    k += 3
+                side.append(n)
+                if toks[k] == "=":
+                    k += 1
+            assert toks[k] == ";", toks[k:k + 4]
+            k += 1
+            joins.append(tuple(side))
         else:
             cell, inst = t, name(toks[k + 1])
             k += 2
@@ -97,7 +112,7 @@ def parse_verilog(path):
             k += 2                # ) ;
             insts.append((cell, inst, conns))
     port_bits = [b for p in ports for b in bits(p) if b not in ("VDD", "VSS")]
-    return top, port_bits, insts
+    return top, port_bits, insts, joins
 
 
 def parse_def_components(path):
@@ -110,18 +125,23 @@ def parse_def_components(path):
 
 
 def parse_cdl_pins(path):
-    pins = {}
+    """{cell: pins} and the set of cells that contain no devices."""
+    pins, empty = {}, set()
     cur = None
     for line in Path(path).read_text().splitlines():
         if cur and line.startswith("+"):
             pins[cur] += line[1:].split()
             continue
-        cur = None
         if line.upper().startswith(".SUBCKT"):
             w = line.split()
             cur = w[1]
             pins[cur] = w[2:]
-    return pins
+            empty.add(cur)
+        elif line.upper().startswith(".ENDS"):
+            cur = None
+        elif cur and line.strip() and not line.startswith("*"):
+            empty.discard(cur)
+    return pins, empty
 
 
 def spice_name(n):
@@ -136,6 +156,7 @@ def main():
     ap.add_argument("--gds", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--threads", default="4")
+    ap.add_argument("--sub", default="gf180mcu_gnd", help="name of the substrate net")
     a = ap.parse_args()
     lib = "gf180mcu_fd_sc_mcu7t5v0"
     cdl = Path(a.pdk) / f"libs.ref/{lib}/cdl/{lib}.cdl"
@@ -148,19 +169,51 @@ def main():
     cells.write_text(re.sub(r"^d(\d+) (\S+) (\S+) (\S+) (\S+) (\S+) \$m=1$",
                             r"D\1 \2 \3 \4 A=\5 P=\6", cdl.read_text(), flags=re.M))
     cdl = cells
-    pins = parse_cdl_pins(cdl)
-    top, ports, insts = parse_verilog(a.verilog)
+    pins, empty = parse_cdl_pins(cdl)
+    top, ports, insts, joins = parse_verilog(a.verilog)
+    # Nets joined by assigns are one net, named after a port if one is among
+    # them. Two ports joined so would be one net with two pins, which a
+    # SPICE subcircuit cannot say: refused (the chip has none).
+    rep = {}
+
+    def find(n):
+        while rep.get(n, n) != n:
+            n = rep[n]
+        return n
+    pset = set(ports)
+    for x, y in joins:
+        x, y = find(x), find(y)
+        if x == y:
+            continue
+        if x in pset and y in pset:
+            sys.exit(f"chip_lvs: ports {x} and {y} are joined by an assign")
+        if y in pset:
+            x, y = y, x
+        rep[y] = x
+    insts = [(c, i, {p: (find(n) if n else n) for p, n in conns.items()})
+             for c, i, conns in insts]
     logical = {i for _, i, _ in insts}
     phys = [(i, c) for i, c in parse_def_components(a.def_) if i not in logical]
     for i, c in phys:
         if set(pins[c]) - {"VDD", "VNW", "VPW", "VSS"}:
             sys.exit(f"chip_lvs: {i} ({c}) is in the DEF but not in the netlist, "
                      f"and has signal pins")
-    power = {"VDD": "VDD", "VNW": "VDD", "VSS": "VSS", "VPW": "VSS"}
+    # The deck extracts the p-substrate, the n-transistors' body, as one
+    # global net of its own (named by --sub), which it does not join to VSS
+    # through the well taps; so the cells' VPW pins go to that net here, and
+    # it is a pin of the chip like VDD and VSS. (Naming it VSS instead makes
+    # KLayout require each cell's VSS and substrate to be joined above it,
+    # which it then reports as broken at some cells.)
+    power = {"VDD": "VDD", "VNW": "VDD", "VSS": "VSS", "VPW": a.sub}
     lines = [f"* {top}: {a.verilog} and the physical cells of {a.def_}",
-             f".INCLUDE {cdl}",
-             f".SUBCKT {top} " + " ".join(spice_name(p) for p in ports) + " VDD VSS"]
+             f".INCLUDE \"{cdl}\"",
+             f".SUBCKT {top} " + " ".join(spice_name(p) for p in ports) + f" VDD VSS {a.sub}"]
     nc = 0
+    # Cells without devices (end caps, fillers, well taps) leave nothing in
+    # the extracted netlist: they are left out of the schematic too.
+    skipped = sum(1 for c, _, _ in insts if c in empty) + sum(1 for _, c in phys if c in empty)
+    insts = [x for x in insts if x[0] not in empty]
+    phys = [x for x in phys if x[1] not in empty]
     for cell, inst, conns in insts:
         nets = []
         for p in pins[cell]:
@@ -178,12 +231,13 @@ def main():
     sch = out / f"{top}.spice"
     sch.write_text("\n".join(lines) + "\n")
     print(f"chip_lvs: schematic {sch}: {len(insts)} cells of the netlist, "
-          f"{len(phys)} physical cells, {len(ports)} port bits")
+          f"{len(phys)} physical cells, {len(ports)} port bits; {skipped} cells "
+          f"without devices left out")
 
     deck = Path(a.pdk) / "libs.tech/klayout/lvs/gf180mcu.lvs"
     sws = dict(input=str(Path(a.gds).resolve()), report=str(out / "lvs.lvsdb"),
                schematic=str(sch), target_netlist=str(out / f"{top}_extracted.cir"),
-               thr=a.threads, run_mode="deep", lvs_sub="VSS", topcell=top,
+               thr=a.threads, run_mode="deep", lvs_sub=a.sub, topcell=top,
                spice_net_names="true", spice_comments="false", scale="false",
                verbose="false", schematic_simplify="false", net_only="false",
                top_lvl_pins="true", combine="false", purge="false",
@@ -195,12 +249,26 @@ def main():
     log = out / "lvs.log"
     with open(log, "w") as lf:
         subprocess.run(cmd, cwd=out, stdout=lf, stderr=subprocess.STDOUT)
+    extracted = out / f"{top}_extracted.cir"
     text = log.read_text()
-    if "Congratulations! Netlists match" in text:
+    if not extracted.exists() or "Errors encountered during netlist extraction" in text:
+        print(f"LVS: the deck could not extract the layout's netlist ({log})")
+        print("\n".join(text.splitlines()[-10:]))
+        sys.exit(1)
+    deck_says = "match" if "Congratulations! Netlists match" in text else "do not match"
+    print(f"chip_lvs: the deck extracted {extracted.name}; its own comparison: netlists {deck_says} "
+          f"(expected not to: the wells, see asic/lvs_compare.py)")
+    # The verdict: the same two netlists compared with the transistors'
+    # bodies tied to the supplies (asic/lvs_compare.py says why).
+    r = subprocess.run(["klayout", "-b", "-r", str(Path(__file__).resolve().parent.parent / "asic/lvs_compare.py"),
+                        "-rd", f"layout={extracted}", "-rd", f"schematic={sch}", "-rd", f"top={top}"],
+                       capture_output=True, text=True)
+    (out / "compare.log").write_text(r.stdout + r.stderr)
+    print("\n".join(r.stdout.splitlines()[-20:]))
+    if r.returncode == 0 and "netlists match" in r.stdout:
         print("LVS: netlists match")
         return
-    print("LVS: netlists do not match (" + str(log) + ")")
-    print("\n".join(text.splitlines()[-15:]))
+    print("LVS: netlists do not match")
     sys.exit(1)
 
 

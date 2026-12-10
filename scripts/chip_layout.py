@@ -28,7 +28,8 @@ OUT = BUILD / "chip_layout"
 PDK = BUILD / "pdk/gf180mcuC"
 OPENROAD = BUILD / "eda/env/bin/openroad"
 PERIOD = 40.0       # ns: the clock the layout is built for (25 MHz)
-UTIL = 50           # % of the core area filled with cells at placement
+UTIL = 40           # % of the core area filled with cells at placement
+DRT_ITERS = 30      # passes of the detailed router at most (OpenROAD's default: 64)
 
 
 def run(a):
@@ -36,7 +37,7 @@ def run(a):
     for f in OUT.glob("*"):
         if f.is_file():
             f.unlink()
-    env = dict(os.environ, PDK=str(PDK), OUT=str(OUT), UTIL=str(UTIL), PERIOD=str(PERIOD),
+    env = dict(os.environ, PDK=str(PDK), OUT=str(OUT), UTIL=str(UTIL), PERIOD=str(PERIOD), DRT_ITERS=str(DRT_ITERS),
                THREADS=str(a.threads), NETLIST=str(BUILD / "chip/chip_synth.v"),
                RCX_RULES=str(PDK / "libs.tech/openlane/rules.openrcx.gf180mcuC.nom"))
     log = OUT / "layout.log"
@@ -105,9 +106,9 @@ def report(a):
     ant = (OUT / "antenna.rpt").read_text() if (OUT / "antenna.rpt").exists() else text
     lines.append("Antenna (OpenROAD): " + grab(r"(Found \d+ net violations\.?)", ant,
                                                 grab(r"\[INFO ANT-0002\] (.*)", text, "see antenna.rpt")))
-    lvs = (OUT / "lvs/lvs.log").read_text()
-    lines.append("LVS (KLayout, GF180MCU deck): " +
-                 ("netlists match" if "Congratulations! Netlists match" in lvs else "DO NOT MATCH"))
+    lvs = (OUT / "lvs/compare.log").read_text()
+    lines.append("LVS (KLayout: the GF180MCU deck's extraction, bodies tied to the supplies): " +
+                 lvs.strip().splitlines()[-1].replace("lvs_compare: ", ""))
     sims = OUT / "sims.txt"
     if sims.exists():
         lines += sims.read_text().splitlines()

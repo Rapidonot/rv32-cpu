@@ -73,8 +73,8 @@ define_pdn_grid -name grid -voltage_domains CORE -pins {Metal5}
 add_pdn_ring -grid grid -layers {Metal5 Metal4} -widths {1.6 1.6} \
     -spacings {1.7 1.7} -core_offsets {6 6}
 add_pdn_stripe -grid grid -layer Metal1 -width 0.6 -followpins
-add_pdn_stripe -grid grid -layer Metal4 -width 1.6 -pitch 153.6 -offset 16.32
-add_pdn_stripe -grid grid -layer Metal5 -width 1.6 -pitch 153.18 -offset 16.65
+add_pdn_stripe -grid grid -layer Metal4 -width 1.6 -pitch 153.6 -offset 16.32 -extend_to_core_ring
+add_pdn_stripe -grid grid -layer Metal5 -width 1.6 -pitch 153.18 -offset 16.65 -extend_to_core_ring
 add_pdn_connect -grid grid -layers {Metal1 Metal4}
 add_pdn_connect -grid grid -layers {Metal4 Metal5}
 pdngen
@@ -100,7 +100,13 @@ check_placement -verbose
 # ---- routing -------------------------------------------------------------
 stage global_route
 set_routing_layers -signal Metal2-Metal5 -clock Metal2-Metal5
-set_global_routing_layer_adjustment Metal2-Metal5 0.1
+# The global router may count on only part of each layer's tracks, so that
+# the detailed router has room to reach the cells' pins (Metal2 most of all:
+# every pin is reached through it). With 0.1 everywhere the global route had
+# no overflow, but the detailed route kept some 64,000 shorts, mostly on
+# Metal2, after three passes.
+set_global_routing_layer_adjustment Metal2 0.5
+set_global_routing_layer_adjustment Metal3-Metal5 0.3
 global_route -congestion_report_file $out/congestion.rpt
 estimate_parasitics -global_routing
 repair_antennas ${lib}__antenna
@@ -109,9 +115,13 @@ check_placement -verbose
 global_route -congestion_report_file $out/congestion2.rpt
 
 stage detailed_route
+# No wires on Metal1 (the cells' own layer; pins are reached by vias): with
+# Metal1 allowed, KLayout's check found Metal1 spacing violations (M1.2a)
+# next to the cells that the router, which sees only their abstracts, did not.
 set_thread_count $::env(THREADS)
 detailed_route -output_drc $out/route_drc.rpt -output_maze $out/maze.log \
-    -bottom_routing_layer Metal1 -top_routing_layer Metal5 -verbose 1
+    -bottom_routing_layer Metal2 -top_routing_layer Metal5 -verbose 1 \
+    -droute_end_iter $::env(DRT_ITERS)
 write_def $out/routed_nofill.def
 
 stage fill

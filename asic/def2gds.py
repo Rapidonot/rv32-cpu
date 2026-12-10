@@ -26,7 +26,9 @@ ly = pya.Layout()
 ly.dbu = 0.0005
 ly.read(def_in, opt)
 top = ly.top_cell()
-used = {ly.cell(ci).name for ci in top.each_child_cell()}
+# The standard cells (the others are the vias the DEF defines, drawn already).
+used = {ly.cell(ci).name for ci in top.each_child_cell()
+        if ly.cell(ci).name.startswith(lib + "__")}
 
 cells = pya.Layout()
 cells.read(f"{ref}/gds/{lib}.gds")
