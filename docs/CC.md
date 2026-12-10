@@ -38,7 +38,9 @@ array members), typedef, function pointers, variadic functions (defined
 and called), `static` locals, initializers with designators and brace
 elision, compound literals, `goto`, `switch`, `setjmp` (see below),
 string concatenation, GNU
-statement expressions and `__attribute__((aligned(n)))` on globals (other
+statement expressions, `typeof` (also `__typeof__`, `__typeof`; of an
+expression, which is not evaluated, or of a type name;
+`tests/cc/typeof.c`) and `__attribute__((aligned(n)))` on globals (other
 attributes are read and ignored, except `packed`, which is refused because
 it would change layouts silently).
 
@@ -114,8 +116,9 @@ as gcc `-O2`'s; `scripts/cc_test.py` prints both counts.
    writes for it (about 17,000 lines). **And the bootstrap's fixed
    point:** `/bin/rcc`, inside the OS, compiles rcc's own source (with the
    OS's headers, from the disk) and must write exactly the assembly that
-   `/bin/rcc` was itself assembled from: 78,674 lines, equal. The whole
-   session is 1,157 million instructions on a 64 MiB machine (rcc never
+   `/bin/rcc` was itself assembled from: about 79,000 lines, equal. The
+   whole session is 1,195 million instructions (2026-12-10, after
+   `typeof` was added) on a 64 MiB machine (rcc never
    frees memory, and compiling its `parse.c` needs about 8 MiB; on the
    16 MiB machine it ran out and died with a segmentation fault, because
    rcc did not check what `malloc` returns; it does now, and says "out of
@@ -181,8 +184,9 @@ sends every expression through the stack costs against one that keeps
 values in registers. Not built by rcc, with rcc's reason: **Dhrystone**
 (pre-ANSI C: function definitions without a return type and with
 old-style parameter lists, calls of undeclared functions, and its main
-file reads the cycle counter with inline assembly), **qsort** (GNU
-`typeof`) and **rsort** (an `asm` statement). For the rvbench programs
+file reads the cycle counter with inline assembly) and **rsort** (an
+`asm` statement). qsort needed GNU `typeof`, which rcc has had since this
+comparison was first run. For the rvbench programs
 rcc has a `stdatomic.h` (`cc/include`): their shared `util.h` includes
 it for a barrier between harts that these programs never use;
 fetch-and-add there is a plain load and store, atomic only on one hart.

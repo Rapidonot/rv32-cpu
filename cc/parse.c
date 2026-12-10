@@ -222,6 +222,7 @@ typedef struct {
 static Type *declspec(VarAttr *attr);
 static Type *declarator(Type *ty, Token **name);
 static Type *abstract_declarator(Type *ty);
+static Type *typename_(void);
 static Node *assign(void);
 static Node *expr(void);
 static Node *conditional(void);
@@ -238,6 +239,7 @@ static int is_typename(Token *t) {
                          "volatile", "register", "auto", "inline", "restrict", "__restrict",
                          "__inline", "__inline__", "float", "double", 0};
     if (equal(t, "__attribute__")) return 1;
+    if (equal(t, "typeof") || equal(t, "__typeof__") || equal(t, "__typeof")) return 1;
     if (t->kind == TK_KEYWORD) {
         for (int i = 0; kw[i]; i++)
             if (equal(t, kw[i])) return 1;
@@ -437,6 +439,17 @@ static Type *declspec(VarAttr *attr) {
             pos++;
             counter = OTHER;
             ty = equal(t, "float") ? ty_float : ty_double;
+            continue;
+        }
+        if (equal(t, "typeof") || equal(t, "__typeof__") || equal(t, "__typeof")) {
+            /* GNU C (and C23): the type of an expression, which is not
+             * evaluated (its tree is dropped), or of a type name. */
+            if (counter) break;
+            pos++;
+            expect("(");
+            ty = is_typename(TOK) ? typename_() : expr()->ty;
+            expect(")");
+            counter += OTHER;
             continue;
         }
         Type *td = find_typedef(t);
