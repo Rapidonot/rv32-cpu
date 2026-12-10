@@ -4,6 +4,103 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-10 - backup run (Opus), seventh: X3 done (`make chip-layout` reproduced the layout end to end in one piece); all 367 RTL injected bugs through the runner (367 caught); the out-of-order core's 89 unrun ones: 87 caught, 2 survive; the January kit's instructions checked
+
+Took over at 10:44 UTC: no RUNLOCK, before 2026-12-11T06:00Z (the owner's
+window for this backup run). No `claude/wip-*` branch of the main
+builder's was touched. The Opus track's items are all done now; the rest
+of the run was the upkeep the task lists.
+
+**Gate.** `make check` started 10:46 on the arrival tree; at 11:37 I
+stopped it and started it again detached, because the tool that had
+started it stops background jobs after two hours and the gate takes
+longer. The second one: **passed**, 11:37:48 to 14:27:26 UTC, exit 0,
+`CHECK PASSED`, on commit 2e678c3, with the layout and both mutant runs
+beside it. Commits after it change only documentation and a Makefile
+comment.
+
+**1. X3 done.** `make chip-layout NPROC=2` in a fresh checkout of commit
+843e815 (a git worktree outside the repository, nothing under `build/`:
+micromamba, OpenROAD and the PDK fetched by the flow's own scripts as the
+owner approved, the SoC synthesized), beside the gate: **exit 0, 10:48 to
+12:26 UTC**. OpenROAD 24 minutes, the GDS under a minute, DRC 22 minutes,
+LVS 46 (extraction 6, comparison 40), the routed netlist's two simulations
+2. `build/chip_layout/report.txt`, identical in every figure to the sixth
+run's hand-assembled one: die 1,885.7 x 1,885.7 um = 3.556 mm², cells
+1.515 mm² (44% of the core), 165,399 instances (41,303 logic cells),
+setup slack +18.88 / +0.73 / +24.32 ns and hold +0.549 / +1.309 / +0.263
+ns at tt / ss / ff with a 40 ns clock (at most 47.4, 25.5 and 63.8 MHz),
+router 0 violations, DRC 0 in 53 tables (without the connectivity rules),
+LVS netlists match, 189 antenna nets, 736 fan-out and 1 capacitance
+violations, `sw/tiny` (327,270 cycles) and `sw/chipcheck` (1,357,212) on
+the routed netlist as expected. ROADMAP X3 ticked; README and
+`docs/CHIP.md` updated.
+
+**2. Antenna repair after detailed routing: tried, not kept.** The sixth
+run's next step. OpenROAD's own flow scripts follow `detailed_route` with
+rounds of `check_antennas`, `repair_antennas`, `detailed_route`. Put into
+`asic/layout.tcl` behind `ANT_ITERS` and tried on the self-test's block
+(`ANT_ITERS=3 scripts/chip_selftest.py`): the block has no antenna
+violations, so only `check_antennas` ran, and KLayout then found **120
+Metal2 minimum-area violations (M2.3)**, twice in a row; without it, 0.
+The written DEF shows why: after `check_antennas` in the same session the
+router's small Metal2 patches are gone and the routes are rewritten.
+Reverted; written up in `docs/CHIP.md`. Repairing antennas after
+detailed routing needs a newer OpenROAD or a second session that
+reroutes from the written DEF; not tried.
+
+**3. Upkeep: the RTL's injected bugs.** `scripts/run_mutants.py --first
+-j 1` on the last 115 of `tests/mutants.txt`, the ones the fifth backup
+run did not reach (niced, beside the gate): baseline passed, then **115
+caught, none survived** (supervisor build 49, video 18, the GPU in the
+SoC 11, board designs 11, slow multiplier 10, ISA tests 8, directed 4,
+wait states 2, SoC programs 1, benchmarks 1). With the fifth run's 252:
+**all 367 through the runner on the RTL as it now is, 367 caught.**
+
+**4. Upkeep: the out-of-order core's injected bugs.** `run_mutants.py
+--ooo --first -j 1` in the worktree (its `rtl_ooo/` identical to
+`claude/dev`'s) on the 89 not run since the nineteenth run's changes
+(the file's order after `o_early_load_survives`): baseline passed, then
+**87 caught, 2 survived**: `o_return_stack_not_restored` and
+`o_returns_not_predicted`. Both only cost cycles (returns fall back to
+the indirect-target table) and no benchmark's budget notices; the first
+was once caught by hand by `calls`' budget by 0.2%, which no longer
+holds. With the nineteenth run's 19: **106 of 109 caught**, the third
+survivor being `o_early_load_survives` (its test is mended on the main
+builder's `claude/wip-ooo-sb`). A test that would catch the two: a
+benchmark where one function returns to many call sites in turn. Not
+written in this run: it is a budget on the main builder's core, and
+choosing it well needs the cycles the two bugs cost on it measured;
+noted in `docs/OOO.md` and README "Needs owner" 10.
+
+**5. Upkeep: the January kit, checked step by step.** Every command in
+`january/START_HERE.md` against the repository: the bitstreams' SHA-256
+against `MANIFEST.txt` (9 of 9 match), `scripts/upload.py`'s options, the
+files named. Corrected: the contents table (it said steps 1 to 5 and
+"the OS does not exist yet"; now steps 1 to 6, and why the OS and Linux
+are not on the board), "ROADMAP S7, begun" (it is done), and step 6 named
+the reset button "S1", which nobody knows (`docs/FPGA.md`: which button
+is printed S1 was not found); it now names the pin.
+
+**6. README.** The `make ooo-mutants` row (it said 97 bugs and four
+survivors), "Needs owner" 5, 6 and 10, the X3 rows and the counts above.
+
+**Not done:** antennas, fan-out and the one capacitance violation on the
+chip remain; the two return-stack survivors have no test yet.
+
+**The run overran its lock.** It ended at about 15:00 UTC, past the 3 h 30
+min after its RUNLOCK (10:44); at 14:44 the next backup run found the lock
+stale, as the rule says, and took it (commit 7f7a13b). The two runs
+overlapped by some 15 minutes. This run left that run's RUNLOCK in place
+and pushed only its documentation (this entry, README, `docs/OOO.md`);
+everything else of this run was pushed before 14:44. A long gate beside
+long upkeep jobs should end the run by 3 h 15 min.
+
+**Next for the backup builder:** the Opus track is finished. Upkeep that
+is left: a benchmark that catches the two return-stack bugs (measure
+first what they cost); the chip's antennas from a second OpenROAD session
+on the written DEF; rcc against gcc on the benchmarks.
+
 ## 2026-12-10 - backup run (Opus), sixth: X3, the chip's layout: OpenROAD runs (owner's approval); the SoC laid out on GF180, routed with no violations, timing met at 25 MHz at all corners; DRC clean (without the connectivity rules) and LVS matching with KLayout; a self-test of the flow in the gate
 
 Took over at 06:44 UTC: no RUNLOCK, before 2026-12-11T06:00Z (the owner's

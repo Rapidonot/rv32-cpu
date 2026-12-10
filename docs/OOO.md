@@ -537,6 +537,28 @@ anything on a netlist, and the formal checks (riscv-formal runs on
 each and requires one of its checks to fail). `make check` itself only
 checks that all of them still apply.
 
+**Backup run (Opus), 2026-12-10 (seventh): the 89 through the runner on
+the core as it is on `claude/dev` (commit 843e815): 87 caught, 2
+survive.** `--ooo --first -j 1`, given the 89 that follow
+`o_early_load_survives` in the file's order (every one not run since the
+nineteenth run's changes); the unchanged core passed every check first.
+Caught, by the first check that failed: 42 by the official tests, 17 by
+directed tests, 6 with bus wait states, 6 by the benchmarks' budgets, 5 by
+the supervisor build, 4 by the memory model's test, 2 by the random
+programs, 1 each by the builds with a reorder buffer of 64, with the slow
+multiplier and with branches acted on at retirement. **Survived:
+`o_return_stack_not_restored` and `o_returns_not_predicted`** (the return
+stack is never used). Both cost only cycles: a return the stack does not
+predict is left to the indirect-target table (how often it guesses
+right was not measured), and no budget, `calls`' (185,971) included,
+notices what is lost. A test that would catch them: a benchmark in which one
+function returns to many call sites in turn, which the indirect-target
+table cannot guess. With the nineteenth run's 19, **106 of the 109
+caught; `o_early_load_survives`, `o_return_stack_not_restored` and
+`o_returns_not_predicted` not**. The machine was shared with the gate and
+the chip's layout; no timeout was counted as a catch (the runner's check
+for that, sixteenth run, is in place).
+
 **Backup run (Opus), 2026-12-09: 32 more of the 89 through the runner on
 the core as it is on `claude/dev`, 31 caught, 1 survives.** The runner
 (`--ooo --first -j 1`) was given the 89 that had not been through it, in
