@@ -104,6 +104,8 @@ as gcc `-O2`'s; `scripts/cc_test.py` prints both counts.
    code. The session that plays the whole game drawing with the processor
    takes 1,090 million instructions with rcc's code; its limit is raised
    fourfold for these runs.
+   `make cc-rtl` runs the seven shell sessions with rcc's programs on the
+   RTL as well (the pipeline with supervisor mode, in Verilator).
 3. **rcc compiles itself** (`scripts/cc_self_test.py`). rcc compiles its
    own source against the OS's C library headers; the result is linked as
    `/bin/rcc`, the OS is booted on the reference model with it and the
@@ -145,5 +147,4 @@ failed with all four tried.
 
 - Structs passed and returned by value; `long double`.
 - Optimisation: keeping values in registers would be the first step.
-- A test of rcc's programs on the RTL (everything above runs on the
-  reference model, which the RTL is checked against elsewhere).
+

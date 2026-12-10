@@ -105,6 +105,7 @@
 #                processor (LEDs, buttons, a UART that sends U)
 #   make cc-test rcc, the project's C compiler (cc/): its test programs
 #                must print what gcc's builds of them print, on the model
+#   make cc-rtl  the OS's sessions with rcc's programs, on the RTL
 #   make cc-mutants  not in check: bugs put into rcc must fail cc-test
 #   make lint    Verilator lint, warnings are errors
 #   make clean
@@ -160,12 +161,12 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: cc-test cc-mutants chip board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-memlat ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: cc-test cc-rtl cc-mutants chip board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-memlat ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
 
-check: lint mutants-apply ooo isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test linux-boot board-demo chip cc-test
+check: lint mutants-apply ooo isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test linux-boot board-demo chip cc-test cc-rtl
 	@echo "CHECK PASSED"
 
 lint: $(OOO_CSR)
@@ -871,6 +872,11 @@ cc-test: ref $(BUILD)/cc/rcc
 	python3 scripts/cc_self_test.py
 cc-mutants: ref
 	python3 scripts/cc_mutants.py
+# cc-rtl: the OS's shell sessions with os/bin compiled by rcc, on the RTL
+# of the SoC (the pipeline with supervisor mode) in Verilator.
+cc-rtl: ref $(BUILD)/cc/rcc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
+	python3 scripts/os_session.py --rcc $(BUILD)/cc/rcc --rcc-skip=$(RCC_SKIP) --on verilator
 
 # The chip (roadmap X3, docs/CHIP.md): the SoC of the board's fallback
 # without block RAM (asic/chip_top.v) synthesized to GF180MCU standard

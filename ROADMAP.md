@@ -729,5 +729,16 @@ January kit, the docs and the README figures current.
   19.7 slow). No layout: OpenROAD could not be run here (PROGRESS.md,
   Blocked). `docs/CHIP.md` has the rest.
 
-- [ ] **X2 - Own C compiler (last, if time remains).** A C compiler written for
+- [x] **X2 - Own C compiler (last, if time remains).** A C compiler written for
   this project targeting the CPU, good enough to build programs for the OS.
+  *Done 2026-12-10 (backup run, Opus, fifth run):* `cc/`, rcc
+  (`docs/CC.md`): C99 with `long long`, `float` and `double` (soft-float),
+  the whole ilp32 calling convention, a preprocessor; a stack-machine code
+  generator, no optimisation. `make cc-test` (in the gate): 11 programs
+  print what gcc's builds print, two of them linked with gcc-compiled
+  halves; all 30 programs of `os/bin` built by rcc pass the OS's shell
+  sessions and six of its eight graphics sessions; rcc compiled by itself
+  runs inside the OS and reaches the bootstrap's fixed point.
+  `make cc-rtl` (in the gate): the seven shell sessions with rcc's
+  programs on the RTL too. `make cc-mutants`: 67 of 67 caught. Not done:
+  structs passed by value, `long double`, any optimisation.
