@@ -5701,24 +5701,6 @@ comparison, directed tests on both, 200 random seeds on both. About 10 s.
 
 ## Blocked
 
-- **OpenROAD (the layout half of X3, the chip) cannot be run on the
-  scheduled cloud machines** (backup run, 2026-12-10). Not in apt; GitHub
-  release downloads are refused by the network policy (as for the formal
-  tools below); PyPI has only an unrelated `openroad` 0.0.1, which was not
-  installed. The litex-hub conda channel has OpenROAD 2.0 (build of
-  2024-02-23): micromamba (conda-forge, `micromamba-2.10.0-0.tar.bz2`,
-  SHA-256 checked) installed it into a scratch directory, but running the
-  installed `openroad` was refused by the session's permission system
-  ("Permission for this action was denied by the Claude Code auto mode
-  classifier. Reason: [Undermining Oversight]"). I did not look for a way
-  round that, and deleted the installation. What works without it is in
-  `make chip` (synthesis to GF180 cells, the netlist under the bootloader
-  test, a timing estimate; `docs/CHIP.md`). What the owner could do:
-  install OpenROAD (and Magic, KLayout, Netgen for the checks; the last
-  three are in apt) in the environment's setup script, or allow it to be
-  run; the GF180 kit that `make chip` fetches has the flow's configuration
-  for these cells (`libs.tech/openlane`).
-
 - **SymbiYosys with an SMT solver (the standard riscv-formal flow) cannot be
   installed on the scheduled cloud machines.** Worked around: `make formal`
   runs the same riscv-formal jobs through yosys and ABC, so M8 is not

@@ -66,7 +66,9 @@ def model(name, c):
     if c.get("unsupported"):
         sys.exit(f"error: {name} is a latch or has a state table; no model written for it")
     ports = c["inputs"] + list(c["outputs"])
-    lines = [f"module {name} ({', '.join(ports)});"]
+    # Cells without outputs (the antenna diode, fillers, well taps, end caps
+    # that a layout adds) do nothing in a logic simulation: empty modules.
+    lines = [f"module {name} ({', '.join(ports)});" if ports else f"module {name};"]
     for p in c["inputs"]:
         lines.append(f"    input  wire {p};")
     if c["ff"]:
@@ -84,7 +86,10 @@ def model(name, c):
 
 
 def check(names, cells, ours, pdk_dir, work):
-    """Each model against the PDK's own, under Icarus."""
+    """Each model against the PDK's own, under Icarus (the cells with outputs:
+    the others have nothing to compare)."""
+    used = names
+    names = [n for n in names if cells[n]["outputs"]]
     tb = ["`timescale 1ns/1ps", "module tb;", "integer errors = 0;"]
     stim = []
     for k, n in enumerate(names):
@@ -121,8 +126,8 @@ def check(names, cells, ours, pdk_dir, work):
     (work / "tb.v").write_text("\n".join(tb) + "\n")
     # The PDK's models, renamed pdk_<cell> so that both can be in one design.
     src = (pdk_dir / (pdk_dir.parent.name + ".v")).read_text()
-    for n in names:
-        src = re.sub(rf"\bmodule\s+{n}\s*\(", f"module pdk_{n}(", src)
+    for n in used:
+        src = re.sub(rf"\bmodule\s+{n}\b", f"module pdk_{n}", src)
     (work / "pdk.v").write_text(src)
     (work / "ours.v").write_text(ours)
     vvp = work / "tb.vvp"

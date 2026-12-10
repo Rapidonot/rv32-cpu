@@ -107,6 +107,14 @@ def report(a):
         hold = grab(rf"^chip-layout: hold_wns {c} (\S+)", text)
         lines.append(f"Timing after routing, {what}: worst setup slack {wns:.2f} ns, "
                      f"at most {fmax:.1f} MHz; worst hold slack {hold} ns")
+    drv, sec = {}, None
+    for line in (OUT / "drv.rpt").read_text().splitlines():
+        if line.startswith("max "):
+            sec = line.strip()
+        elif "(VIOLATED)" in line and sec:
+            drv[sec] = drv.get(sec, 0) + 1
+    lines.append("Electrical rules after routing (OpenROAD report_check_types, limits from asic/layout.tcl and the cells): " +
+                 (", ".join(f"{k}: {v} pins over the limit" for k, v in drv.items()) or "none violated"))
     route = OUT / "route_drc.rpt"
     nroute = route.read_text().count("violation type") if route.exists() else 0
     lines.append(f"Router's own design-rule violations: {nroute}")
