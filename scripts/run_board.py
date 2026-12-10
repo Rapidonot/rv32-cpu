@@ -75,7 +75,8 @@ def pause(cycles):
     return 0x8000 | k
 
 
-FALLBACKS = {"banks": 1, "lut": 2, "slow": 3, "demo": 4}    # FALLBACK in tb/tb_board.v
+FALLBACKS = {"banks": 1, "lut": 2, "slow": 3, "demo": 4,      # FALLBACK in tb/tb_board.v
+             "chip": 2}     # the chip (asic/chip_top.v, make chip): tn9k_lut's SoC, gate level only
 DEMO_RAM_BYTES, DEMO_BOOT_AW = 4096 * 4, 12   # RAM_WORDS, BOOT_AW in tn9k_demo.v
 LUT_RAM_BYTES = 512         # RAM_WORDS of tn9k_lut in fpga/tangnano9k/tn9k_fallbacks.v
 
@@ -171,7 +172,8 @@ def main():
     ap.add_argument("--fallback", choices=sorted(FALLBACKS),
                     help="one of the fallback designs (tn9k_fallbacks.v). 'lut' has 512 bytes "
                          "of RAM: use --test quick, which loads only sw/tiny. 'demo' is the board "
-                         "demo (tn9k_demo.v), which has no bootloader: only --test session")
+                         "demo (tn9k_demo.v), which has no bootloader: only --test session. 'chip' is "
+                         "the GF180 netlist of asic/chip_top.v (make chip): --sim gate --test quick")
     ap.add_argument("--max-cycles", type=int, default=80_000_000)
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()

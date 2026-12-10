@@ -1,0 +1,22 @@
+# synth.ys - the chip's synthesis to GF180MCU standard cells (make chip,
+# docs/CHIP.md). Paths are relative to the repository's root; the PDK is
+# where scripts/chip_pdk.py puts it.
+read_verilog -defer rtl/rv32_alu.v rtl/rv32_cexpand.v rtl/rv32_core.v rtl/rv32_csr.v rtl/rv32_decode.v rtl/rv32_fetch.v rtl/rv32_mmu.v rtl/rv32_muldiv.v rtl/rv32_pmp.v rtl/rv32_pmp_match.v
+read_verilog -defer soc/rv32_soc.v soc/soc_bootrom.v soc/soc_bootrom_logic.v soc/soc_ram.v soc/soc_ram_banks.v soc/soc_ram_lut.v soc/soc_timer.v soc/soc_uart.v soc/soc_video.v
+read_verilog -defer asic/chip_top.v
+# The cells, as black boxes with their pins' directions (for check).
+read_liberty -lib build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib
+synth -top chip_top -flatten
+# Scan flip-flops and clock gates are left to a later flow; the design
+# uses neither.
+dfflibmap -liberty build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib -dont_use *sdff* -dont_use *icgt*
+# Mapping (asic/abc.script), then ABC's buffering of nets with a large fan-out and sizing of
+# gates against the target delay (20 ns); without it a single gate drives
+# the whole RAM's decoding.
+abc -D 20000 -liberty build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib -dont_use *sdff* -dont_use *icgt* -script asic/abc.script
+opt_clean -purge
+hilomap -singleton -hicell gf180mcu_fd_sc_mcu7t5v0__tieh Z -locell gf180mcu_fd_sc_mcu7t5v0__tiel ZN
+opt_clean
+check -assert
+tee -o build/chip/stat.txt stat -liberty build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib
+write_verilog -noattr -noexpr build/chip/chip_synth.v

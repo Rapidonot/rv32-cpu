@@ -721,6 +721,13 @@ January kit, the docs and the README figures current.
   cell count, achieved clock frequency and remaining violations (stated
   honestly, zero or not), and `docs/CHIP.md` explains what a fabrication
   submission would still need.
+  *Begun 2026-12-10 (backup run, Opus), half done, blocked on OpenROAD:*
+  `make chip` (in the gate) synthesizes the board's SoC without block RAM
+  (`asic/chip_top.v`) to GF180MCU cells: 39,644 cells, 1.040 mm² of
+  cells; the netlist passes the bootloader test with cell models proven
+  equal to the PDK's; timing estimated without wires (34.1 MHz typical,
+  19.7 slow). No layout: OpenROAD could not be run here (PROGRESS.md,
+  Blocked). `docs/CHIP.md` has the rest.
 
 - [ ] **X2 - Own C compiler (last, if time remains).** A C compiler written for
   this project targeting the CPU, good enough to build programs for the OS.

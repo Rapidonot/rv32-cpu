@@ -157,12 +157,12 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-memlat ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: chip board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-memlat ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
 
-check: lint mutants-apply ooo isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test linux-boot board-demo
+check: lint mutants-apply ooo isa-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test linux-boot board-demo chip
 	@echo "CHECK PASSED"
 
 lint: $(OOO_CSR)
@@ -843,3 +843,23 @@ mutants-apply:
 
 clean:
 	rm -rf $(BUILD)
+
+# The chip (roadmap X3, docs/CHIP.md): the SoC of the board's fallback
+# without block RAM (asic/chip_top.v) synthesized to GF180MCU standard
+# cells; the netlist runs the board's bootloader test with cell models
+# that scripts/chip_cells.py writes from the Liberty file and proves equal
+# to the PDK's own; scripts/chip_sta.py estimates its timing at three
+# corners (no wires: there is no placement yet). Report: build/chip/report.txt.
+CHIP_LIB := $(BUILD)/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0
+chip:
+	python3 scripts/chip_pdk.py
+	python3 -c "import sys; sys.path.insert(0, 'scripts'); import build_boot, pathlib; build_boot.build(512, 8, pathlib.Path('$(BUILD)/boot-lut'))"
+	@mkdir -p $(BUILD)/chip $(BUILD)/sim_board_chip_gate
+	$(BUILD)/fpga-venv/bin/yowasp-yosys -q -l $(BUILD)/chip/yosys.log asic/synth.ys > $(BUILD)/chip/yosys.out 2>&1 || (tail -20 $(BUILD)/chip/yosys.log; exit 1)
+	python3 scripts/chip_cells.py --lib $(CHIP_LIB)/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib --netlist $(BUILD)/chip/chip_synth.v --out $(BUILD)/chip/cells.v --check $(CHIP_LIB)/verilog
+	rm -f $(BUILD)/sim_board_chip_gate/Vtb_board
+	verilator --cc --exe -O2 -Wno-fatal -Wno-lint -Wno-style --top-module tb_board -GFALLBACK=2 -Mdir $(BUILD)/sim_board_chip_gate -o Vtb_board \
+		tb/tb_board.v tb/chip_shim.v $(BUILD)/chip/chip_synth.v $(BUILD)/chip/cells.v $(abspath tb/sim_board.cpp) > $(BUILD)/sim_board_chip_gate/verilate.log 2>&1 || (tail -30 $(BUILD)/sim_board_chip_gate/verilate.log; exit 1)
+	$(MAKE) -s -C $(BUILD)/sim_board_chip_gate -f Vtb_board.mk -j $(NPROC) > $(BUILD)/sim_board_chip_gate/compile.log 2>&1 || (tail -30 $(BUILD)/sim_board_chip_gate/compile.log; exit 1)
+	python3 scripts/run_board.py --sim gate --fallback chip --test quick --max-cycles 3000000
+	python3 scripts/chip_report.py
