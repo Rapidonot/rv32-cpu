@@ -64,7 +64,8 @@ int main(void) {
     strcpy(buf, "abc");
     buf[1] = 'X';
     printf("buf %s %d\n", buf, strcmp(buf, "aXc"));
-    char *s = "literal";
+    char *s = "lit" "er"
+              "al";
     printf("lit %c %c %d\n", *s, s[6], (int)sizeof("literal"));
     int **pp = &p;
     **pp = 99;

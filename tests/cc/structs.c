@@ -59,6 +59,11 @@ int main(void) {
     memset(big, 0, sizeof big);
     big[2].s = -7;
     printf("big %d %d\n", big[2].s, (int)((char *)&big[3] - (char *)&big[0]));
+    struct rgb { unsigned char r, g, b; } c1 = {10, 20, 30}, c2;
+    c2 = c1;
+    struct rgb pal[3];
+    pal[1] = c2;
+    printf("rgb %d %d %d %d\n", pal[1].r, pal[1].g, pal[1].b, (int)sizeof pal);
     struct point cl = (struct point){5, 9};
     printf("literal %d %d\n", cl.x, cl.y);
     return 0;

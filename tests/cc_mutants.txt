@@ -1,0 +1,196 @@
+# Deliberate bugs in rcc, the project's C compiler (cc/), used to prove that
+# its test (scripts/cc_test.py, `make cc-test`) can fail. `make cc-mutants`
+# (scripts/cc_mutants.py) applies each to a private copy of cc/, builds that
+# copy and requires cc_test.py to fail with it. A mutant nobody catches is a
+# hole in the tests: add a test, never delete the mutant.
+#
+# Format as tests/mutants.txt: "== name: what", then "@file" (default
+# cc/gen.c), then -/+ pairs; each - fragment must occur exactly once.
+
+# ---------------------------------------------------------- code generator
+
+== div_always_unsigned: signed division done as unsigned
+-    case ND_DIV: emit(t->is_unsigned ? "divu a0, a0, a1" : "div a0, a0, a1"); break;
++    case ND_DIV: emit("divu a0, a0, a1"); break;
+
+== rem_always_signed: unsigned remainder done as signed
+-    case ND_MOD: emit(t->is_unsigned ? "remu a0, a0, a1" : "rem a0, a0, a1"); break;
++    case ND_MOD: emit("rem a0, a0, a1"); break;
+
+== shr_always_arith: unsigned >> shifts in the sign
+-    case ND_SHR: emit(t->is_unsigned ? "srl a0, a0, a1" : "sra a0, a0, a1"); break;
++    case ND_SHR: emit("sra a0, a0, a1"); break;
+
+== lt_always_signed: unsigned < compared as signed
+-                emit(u ? "sltu a0, a0, a1" : "slt a0, a0, a1");
++                emit("slt a0, a0, a1");
+
+== le_not_inverted: <= computes >
+-                emit("xori a0, a0, 1");
++                emit("nop");
+
+== ne_as_eq: != computes ==
+-                emit("snez a0, a0");
+-            } else if (n->kind == ND_LT) {
++                emit("seqz a0, a0");
++            } else if (n->kind == ND_LT) {
+
+== load_char_unsigned: signed char loaded without sign
+-    if (t->size == 1) emit(t->is_unsigned ? "lbu a0, 0(a0)" : "lb a0, 0(a0)");
++    if (t->size == 1) emit("lbu a0, 0(a0)");
+
+== load_short_signed: unsigned short loaded with sign
+-    else if (t->size == 2) emit(t->is_unsigned ? "lhu a0, 0(a0)" : "lh a0, 0(a0)");
++    else if (t->size == 2) emit("lh a0, 0(a0)");
+
+== store_short_as_byte: a short stored as one byte
+-    else if (t->size == 2) emit("sh a0, 0(t1)");
++    else if (t->size == 2) emit("sb a0, 0(t1)");
+
+== cast_schar_zero_extends: a cast to signed char zero-extends
+-            emit("slli a0, a0, 24");
+-            emit("srai a0, a0, 24");
++            emit("andi a0, a0, 255");
+
+== cast_ushort_sign_extends: a cast to unsigned short sign-extends
+-        emit(to->is_unsigned ? "srli a0, a0, 16" : "srai a0, a0, 16");
++        emit("srai a0, a0, 16");
+
+== cast_bool_truncates: a cast to _Bool keeps the low bit
+-        if (from->kind != TY_BOOL) emit("snez a0, a0");
++        if (from->kind != TY_BOOL) emit("andi a0, a0, 1");
+
+== logand_as_logor: && short-circuits like ||
+-        if (n->kind == ND_LOGAND) jump_if_zero(l1);
++        if (n->kind == ND_LOGAND) jump_if_nonzero(l1);
+
+== postinc_new_value: x++ gives the new value
+-        if (n->kind == ND_POSTINC) emit("mv a0, t2");
++        if (n->kind == ND_POSTINC) emit("nop");
+
+== struct_copy_tail: struct assignment misses the last byte of a size not a multiple of 4
+-        for (; k < t->size; k++) {
+-            emit("lbu a1, %d(a0)", k);
++        for (; k < t->size - 1; k++) {
++            emit("lbu a1, %d(a0)", k);
+
+== ninth_arg_dropped: only seven arguments go in registers
+-    for (k = 0; k < nargs && k < 8; k++) pop(format("a%d", k));
++    for (k = 0; k < nargs && k < 7; k++) pop(format("a%d", k));
+
+== stack_param_offset: the ninth parameter read from the wrong slot
+-            p->offset = 4 * (k - 8);      /* where the caller put it */
++            p->offset = 4 * (k - 7);      /* where the caller put it */
+
+== va_start_off_by_one: va_start points at the last named parameter
+-            fp_addr("a0", -32 + 4 * nparams);
++            fp_addr("a0", -32 + 4 * (nparams - 1));
+
+== locals_overlap: locals laid out four bytes apart whatever their size
+-        off = align_to(off + v->ty->size, al);
++        off = align_to(off + 4, al);
+
+== switch_default_skipped: a switch without a matching case skips default
+-        if (n->has_default) emit("j .L.case.%d", n->default_label);
++        if (n->has_default) emit("nop");
+
+== zero_fill_large_short: an initializer leaves the last word of a large local array as it was
+-            emit("li a1, %d", size / 4);
++            emit("li a1, %d", size / 4 - 1);
+
+== zero_fill_small_bytes: an initializer leaves the last byte of a small local object as it was
+-            for (; k < size; k++) emit("sb zero, %d(t1)", k);
++            for (; k < size - 1; k++) emit("sb zero, %d(t1)", k);
+
+== continue_skips_increment: continue in a for loop skips the increment
+-        fprintf(out, ".L.%d:\n", n->cont);
+-        if (n->inc) gen(n->inc);
++        if (n->inc) gen(n->inc);
++        fprintf(out, ".L.%d:\n", n->cont);
+
+# ------------------------------------------------------------------ parser
+
+== char_signed: plain char is signed
+@cc/parse.c
+-    ty_char = basic(TY_CHAR, 1, 1);      /* plain char is unsigned on RISC-V */
++    ty_char = basic(TY_CHAR, 1, 0);      /* plain char is unsigned on RISC-V */
+
+== no_member_alignment: struct members are not aligned
+@cc/parse.c
+-                offset = align_to(offset, mt->align);
++                offset = align_to(offset, 1);
+
+== unsigned_not_contagious: int op unsigned done in int
+@cc/parse.c
+-    if (a->is_unsigned || b->is_unsigned) return ty_uint;
++    if (a->is_unsigned && b->is_unsigned) return ty_uint;
+
+== ushort_promotes_unsigned: unsigned short promotes to unsigned int
+@cc/parse.c
+-    if (is_integer(t) && t->size < 4) return ty_int;
++    if (is_integer(t) && t->size < 4) return t->is_unsigned ? ty_uint : ty_int;
+
+== ptr_diff_unscaled: pointer difference counted in bytes
+@cc/parse.c
+-        if (sz == 1) return n;
+-        Node *d = new_binary(ND_DIV, n, new_num(sz, tok), tok);
++        if (sz) return n;
++        Node *d = new_binary(ND_DIV, n, new_num(sz, tok), tok);
+
+== gt_not_swapped: a > b computes a < b
+@cc/parse.c
+-        else if (consume(">")) n = compare(ND_LT, shift(), n, tok);
++        else if (consume(">")) n = compare(ND_LT, n, shift(), tok);
+
+== designator_ignored: [k] = in an initializer ignored
+@cc/parse.c
+-                k = (int)const_expr();
++                (void)const_expr();
+
+== struct_size_unrounded: a struct's size not rounded to its alignment
+@cc/parse.c
+-    t->size = align_to(is_union ? size : offset, align);
++    t->size = is_union ? size : offset;
+
+== sizeof_array_as_pointer: sizeof of an array gives a pointer's size
+@cc/parse.c
+-        return new_unum(e->ty->size, tok);
++        return new_unum(e->ty->kind == TY_ARRAY ? 4 : e->ty->size, tok);
+
+# ------------------------------------------------------ lexer, preprocessor
+
+== escape_newline: \n in a literal is the letter n
+@cc/lex.c
+-    case 'n': return '\n';
++    case 'n': return 'n';
+
+== octal_two_digits: octal escapes read two digits
+@cc/lex.c
+-        for (int i = 0; i < 3 && *p >= '0' && *p <= '7'; i++) c = c * 8 + (*p++ - '0');
++        for (int i = 0; i < 2 && *p >= '0' && *p <= '7'; i++) c = c * 8 + (*p++ - '0');
+
+== args_not_preexpanded: macro arguments substituted unexpanded
+@cc/lex.c
+-            Token *e = preprocess_list(a);
++            Token *e = a;
+
+== elif_after_taken: #elif evaluated after a taken branch
+@cc/lex.c
+-                if (conds->taken) {
+-                    t = skip_cond(skip_line(d->next));
+-                    continue;
+-                }
++                if (conds->taken && 0) {
++                    t = skip_cond(skip_line(d->next));
++                    continue;
++                }
+
+== hex_as_decimal: hexadecimal constants read as decimal
+@cc/lex.c
+-            if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) v = strtoul(p + 2, &end, 16);
++            if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) v = strtoul(p + 2, &end, 10);
+
+== strings_not_joined: adjacent string literals not joined
+@cc/lex.c
+-        if (j > 0 && toks[i].kind == TK_STR && toks[j - 1].kind == TK_STR) {
++        if (j > 0 && toks[i].kind == TK_STR && toks[j - 1].kind == TK_STR && 0) {

@@ -147,9 +147,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rcc", default=str(isa.BUILD / "cc/rcc"))
     ap.add_argument("--ref", default=str(isa.BUILD / "ref/rv32_ref"))
+    ap.add_argument("--out", help="where to build (default build/cc/tests)")
     ap.add_argument("-k", help="only programs whose name contains this")
     ap.add_argument("-v", action="store_true")
     a = ap.parse_args()
+    global OUT
+    if a.out:
+        OUT = Path(a.out)
     prefix = isa.find_prefix()
     objs = common_objs(prefix)
     progs = sorted(TESTS.glob("*.c"))

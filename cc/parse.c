@@ -293,7 +293,7 @@ static Type *struct_decl(int is_union) {
             continue;
         }
         while (!consume(";")) {
-            if (!first) expect(",");
+            if (!first && !consume(",")) error_tok(TOK, "expected ',' or ';'");
             first = 0;
             Token *name = 0;
             Type *mt = declarator(base, &name);
@@ -952,9 +952,9 @@ static Node *stmt(void) {
         expect(":");
         n->val = v;
         n->label = ++label_count;
-        n->lhs = stmt();
         n->next_case = cur_switch->cases;
         cur_switch->cases = n;
+        n->lhs = stmt();
         return n;
     }
     if (consume("default")) {
@@ -1074,7 +1074,7 @@ static Node *compound_stmt(void) {
             if (attr.is_typedef) {
                 int first = 1;
                 while (!consume(";")) {
-                    if (!first) expect(",");
+                    if (!first && !consume(",")) error_tok(TOK, "expected ',' or ';'");
                     first = 0;
                     Token *name = 0;
                     Type *t = declarator(base, &name);
@@ -1102,7 +1102,7 @@ static Node *declaration(Type *base, VarAttr *attr) {
     Node head = {0}, *cur = &head;
     int first = 1;
     while (!consume(";")) {
-        if (!first) expect(",");
+        if (!first && !consume(",")) error_tok(TOK, "expected ',' or ';'");
         first = 0;
         Token *name = 0;
         Type *ty = declarator(base, &name);
@@ -1855,7 +1855,7 @@ static void function_def(Type *ty, Token *name, VarAttr *attr) {
 static void global_var(Type *base, VarAttr *attr) {
     int first = 1;
     while (!consume(";")) {
-        if (!first) expect(",");
+        if (!first && !consume(",")) error_tok(TOK, "expected ',' or ';'");
         first = 0;
         Token *name = 0;
         Type *ty = declarator(base, &name);
