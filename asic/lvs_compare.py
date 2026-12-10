@@ -68,9 +68,8 @@ for nl in (lay, sch):
     nl.combine_devices()
 
 cmp = pya.NetlistComparer()
-ok = cmp.compare(lay, sch)
 xref = pya.NetlistCrossReference()
-cmp.compare(lay, sch, xref)
+ok = cmp.compare(lay, sch, xref)
 bad = 0
 for cp in xref.each_circuit_pair():
     if cp.status() == pya.NetlistCrossReference.Match:
