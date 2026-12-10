@@ -162,7 +162,7 @@ flags (`sw/coremark/core_portme.h`); every other line, the CRCs
 included, must be as in `expected.txt`. About ten minutes, nearly all of
 it rcc's CoreMark.
 
-Run of 2026-12-10 (backup run, Opus; pipeline core, memory answering in
+Run of 2026-12-10 (backup run, Opus, after `typeof`; pipeline core, memory answering in
 the next cycle, iterative multiplier; cycles as `make bench` counts
 them, bytes are the whole program):
 
@@ -171,15 +171,16 @@ them, bytes are the whole program):
 | CoreMark (100 iterations) | 39,356,743 | 380,585,706 | 9.67 | 11,216 / 48,392 |
 | median | 4,729 | 71,709 | 15.16 | 5,232 / 12,164 |
 | multiply | 23,818 | 237,081 | 9.95 | 3,204 / 9,456 |
+| qsort | 138,644 | 1,714,795 | 12.37 | 18,660 / 30,224 |
 | towers | 3,899 | 42,490 | 10.90 | 3,384 / 11,608 |
 | vvadd | 2,422 | 28,584 | 11.80 | 5,520 / 11,536 |
 | memcpy | 20,052 | 20,077 | 1.00 | 18,144 / 23,760 |
 | spmv | 1,036,919 | 1,457,789 | 1.41 | 45,568 / 53,312 |
 
-**Geometric mean over the seven: rcc's code takes 5.95 times gcc
+**Geometric mean over the eight: rcc's code takes 6.52 times gcc
 -O2's cycles.** Leave out `memcpy` and `spmv`, whose time is mostly in
 code that stays gcc's (the library's `memcpy`; libgcc's soft-float
-double arithmetic), and it is 11.3 times: what a compiler that
+double arithmetic), and it is 11.5 times: what a compiler that
 sends every expression through the stack costs against one that keeps
 values in registers. Not built by rcc, with rcc's reason: **Dhrystone**
 (pre-ANSI C: function definitions without a return type and with
