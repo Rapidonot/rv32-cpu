@@ -851,7 +851,7 @@ clean:
 # to the PDK's own; scripts/chip_sta.py estimates its timing at three
 # corners (no wires: there is no placement yet). Report: build/chip/report.txt.
 CHIP_LIB := $(BUILD)/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0
-chip:
+chip: ref
 	python3 scripts/chip_pdk.py
 	python3 -c "import sys; sys.path.insert(0, 'scripts'); import build_boot, pathlib; build_boot.build(512, 8, pathlib.Path('$(BUILD)/boot-lut'))"
 	@mkdir -p $(BUILD)/chip $(BUILD)/sim_board_chip_gate
@@ -862,4 +862,9 @@ chip:
 		tb/tb_board.v tb/chip_shim.v $(BUILD)/chip/chip_synth.v $(BUILD)/chip/cells.v $(abspath tb/sim_board.cpp) > $(BUILD)/sim_board_chip_gate/verilate.log 2>&1 || (tail -30 $(BUILD)/sim_board_chip_gate/verilate.log; exit 1)
 	$(MAKE) -s -C $(BUILD)/sim_board_chip_gate -f Vtb_board.mk -j $(NPROC) > $(BUILD)/sim_board_chip_gate/compile.log 2>&1 || (tail -30 $(BUILD)/sim_board_chip_gate/compile.log; exit 1)
 	python3 scripts/run_board.py --sim gate --fallback chip --test quick --max-cycles 3000000
+	@# sw/chipcheck: every kind of instruction, a trap, CSRs, loads and stores
+	@# of every width, in the chip's 512 bytes; its expected output must be
+	@# the reference model's, and the netlist's must equal it.
+	python3 scripts/chip_expected.py
+	python3 scripts/run_board.py --sim gate --fallback chip --test load --prog chipcheck --march rv32imac --max-cycles 3000000
 	python3 scripts/chip_report.py
