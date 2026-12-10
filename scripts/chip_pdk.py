@@ -32,11 +32,24 @@ KEEP = [
     f"share/pdk/gf180mcuC/libs.ref/{LIB}/techlef/",
     "share/pdk/gf180mcuC/libs.tech/openlane/",
 ]
+# The layout's sign-off checks (make chip-layout) also need the cells' layout
+# (GDS) and transistor netlists, and the rule decks of Magic, Netgen and
+# KLayout. Kept only with --signoff; they are not needed by `make chip`.
+KEEP_SIGNOFF = [
+    f"share/pdk/gf180mcuC/libs.ref/{LIB}/gds/",
+    f"share/pdk/gf180mcuC/libs.ref/{LIB}/spice/",
+    f"share/pdk/gf180mcuC/libs.ref/{LIB}/cdl/",
+    "share/pdk/gf180mcuC/libs.tech/magic/",
+    "share/pdk/gf180mcuC/libs.tech/netgen/",
+    "share/pdk/gf180mcuC/libs.tech/klayout/",
+]
 OUT = ROOT / "build/pdk"
 
 
 def main():
-    stamp = OUT / "stamp"
+    signoff = "--signoff" in sys.argv[1:]
+    keep = KEEP + KEEP_SIGNOFF if signoff else KEEP
+    stamp = OUT / ("stamp-signoff" if signoff else "stamp")
     if stamp.exists() and stamp.read_text().strip() == SHA256:
         return
     OUT.mkdir(parents=True, exist_ok=True)
@@ -58,13 +71,13 @@ def main():
     n = 0
     with tarfile.open(pkg, "r:bz2") as t:
         for m in t:
-            if not any(m.name == k or (k.endswith("/") and m.name.startswith(k)) for k in KEEP):
+            if not any(m.name == k or (k.endswith("/") and m.name.startswith(k)) for k in keep):
                 continue
             if not (m.isfile() or m.isdir()):
                 continue
             t.extract(m, OUT / "x", filter="data")
             n += m.isfile()
-    for k in KEEP:
+    for k in keep:
         if not (OUT / "x" / k).exists():
             sys.exit(f"chip_pdk: {k} is not in the package")
     (OUT / "gf180mcuC").unlink(missing_ok=True) if (OUT / "gf180mcuC").is_symlink() else None
@@ -72,6 +85,8 @@ def main():
         (OUT / "gf180mcuC").symlink_to("x/share/pdk/gf180mcuC")
     pkg.unlink()                    # 150 MB; the stamp says what it was
     stamp.write_text(SHA256 + "\n")
+    if signoff:
+        (OUT / "stamp").write_text(SHA256 + "\n")
     print(f"chip_pdk: {n} files of {PKG} in {OUT / 'gf180mcuC'}")
 
 

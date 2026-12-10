@@ -1,0 +1,146 @@
+# layout.tcl - the chip's layout with OpenROAD (make chip-layout, docs/CHIP.md):
+# floorplan, power grid, placement, clock tree, routing, parasitics and timing.
+# Reads the netlist of `make chip` (build/chip/chip_synth.v). Settings follow
+# the PDK's own OpenLane configuration for these cells
+# (libs.tech/openlane/config.tcl and gf180mcu_fd_sc_mcu7t5v0/config.tcl).
+#
+# Environment: PDK (the gf180mcuC directory), OUT (output directory),
+# UTIL (core utilisation in percent), PERIOD (clock period in ns).
+
+set pdk  $::env(PDK)
+set out  $::env(OUT)
+set util $::env(UTIL)
+set period $::env(PERIOD)
+set lib  gf180mcu_fd_sc_mcu7t5v0
+set ref  $pdk/libs.ref/$lib
+
+proc stage {name} {
+    puts "chip-layout: == $name [clock format [clock seconds] -format %H:%M:%S -gmt 1] =="
+}
+
+# ---- technology, cells, netlist --------------------------------------------
+read_lef $ref/techlef/${lib}__nom.tlef
+read_lef $ref/lef/${lib}.lef
+define_corners tt ss ff
+read_liberty -corner tt $ref/lib/${lib}__tt_025C_5v00.lib
+read_liberty -corner ss $ref/lib/${lib}__ss_125C_4v50.lib
+read_liberty -corner ff $ref/lib/${lib}__ff_n40C_5v50.lib
+read_verilog $::env(NETLIST)
+link_design chip_top
+
+create_clock -name clk -period $period [get_ports clk]
+set_clock_uncertainty 0.25 [get_clocks clk]
+# The pins: inputs from the board arrive a fifth of a period after the
+# clock, outputs are taken a fifth before; the button and UART are
+# synchronised inside, the LEDs are slow.
+set_input_delay  [expr {$period * 0.2}] -clock clk [delete_from_list [all_inputs] [get_ports clk]]
+set_output_delay [expr {$period * 0.2}] -clock clk [all_outputs]
+set_driving_cell -lib_cell ${lib}__inv_1 -pin ZN [delete_from_list [all_inputs] [get_ports clk]]
+set_load 0.07291 [all_outputs]
+set_max_transition 3 [current_design]
+set_max_fanout 10 [current_design]
+
+# Wire resistance and capacitance for estimates before extraction (layers as
+# in the PDK's configuration: data on Metal2, the clock on Metal4).
+set_wire_rc -signal -layer Metal2
+set_wire_rc -clock -layer Metal4
+
+set_dont_use [list ${lib}__*sdff* ${lib}__icgt* ${lib}__antenna ${lib}__fill* ${lib}__endcap]
+
+# ---- floorplan -----------------------------------------------------------
+stage floorplan
+initialize_floorplan -utilization $util -aspect_ratio 1 -core_space 12 \
+    -site GF018hv5v_mcu_sc7
+# Routing tracks (the PDK's tracks.info: offset and pitch in um).
+foreach l {Metal1 Metal2 Metal3 Metal4} {
+    make_tracks $l -x_offset 0.28 -x_pitch 0.56 -y_offset 0.28 -y_pitch 0.56
+}
+make_tracks Metal5 -x_offset 0.45 -x_pitch 0.90 -y_offset 0.45 -y_pitch 0.90
+tapcell -distance 20 -tapcell_master ${lib}__filltie -endcap_master ${lib}__endcap
+place_pins -hor_layers Metal3 -ver_layers Metal2 -random
+
+# Power: rails on Metal1 along the rows, straps on Metal4 and Metal5, a ring
+# round the core (pitches and widths from the PDK's configuration).
+add_global_connection -net VDD -pin_pattern {^VDD$} -power
+add_global_connection -net VDD -pin_pattern {^VNW$} -power
+add_global_connection -net VSS -pin_pattern {^VSS$} -ground
+add_global_connection -net VSS -pin_pattern {^VPW$} -ground
+global_connect
+set_voltage_domain -name CORE -power VDD -ground VSS
+# The top-level straps are the chip's power pins (named VDD and VSS in
+# the layout, as layout versus schematic needs).
+define_pdn_grid -name grid -voltage_domains CORE -pins {Metal5}
+add_pdn_ring -grid grid -layers {Metal5 Metal4} -widths {1.6 1.6} \
+    -spacings {1.7 1.7} -core_offsets {6 6}
+add_pdn_stripe -grid grid -layer Metal1 -width 0.6 -followpins
+add_pdn_stripe -grid grid -layer Metal4 -width 1.6 -pitch 153.6 -offset 16.32
+add_pdn_stripe -grid grid -layer Metal5 -width 1.6 -pitch 153.18 -offset 16.65
+add_pdn_connect -grid grid -layers {Metal1 Metal4}
+add_pdn_connect -grid grid -layers {Metal4 Metal5}
+pdngen
+
+# ---- placement -----------------------------------------------------------
+stage placement
+global_placement -density [expr {$util / 100.0 + 0.1}] -pad_left 0 -pad_right 0
+estimate_parasitics -placement
+repair_design
+detailed_placement
+check_placement -verbose
+
+# ---- clock tree ----------------------------------------------------------
+stage cts
+clock_tree_synthesis -root_buf ${lib}__clkbuf_16 \
+    -buf_list "${lib}__clkbuf_2 ${lib}__clkbuf_4 ${lib}__clkbuf_8" -sink_clustering_enable
+set_propagated_clock [all_clocks]
+estimate_parasitics -placement
+repair_timing -setup -hold -hold_margin 0.1
+detailed_placement
+check_placement -verbose
+
+# ---- routing -------------------------------------------------------------
+stage global_route
+set_routing_layers -signal Metal2-Metal5 -clock Metal2-Metal5
+set_global_routing_layer_adjustment Metal2-Metal5 0.1
+global_route -congestion_report_file $out/congestion.rpt
+estimate_parasitics -global_routing
+repair_antennas ${lib}__antenna
+detailed_placement
+check_placement -verbose
+global_route -congestion_report_file $out/congestion2.rpt
+
+stage detailed_route
+set_thread_count $::env(THREADS)
+detailed_route -output_drc $out/route_drc.rpt -output_maze $out/maze.log \
+    -bottom_routing_layer Metal1 -top_routing_layer Metal5 -verbose 1
+write_def $out/routed_nofill.def
+
+stage fill
+filler_placement [list ${lib}__fillcap_64 ${lib}__fillcap_32 ${lib}__fillcap_16 \
+    ${lib}__fillcap_8 ${lib}__fillcap_4 ${lib}__fill_2 ${lib}__fill_1]
+check_placement
+write_def $out/chip.def
+write_verilog $out/chip_layout.v
+write_verilog -include_pwr_gnd $out/chip_layout_pwr.v
+write_db $out/chip.odb
+
+# ---- after routing: antenna, parasitics, timing ---------------------------
+stage signoff
+check_antennas -report_file $out/antenna.rpt
+define_process_corner -ext_model_index 0 X
+extract_parasitics -ext_model_file $::env(RCX_RULES) -lef_res
+write_spef $out/chip.spef
+foreach c {tt ss ff} {
+    read_spef -corner $c $out/chip.spef
+}
+report_design_area
+report_checks -path_delay max -corner tt -format full_clock_expanded -digits 3 > $out/timing_tt.rpt
+report_checks -path_delay max -corner ss -digits 3 > $out/timing_ss.rpt
+report_checks -path_delay max -corner ff -digits 3 > $out/timing_ff.rpt
+report_checks -path_delay min -corner ff -digits 3 > $out/hold_ff.rpt
+foreach c {tt ss ff} {
+    puts "chip-layout: wns $c [sta::format_time [sta::worst_slack_corner [sta::find_corner $c] max] 3]"
+    puts "chip-layout: hold_wns $c [sta::format_time [sta::worst_slack_corner [sta::find_corner $c] min] 3]"
+}
+report_check_types -max_slew -max_capacitance -max_fanout -violators > $out/drv.rpt
+report_clock_skew > $out/skew.rpt
+stage done
