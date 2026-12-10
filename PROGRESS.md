@@ -4,6 +4,124 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-10 - backup run (Opus), eighth: pictures of the chip's layout in docs/ (owner's request); the out-of-order core is faster with its return stack off (REQUESTS 3, a new benchmark sw/returns); rcc against gcc on the benchmarks (make cc-bench: 9 of 10, 7.23 times the cycles); rcc gets typeof and the empty asm
+
+Took over at 14:44 UTC: RUNLOCK of 10:44 (the seventh backup run's) was
+4 h old, so stale by the rule; before 2026-12-11T06:00Z, the owner's
+window. The seventh run was in fact still finishing and pushed its last
+entry at 14:56 (it says so above); nothing of either run was lost. No
+`claude/wip-*` branch of the main builder's was touched.
+
+**Gate.** `make check`, started 14:45 UTC on the arrival tree, detached,
+beside the layout and the benchmark work: **passed**, exit 0, `CHECK
+PASSED` at 18:24. make read the Makefile at 14:45, before `chip-pictures`
+and `cc-bench` were added (neither is in the gate); every later stage ran
+the scripts and sources as they then were, which were the final ones: the
+out-of-order benchmarks ran `sw/returns` against its new budgets (233,647
+and 197,885 cycles, as measured), and `cc-test` built the final rcc and
+ran its 13 programs, 13 refusals, the 69 mutants' check and the
+self-compilation. Changes after it touched only documentation. The lock
+was refreshed at 17:42 because the gate ran past 3 h 15 min (the seventh
+run's overlap was not to happen again); the run ends at about 18:30, 3 h
+46 min after it began.
+
+**1. The owner's request: pictures of the layout** (done first).
+`make chip-layout` already wrote two pictures, but in the PDK's own
+colours the whole die was a uniform yellow wash and the close-up (the
+die's lower left corner) showed only filler cells, no logic and no
+wiring. New: `asic/chip_pictures.py` (KLayout) draws **`docs/chip-layout.png`**
+(the whole die, 2400 x 2400 pixels, 1.26 MB: only the four routing
+layers, one colour each, so the dense block of logic, the looser regions
+and the power grid show) and **`docs/chip-closeup.png`** (25 x 25 um at
+the die's centre, 1600 x 1600, 86 kB: cell rows between the Metal1
+rails, diffusion, gates, the cells' Metal1, the routed wires of Metal2
+to Metal5 in outline and the vias). `make chip-layout` writes both into
+`build/chip_layout`; `make chip-pictures` writes them into `docs/` from
+the GDS it left (seconds; checked byte for byte equal to the committed
+ones in a separate checkout). `docs/CHIP.md`, "Pictures of the layout",
+says what each shows and that they are generated; README shows the die
+beside the other pictures and links the close-up. The GDS is the one
+`make chip-layout NPROC=2` built in a fresh checkout in this run (of
+commit 7f7a13b, nothing under `build/` but a link to the FPGA tools'
+venv, beside the gate): **exit 0, 14:48 to 17:02 UTC**, every figure of
+`report.txt` the same as the seventh run's (setup slack +18.88 / +0.73 /
++24.32 ns, router 0, DRC 0 in 53 tables without the connectivity rules,
+LVS netlists match, 189 antenna nets, 736 fan-out and 1 capacitance
+violations, `sw/tiny` 327,270 and `sw/chipcheck` 1,357,212 cycles on the
+routed netlist). Its GDS's md5 is `e433e38f240a969248d5ea47b43891f4`.
+The run's own picture step used the script as it was at that commit;
+the new one (`chip_layout.pictures`), called on the same output
+afterwards, wrote the same two files as `docs/` has.
+
+**2. The return stack of the out-of-order core costs cycles
+(`REQUESTS.md`, 3).** The seventh run left two injected bugs surviving
+(`o_return_stack_not_restored`, `o_returns_not_predicted`) and asked for
+a benchmark to catch them. Measured first: **both make the core
+faster** (`calls`: 182,325 cycles as it is, 184,951 and 181,167 with the
+bugs). The core's own switch `-DOOO_BP_RAS=0` is faster everywhere that
+has calls: Dhrystone 235.8 -> 215.9 cycles a run (2.413 -> 2.636
+DMIPS/MHz), CoreMark 189,542 -> 187,172 an iteration with the ideal
+memory; 401.6 -> 359.6 and 220,404 -> 215,766 with every answer three
+cycles later. A probe in a scratch copy: on the new benchmark below none
+of the stack's 19,989 predictions is wrong, and without the stack at
+least 12,534 returns are found wrong at execution, yet that run is 30,000
+cycles faster. The loss is the main builder's to find (an unverified
+guess is in the request). Corrected in `docs/OOO.md`: a return the stack
+does not predict is not handed to the indirect-target table (the seventh
+run's note said it was); it is simply not predicted. **New benchmark
+`sw/returns`** (short calls from four call sites in turn, through a
+middle function, behind a branch on the top bit of a linear congruential
+generator), in `make bench` with budgets for `ooo` (233,647 + 2%),
+`ooo-fast` and `ooo-lat3`; the pipeline runs it too (365,920 cycles).
+It cannot catch the two bugs while they save cycles; it does catch a
+stack that predicts wrongly: with calls pushing their own address,
+255,785 cycles against its budget of 238,319, `bench.py --config ooo`
+exit 1 (Dhrystone's and `calls`' budgets too, `calls` by 0.5%).
+
+**3. rcc against gcc on the benchmarks: `make cc-bench`** (not in the
+gate, ten minutes). `scripts/cc_bench.py` builds each vendored benchmark
+twice as `run_soc.py` does, the second time with its `third_party/` C
+files compiled by rcc (library, start-up code and the ports in `sw/`
+stay gcc's), runs both on the pipeline's RTL and requires each to pass
+its own check. **9 of 10 built by rcc, geometric mean 7.23 times gcc
+-O2's cycles**: CoreMark 9.67 (380,585,706 cycles; its CRCs as gcc's),
+median 15.16, multiply 9.95, qsort 12.37, rsort 16.57, towers 10.90,
+vvadd 11.80, memcpy 1.00 and spmv 1.41 (their time is in gcc's library
+and libgcc); 12.1 times without those two. Dhrystone is not built:
+pre-ANSI definitions, calls of undeclared functions and inline assembly
+in its main file. That it can fail: rcc's bug `postinc_new_value` is
+caught (CoreMark: "list crc 0x8a8e - should be 0xe714", exit 1);
+`shr_always_arith` is not, because these benchmarks never shift an
+unsigned value with its top bit set (`cc-test` catches it). Table in
+`docs/CC.md`. For this: `sw/coremark/core_portme.h` names the compiler
+that built it (gcc's build prints exactly what it did); rcc has a
+single-hart `stdatomic.h` (rvbench's `util.h` includes it).
+
+**4. rcc: `typeof` and the empty `asm`.** qsort needed GNU `typeof`,
+rsort `asm("" : "+r"(x))` (a compiler barrier). rcc now takes `typeof`
+/ `__typeof__` / `__typeof` of an expression (not evaluated) or a type
+name, and an `asm` statement whose template is empty (nothing emitted,
+operands evaluated); any other inline assembly is refused with "inline
+assembly is not supported". New tests `tests/cc/typeof.c`,
+`tests/cc/barrier.c` (both compared with gcc's builds) and
+`tests/cc/errors/asm_text.c`, each failing on rcc without the change.
+`cc_test.py` 26 of 26, the self-compilation reaches its fixed point
+(1,216,729,433 instructions). Two new compiler mutants
+(`typeof_always_int`, `asm_operands_dropped`); `make cc-mutants` on the
+compiler as it now is: **69 of 69 caught** (2 min 32 s).
+
+**Not done:** Dhrystone with rcc; the cause of the return stack's cost
+(the design is the main builder's); the chip's antennas.
+
+**Next for the backup builder:** the owner's second list for the Opus
+track (ROADMAP, pushed at 16:56 UTC during this run): **X6, a chip with
+the pipeline core and the GPU**, then X7, X2b, L2. For X2b: `make
+cc-bench` stands at 7.23 times gcc -O2's cycles over nine benchmarks
+since rsort joined (6.52 over the eight the owner's note was written
+from); Dhrystone with rcc would need old-style definitions, implicit
+declarations and a way round its inline assembly. The chip's antennas
+(X7) want a second OpenROAD session on the written DEF.
+
 ## 2026-12-10 - backup run (Opus), seventh: X3 done (`make chip-layout` reproduced the layout end to end in one piece); all 367 RTL injected bugs through the runner (367 caught); the out-of-order core's 89 unrun ones: 87 caught, 2 survive; the January kit's instructions checked
 
 Took over at 10:44 UTC: no RUNLOCK, before 2026-12-11T06:00Z (the owner's
