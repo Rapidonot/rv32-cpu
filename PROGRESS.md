@@ -9,7 +9,14 @@ next. Blockers go under **Blocked** at the bottom.
 Took over at 03:44 UTC: no RUNLOCK, `claude/dev` idle since 01:59 (1 h 45
 min). No `claude/wip-*` branch of the main builder's was touched.
 
-**Gate.** `make check` started 03:44 UTC on the arrival tree; still running when this was written (it read its Makefile before `cc-test` and `cc-rtl` joined it). If this line was not replaced, the run was cut off before the gate finished.
+**Gate.** `make check`, started 03:44 UTC on the arrival tree:
+**passed**, 03:44 to 06:07, exit 0, `CHECK PASSED` (with the RTL mutant run
+and my compiler work beside it). make read the Makefile at 03:44, before
+`cc-test` and `cc-rtl` joined the gate; the later stages read the scripts
+as they then were (this run changed `run_os.py`, `os_session.py` and
+`os_gfx.py` only by adding the optional `--rcc`; their stages passed).
+On the final tree, run separately afterwards: `make cc-test` (exit 0) and
+`make cc-rtl` (exit 0).
 
 **1. X2: rcc** (`cc/`, `docs/CC.md`, about 4,000 lines with its headers).
 Written in this run from nothing: tokenizer and preprocessor (`lex.c`),
