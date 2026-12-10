@@ -982,6 +982,55 @@ static void lower_global(Init *in, Obj *var, int offset) {
 static Node *declaration(Type *base, VarAttr *attr);
 static Node *stmt(void);
 
+/* asm("" : outputs : inputs : clobbers): GNU C's compiler barrier, with
+ * an empty template. A compiler that does not optimise has nothing to
+ * keep apart, so it emits nothing; the operands' expressions are
+ * evaluated for their side effects, and a "+r" or "=r" operand keeps the
+ * value it has (the empty template writes nothing into it). Assembly
+ * that is not empty is refused: rcc has no inline assembler. */
+static Node *asm_stmt(void) {
+    Token *tok = TOK;
+    pos++;
+    while (consume("volatile") || consume("__volatile__") || consume("__volatile")) {}
+    expect("(");
+    if (TOK->kind != TK_STR) error_tok(TOK, "expected the assembly template, a string");
+    int empty = 1;
+    while (TOK->kind == TK_STR) {
+        if (TOK->str_len) empty = 0;
+        pos++;
+    }
+    if (!empty) error_tok(tok, "inline assembly is not supported (only an empty asm, a compiler barrier)");
+    Node *blk = new_node(ND_BLOCK, tok);
+    Node head = {0}, *cur = &head;
+    for (int part = 0; part < 3 && consume(":"); part++) {
+        if (peek(":") || peek(")")) continue;
+        for (;;) {
+            if (TOK->kind != TK_STR && !peek("[")) error_tok(TOK, "expected an operand");
+            if (part < 2) {
+                if (consume("[")) {                 /* [name] */
+                    pos++;
+                    expect("]");
+                }
+                if (TOK->kind != TK_STR) error_tok(TOK, "expected a constraint, a string");
+                pos++;
+                expect("(");
+                Node *e = new_node(ND_EXPR_STMT, TOK);
+                e->lhs = expr();
+                if (part == 0) check_lvalue(e->lhs);
+                cur = cur->next = e;
+                expect(")");
+            } else {
+                pos++;                              /* a clobber */
+            }
+            if (!consume(",")) break;
+        }
+    }
+    expect(")");
+    expect(";");
+    blk->body = head.next;
+    return blk;
+}
+
 static Node *stmt(void) {
     Token *tok = TOK;
     if (consume("return")) {
@@ -1140,6 +1189,7 @@ static Node *stmt(void) {
         else n->lhs = stmt();
         return n;
     }
+    if (peek("asm") || peek("__asm__") || peek("__asm")) return asm_stmt();
     if (peek("{")) return compound_stmt();
     if (consume(";")) return new_node(ND_NOP, tok);
     Node *n = new_node(ND_EXPR_STMT, tok);

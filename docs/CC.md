@@ -38,7 +38,9 @@ array members), typedef, function pointers, variadic functions (defined
 and called), `static` locals, initializers with designators and brace
 elision, compound literals, `goto`, `switch`, `setjmp` (see below),
 string concatenation, GNU
-statement expressions, `typeof` (also `__typeof__`, `__typeof`; of an
+statement expressions, the empty `asm("" : ...)` statement that GNU C
+uses as a compiler barrier (it emits nothing, its operands are evaluated;
+any other inline assembly is refused; `tests/cc/barrier.c`), `typeof` (also `__typeof__`, `__typeof`; of an
 expression, which is not evaluated, or of a type name;
 `tests/cc/typeof.c`) and `__attribute__((aligned(n)))` on globals (other
 attributes are read and ignored, except `packed`, which is refused because
@@ -91,8 +93,9 @@ as gcc `-O2`'s; `scripts/cc_test.py` prints both counts.
    `control.c`, `funcs.c` (recursion, 12 arguments, narrow argument and
    return types, function pointer tables, variadic functions, static
    locals), `init.c` (initializers of locals on a stack first filled with
-   junk) and `preproc.c` the rest. `tests/cc/errors/*.c` are 12 programs
-   rcc must refuse, each with its message.
+   junk), `preproc.c`, `typeof.c` and `barrier.c` (an empty `asm`) the
+   rest. `tests/cc/errors/*.c` are 13 programs rcc must refuse, each with
+   its message.
 2. **The operating system's userland** (`scripts/os_session.py --rcc`,
    `scripts/os_gfx.py --rcc`). All 30 programs of `os/bin` (the shell,
    1,335 lines; the editor; the game; the GPU's test; `libtest`, which
@@ -117,8 +120,8 @@ as gcc `-O2`'s; `scripts/cc_test.py` prints both counts.
    point:** `/bin/rcc`, inside the OS, compiles rcc's own source (with the
    OS's headers, from the disk) and must write exactly the assembly that
    `/bin/rcc` was itself assembled from: about 79,000 lines, equal. The
-   whole session is 1,195 million instructions (2026-12-10, after
-   `typeof` was added) on a 64 MiB machine (rcc never
+   whole session is 1,217 million instructions (2026-12-10, after
+   `typeof` and the empty `asm` were added) on a 64 MiB machine (rcc never
    frees memory, and compiling its `parse.c` needs about 8 MiB; on the
    16 MiB machine it ran out and died with a segmentation fault, because
    rcc did not check what `malloc` returns; it does now, and says "out of
@@ -162,7 +165,7 @@ flags (`sw/coremark/core_portme.h`); every other line, the CRCs
 included, must be as in `expected.txt`. About ten minutes, nearly all of
 it rcc's CoreMark.
 
-Run of 2026-12-10 (backup run, Opus, after `typeof`; pipeline core, memory answering in
+Run of 2026-12-10 (backup run, Opus, after `typeof` and the empty `asm`; pipeline core, memory answering in
 the next cycle, iterative multiplier; cycles as `make bench` counts
 them, bytes are the whole program):
 
@@ -172,21 +175,22 @@ them, bytes are the whole program):
 | median | 4,729 | 71,709 | 15.16 | 5,232 / 12,164 |
 | multiply | 23,818 | 237,081 | 9.95 | 3,204 / 9,456 |
 | qsort | 138,644 | 1,714,795 | 12.37 | 18,660 / 30,224 |
+| rsort | 171,162 | 2,836,684 | 16.57 | 19,224 / 30,824 |
 | towers | 3,899 | 42,490 | 10.90 | 3,384 / 11,608 |
 | vvadd | 2,422 | 28,584 | 11.80 | 5,520 / 11,536 |
 | memcpy | 20,052 | 20,077 | 1.00 | 18,144 / 23,760 |
 | spmv | 1,036,919 | 1,457,789 | 1.41 | 45,568 / 53,312 |
 
-**Geometric mean over the eight: rcc's code takes 6.52 times gcc
+**Geometric mean over the nine: rcc's code takes 7.23 times gcc
 -O2's cycles.** Leave out `memcpy` and `spmv`, whose time is mostly in
 code that stays gcc's (the library's `memcpy`; libgcc's soft-float
-double arithmetic), and it is 11.5 times: what a compiler that
+double arithmetic), and it is 12.1 times: what a compiler that
 sends every expression through the stack costs against one that keeps
 values in registers. Not built by rcc, with rcc's reason: **Dhrystone**
 (pre-ANSI C: function definitions without a return type and with
 old-style parameter lists, calls of undeclared functions, and its main
-file reads the cycle counter with inline assembly) and **rsort** (an
-`asm` statement). qsort needed GNU `typeof`, which rcc has had since this
+file reads the cycle counter with inline assembly). qsort needed GNU
+`typeof` and rsort an empty `asm` statement, which rcc has had since this
 comparison was first run. For the rvbench programs
 rcc has a `stdatomic.h` (`cc/include`): their shared `util.h` includes
 it for a barrier between harts that these programs never use;
