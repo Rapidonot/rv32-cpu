@@ -30,6 +30,8 @@ OPENROAD = BUILD / "eda/env/bin/openroad"
 PERIOD = 40.0       # ns: the clock the layout is built for (25 MHz)
 UTIL = 40           # % of the core area filled with cells at placement
 DRT_ITERS = 30      # passes of the detailed router at most (OpenROAD's default: 64)
+GRT_ADJ_M2 = 0.3    # share of Metal2's tracks the global router may not use
+GRT_ADJ = 0.2       # the same for Metal3 to Metal5
 
 
 def run(a):
@@ -38,6 +40,7 @@ def run(a):
         if f.is_file():
             f.unlink()
     env = dict(os.environ, PDK=str(PDK), OUT=str(OUT), UTIL=str(UTIL), PERIOD=str(PERIOD), DRT_ITERS=str(DRT_ITERS),
+               GRT_ADJ_M2=str(GRT_ADJ_M2), GRT_ADJ=str(GRT_ADJ),
                THREADS=str(a.threads), NETLIST=str(BUILD / "chip/chip_synth.v"),
                RCX_RULES=str(PDK / "libs.tech/openlane/rules.openrcx.gf180mcuC.nom"))
     log = OUT / "layout.log"

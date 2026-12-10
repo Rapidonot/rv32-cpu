@@ -105,8 +105,8 @@ set_routing_layers -signal Metal2-Metal5 -clock Metal2-Metal5
 # every pin is reached through it). With 0.1 everywhere the global route had
 # no overflow, but the detailed route kept some 64,000 shorts, mostly on
 # Metal2, after three passes.
-set_global_routing_layer_adjustment Metal2 0.5
-set_global_routing_layer_adjustment Metal3-Metal5 0.3
+set_global_routing_layer_adjustment Metal2 $::env(GRT_ADJ_M2)
+set_global_routing_layer_adjustment Metal3-Metal5 $::env(GRT_ADJ)
 global_route -congestion_report_file $out/congestion.rpt
 estimate_parasitics -global_routing
 repair_antennas ${lib}__antenna
