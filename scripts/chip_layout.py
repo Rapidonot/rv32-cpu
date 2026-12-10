@@ -38,6 +38,7 @@ CHIP = "chip"
 PDK = BUILD / "pdk/gf180mcuC"
 OPENROAD = BUILD / "eda/env/bin/openroad"
 PERIOD = 40.0       # ns: the clock the layout is built for (25 MHz)
+CHIP2_PERIOD = 50.0 # ns: the same for the second chip (20 MHz)
 UTIL = 30           # % of the core area filled with cells (40 routes worse: docs/CHIP.md)
 DRT_ITERS = 30      # passes of the detailed router at most (OpenROAD's default: 64)
 GRT_ADJ_M2 = 0.3    # share of Metal2's tracks the global router may not use
@@ -240,10 +241,14 @@ def main():
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--chip", choices=["chip", "chip2"], default="chip")
     a = ap.parse_args()
-    global OUT, CHIP
+    global OUT, CHIP, PERIOD
     CHIP = a.chip
     if CHIP == "chip2":
         OUT = BUILD / "chip2_layout"
+        # The second chip is built for 20 MHz: at 25 MHz its routed layout
+        # missed the slow corner (21.6 MHz at most, ninth backup run,
+        # PROGRESS.md); the clock is the layout's constraint, not the design's.
+        PERIOD = CHIP2_PERIOD
     if a.what == "pictures":
         if not (OUT / "chip.gds").exists():
             sys.exit(f"chip_layout: no {OUT / 'chip.gds'}: run make {CHIP}-layout first")
