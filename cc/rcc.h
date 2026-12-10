@@ -22,8 +22,8 @@ struct Token {
     int kind;
     char *text;          /* the spelling (identifiers, punctuators, keywords) */
     int len;
-    long val;            /* TK_NUM, TK_CHAR */
-    int is_unsigned;     /* TK_NUM with a u suffix, or too large for int */
+    long long val;       /* TK_NUM, TK_CHAR */
+    int is_unsigned;     /* TK_NUM: bit 0 unsigned, bit 1 long long */
     char *str;           /* TK_STR: the bytes, escapes resolved */
     int str_len;         /* without the terminating zero */
     char *file;
@@ -42,7 +42,7 @@ void add_include_dir(char *dir);
 void define_macro(char *name, char *body);
 
 /* ---- types ---- */
-enum { TY_VOID, TY_BOOL, TY_CHAR, TY_SHORT, TY_INT, TY_PTR, TY_ARRAY,
+enum { TY_VOID, TY_BOOL, TY_CHAR, TY_SHORT, TY_INT, TY_LLONG, TY_PTR, TY_ARRAY,
        TY_STRUCT, TY_UNION, TY_FUNC, TY_ENUM,
        TY_FLOAT };          /* float and double: only in prototypes (see parse.c) */
 
@@ -73,13 +73,14 @@ struct Type {
 };
 
 extern Type *ty_void, *ty_bool, *ty_char, *ty_schar, *ty_uchar, *ty_short,
-    *ty_ushort, *ty_int, *ty_uint;
+    *ty_ushort, *ty_int, *ty_uint, *ty_llong, *ty_ullong;
 
 Type *pointer_to(Type *base);
 Type *array_of(Type *base, int len);
 int is_integer(Type *t);
 int is_pointerish(Type *t);   /* pointer or array */
 int is_scalar(Type *t);
+int is64(Type *t);            /* long long */
 
 /* ---- syntax tree ---- */
 enum {
@@ -109,7 +110,7 @@ struct Node {
     Node *next;
     Node *args;          /* call */
     int nargs;
-    long val;            /* ND_NUM; ND_OPASSIGN: the operator; ND_PREINC: +1/-1 */
+    long long val;       /* ND_NUM; ND_OPASSIGN: the operator; ND_PREINC: +1/-1 */
     Obj *var;            /* ND_VAR, ND_STR */
     Member *member;      /* ND_MEMBER */
     char *name;          /* ND_FUNCREF, ND_GOTO, ND_LABEL */
@@ -153,7 +154,7 @@ struct Reloc {
     Reloc *next;
     int offset;
     char *label;
-    long addend;
+    long long addend;
 };
 
 extern Obj *globals;

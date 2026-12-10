@@ -108,7 +108,7 @@ def run_gfx(name, hexf, disk, on, update=False, verbose=False, png=None, gfx=Non
         old.unlink()
     typed = os_session.typed_text((gfx / f"{name}.txt").read_text())
     dout = out / f"gfx.{name}.{on}.img"
-    result, output = run_os.run(hexf, on, typed, os_session.MAX_CYCLES, run_os.DEFAULT_RAM, disk, dout, idle=IDLE,
+    result, output = run_os.run(hexf, on, typed, os_session.MAX_CYCLES * CYCLES_FACTOR, run_os.DEFAULT_RAM, disk, dout, idle=IDLE,
                                 prompts="$\f", idle_unasked=os_session.IDLE_UNASKED, frames=prefix,
                                 video=not (gfx / f"{name}.novideo").exists())
     if verbose:
@@ -199,8 +199,20 @@ def run_gfx(name, hexf, disk, on, update=False, verbose=False, png=None, gfx=Non
     return problems, cycles, len(pictures)
 
 
-def build():
-    hexf, _ = run_os.build("init")
+# --rcc: rcc's code is not optimised and the game takes longer to draw
+# everything; the limit is raised for those runs only.
+CYCLES_FACTOR = 1
+
+# --rcc: sessions not run, because what they show depends on the size of
+# the programs' code (the free memory that `free` prints, and draws).
+RCC_NOT_COMPARABLE = ("boot", "gpu")
+
+
+def build(rcc=None, rcc_skip=()):
+    if rcc:
+        hexf, _ = run_os.build("init", out=run_os.OUTDIR / "init-rcc", rcc=rcc, rcc_skip=rcc_skip)
+    else:
+        hexf, _ = run_os.build("init")
     base = {}
     diskdir = run_os.OS / "tests/disk"
     for p in sorted(diskdir.rglob("*")):
@@ -287,6 +299,8 @@ def main():
     ap.add_argument("--check", action="store_true", help="with --docs: compare instead of writing")
     ap.add_argument("--host", action="store_true", help="only the game's rules on the host")
     ap.add_argument("-v", action="store_true")
+    ap.add_argument("--rcc", help="compile os/bin with this rcc (docs/CC.md)")
+    ap.add_argument("--rcc-skip", default="", help="programs left to gcc with --rcc, comma-separated")
     a = ap.parse_args()
     if a.update and a.on != "ref":
         sys.exit("error: --update takes its pictures from the reference model")
@@ -301,12 +315,16 @@ def main():
         if a.host:
             sys.exit(host_failed)
     try:
-        hexf, base = build()
+        hexf, base = build(a.rcc, [x for x in a.rcc_skip.split(",") if x])
     except run_os.BuildError as e:
         sys.exit(f"error: {e}")
     if a.docs:
         sys.exit(docs(hexf, base, a.check))
     names = sorted(p.stem for p in GFX.glob("*.txt"))
+    if a.rcc:
+        global CYCLES_FACTOR
+        CYCLES_FACTOR = 4
+        names = [n for n in names if n not in RCC_NOT_COMPARABLE]
     if a.only:
         names = [n for n in names if n in a.only.split(",")]
     if not names:

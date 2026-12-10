@@ -46,7 +46,7 @@ def main():
     a = ap.parse_args()
     prefix = isa.find_prefix()
     gcc = prefix + "gcc"
-    skip = ["libtest", "gputest", "lamps"]
+    skip = ["libtest"]
     out = run_os.OUTDIR / "init-rcc-self"
     hexf, _ = run_os.build("init", ram=RAM, out=out, rcc=a.rcc, rcc_skip=skip)
     libc = run_os.OS / "libc"

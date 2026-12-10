@@ -518,7 +518,7 @@ static long ce_primary(void) {
     if (t->kind == TK_NUM || t->kind == TK_CHAR) {
         ce_tok = t->next;
         if (t->kind == TK_CHAR) return t->val;
-        return strtoul(t->text, 0, 0);
+        return (long)strtoul(t->text, 0, 0);
     }
     if (t->kind == TK_IDENT) { ce_tok = t->next; return 0; }
     error_tok(t, "bad #if expression");
@@ -835,23 +835,51 @@ static void convert_tokens(Token *t) {
                 if (is(t, keywords[i])) t->kind = TK_KEYWORD;
         }
         if (t->kind == TK_NUM) {
-            char *p = t->text, *end;
-            unsigned long v;
-            if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) v = strtoul(p + 2, &end, 16);
-            else if (p[0] == '0' && (p[1] == 'b' || p[1] == 'B')) v = strtoul(p + 2, &end, 2);
-            else if (p[0] == '0') v = strtoul(p, &end, 8);
-            else v = strtoul(p, &end, 10);
+            /* Read by hand rather than with strtoull, so that rcc needs
+             * no more of a C library than the OS's has. */
+            char *p = t->text, *end = t->text + t->len;
+            unsigned long long v = 0;
+            int base = 10, digits = 0, over = 0;
+            if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) { base = 16; p += 2; }
+            else if (p[0] == '0' && (p[1] == 'b' || p[1] == 'B')) { base = 2; p += 2; }
+            else if (p[0] == '0') base = 8;
+            for (; p < end; p++) {
+                int d;
+                if (*p >= '0' && *p <= '9') d = *p - '0';
+                else if (base == 16 && *p >= 'a' && *p <= 'f') d = *p - 'a' + 10;
+                else if (base == 16 && *p >= 'A' && *p <= 'F') d = *p - 'A' + 10;
+                else break;
+                if (d >= base) error_tok(t, "bad digit in a number");
+                if (v > (0xffffffffffffffffULL - d) / base) over = 1;
+                v = v * base + d;
+                digits++;
+            }
+            if (!digits && base != 8) error_tok(t, "bad number");
+            if (over) error_tok(t, "number too large for 64 bits");
             int is_u = 0, nl = 0;
-            for (; end < p + t->len; end++) {
-                if (*end == 'u' || *end == 'U') is_u = 1;
-                else if (*end == 'l' || *end == 'L') nl++;
+            for (; p < end; p++) {
+                if (*p == 'u' || *p == 'U') is_u = 1;
+                else if (*p == 'l' || *p == 'L') nl++;
                 else error_tok(t, "bad number (floating point is not supported)");
             }
-            if (nl > 1) error_tok(t, "long long is not supported");
-            if (v > 0xffffffffUL) error_tok(t, "number too large for 32 bits");
-            if (v > 0x7fffffffUL) is_u = 1;
-            t->val = (long)v;
-            t->is_unsigned = is_u;
+            if (nl > 2) error_tok(t, "bad number");
+            /* the type: int, unsigned, long long or unsigned long long
+             * (long is int here), the first that holds the value; a
+             * decimal number without u is never unsigned */
+            int is_ll = nl == 2;
+            if (!is_ll) {
+                if (v > 0xffffffffULL) is_ll = 1;
+                else if (v > 0x7fffffffULL) {
+                    if (base == 10 && !is_u) is_ll = 1;
+                    else is_u = 1;
+                }
+            }
+            if (is_ll && !is_u && v > 0x7fffffffffffffffULL) {
+                if (base == 10) error_tok(t, "number too large for long long");
+                is_u = 1;
+            }
+            t->val = (long long)v;
+            t->is_unsigned = is_u | (is_ll << 1);
         }
         toks[ntoks++] = *t;
         if (t->kind == TK_EOF) break;

@@ -45,6 +45,36 @@ static void pop(char *reg) {
     depth -= 4;
 }
 
+/* a long long is in a0 (low word) and a1 (high word); on the stack the
+ * low word is at the lower address, as in memory */
+static void push64(void) {
+    emit("addi sp, sp, -8");
+    emit("sw a0, 0(sp)");
+    emit("sw a1, 4(sp)");
+    depth += 8;
+}
+
+static void pop64(char *lo, char *hi) {
+    emit("lw %s, 0(sp)", lo);
+    emit("lw %s, 4(sp)", hi);
+    emit("addi sp, sp, 8");
+    depth -= 8;
+}
+
+static void push_t(Type *t) {
+    if (is64(t)) push64();
+    else push();
+}
+
+/* Call a function of libgcc (64-bit multiply, divide, shifts) with sp
+ * 16-byte aligned. Its arguments are in a0..a3 already. */
+static void libcall(char *name) {
+    int pad = (16 - depth % 16) % 16;
+    if (pad) emit("addi sp, sp, -%d", pad);
+    emit("call %s", name);
+    if (pad) emit("addi sp, sp, %d", pad);
+}
+
 static char *sym(Obj *v) { return v->asm_name ? v->asm_name : v->name; }
 
 static void fp_addr(char *reg, int off) {
@@ -77,6 +107,11 @@ static int is_aggregate(Type *t) {
 /* a0 holds an address: load the value of type t from it. */
 static void load(Type *t) {
     if (is_aggregate(t)) return;
+    if (is64(t)) {
+        emit("lw a1, 4(a0)");
+        emit("lw a0, 0(a0)");
+        return;
+    }
     if (t->size == 1) emit(t->is_unsigned ? "lbu a0, 0(a0)" : "lb a0, 0(a0)");
     else if (t->size == 2) emit(t->is_unsigned ? "lhu a0, 0(a0)" : "lh a0, 0(a0)");
     else emit("lw a0, 0(a0)");
@@ -98,6 +133,11 @@ static void store(Type *t) {
         emit("mv a0, t1");
         return;
     }
+    if (is64(t)) {
+        emit("sw a0, 0(t1)");
+        emit("sw a1, 4(t1)");
+        return;
+    }
     if (t->size == 1) emit("sb a0, 0(t1)");
     else if (t->size == 2) emit("sh a0, 0(t1)");
     else emit("sw a0, 0(t1)");
@@ -106,6 +146,20 @@ static void store(Type *t) {
 /* Convert the value in a0 from type 'from' to type 'to'. */
 static void cast(Type *from, Type *to) {
     if (to->kind == TY_VOID) return;
+    if (is64(from) && !is64(to)) {
+        if (to->kind == TY_BOOL) {
+            emit("or a0, a0, a1");
+            emit("snez a0, a0");
+            return;
+        }
+        from = ty_uint;                      /* the low word, then as below */
+    }
+    if (is64(to)) {
+        if (is64(from)) return;
+        if (from->is_unsigned) emit("li a1, 0");
+        else emit("srai a1, a0, 31");
+        return;
+    }
     if (to->kind == TY_BOOL) {
         if (from->kind != TY_BOOL) emit("snez a0, a0");
         return;
@@ -181,28 +235,82 @@ static void binop(int kind, Type *t) {
     }
 }
 
+/* a0:a1 = a0:a1 op a2:a3 in a 64-bit type (shifts: the count in a2) */
+static void binop64(int kind, Type *t) {
+    switch (kind) {
+    case ND_ADD:
+        emit("add a0, a0, a2");
+        emit("sltu t0, a0, a2");
+        emit("add a1, a1, a3");
+        emit("add a1, a1, t0");
+        return;
+    case ND_SUB:
+        emit("sltu t0, a0, a2");
+        emit("sub a0, a0, a2");
+        emit("sub a1, a1, a3");
+        emit("sub a1, a1, t0");
+        return;
+    case ND_AND: emit("and a0, a0, a2"); emit("and a1, a1, a3"); return;
+    case ND_OR: emit("or a0, a0, a2"); emit("or a1, a1, a3"); return;
+    case ND_XOR: emit("xor a0, a0, a2"); emit("xor a1, a1, a3"); return;
+    case ND_MUL: libcall("__muldi3"); return;
+    case ND_DIV: libcall(t->is_unsigned ? "__udivdi3" : "__divdi3"); return;
+    case ND_MOD: libcall(t->is_unsigned ? "__umoddi3" : "__moddi3"); return;
+    case ND_SHL: emit("andi a2, a2, 63"); libcall("__ashldi3"); return;
+    case ND_SHR: emit("andi a2, a2, 63"); libcall(t->is_unsigned ? "__lshrdi3" : "__ashrdi3"); return;
+    default: error("internal: bad 64-bit operator %d", kind);
+    }
+}
+
+/* a0 = a0:a1 < a2:a3 (or <= with le), signed or unsigned */
+static void less64(int u, int le) {
+    if (le) {
+        /* a <= b is !(b < a) */
+        emit("mv t0, a0"); emit("mv a0, a2"); emit("mv a2, t0");
+        emit("mv t0, a1"); emit("mv a1, a3"); emit("mv a3, t0");
+    }
+    emit("bne a1, a3, 1f");
+    emit("sltu a0, a0, a2");
+    emit("j 2f");
+    fprintf(out, "1:\n");
+    emit(u ? "sltu a0, a1, a3" : "slt a0, a1, a3");
+    fprintf(out, "2:\n");
+    if (le) emit("xori a0, a0, 1");
+}
+
+/* A condition: a0 non-zero when the value of n is. */
+static void gen_cond(Node *n) {
+    gen(n);
+    if (is64(n->ty)) emit("or a0, a0, a1");
+}
+
 static void gen_call(Node *n) {
     int nargs = n->nargs;
-    int stack_args = nargs > 8 ? nargs - 8 : 0;
+    Node **args = malloc(sizeof(Node *) * (nargs + 1));
+    int k = 0, slots = 0, any64 = 0;
+    for (Node *a = n->args; a; a = a->next) {
+        args[k++] = a;
+        slots += is64(a->ty) ? 2 : 1;
+        if (is64(a->ty)) any64 = 1;
+    }
+    if (any64 && slots > 8) error_tok(n->tok, "long long arguments past the eighth register are not supported");
+    int stack_args = slots > 8 ? slots - 8 : 0;
     /* pad so that sp is 16-aligned at the call */
     int pad = (16 - (depth + 4 * stack_args) % 16) % 16;
     if (pad) {
         emit("addi sp, sp, -%d", pad);
         depth += pad;
     }
-    Node **args = malloc(sizeof(Node *) * (nargs + 1));
-    int k = 0;
-    for (Node *a = n->args; a; a = a->next) args[k++] = a;
     for (k = nargs - 1; k >= 0; k--) {
         gen(args[k]);
-        push();
+        push_t(args[k]->ty);
     }
     int direct = n->lhs->kind == ND_FUNCREF;
     if (!direct) {
         gen(n->lhs);
         emit("mv t3, a0");
     }
-    for (k = 0; k < nargs && k < 8; k++) pop(format("a%d", k));
+    for (k = 0; k < slots && k < 8; k++) pop(format("a%d", k));
     if (direct) emit("call %s", n->lhs->name);
     else emit("jalr t3");
     int drop = pad + 4 * stack_args;
@@ -216,7 +324,8 @@ static void gen(Node *n) {
     char l1[32], l2[32];
     switch (n->kind) {
     case ND_NUM:
-        emit("li a0, %ld", (long)(int)n->val);
+        emit("li a0, %d", (int)n->val);
+        if (is64(n->ty)) emit("li a1, %d", (int)(n->val >> 32));
         return;
     case ND_VAR:
     case ND_MEMBER:
@@ -236,25 +345,31 @@ static void gen(Node *n) {
         return;
     case ND_NEG:
         gen(n->lhs);
+        if (is64(n->ty)) {
+            emit("snez t0, a0");
+            emit("neg a1, a1");
+            emit("sub a1, a1, t0");
+        }
         emit("neg a0, a0");
         return;
     case ND_NOT:
-        gen(n->lhs);
+        gen_cond(n->lhs);
         emit("seqz a0, a0");
         return;
     case ND_BITNOT:
         gen(n->lhs);
         emit("not a0, a0");
+        if (is64(n->ty)) emit("not a1, a1");
         return;
     case ND_LOGAND:
     case ND_LOGOR: {
         int c = ++count;
         snprintf(l1, sizeof l1, ".L.sc.%d", c);
-        gen(n->lhs);
+        gen_cond(n->lhs);
         emit("snez a0, a0");
         if (n->kind == ND_LOGAND) jump_if_zero(l1);
         else jump_if_nonzero(l1);
-        gen(n->rhs);
+        gen_cond(n->rhs);
         emit("snez a0, a0");
         fprintf(out, "%s:\n", l1);
         return;
@@ -263,7 +378,7 @@ static void gen(Node *n) {
         int c = ++count;
         snprintf(l1, sizeof l1, ".L.else.%d", c);
         snprintf(l2, sizeof l2, ".L.end.%d", c);
-        gen(n->cond);
+        gen_cond(n->cond);
         jump_if_zero(l1);
         gen(n->then);
         emit("j %s", l2);
@@ -285,18 +400,27 @@ static void gen(Node *n) {
         return;
     case ND_OPASSIGN: {
         Type *opt = n->functy;        /* the type the operation is done in */
+        Type *lt = n->lhs->ty;
+        int wide = is64(opt);
         gen_addr(n->lhs);
         push();
-        load(n->lhs->ty);
-        cast(n->lhs->ty, opt->kind == TY_PTR ? n->lhs->ty : opt);
-        push();
+        load(lt);
+        cast(lt, opt->kind == TY_PTR ? lt : opt);
+        push_t(opt);
         gen(n->rhs);
-        emit("mv a1, a0");
-        pop("a0");
-        binop(n->val, opt->kind == TY_PTR ? ty_uint : opt);
-        cast(opt->kind == TY_PTR ? n->lhs->ty : opt, n->lhs->ty);
+        if (wide) {
+            emit("mv a2, a0");
+            emit("mv a3, a1");
+            pop64("a0", "a1");
+            binop64(n->val, opt);
+        } else {
+            emit("mv a1, a0");
+            pop("a0");
+            binop(n->val, opt->kind == TY_PTR ? ty_uint : opt);
+        }
+        cast(opt->kind == TY_PTR ? lt : opt, lt);
         pop("t1");
-        store(n->lhs->ty);
+        store(lt);
         return;
     }
     case ND_PREINC:
@@ -305,12 +429,23 @@ static void gen(Node *n) {
         push();
         load(n->ty);
         emit("mv t2, a0");
-        emit("addi a0, a0, %ld", n->val);
+        if (is64(n->ty)) {
+            emit("mv t4, a1");
+            emit("addi a0, a0, %d", (int)n->val);
+            emit("sltu t0, a0, t2");          /* the carry of the low word */
+            if (n->val < 0) emit("addi a1, a1, -1");
+            emit("add a1, a1, t0");
+        } else {
+            emit("addi a0, a0, %d", (int)n->val);
+        }
         if (n->ty->kind == TY_BOOL) emit(n->val > 0 ? "li a0, 1" : "snez a0, a0");
-        else cast(ty_int, n->ty);
+        else if (!is64(n->ty)) cast(ty_int, n->ty);
         pop("t1");
         store(n->ty);
-        if (n->kind == ND_POSTINC) emit("mv a0, t2");
+        if (n->kind == ND_POSTINC) {
+            emit("mv a0, t2");
+            if (is64(n->ty)) emit("mv a1, t4");
+        }
         return;
     case ND_CALL:
         gen_call(n);
@@ -324,7 +459,7 @@ static void gen(Node *n) {
         emit("mv t1, a0");
         {
             int nparams = 0;
-            for (Obj *p = fn->params; p; p = p->next_param) nparams++;
+            for (Obj *p = fn->params; p; p = p->next_param) nparams += is64(p->ty) ? 2 : 1;
             fp_addr("a0", -32 + 4 * nparams);
         }
         emit("sw a0, 0(t1)");
@@ -341,6 +476,21 @@ static void gen(Node *n) {
     case ND_NE:
     case ND_LT:
     case ND_LE:
+        if (is64(n->lhs->ty)) {
+            gen(n->rhs);
+            push64();
+            gen(n->lhs);
+            pop64("a2", "a3");
+            if (n->kind == ND_EQ || n->kind == ND_NE) {
+                emit("xor a0, a0, a2");
+                emit("xor a1, a1, a3");
+                emit("or a0, a0, a1");
+                emit(n->kind == ND_EQ ? "seqz a0, a0" : "snez a0, a0");
+            } else {
+                less64(n->lhs->ty->is_unsigned, n->kind == ND_LE);
+            }
+            return;
+        }
         gen(n->rhs);
         push();
         gen(n->lhs);
@@ -363,6 +513,20 @@ static void gen(Node *n) {
         return;
     default:
         break;
+    }
+    if (n->kind >= ND_ADD && n->kind <= ND_SHR && is64(n->ty)) {
+        gen(n->rhs);
+        if (n->kind == ND_SHL || n->kind == ND_SHR) {
+            push();
+            gen(n->lhs);
+            pop("a2");
+        } else {
+            push64();
+            gen(n->lhs);
+            pop64("a2", "a3");
+        }
+        binop64(n->kind, n->ty);
+        return;
     }
     if (n->kind >= ND_ADD && n->kind <= ND_SHR) {
         gen(n->rhs);
@@ -399,7 +563,7 @@ static void gen_stmt(Node *n) {
         c = ++count;
         snprintf(l1, sizeof l1, ".L.else.%d", c);
         snprintf(l2, sizeof l2, ".L.end.%d", c);
-        gen(n->cond);
+        gen_cond(n->cond);
         jump_if_zero(l1);
         gen_stmt(n->then);
         emit("j %s", l2);
@@ -411,7 +575,7 @@ static void gen_stmt(Node *n) {
         snprintf(l1, sizeof l1, ".L.%d", n->cont);
         snprintf(l2, sizeof l2, ".L.%d", n->brk);
         fprintf(out, "%s:\n", l1);
-        gen(n->cond);
+        gen_cond(n->cond);
         jump_if_zero(l2);
         gen_stmt(n->then);
         emit("j %s", l1);
@@ -423,7 +587,7 @@ static void gen_stmt(Node *n) {
         fprintf(out, "%s:\n", l1);
         gen_stmt(n->then);
         fprintf(out, ".L.%d:\n", n->cont);
-        gen(n->cond);
+        gen_cond(n->cond);
         jump_if_nonzero(l1);
         fprintf(out, ".L.%d:\n", n->brk);
         return;
@@ -434,7 +598,7 @@ static void gen_stmt(Node *n) {
         for (Node *s = n->init; s; s = s->next) gen_stmt(s);
         fprintf(out, "%s:\n", l1);
         if (n->cond) {
-            gen(n->cond);
+            gen_cond(n->cond);
             jump_if_zero(l2);
         }
         gen_stmt(n->then);
@@ -446,7 +610,11 @@ static void gen_stmt(Node *n) {
     case ND_SWITCH:
         gen(n->cond);
         for (Node *cs = n->cases; cs; cs = cs->next_case) {
-            emit("li a1, %ld", (long)(int)cs->val);
+            if (is64(n->cond->ty)) {
+                emit("li a2, %d", (int)(cs->val >> 32));
+                emit("bne a1, a2, 1f");
+            }
+            emit("li a1, %d", (int)cs->val);
             emit("bne a0, a1, 1f");
             emit("j .L.case.%d", cs->label);
             fprintf(out, "1:\n");
@@ -506,11 +674,15 @@ static void gen_function(Obj *f) {
     /* lay out the locals below the saved registers */
     int off = 8 + va;
     int k = 0;
-    for (Obj *p = f->params; p; p = p->next_param, k++) {
+    for (Obj *p = f->params; p; p = p->next_param) {
         if (k >= 8) {
+            if (is64(p->ty)) error("%s: long long parameters past the eighth register are not supported", f->name);
             p->offset = 4 * (k - 8);      /* where the caller put it */
             p->stack_param = 1;
+        } else if (is64(p->ty) && k == 7) {
+            error("%s: long long parameters past the eighth register are not supported", f->name);
         }
+        k += is64(p->ty) ? 2 : 1;
     }
     for (Obj *v = f->locals; v; v = v->next) {
         if (v->stack_param) continue;
@@ -539,6 +711,12 @@ static void gen_function(Obj *f) {
     for (Obj *p = f->params; p && k < 8; p = p->next_param, k++) {
         fp_addr("t1", p->offset);
         int sz = p->ty->size;
+        if (is64(p->ty)) {
+            emit("sw a%d, 0(t1)", k);
+            emit("sw a%d, 4(t1)", k + 1);
+            k++;
+            continue;
+        }
         emit("%s a%d, 0(t1)", sz == 1 ? "sb" : sz == 2 ? "sh" : "sw", k);
     }
     depth = 0;
@@ -568,7 +746,7 @@ static void gen_data(Obj *v) {
             for (Reloc *x = v->relocs; x; x = x->next)
                 if (x->offset == k) r = x;
             if (r) {
-                fprintf(out, "\t.word %s%+ld\n", r->label, r->addend);
+                fprintf(out, "\t.word %s%+d\n", r->label, (int)r->addend);
                 k += 4;
                 continue;
             }

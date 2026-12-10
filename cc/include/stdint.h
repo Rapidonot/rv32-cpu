@@ -1,5 +1,4 @@
-/* stdint.h for rcc (ilp32). There are no 64-bit types: rcc does not
- * support long long. */
+/* stdint.h for rcc (ilp32). */
 #ifndef _RCC_STDINT_H
 #define _RCC_STDINT_H
 typedef signed char int8_t;
@@ -10,8 +9,10 @@ typedef unsigned short uint16_t;
 typedef unsigned int uint32_t;
 typedef int intptr_t;
 typedef unsigned int uintptr_t;
-typedef int intmax_t;
-typedef unsigned int uintmax_t;
+typedef long long int64_t;
+typedef unsigned long long uint64_t;
+typedef long long intmax_t;
+typedef unsigned long long uintmax_t;
 #define INT8_MIN (-128)
 #define INT8_MAX 127
 #define UINT8_MAX 255
@@ -21,6 +22,9 @@ typedef unsigned int uintmax_t;
 #define INT32_MIN (-2147483647 - 1)
 #define INT32_MAX 2147483647
 #define UINT32_MAX 4294967295u
+#define INT64_MIN (-9223372036854775807LL - 1)
+#define INT64_MAX 9223372036854775807LL
+#define UINT64_MAX 18446744073709551615ULL
 #define INTPTR_MIN INT32_MIN
 #define INTPTR_MAX INT32_MAX
 #define UINTPTR_MAX UINT32_MAX

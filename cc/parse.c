@@ -30,7 +30,8 @@ static Type *new_type(int kind, int size, int align) {
     return t;
 }
 
-Type *ty_void, *ty_bool, *ty_char, *ty_schar, *ty_uchar, *ty_short, *ty_ushort, *ty_int, *ty_uint;
+Type *ty_void, *ty_bool, *ty_char, *ty_schar, *ty_uchar, *ty_short, *ty_ushort, *ty_int, *ty_uint, *ty_llong,
+    *ty_ullong;
 
 static Type *basic(int kind, int size, int is_unsigned) {
     Type *t = new_type(kind, size, size);
@@ -49,6 +50,8 @@ static void init_types(void) {
     ty_ushort = basic(TY_SHORT, 2, 1);
     ty_int = basic(TY_INT, 4, 0);
     ty_uint = basic(TY_INT, 4, 1);
+    ty_llong = basic(TY_LLONG, 8, 0);
+    ty_ullong = basic(TY_LLONG, 8, 1);
 }
 
 Type *pointer_to(Type *base) {
@@ -67,8 +70,9 @@ Type *array_of(Type *base, int len) {
 
 int is_integer(Type *t) {
     int k = t->kind;
-    return k == TY_BOOL || k == TY_CHAR || k == TY_SHORT || k == TY_INT || k == TY_ENUM;
+    return k == TY_BOOL || k == TY_CHAR || k == TY_SHORT || k == TY_INT || k == TY_ENUM || k == TY_LLONG;
 }
+int is64(Type *t) { return t->kind == TY_LLONG; }
 int is_pointerish(Type *t) { return t->kind == TY_PTR || t->kind == TY_ARRAY; }
 int is_scalar(Type *t) { return is_integer(t) || t->kind == TY_PTR; }
 
@@ -98,14 +102,14 @@ static Node *new_node(int kind, Token *tok) {
     return n;
 }
 
-static Node *new_num(long v, Token *tok) {
+static Node *new_num(long long v, Token *tok) {
     Node *n = new_node(ND_NUM, tok);
     n->val = v;
     n->ty = ty_int;
     return n;
 }
 
-static Node *new_unum(long v, Token *tok) {
+static Node *new_unum(long long v, Token *tok) {
     Node *n = new_num(v, tok);
     n->ty = ty_uint;
     return n;
@@ -217,9 +221,9 @@ static Node *assign(void);
 static Node *expr(void);
 static Node *conditional(void);
 static Node *cast(void);
-static long const_expr(void);
-static long eval(Node *n, char **label);
-static long eval_addr(Node *n, char **label);
+static long long const_expr(void);
+static long long eval(Node *n, char **label);
+static long long eval_addr(Node *n, char **label);
 static Node *compound_stmt(void);
 static Node *new_cast(Node *e, Type *ty);
 
@@ -475,9 +479,9 @@ static Type *declspec(VarAttr *attr) {
         case SIGNED + LONG + INT: ty = ty_int; break;
         case UNSIGNED: case UNSIGNED + INT: case UNSIGNED + LONG: case UNSIGNED + LONG + INT: ty = ty_uint; break;
         case LONG + LONG: case LONG + LONG + INT: case SIGNED + LONG + LONG: case SIGNED + LONG + LONG + INT:
-        case UNSIGNED + LONG + LONG: case UNSIGNED + LONG + LONG + INT:
-            error_tok(t, "long long is not supported");
+            ty = ty_llong;
             break;
+        case UNSIGNED + LONG + LONG: case UNSIGNED + LONG + LONG + INT: ty = ty_ullong; break;
         default: error_tok(t, "invalid type");
         }
     }
@@ -600,6 +604,11 @@ static Type *promote(Type *t) {
 static Type *common_type(Type *a, Type *b) {
     a = promote(a);
     b = promote(b);
+    if (is64(a) || is64(b)) {
+        /* long long holds every unsigned int: unsigned only if a 64-bit one is */
+        if ((is64(a) && a->is_unsigned) || (is64(b) && b->is_unsigned)) return ty_ullong;
+        return ty_llong;
+    }
     if (a->is_unsigned || b->is_unsigned) return ty_uint;
     return ty_int;
 }
@@ -923,7 +932,7 @@ static Node *lower_local(Init *in, Node *var, int offset, Node *list, Token *tok
 }
 
 /* Write a global initializer into bytes and relocations. */
-static void write_val(unsigned char *buf, int off, int size, long v) {
+static void write_val(unsigned char *buf, int off, int size, long long v) {
     for (int k = 0; k < size; k++) buf[off + k] = (unsigned char)(v >> (8 * k));
 }
 
@@ -944,7 +953,7 @@ static void lower_global(Init *in, Obj *var, int offset) {
     }
     if (!in->expr) return;
     char *label = 0;
-    long v = eval(in->expr, &label);
+    long long v = eval(in->expr, &label);
     if (label) {
         if (ty->size != 4) error_tok(in->expr->tok, "an address does not fit");
         Reloc *r = calloc(1, sizeof(Reloc));
@@ -1013,8 +1022,8 @@ static Node *stmt(void) {
     if (consume("case")) {
         if (!cur_switch) error_tok(tok, "case outside a switch");
         Node *n = new_node(ND_CASE, tok);
-        long v = const_expr();
-        if (cur_switch->cond->ty->is_unsigned) v = (unsigned)v; else v = (int)v;
+        long long v = const_expr();
+        if (!is64(cur_switch->cond->ty)) v = cur_switch->cond->ty->is_unsigned ? (long long)(unsigned)v : (long long)(int)v;
         for (Node *c = cur_switch->cases; c; c = c->next_case)
             if (c->val == v) error_tok(tok, "duplicate case value");
         expect(":");
@@ -1622,6 +1631,7 @@ static Node *funcall(Node *fn, Token *tok) {
         if (k < ft->nparams) a = assign_conv(a, ft->params[k], a->tok);
         else if (!ft->variadic && !ft->old_style) error_tok(a->tok, "too many arguments");
         else a = new_cast(a, promote(decay(a->ty)));
+        if (k >= ft->nparams && is64(a->ty)) error_tok(a->tok, "a long long through ... is not supported");
         cur = cur->next = a;
         k++;
     }
@@ -1719,7 +1729,10 @@ static Node *primary(void) {
     }
     if (tok->kind == TK_NUM) {
         pos++;
-        return tok->is_unsigned ? new_unum(tok->val, tok) : new_num(tok->val, tok);
+        Node *n = new_num(tok->val, tok);
+        if (tok->is_unsigned & 2) n->ty = (tok->is_unsigned & 1) ? ty_ullong : ty_llong;
+        else if (tok->is_unsigned & 1) n->ty = ty_uint;
+        return n;
     }
     if (tok->kind == TK_CHAR) {
         pos++;
@@ -1755,7 +1768,7 @@ static Node *primary(void) {
         expect(",");
         Type *t = typename_();
         expect(")");
-        if (!is_scalar(t)) error_tok(tok, "va_arg of a non-scalar type");
+        if (!is_scalar(t) || is64(t)) error_tok(tok, "va_arg of this type is not supported");
         Node *n = new_node(ND_VA_ARG, tok);
         n->lhs = ap;
         n->ty = t;
@@ -1787,7 +1800,7 @@ static Node *primary(void) {
 /* --------------------------------------------------- constant expressions */
 
 /* The address of a global object, as label + offset. */
-static long eval_addr(Node *n, char **label) {
+static long long eval_addr(Node *n, char **label) {
     if (n->kind == ND_VAR && !n->var->is_local) {
         if (!label) error_tok(n->tok, "an address is not an integer constant");
         *label = n->var->asm_name ? n->var->asm_name : n->var->name;
@@ -1804,54 +1817,78 @@ static long eval_addr(Node *n, char **label) {
     return 0;
 }
 
-static long eval(Node *n, char **label) {
-    long a, b;
+/* Constant expressions. Values are kept as long long and wrapped to the
+ * type of every node (normalize), so that the result is the same whether
+ * rcc runs on a 64-bit host or on the 32-bit machine. */
+static long long normalize(Type *t, long long v) {
+    if (!t || t->kind == TY_LLONG || !is_integer(t)) return v;
+    if (t->kind == TY_BOOL) return v != 0;
+    if (t->size == 1) return t->is_unsigned ? (long long)(unsigned char)v : (long long)(signed char)v;
+    if (t->size == 2) return t->is_unsigned ? (long long)(unsigned short)v : (long long)(short)v;
+    return t->is_unsigned ? (long long)(unsigned)v : (long long)(int)v;
+}
+
+static long long eval2(Node *n, char **label);
+
+static long long eval(Node *n, char **label) {
+    char *l = 0;
+    long long v = eval2(n, label ? &l : 0);
+    if (l) {
+        *label = l;
+        return v;
+    }
+    return normalize(n->ty, v);
+}
+
+static long long eval2(Node *n, char **label) {
+    long long a, b;
+    int u64 = is64(n->ty) && n->ty->is_unsigned;
     switch (n->kind) {
     case ND_NUM: return n->val;
-    case ND_CAST: {
+    case ND_CAST:
         a = eval(n->lhs, label);
-        if (n->ty->kind == TY_VOID) return 0;
         if (label && *label) return a;
-        int sz = n->ty->size;
-        if (n->ty->kind == TY_BOOL) return a != 0;
-        if (sz == 1) return n->ty->is_unsigned ? (unsigned char)a : (signed char)a;
-        if (sz == 2) return n->ty->is_unsigned ? (unsigned short)a : (short)a;
-        return n->ty->is_unsigned ? (long)(unsigned)a : (long)(int)a;
-    }
+        if (n->ty->kind == TY_VOID) return 0;
+        return a;          /* normalized by eval() to the cast's type */
     case ND_ADD: return eval(n->lhs, label) + eval(n->rhs, 0);
     case ND_SUB: return eval(n->lhs, label) - eval(n->rhs, 0);
-    case ND_MUL: return (int)(eval(n->lhs, 0) * eval(n->rhs, 0));
+    case ND_MUL: return (long long)((unsigned long long)eval(n->lhs, 0) * (unsigned long long)eval(n->rhs, 0));
     case ND_DIV:
     case ND_MOD:
         a = eval(n->lhs, 0);
         b = eval(n->rhs, 0);
         if (b == 0) error_tok(n->tok, "division by zero in a constant");
-        if (n->ty->is_unsigned) {
-            unsigned x = (unsigned)a, y = (unsigned)b;
-            return n->kind == ND_DIV ? x / y : x % y;
+        if (u64) {
+            unsigned long long x = a, y = b;
+            return n->kind == ND_DIV ? (long long)(x / y) : (long long)(x % y);
         }
-        return n->kind == ND_DIV ? (int)a / (int)b : (int)a % (int)b;
+        if (b == -1) return n->kind == ND_DIV ? (long long)(0 - (unsigned long long)a) : 0;
+        return n->kind == ND_DIV ? a / b : a % b;
     case ND_AND: return eval(n->lhs, 0) & eval(n->rhs, 0);
     case ND_OR: return eval(n->lhs, 0) | eval(n->rhs, 0);
     case ND_XOR: return eval(n->lhs, 0) ^ eval(n->rhs, 0);
-    case ND_SHL: return (int)((unsigned)eval(n->lhs, 0) << (eval(n->rhs, 0) & 31));
+    case ND_SHL: return (long long)((unsigned long long)eval(n->lhs, 0) << (eval(n->rhs, 0) & (is64(n->ty) ? 63 : 31)));
     case ND_SHR:
         a = eval(n->lhs, 0);
-        b = eval(n->rhs, 0) & 31;
-        return n->ty->is_unsigned ? (long)((unsigned)a >> b) : (long)((int)a >> b);
+        b = eval(n->rhs, 0) & (is64(n->ty) ? 63 : 31);
+        if (u64) return (long long)((unsigned long long)a >> b);
+        return a >> b;      /* a 32-bit unsigned value is normalized non-negative */
     case ND_EQ: return eval(n->lhs, 0) == eval(n->rhs, 0);
     case ND_NE: return eval(n->lhs, 0) != eval(n->rhs, 0);
     case ND_LT:
-        a = eval(n->lhs, 0); b = eval(n->rhs, 0);
-        return n->lhs->ty->is_unsigned ? (unsigned)a < (unsigned)b : (int)a < (int)b;
     case ND_LE:
-        a = eval(n->lhs, 0); b = eval(n->rhs, 0);
-        return n->lhs->ty->is_unsigned ? (unsigned)a <= (unsigned)b : (int)a <= (int)b;
+        a = eval(n->lhs, 0);
+        b = eval(n->rhs, 0);
+        if (is64(n->lhs->ty) && n->lhs->ty->is_unsigned) {
+            unsigned long long x = a, y = b;
+            return n->kind == ND_LT ? x < y : x <= y;
+        }
+        return n->kind == ND_LT ? a < b : a <= b;
     case ND_COND: return eval(n->cond, 0) ? eval(n->then, label) : eval(n->els, label);
     case ND_COMMA: eval(n->lhs, 0); return eval(n->rhs, label);
     case ND_NOT: return !eval(n->lhs, 0);
-    case ND_BITNOT: return (int)~eval(n->lhs, 0);
-    case ND_NEG: return (int)-eval(n->lhs, 0);
+    case ND_BITNOT: return ~eval(n->lhs, 0);
+    case ND_NEG: return (long long)(0 - (unsigned long long)eval(n->lhs, 0));
     case ND_LOGAND: return eval(n->lhs, 0) && eval(n->rhs, 0);
     case ND_LOGOR: return eval(n->lhs, 0) || eval(n->rhs, 0);
     case ND_ADDR:
@@ -1871,7 +1908,7 @@ static long eval(Node *n, char **label) {
     return 0;
 }
 
-static long const_expr(void) {
+static long long const_expr(void) {
     Node *n = conditional();
     return eval(n, 0);
 }

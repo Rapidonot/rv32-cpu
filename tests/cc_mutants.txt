@@ -65,8 +65,8 @@
 +        if (n->kind == ND_LOGAND) jump_if_nonzero(l1);
 
 == postinc_new_value: x++ gives the new value
--        if (n->kind == ND_POSTINC) emit("mv a0, t2");
-+        if (n->kind == ND_POSTINC) emit("nop");
+-            emit("mv a0, t2");
++            emit("nop");
 
 == struct_copy_tail: struct assignment misses the last byte of a size not a multiple of 4
 -        for (; k < t->size; k++) {
@@ -75,8 +75,8 @@
 +            emit("lbu a1, %d(a0)", k);
 
 == ninth_arg_dropped: only seven arguments go in registers
--    for (k = 0; k < nargs && k < 8; k++) pop(format("a%d", k));
-+    for (k = 0; k < nargs && k < 7; k++) pop(format("a%d", k));
+-    for (k = 0; k < slots && k < 8; k++) pop(format("a%d", k));
++    for (k = 0; k < slots && k < 7; k++) pop(format("a%d", k));
 
 == stack_param_offset: the ninth parameter read from the wrong slot
 -            p->offset = 4 * (k - 8);      /* where the caller put it */
@@ -108,7 +108,77 @@
 +        if (n->inc) gen(n->inc);
 +        fprintf(out, ".L.%d:\n", n->cont);
 
+== add64_no_carry: a 64-bit add loses the carry out of the low word
+-        emit("add a1, a1, t0");
+-        return;
+-    case ND_SUB:
++        emit("nop");
++        return;
++    case ND_SUB:
+
+== sub64_no_borrow: a 64-bit subtract loses the borrow
+-        emit("sub a1, a1, a3");
+-        emit("sub a1, a1, t0");
++        emit("sub a1, a1, a3");
++        emit("nop");
+
+== less64_low_signed: 64-bit < compares the low words as signed
+-    emit("sltu a0, a0, a2");
+-    emit("j 2f");
++    emit("slt a0, a0, a2");
++    emit("j 2f");
+
+== udiv64_signed: unsigned 64-bit division done as signed
+-    case ND_DIV: libcall(t->is_unsigned ? "__udivdi3" : "__divdi3"); return;
++    case ND_DIV: libcall("__divdi3"); return;
+
+== shr64_logical: signed 64-bit >> shifts in zeros
+-    case ND_SHR: emit("andi a2, a2, 63"); libcall(t->is_unsigned ? "__lshrdi3" : "__ashrdi3"); return;
++    case ND_SHR: emit("andi a2, a2, 63"); libcall("__lshrdi3"); return;
+
+== widen_unsigned_sign_extends: unsigned int to long long sign-extends
+-        if (from->is_unsigned) emit("li a1, 0");
++        if (0) emit("li a1, 0");
+
+== neg64_no_borrow: 64-bit negation forgets the borrow into the high word
+-            emit("sub a1, a1, t0");
+-        }
+-        emit("neg a0, a0");
++            emit("nop");
++        }
++        emit("neg a0, a0");
+
+== cond64_low_word_only: a 64-bit condition tests only the low word
+-    if (is64(n->ty)) emit("or a0, a0, a1");
++    if (0) emit("or a0, a0, a1");
+
+== inc64_no_carry: ++ on a long long loses the carry
+-            emit("add a1, a1, t0");
+-        } else {
++            emit("nop");
++        } else {
+
+== param64_pair_swapped: a long long parameter's halves stored swapped
+-            emit("sw a%d, 0(t1)", k);
+-            emit("sw a%d, 4(t1)", k + 1);
++            emit("sw a%d, 4(t1)", k);
++            emit("sw a%d, 0(t1)", k + 1);
+
+== switch64_low_word: a switch on a long long compares only the low word
+-                emit("bne a1, a2, 1f");
++                emit("nop");
+
 # ------------------------------------------------------------------ parser
+
+== llong_common_unsigned: long long op unsigned int done in unsigned long long
+@cc/parse.c
+-        if ((is64(a) && a->is_unsigned) || (is64(b) && b->is_unsigned)) return ty_ullong;
++        if (a->is_unsigned || b->is_unsigned) return ty_ullong;
+
+== big_decimal_unsigned: a decimal constant above INT_MAX is unsigned int, not long long
+@cc/lex.c
+-                    if (base == 10 && !is_u) is_ll = 1;
++                    if (0) is_ll = 1;
 
 == char_signed: plain char is signed
 @cc/parse.c
@@ -187,8 +257,8 @@
 
 == hex_as_decimal: hexadecimal constants read as decimal
 @cc/lex.c
--            if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) v = strtoul(p + 2, &end, 16);
-+            if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) v = strtoul(p + 2, &end, 10);
+-            if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) { base = 16; p += 2; }
++            if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) { base = 10; p += 2; }
 
 == strings_not_joined: adjacent string literals not joined
 @cc/lex.c
