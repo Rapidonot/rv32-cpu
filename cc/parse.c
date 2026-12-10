@@ -1631,7 +1631,6 @@ static Node *funcall(Node *fn, Token *tok) {
         if (k < ft->nparams) a = assign_conv(a, ft->params[k], a->tok);
         else if (!ft->variadic && !ft->old_style) error_tok(a->tok, "too many arguments");
         else a = new_cast(a, promote(decay(a->ty)));
-        if (k >= ft->nparams && is64(a->ty)) error_tok(a->tok, "a long long through ... is not supported");
         cur = cur->next = a;
         k++;
     }
@@ -1768,7 +1767,7 @@ static Node *primary(void) {
         expect(",");
         Type *t = typename_();
         expect(")");
-        if (!is_scalar(t) || is64(t)) error_tok(tok, "va_arg of this type is not supported");
+        if (!is_scalar(t)) error_tok(tok, "va_arg of a non-scalar type is not supported");
         Node *n = new_node(ND_VA_ARG, tok);
         n->lhs = ap;
         n->ty = t;

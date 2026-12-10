@@ -145,7 +145,7 @@ struct Obj {
     Obj *locals;
     Node *body;
     int stack_size;
-    int va_area;         /* variadic: offset of the saved argument registers */
+    int va_area;         /* variadic: where the first unnamed argument is, from fp - 32 */
     char *asm_name;      /* static locals get a unique name */
 };
 

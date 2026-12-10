@@ -10,7 +10,10 @@ run on the reference model as the SoC (ref/rv32_ref.c, +soc=1). The two
 runs must both reach exit() and print exactly the same; the programs print
 enough of what they compute (hashes of every result, in arith.c) that a
 wrong instruction shows. A program must also print something besides the
-exit line, so an empty program cannot pass.
+exit line, so an empty program cannot pass. tests/cc/helpers/NAME.c, if
+it exists, is compiled by gcc and linked with both builds of NAME.c: in
+rcc's build calls then cross between the two compilers' code, which tests
+rcc's calling convention against gcc's.
 
 tests/cc/errors/*.c are programs rcc must refuse: each must make rcc exit
 non-zero with a message naming the file and line; its first line is a
@@ -91,6 +94,17 @@ def first_difference(a, b):
 
 def test_program(prefix, rcc, ref, objs, src, verbose):
     stem = src.stem
+    # tests/cc/helpers/<name>.c, if there is one, is always gcc's: linked
+    # with both builds, so that in rcc's, calls cross between the two
+    # compilers (the calling convention is tested against gcc's).
+    helper = TESTS / "helpers" / src.name
+    if helper.exists():
+        hobj = OUT / f"{stem}.helper.o"
+        rc, msg = sh([prefix + "gcc", *ARCH, "-O2", "-ffreestanding", "-fno-builtin", "-w", f"-I{TESTS}",
+                      "-c", helper, "-o", hobj])
+        if rc:
+            return f"gcc cannot compile {helper.name}:\n{msg[-2000:]}", None
+        objs = objs + [hobj]
     asm = OUT / f"{stem}.rcc.s"
     rc, msg = sh([rcc, f"-I{TESTS}", "-o", asm, src])
     if rc:

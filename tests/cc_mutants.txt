@@ -74,17 +74,19 @@
 +        for (; k < t->size - 1; k++) {
 +            emit("lbu a1, %d(a0)", k);
 
-== ninth_arg_dropped: only seven arguments go in registers
--    for (k = 0; k < slots && k < 8; k++) pop(format("a%d", k));
-+    for (k = 0; k < slots && k < 7; k++) pop(format("a%d", k));
+== ninth_arg_dropped: arguments past the eighth register never reach the stack
+-            emit("sw t0, %d(sp)", l->stack + pushed);
+-            if (wide) emit("sw t1, %d(sp)", l->stack + pushed + 4);
++            emit("nop");
++            if (wide) emit("sw t1, %d(sp)", l->stack + pushed + 4);
 
-== stack_param_offset: the ninth parameter read from the wrong slot
--            p->offset = 4 * (k - 8);      /* where the caller put it */
-+            p->offset = 4 * (k - 7);      /* where the caller put it */
+== stack_param_offset: a parameter passed on the stack read from the next slot
+-            p->offset = loc[k].stack;      /* where the caller put it */
++            p->offset = loc[k].stack + 4;      /* where the caller put it */
 
 == va_start_off_by_one: va_start points at the last named parameter
--            fp_addr("a0", -32 + 4 * nparams);
-+            fp_addr("a0", -32 + 4 * (nparams - 1));
+-        fp_addr("a0", -32 + fn->va_area);
++        fp_addr("a0", -32 + fn->va_area - 4);
 
 == locals_overlap: locals laid out four bytes apart whatever their size
 -        off = align_to(off + v->ty->size, al);
@@ -159,10 +161,28 @@
 +        } else {
 
 == param64_pair_swapped: a long long parameter's halves stored swapped
--            emit("sw a%d, 0(t1)", k);
--            emit("sw a%d, 4(t1)", k + 1);
-+            emit("sw a%d, 4(t1)", k);
-+            emit("sw a%d, 0(t1)", k + 1);
+-            emit("sw a%d, 0(t1)", r);
+-            if (r < 7) {
+-                emit("sw a%d, 4(t1)", r + 1);
++            emit("sw a%d, 4(t1)", r);
++            if (r < 7) {
++                emit("sw a%d, 0(t1)", r + 1);
+
+== va_pair_unaligned: a long long through ... not started at an even register
+-        if (k >= nfixed && (r & 1)) r++;          /* through '...': an even register */
++        if (k >= nfixed && (r & 1) && 0) r++;          /* through '...': an even register */
+
+== split_pair_on_stack: a long long with only a7 left goes wholly on the stack
+-        } else if (r == 7) {
++        } else if (r == 7 && 0) {
+
+== stack_pair_unaligned: a long long on the stack not 8-byte aligned
+-            so = (so + 7) & ~7;
++            so = (so + 3) & ~3;
+
+== va_arg64_unaligned: va_arg of a long long does not align to 8
+-            emit("andi a0, a0, -8");
++            emit("andi a0, a0, -4");
 
 == switch64_low_word: a switch on a long long compares only the low word
 -                emit("bne a1, a2, 1f");

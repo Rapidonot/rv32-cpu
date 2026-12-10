@@ -284,39 +284,100 @@ static void gen_cond(Node *n) {
     if (is64(n->ty)) emit("or a0, a0, a1");
 }
 
+/* Where each argument goes, by the ilp32 calling convention: integer
+ * registers a0..a7 in order, then the stack. A 64-bit value takes two
+ * registers; through '...' it starts at an even register; if only a7 is
+ * left (not through '...') its low word goes there and its high word on
+ * the stack. On the stack a 64-bit value is 8-byte aligned. */
+typedef struct {
+    int reg;             /* first register, or -1 */
+    int stack;           /* offset in the stack area of what is there, or -1 */
+} ArgLoc;
+
+static int layout(Type **types, int n, int nfixed, ArgLoc *loc, int *regs_used) {
+    int r = 0, so = 0;
+    for (int k = 0; k < n; k++) {
+        int wide = types[k]->size == 8;
+        loc[k].reg = -1;
+        loc[k].stack = -1;
+        if (!wide) {
+            if (r < 8) loc[k].reg = r++;
+            else { loc[k].stack = so; so += 4; }
+            continue;
+        }
+        if (k >= nfixed && (r & 1)) r++;          /* through '...': an even register */
+        if (r <= 6) {
+            loc[k].reg = r;
+            r += 2;
+        } else if (r == 7) {
+            loc[k].reg = 7;                        /* low word in a7, high word on the stack */
+            loc[k].stack = so;
+            so += 4;
+            r = 8;
+        } else {
+            so = (so + 7) & ~7;
+            loc[k].stack = so;
+            so += 8;
+        }
+    }
+    if (regs_used) *regs_used = r;
+    return so;
+}
+
 static void gen_call(Node *n) {
     int nargs = n->nargs;
     Node **args = malloc(sizeof(Node *) * (nargs + 1));
-    int k = 0, slots = 0, any64 = 0;
+    Type **types = malloc(sizeof(Type *) * (nargs + 1));
+    ArgLoc *loc = malloc(sizeof(ArgLoc) * (nargs + 1));
+    int k = 0;
     for (Node *a = n->args; a; a = a->next) {
+        types[k] = a->ty;
         args[k++] = a;
-        slots += is64(a->ty) ? 2 : 1;
-        if (is64(a->ty)) any64 = 1;
     }
-    if (any64 && slots > 8) error_tok(n->tok, "long long arguments past the eighth register are not supported");
-    int stack_args = slots > 8 ? slots - 8 : 0;
-    /* pad so that sp is 16-aligned at the call */
-    int pad = (16 - (depth + 4 * stack_args) % 16) % 16;
-    if (pad) {
-        emit("addi sp, sp, -%d", pad);
-        depth += pad;
+    int nfixed = n->functy->variadic ? n->functy->nparams : nargs;
+    int area = (layout(types, nargs, nfixed, loc, 0) + 15) & ~15;
+    /* the stack area for arguments, placed so that sp is 16-aligned at the call */
+    int pad = (16 - (depth + area) % 16) % 16;
+    if (pad + area) {
+        emit("addi sp, sp, -%d", pad + area);
+        depth += pad + area;
     }
-    for (k = nargs - 1; k >= 0; k--) {
+    /* every argument's value, pushed in order */
+    int pushed = 0;
+    for (k = 0; k < nargs; k++) {
         gen(args[k]);
         push_t(args[k]->ty);
+        pushed += types[k]->size == 8 ? 8 : 4;
     }
     int direct = n->lhs->kind == ND_FUNCREF;
     if (!direct) {
         gen(n->lhs);
         emit("mv t3, a0");
     }
-    for (k = 0; k < slots && k < 8; k++) pop(format("a%d", k));
+    /* then each popped, last first, into its registers or its place in the
+     * area, which starts 'pushed' bytes above sp once this one is popped */
+    for (k = nargs - 1; k >= 0; k--) {
+        int wide = types[k]->size == 8;
+        pushed -= wide ? 8 : 4;
+        if (wide) pop64("t0", "t1");
+        else pop("t0");
+        ArgLoc *l = &loc[k];
+        if (l->reg >= 0) {
+            emit("mv a%d, t0", l->reg);
+            if (wide && l->reg < 7) emit("mv a%d, t1", l->reg + 1);
+            if (wide && l->reg == 7) emit("sw t1, %d(sp)", l->stack + pushed);
+        } else {
+            emit("sw t0, %d(sp)", l->stack + pushed);
+            if (wide) emit("sw t1, %d(sp)", l->stack + pushed + 4);
+        }
+    }
     if (direct) emit("call %s", n->lhs->name);
     else emit("jalr t3");
-    int drop = pad + 4 * stack_args;
-    if (drop) emit("addi sp, sp, %d", drop);
-    depth -= drop;
+    if (pad + area) emit("addi sp, sp, %d", pad + area);
+    depth -= pad + area;
     free(args);
+    free(types);
+    free(loc);
     /* the callee extends a narrow return value; _Bool too */
 }
 
@@ -457,18 +518,19 @@ static void gen(Node *n) {
     case ND_VA_START:
         gen_addr(n->lhs);
         emit("mv t1, a0");
-        {
-            int nparams = 0;
-            for (Obj *p = fn->params; p; p = p->next_param) nparams += is64(p->ty) ? 2 : 1;
-            fp_addr("a0", -32 + 4 * nparams);
-        }
+        fp_addr("a0", -32 + fn->va_area);
         emit("sw a0, 0(t1)");
         return;
     case ND_VA_ARG:
         gen_addr(n->lhs);
         emit("mv t1, a0");
         emit("lw a0, 0(t1)");
-        emit("addi t2, a0, 4");
+        if (n->ty->size == 8) {
+            /* 8-byte values lie 8-byte aligned (an even register pair) */
+            emit("addi a0, a0, 7");
+            emit("andi a0, a0, -8");
+        }
+        emit("addi t2, a0, %d", n->ty->size == 8 ? 8 : 4);
         emit("sw t2, 0(t1)");
         load(n->ty);
         return;
@@ -673,16 +735,20 @@ static void gen_function(Obj *f) {
     va = f->ty->variadic ? 32 : 0;
     /* lay out the locals below the saved registers */
     int off = 8 + va;
-    int k = 0;
-    for (Obj *p = f->params; p; p = p->next_param) {
-        if (k >= 8) {
-            if (is64(p->ty)) error("%s: long long parameters past the eighth register are not supported", f->name);
-            p->offset = 4 * (k - 8);      /* where the caller put it */
+    int k = 0, np = 0;
+    for (Obj *p = f->params; p; p = p->next_param) np++;
+    Type **types = malloc(sizeof(Type *) * (np + 1));
+    ArgLoc *loc = malloc(sizeof(ArgLoc) * (np + 1));
+    for (Obj *p = f->params; p; p = p->next_param) types[k++] = p->ty;
+    int stack_used = layout(types, np, np, loc, &f->va_area);
+    if (f->va_area >= 8) f->va_area = 32 + stack_used;   /* va_start: fp - 32 + this */
+    else f->va_area *= 4;
+    k = 0;
+    for (Obj *p = f->params; p; p = p->next_param, k++) {
+        if (loc[k].reg < 0) {
+            p->offset = loc[k].stack;      /* where the caller put it */
             p->stack_param = 1;
-        } else if (is64(p->ty) && k == 7) {
-            error("%s: long long parameters past the eighth register are not supported", f->name);
         }
-        k += is64(p->ty) ? 2 : 1;
     }
     for (Obj *v = f->locals; v; v = v->next) {
         if (v->stack_param) continue;
@@ -708,17 +774,25 @@ static void gen_function(Obj *f) {
     if (va)
         for (k = 0; k < 8; k++) emit("sw a%d, %d(fp)", k, -32 + 4 * k);
     k = 0;
-    for (Obj *p = f->params; p && k < 8; p = p->next_param, k++) {
+    for (Obj *p = f->params; p; p = p->next_param, k++) {
+        int r = loc[k].reg;
+        if (r < 0) continue;
         fp_addr("t1", p->offset);
         int sz = p->ty->size;
-        if (is64(p->ty)) {
-            emit("sw a%d, 0(t1)", k);
-            emit("sw a%d, 4(t1)", k + 1);
-            k++;
+        if (sz == 8) {
+            emit("sw a%d, 0(t1)", r);
+            if (r < 7) {
+                emit("sw a%d, 4(t1)", r + 1);
+            } else {
+                emit("lw t0, %d(fp)", loc[k].stack);
+                emit("sw t0, 4(t1)");
+            }
             continue;
         }
-        emit("%s a%d, 0(t1)", sz == 1 ? "sb" : sz == 2 ? "sh" : "sw", k);
+        emit("%s a%d, 0(t1)", sz == 1 ? "sb" : sz == 2 ? "sh" : "sw", r);
     }
+    free(types);
+    free(loc);
     depth = 0;
     gen_stmt(f->body);
     if (depth != 0) error("internal: stack depth %d at the end of %s", depth, f->name);
