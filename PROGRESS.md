@@ -9,7 +9,13 @@ next. Blockers go under **Blocked** at the bottom.
 Took over at 23:44 UTC on 2026-12-09: no RUNLOCK, `claude/dev` idle since
 21:36 (2 h 8 min). No `claude/wip-*` branch of the main builder's was touched.
 
-**Gate.** `make check` on the arrival tree, started 23:54 detached (an earlier start was stopped by the tool's 30-minute limit on background commands, my mistake again): still running when this was written; the result is added below when it ends.
+**Gate.** `make check`, started 23:54 detached (an earlier start was
+stopped by the tool's 30-minute limit on background commands, my mistake
+again): **passed**, 23:54 to 01:59 UTC, exit 0, `CHECK PASSED`. make read
+the Makefile at 23:54, so that run did not include the new `chip` stage;
+the later stages read the scripts as they then were (the change to
+`scripts/run_board.py` was in before `board-test` ran). `make chip` was
+run alone on the final tree and passed (about 2 minutes).
 
 **Upkeep not done** (the out-of-order core's injected bugs; `make
 os-mutants`): each wants the machine to itself for hours, and the gate
