@@ -81,7 +81,10 @@ pdngen
 
 # ---- placement -----------------------------------------------------------
 stage placement
-global_placement -density [expr {$util / 100.0 + 0.1}] -pad_left 0 -pad_right 0
+# Target density just above the utilisation: the cells spread over the whole
+# core. With utilisation + 0.1 they filled about half of it and the chip's
+# global route failed there (congestion).
+global_placement -density [expr {$util / 100.0 + 0.02}] -pad_left 0 -pad_right 0
 estimate_parasitics -placement
 repair_design
 detailed_placement
@@ -102,9 +105,10 @@ stage global_route
 set_routing_layers -signal Metal2-Metal5 -clock Metal2-Metal5
 # The global router may count on only part of each layer's tracks, so that
 # the detailed router has room to reach the cells' pins (Metal2 most of all:
-# every pin is reached through it). With 0.1 everywhere the global route had
-# no overflow, but the detailed route kept some 64,000 shorts, mostly on
-# Metal2, after three passes.
+# every pin is reached through it). GRT_ADJ_M2 and GRT_ADJ are the shares
+# held back (scripts/chip_layout.py: 0.3 and 0.2). With 0.1 everywhere the
+# global route had no overflow but the detailed route kept some 64,000
+# shorts, mostly on Metal2; with 0.5 and 0.3 the global route failed.
 set_global_routing_layer_adjustment Metal2 $::env(GRT_ADJ_M2)
 set_global_routing_layer_adjustment Metal3-Metal5 $::env(GRT_ADJ)
 global_route -congestion_report_file $out/congestion.rpt

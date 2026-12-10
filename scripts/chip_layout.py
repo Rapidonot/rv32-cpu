@@ -7,6 +7,7 @@
                             cells' layout (asic/def2gds.py) and pictures; the
                             design-rule check (chip_drc.py) and layout versus
                             schematic (chip_lvs.py)
+    chip_layout.py check    only the steps after OpenROAD (GDS, DRC, LVS)
     chip_layout.py report   build/chip_layout/report.txt from what `run` and
                             the simulations of the routed netlist left
 
@@ -28,7 +29,7 @@ OUT = BUILD / "chip_layout"
 PDK = BUILD / "pdk/gf180mcuC"
 OPENROAD = BUILD / "eda/env/bin/openroad"
 PERIOD = 40.0       # ns: the clock the layout is built for (25 MHz)
-UTIL = 40           # % of the core area filled with cells at placement
+UTIL = 30           # % of the core area filled with cells (40 routes worse: docs/CHIP.md)
 DRT_ITERS = 30      # passes of the detailed router at most (OpenROAD's default: 64)
 GRT_ADJ_M2 = 0.3    # share of Metal2's tracks the global router may not use
 GRT_ADJ = 0.2       # the same for Metal3 to Metal5
@@ -55,6 +56,11 @@ def run(a):
     for line in text.splitlines():
         if line.startswith("chip-layout: =="):
             print("  " + line)
+    check(a)
+
+
+def check(a):
+    """The steps after OpenROAD, on what it left in build/chip_layout."""
     print("chip_layout: GDS and pictures (KLayout, asic/def2gds.py)", flush=True)
     subprocess.run(["klayout", "-b", "-r", str(ROOT / "asic/def2gds.py"),
                     "-rd", f"pdk={PDK}", "-rd", f"def_in={OUT / 'chip.def'}",
@@ -122,10 +128,10 @@ def report(a):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["run", "report"])
+    ap.add_argument("what", choices=["run", "check", "report"])
     ap.add_argument("--threads", type=int, default=4)
     a = ap.parse_args()
-    {"run": run, "report": report}[a.what](a)
+    {"run": run, "check": check, "report": report}[a.what](a)
 
 
 if __name__ == "__main__":
