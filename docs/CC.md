@@ -9,7 +9,7 @@ without any library beyond stdio, stdlib and string, so it compiles itself.
     make build/cc/rcc                                 # the compiler, for the host
     build/cc/rcc -I cc/include -o prog.s prog.c       # C to assembly
 
-About 3,500 lines in four files:
+About 3,700 lines in four files, and 330 lines of headers:
 
 | file | what |
 |---|---|
@@ -23,8 +23,10 @@ About 3,500 lines in four files:
 
 ## What it accepts
 
-C99 without floating point and without 64-bit integers: all integer
-types up to 32 bits, signed and unsigned, `_Bool`, enums, pointers, arrays
+C99 without floating point: every integer type, signed and unsigned,
+including `long long` (64-bit values travel in `a0:a1`; multiply, divide
+and 64-bit shifts call libgcc's `__muldi3` and its siblings), `_Bool`,
+enums, pointers, arrays
 of any dimension, structs and unions (nested, anonymous members, flexible
 array members), typedef, function pointers, variadic functions (defined
 and called), `static` locals, initializers with designators and brace
@@ -37,7 +39,8 @@ Refused with a message naming the file and line:
 
 - `float` and `double`, except in prototypes, so that headers declaring
   such functions can be included; any use of one is refused;
-- `long long` (and so `int64_t`);
+- a `long long` passed through `...`, or as an argument past the eighth
+  register;
 - passing or returning a struct by value;
 - bit-fields; `packed`; inline assembly.
 
@@ -54,31 +57,42 @@ as gcc `-O2`'s; `scripts/cc_test.py` prints both counts.
    reference model as the SoC. Both must reach `exit()` and print exactly
    the same. The programs print what they compute: `arith.c` hashes the
    result of every operator in `int` and `unsigned` over 256 pairs of edge
-   values, and of every conversion; `pointers.c`, `structs.c`,
+   values, and of every conversion; `longlong.c` the same for both 64-bit
+   types, with arguments in odd registers and 8-byte struct members;
+   `pointers.c`, `structs.c`,
    `control.c`, `funcs.c` (recursion, 12 arguments, narrow argument and
    return types, function pointer tables, variadic functions, static
    locals), `init.c` (initializers of locals on a stack first filled with
    junk) and `preproc.c` the rest. `tests/cc/errors/*.c` are 12 programs
    rcc must refuse, each with its message.
-2. **The operating system's userland** (`scripts/os_session.py --rcc`).
-   27 of the 30 programs of `os/bin` (the shell, 1,335 lines; the editor;
-   every tool) are compiled by rcc and linked with the OS's C library
-   (gcc's), and the OS's seven shell sessions must give exactly their
-   stored output, as they do with gcc's programs. Left to gcc:
-   `libtest` (floating point), `gputest` and `lamps` (64-bit integers,
-   through `gpu/driver/gpu_cmd.h`).
+2. **The operating system's userland** (`scripts/os_session.py --rcc`,
+   `scripts/os_gfx.py --rcc`). 29 of the 30 programs of `os/bin` (the
+   shell, 1,335 lines; the editor; the game; the GPU's test; every tool)
+   are compiled by rcc and linked with the OS's C library (gcc's), and the
+   OS's seven shell sessions and six of its eight graphics sessions (857
+   pictures) must give exactly their stored output and pictures, as they do
+   with gcc's programs. Left to gcc: `libtest` (floating point). Not run
+   with rcc's programs: the graphics sessions `boot` and `gpu`, which
+   show the free memory, and that depends on the size of the programs'
+   code. The session that plays the whole game drawing with the processor
+   takes 1,090 million instructions with rcc's code; its limit is raised
+   fourfold for these runs.
 3. **rcc compiles itself** (`scripts/cc_self_test.py`). rcc compiles its
    own source against the OS's C library headers; the result is linked as
    `/bin/rcc`, the OS is booted on the reference model with it and the
    test programs on its disk, and at the shell `/bin/rcc` compiles each
    test program. The console must show exactly the assembly the host's rcc
-   writes for it (about 10,000 lines; 102 million instructions).
+   writes for it (about 12,000 lines; 132 million instructions). rcc's own
+   source uses `long long` for constants, so this also runs 64-bit code
+   compiled by rcc.
 
-**Proven able to fail** (`make cc-mutants`, not in the gate, under a
-minute): 38 deliberate bugs in `tests/cc_mutants.txt` (in the code
-generator, the parser's types and conversions, the lexer and the
-preprocessor), each put into a copy of `cc/`, must make `cc_test.py`
-fail: 38 of 38 are caught. Two of the first list had seemed caught only
+**Proven able to fail** (`make cc-mutants`, not in the gate, about a
+minute): 51 deliberate bugs in `tests/cc_mutants.txt` (in the code
+generator, 32-bit and 64-bit, the parser's types and conversions, the
+lexer and the preprocessor), each put into a copy of `cc/`, must make
+`cc_test.py` fail: 51 of 51 are caught. One of the 64-bit ones
+(`long long` with `unsigned int` done in `unsigned long long`) survived
+until `longlong.c` mixed the two. Two of the first list had seemed caught only
 because parallel runs shared a build directory (fixed: `cc_test.py --out`);
 two were equivalent to the unchanged compiler (a struct copy and a zero
 fill whose byte loop made up for the word loop) and were replaced by bugs
@@ -90,8 +104,10 @@ failed with all four tried.
 
 ## Left to do
 
-- `long long` (`gputest`, `lamps`), floating point (`libtest`), structs
-  by value.
+- Floating point (`libtest`): soft-float through libgcc, as `long long`
+  goes; it needs the general argument layout of the ABI first (a `double`
+  through `...` goes in an even-odd register pair or on the stack).
+- Structs passed and returned by value.
 - Optimisation: keeping values in registers would be the first step.
 - A test of rcc's programs on the RTL (everything above runs on the
   reference model, which the RTL is checked against elsewhere).
