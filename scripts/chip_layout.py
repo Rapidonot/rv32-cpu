@@ -92,6 +92,7 @@ def check(a):
     print("chip_layout: design-rule check (KLayout, GF180MCU deck)", flush=True)
     subprocess.run([sys.executable, str(ROOT / "scripts/chip_drc.py"), "--pdk", str(PDK),
                     "--gds", str(OUT / "chip.gds"), "--out", str(OUT / "drc"),
+                    "--top", "chip2_top" if CHIP == "chip2" else "chip_top",
                     "--threads", str(a.threads), "--no-connectivity"], check=True)
     print("chip_layout: layout versus schematic (KLayout, GF180MCU deck)", flush=True)
     subprocess.run([sys.executable, str(ROOT / "scripts/chip_lvs.py"), "--pdk", str(PDK),
@@ -160,8 +161,12 @@ def label(png):
                   align="center", stroke_width=4, stroke_fill=(0, 0, 0))
     (ax, ay), (bx, by) = px(cx0, cy1), px(cx1, cy0)
     draw.rectangle([ax, ay, bx, by], outline=(255, 255, 255), width=1)
-    draw.text((W / 2, ay / 2), "power ring (between the core and the die's edge)", font=small,
-              fill=(255, 255, 255), anchor="mm", stroke_width=3, stroke_fill=(0, 0, 0))
+    # The ring is a few pixels wide at this scale: its name goes just inside
+    # the top edge, with a tick up to it.
+    ty = ay + W // 40
+    draw.line([(W * 0.3, ay), (W * 0.3, ty - W // 120)], fill=(255, 255, 255), width=max(2, W // 600))
+    draw.text((W * 0.3, ty), "power ring (between the core's edge and the die's)", font=small,
+              fill=(255, 255, 255), anchor="mt", stroke_width=3, stroke_fill=(0, 0, 0))
     img.save(png)
 
 

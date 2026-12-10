@@ -55,6 +55,12 @@ set regions {
 
 set insts [$block getInsts]
 set taken [dict create]
+# The netlist's cells, so that cells the layout adds later can be told
+# apart from them (adopt_new_cells).
+set ::netlist_cells [dict create]
+foreach inst $insts {
+    dict set ::netlist_cells [$inst getName] 1
+}
 set rf [open regions.txt w]
 foreach {name fx0 fy0 fx1 fy1 prefix} $regions {
     set x0 [snap_x $fx0]
@@ -101,25 +107,84 @@ foreach {name fx0 fy0 fx1 fy1 prefix} $regions {
 }
 close $rf
 
-# After placement (asic/layout.tcl calls it at the end): how many of each
-# region's cells lie outside it (by the cell's centre). The detailed
-# placer's check_placement already fails on a cell in the wrong region;
-# this puts the counts in the report.
-proc report_regions {} {
+# Before routing (asic/layout.tcl): every cell is placed by then, inside
+# its region. The regions are recorded and released, because with them in
+# place the antenna repair of global routing crashed in the detailed
+# placer (DPL-0026, "legalPt called on fixed cell", OpenROAD 2.0). Cells
+# placed after this (antenna diodes, fillers) and the small moves of the
+# last detailed placement are free of them; report_regions counts from
+# the record.
+proc release_regions {} {
     set block [ord::get_db_block]
+    set ::region_record {}
     foreach g [$block getGroups] {
         set b [lindex [[$g getRegion] getBoundaries] 0]
-        set out 0
-        set n 0
+        set names {}
         foreach i [$g getInsts] {
-            incr n
+            lappend names [$i getName]
+        }
+        lappend ::region_record [list [$g getName] [$b xMin] [$b yMin] [$b xMax] [$b yMax] $names]
+    }
+    foreach pd [$block getPowerDomains] {
+        odb::dbPowerDomain_destroy $pd
+    }
+    foreach g [$block getGroups] {
+        odb::dbGroup_destroy $g
+    }
+    foreach r [$block getRegions] {
+        odb::dbRegion_destroy $r
+    }
+    puts "chip-layout: regions released before routing"
+}
+
+# At the end: how many of each region's cells (the netlist's and those the
+# layout added before routing) lie outside it, by the cell's centre.
+proc report_regions {} {
+    set block [ord::get_db_block]
+    foreach rec $::region_record {
+        lassign $rec name x0 y0 x1 y1 names
+        set out 0
+        foreach nm $names {
+            set i [$block findInst $nm]
+            if {$i eq "NULL"} continue
             set bb [$i getBBox]
             set x [expr {([$bb xMin] + [$bb xMax]) / 2}]
             set y [expr {([$bb yMin] + [$bb yMax]) / 2}]
-            if {$x < [$b xMin] || $x > [$b xMax] || $y < [$b yMin] || $y > [$b yMax]} {
+            if {$x < $x0 || $x > $x1 || $y < $y0 || $y > $y1} {
                 incr out
             }
         }
-        puts "chip-layout: placed [$g getName]: $out of $n cells outside its region"
+        puts "chip-layout: placed $name: $out of [llength $names] cells outside its region"
     }
+}
+
+# Before each detailed placement (asic/layout.tcl): a cell the layout has
+# added (a buffer of repair_design or repair_timing, the clock tree's, an
+# antenna diode) joins the group of the region its global position lies
+# in. Without this the detailed placer could not place the buffers that
+# lie inside the blocks' regions (DPL-0036: they belonged to no group and
+# the regions would not take them). Cells outside every region stay
+# ungrouped, as the bus's cells are.
+proc adopt_new_cells {} {
+    set block [ord::get_db_block]
+    set groups [$block getGroups]
+    set n 0
+    foreach inst [$block getInsts] {
+        if {[dict exists $::netlist_cells [$inst getName]]} continue
+        if {[$inst getGroup] ne "NULL"} continue
+        if {![[$inst getMaster] isCoreAutoPlaceable]} continue
+        if {[regexp {filltie|endcap|fill_|fillcap} [[$inst getMaster] getName]]} continue
+        set bb [$inst getBBox]
+        set x [expr {([$bb xMin] + [$bb xMax]) / 2}]
+        set y [expr {([$bb yMin] + [$bb yMax]) / 2}]
+        foreach g $groups {
+            set b [lindex [[$g getRegion] getBoundaries] 0]
+            if {$x >= [$b xMin] && $x < [$b xMax] && $y >= [$b yMin] && $y < [$b yMax]} {
+                $g addInst $inst
+                incr n
+                break
+            }
+        }
+    }
+    puts "chip-layout: $n cells added by the layout joined the region they lie in"
 }

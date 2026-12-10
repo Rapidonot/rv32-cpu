@@ -96,6 +96,7 @@ set density [expr {[info exists ::env(PL_DENSITY)] ? $::env(PL_DENSITY) : $util 
 global_placement -density $density -pad_left 0 -pad_right 0
 estimate_parasitics -placement
 repair_design
+if {[info exists ::env(REGIONS)]} { adopt_new_cells }
 detailed_placement
 check_placement -verbose
 
@@ -106,11 +107,13 @@ clock_tree_synthesis -root_buf ${lib}__clkbuf_16 \
 set_propagated_clock [all_clocks]
 estimate_parasitics -placement
 repair_timing -setup -hold -hold_margin 0.1
+if {[info exists ::env(REGIONS)]} { adopt_new_cells }
 detailed_placement
 check_placement -verbose
 
 # ---- routing -------------------------------------------------------------
 stage global_route
+if {[info exists ::env(REGIONS)]} { release_regions }
 set_routing_layers -signal Metal2-Metal5 -clock Metal2-Metal5
 # The global router may count on only part of each layer's tracks, so that
 # the detailed router has room to reach the cells' pins (Metal2 most of all:
@@ -123,6 +126,7 @@ set_global_routing_layer_adjustment Metal3-Metal5 $::env(GRT_ADJ)
 global_route -congestion_report_file $out/congestion.rpt
 estimate_parasitics -global_routing
 repair_antennas ${lib}__antenna
+if {[info exists ::env(REGIONS)]} { adopt_new_cells }
 detailed_placement
 check_placement -verbose
 global_route -congestion_report_file $out/congestion2.rpt

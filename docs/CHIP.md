@@ -306,12 +306,15 @@ written DEF; neither was tried.
 Roadmap X6 asks for a larger chip with the pipeline core and the GPU side
 by side, each in a region of its own, tested with a program that has the
 GPU draw. State on 2026-12-10 (ninth backup run): **synthesized and tested
-as RTL and as netlist (`make chip2`); the layout flow with the regions is
-written and its placement tried, but the layout has not yet been run
-through routing, DRC or LVS.**
+as RTL and as netlist (`make chip2`); laid out with each block in a region
+of its own, routed with no router violations, timing after routing at
+three corners (met at 25 MHz typical and fast, not at the slow corner),
+the routed netlist tested, the labelled picture made. Design rules and
+LVS have not been run on it yet**, so `make chip2-layout` has not yet been
+run end to end in one piece.
 
     make chip2          # about 10 minutes; not in make check
-    make chip2-layout   # the layout (not yet run end to end)
+    make chip2-layout   # the layout: OpenROAD 49 minutes on two threads, then DRC and LVS (not yet run)
 
 ### What it is
 
@@ -417,8 +420,42 @@ placer's suggestion at 0.32 was 0.47). `scripts/chip_layout.py --chip
 chip2` runs the first chip's flow with these settings into
 `build/chip2_layout` and draws `docs/chip2-layout.png` with each region's
 box and name taken from the boxes the placer was given (`regions.txt`) and
-the core's edge from the routed DEF. **None of this has been run beyond
-global placement yet.**
+the core's edge from the routed DEF.
+
+Two changes to the first chip's flow were needed for the regions (both
+only when `REGIONS` is set): before each detailed placement, a cell the
+layout added (a buffer, the clock tree's) joins the group of the region
+it lies in (without this the detailed placer could not place the
+buffers inside the blocks: DPL-0036); and before routing, once every cell
+is placed, the regions are recorded and released, because with them in
+place the antenna repair of global routing crashed the detailed placer
+(DPL-0026, "legalPt called on fixed cell"). The report counts each
+region's cells from that record at the end.
+
+### Layout figures (2026-12-10, `scripts/chip_layout.py --chip chip2 run`, OpenROAD part)
+
+| | |
+|---|---|
+| Die | 3,288.5 x 3,288.5 um = **10.814 mm²** without pads (core and power ring) |
+| Cells | 4.399 mm², 41% of the core, after buffering and resizing; 104,551 logic cells (1,843 clock buffers and 1,167 antenna diodes among them) and 307,765 taps, end caps and fillers |
+| Regions | every cell of the core (17,906 with its buffers), RAM (34,694) and GPU (37,094) inside its region; 1 of the video device's 11,057 just outside its edge |
+| Router | **0 violations** left (76,749 after its first pass, 37 after the fifth optimisation pass, 0 after the sixth) |
+| Timing after routing, wires extracted, at 25 MHz | typical (25 °C, 5.0 V): slack +14.75 ns, **at most 39.6 MHz**; slow (125 °C, 4.5 V): **slack −6.22 ns, not met: at most 21.6 MHz**; fast (−40 °C, 5.5 V): +20.82 ns, at most 52.1 MHz. Hold: met at all three (+0.36, +1.14, +0.19 ns) |
+| Electrical rules (`report_check_types`) | 173 pins over the maximum slew, 2,109 over the fan-out limit of 10, 14 over their load capacitance |
+| Antenna (OpenROAD's check after routing) | 312 nets over the ratios |
+| Design rules, LVS | **not yet run** |
+| Routed netlist (Verilator, cell models checked against the PDK's) | `sw/tiny`: 327,270 cycles; **`sw/chip2gpu`: the model's picture, 2,880,664 cycles**, as before layout |
+
+OpenSTA reports no combinational loop on the routed design; the loops
+`scripts/chip_sta.py` finds in the flat copy of the synthesized netlist
+are probably an artefact of that copy (not established). The pictures:
+[`docs/chip2-layout.png`](chip2-layout.png) (the whole die, routing layers,
+each region's box and name and its count of the netlist's cells drawn from
+`regions.txt`) and [`docs/chip2-closeup.png`](chip2-closeup.png) (25 um at
+the die's centre), written by `make chip2-pictures` from the GDS.
+
+![The second chip: CPU, RAM, bus, GPU, video, each in its region](chip2-layout.png)
+
 
 
 ## What a fabrication submission would still need

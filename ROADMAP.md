@@ -781,9 +781,12 @@ what it needs changed there goes in `REQUESTS.md`.
   the picture, equal to the reference model's on the RTL and on the
   netlist. The first netlist drew wrong textured pixels (a synthesis
   fault in mapping from memory, cause not found; a round trip through a
-  generic netlist avoids it, `docs/CHIP.md`). The layout's regions
-  (`asic/regions2.tcl`) work in global placement; routing, timing, DRC,
-  LVS and the labelled picture are not yet run (`make chip2-layout`).
+  generic netlist avoids it, `docs/CHIP.md`). Laid out with each block
+  in its own region (`asic/regions2.tcl`): 10.814 mm², router clean,
+  timing after routing met at 25 MHz typical and fast but **not at the
+  slow corner (21.6 MHz)**; the routed netlist passes `sw/chip2gpu`;
+  `docs/chip2-layout.png` names the regions. **Not yet: DRC and LVS**, a
+  run of `make chip2-layout` in one piece, the slow corner.
 - [ ] **X7 - A chip ready to be made.** Take the X6 chip (or X3's, if X6
   could not be finished) to what an open shuttle for GF180 would accept:
   an I/O ring with the PDK's pad cells, the antenna, fan-out and load

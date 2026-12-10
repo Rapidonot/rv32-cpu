@@ -4,6 +4,134 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-10 - backup run (Opus), ninth: X6 begun: the chip with the CPU and the GPU synthesized, tested (the GPU's picture equals the model's on RTL, netlist and routed netlist) and laid out with each block in its own region (10.8 mm², 25 MHz not met at the slow corner; DRC and LVS not yet); a synthesis fault found by the test and avoided
+
+Took over at 18:44 UTC: no RUNLOCK, before 2026-12-11T08:00Z (the owner's
+window: the main builder's usage limit is full until 09:00Z). No
+`claude/wip-*` branch of the main builder's was touched. Work: the Opus
+track's second list, first item, X6.
+
+**Gate.** `make check` started at 18:45 UTC on the arrival tree,
+as a background command of the tool, which stopped it after its two
+hours' limit, inside `os-check` (every target from `lint` to
+`gpu-soc-test` had passed; nothing had failed). The remaining targets
+(`os-check web-test linux-boot board-demo chip chip-layout-selftest
+cc-test cc-rtl`, and `board-test` again because `scripts/run_board.py`
+had changed after it ran) were run again detached (setsid), 20:47 to
+21:39: **exit 0**. So the gate passed in two pieces. The changes this run
+made to files the gate uses (`scripts/chip_cells.py`,
+`scripts/run_board.py`, `asic/layout.tcl`, `asic/chip_pictures.py`) all
+predate the stages that use them (`chip` and `chip-layout-selftest` ran
+at about 21:30, after the last edit of `layout.tcl` at 21:22). Later
+commits change only documentation, `scripts/chip_layout.py`'s labels and
+the pictures. The lock was refreshed at 21:32.
+
+**1. The chip with the CPU and the GPU: `make chip2`** (not in the gate,
+about 10 minutes). `asic/chip2_top.v`: the first chip's SoC compiled
+with `SOC_GPU`, the GPU connected as the simulation SoC connects it,
+video outputs, and memories in flip-flops: 1 KiB of RAM, a 32 x 16
+framebuffer and a 32 x 16 depth buffer. Nothing in `rtl/`, `gpu/` or
+`soc/` changed. `asic/synth2.ys` keeps the core, the GPU, the RAM and
+the video device as modules of their own, for the layout's regions:
+**97,639 cells, 23,127 flip-flops, 3.197 mm² of cells** (core 17,216
+cells / 0.455 mm², GPU 36,052 / 1.166, RAM 31,326 / 1.193, video 10,685
+/ 0.327, the rest 2,360 / 0.056). The test, **`sw/chip2gpu`** (650
+bytes of assembly, a command list made by the driver's own triangle
+setup in `sw/chip2gpu/gen/list.c`): the GPU fills with depth, draws a
+shaded dithered triangle reaching past the framebuffer's edge, a
+textured one crossing it in depth, a flat depth-tested one, a keyed
+blit and copy; the processor reads the 32 x 16 pixels back and prints
+them. `scripts/chip2_expected.py` checks the stored output against the
+reference model (which finds the same pixels in its 160 x 120
+framebuffer through the SIZE register) and `list.inc` against
+`gen/list.c`. Loaded through the bootloader at the real bit rate:
+**RTL and synthesized netlist both print the model's picture, in
+2,880,664 cycles; the netlist also passes `sw/tiny`.** That the test can
+fail: the depth test inverted in a copy of `gpu.v` is caught (line 3 of
+the picture differs). Not caught, because the scene does not exercise
+them: the texture's height taken from its width (the texture is square)
+and `<` made `<=` in the depth test (no equal depths). `chip_cells.py`
+now models tie cells (no inputs), which this netlist has and the first
+did not; its check proves all 92 models equal to the PDK's.
+
+**2. A synthesis fault, found by that test.** The first netlist printed
+different textured pixels. A testbench running the RTL GPU and the
+netlist's GPU side by side on the same inputs (scratch, not committed)
+found that two of the triangle accumulators (the texture coordinates)
+stepped by wrong amounts from the first pixel. By elimination: the
+generic netlist before mapping is right; the GPU synthesized alone with
+the whole flow is right; in the whole chip, mapping from yosys' memory is
+wrong with ABC alone (no flip-flop mapping), without `asic/abc.script`,
+and with ABC run on one module at a time. Writing the generic netlist
+out and reading it back before mapping gives a GPU equal to the RTL in
+every cycle of the test, so `asic/synth2.ys` does that. **The cause was
+not found.** The first chip's flow (one flat module) is unchanged and its
+tests pass in the gate.
+
+**3. Timing estimate: none yet.** `scripts/chip_sta.py` refuses the
+flat copy of this netlist: 93 cells on combinational loops, on the
+core's instruction-fetch request and reset nets; the same with the
+in-memory netlist; the first chip's has none. Cause unknown; whether
+real or an artefact of flattening the kept modules is for OpenSTA after
+the layout to show.
+
+**4. The layout: regions.** `asic/regions2.tcl` gives each block a
+region sized by its cell area (core above RAM on the left, GPU above
+video on the right, a strip between for the rest). OpenROAD 2.0's
+global placer ignored plain regions (every core cell landed outside its
+own); it honours a group's region only when the group belongs to a
+power domain, so each block's group is attached to one. In a trial
+(global placement only): all but 51 / 64 / 90 / 249 of the core's /
+RAM's / GPU's / video's cells inside their regions, all 2,399 top-level
+cells in the strip; target density 0.5 needed. `scripts/chip_layout.py
+--chip chip2` and `make chip2-layout` run the first chip's flow with
+this into `build/chip2_layout`, then label `docs/chip2-layout.png` from
+the regions' boxes and the routed DEF's core edge.
+
+**5. The layout, run** (`scripts/chip_layout.py --chip chip2 run
+--threads 2`, beside the gate). First attempt: detailed placement failed
+(DPL-0036): the buffers `repair_design` inserted belonged to no region
+and could not be placed inside the blocks. Fix: before each detailed
+placement a cell the layout added joins the group of the region it lies
+in (3,540 of 3,761 buffers did; the rest lie in the bus strip). Second
+attempt: global routing's antenna repair crashed the detailed placer
+(DPL-0026, "legalPt called on fixed cell"). Fix: once every cell is
+placed, before routing, the regions are recorded and released. Third
+attempt, 21:22 to 22:11 UTC (49 minutes): **routed, 0 router violations**
+(76,749 after the first pass, 0 after the sixth optimisation pass); die
+**3,288.5 um square, 10.814 mm²** without pads, 4.399 mm² of cells (41%);
+every cell of the core, RAM and GPU inside its region, one of the video
+device's 11,057 just outside. **Timing after routing at 25 MHz: met
+typical (+14.75 ns, at most 39.6 MHz) and fast (+20.82, 52.1 MHz), not
+met at the slow corner (−6.22 ns, at most 21.6 MHz)**; hold met at all
+three. Remaining: 312 antenna nets, 2,109 pins over the fan-out limit,
+173 over the slew, 14 over the capacitance. OpenSTA reports no
+combinational loop. **The routed netlist passes `sw/tiny` and
+`sw/chip2gpu` (the model's picture, 2,880,664 cycles, as before
+layout).** `docs/chip2-layout.png`: the die, each region's box and name
+and its count of cells drawn from the boxes the placer was given
+(`regions.txt`) and the core's edge from the DEF; `docs/chip2-closeup.png`
+25 um at the centre. **DRC and LVS: not run.** The flow's DRC step
+failed at once: `scripts/chip_drc.py` was called with the first chip's
+top cell (`chip_top`) by default; `chip_layout.py` now passes
+`chip2_top`, and a trial of 2.5 minutes showed the deck running its
+rules on the GDS (then stopped: on a die three times the first chip's,
+whose DRC took 22 minutes and LVS 46, it would not have finished in this
+run).
+
+**Not done:** DRC and LVS of the second chip; `make chip2-layout` in
+one piece; the slow corner at 25 MHz; the cause of the synthesis fault;
+what `chip_sta.py` takes for loops.
+
+**Next for the backup builder:** X6 continued: `make chip2-layout` end to
+end (it now runs through OpenROAD; DRC and LVS on a 10.8 mm² die will
+take hours: run it on a machine not shared with the gate, or with the
+gate detached), then the slow corner (a lower clock for the chip, or
+timing repair across the regions: the worst path is to be found in
+`build/chip2_layout/timing_ss.rpt`), and a scene in `sw/chip2gpu` that
+also tells a rectangular texture and equal depths apart. Then X7, X2b,
+L2.
+
 ## 2026-12-10 - backup run (Opus), eighth: pictures of the chip's layout in docs/ (owner's request); the out-of-order core is faster with its return stack off (REQUESTS 3, a new benchmark sw/returns); rcc against gcc on the benchmarks (make cc-bench: 9 of 10, 7.23 times the cycles); rcc gets typeof and the empty asm
 
 Took over at 14:44 UTC: RUNLOCK of 10:44 (the seventh backup run's) was
