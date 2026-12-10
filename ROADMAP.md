@@ -753,3 +753,42 @@ January kit, the docs and the README figures current.
   `make cc-rtl` (in the gate): the seven shell sessions with rcc's
   programs on the RTL too. `make cc-mutants`: 67 of 67 caught. Not done:
   structs passed by value, `long double`, any optimisation.
+
+#### Opus track, second list (owner, 2026-12-10)
+
+The first list is done. The owner chose these next, in this order. The same
+rules hold: the backup builder lays out, tests and builds around the design
+but does not change `rtl/`, `rtl_ooo/`, `gpu/`, `soc/` or the OS kernel;
+what it needs changed there goes in `REQUESTS.md`.
+
+- [ ] **X6 - A chip with the CPU and the GPU.** Lay out a larger SoC on
+  GF180 with the pipeline core and the GPU side by side (the GPU as the
+  simulation SoC connects it), each placed in a region of its own so that
+  the die shot can be labelled honestly. Same standard as X3: the netlist
+  and the routed netlist run a test that uses both (a program that has the
+  GPU draw and checks the picture against the reference model), timing after
+  routing at every corner, DRC, LVS. A labelled picture of the die
+  (`docs/chip2-layout.png`: CPU, GPU, RAM, bus, power ring, each region
+  named, the labels drawn from the placement's own region boundaries, not
+  by hand). If the whole does not fit the cloud machine's time or memory,
+  say so with figures and lay out the largest honest part. The out-of-order
+  core may be added later, once the main builder calls it stable.
+- [ ] **X7 - A chip ready to be made.** Take the X6 chip (or X3's, if X6
+  could not be finished) to what an open shuttle for GF180 would accept:
+  an I/O ring with the PDK's pad cells, the antenna, fan-out and load
+  warnings fixed, metal fill, density checks, the PDK's full DRC deck
+  including its connectivity rules, LVS including well and substrate ties.
+  Write in `docs/CHIP.md` which shuttle rules it was checked against and
+  what, if anything, would still stand between it and a submission. Do not
+  submit anything anywhere.
+- [ ] **X2b - rcc optimises.** Register allocation, constant folding,
+  better branches and whatever the measurements point to; the aim is about
+  twice gcc -O2's cycles on `make cc-bench` (now about 6.5 times). Every
+  step keeps `make cc-test`, `cc-rtl`, the self-compile fixed point and the
+  compiler mutants green, with new mutants for each new pass.
+- [ ] **L2 - More Linux.** Networking through a simulated device the
+  reference model and the testbench both provide (only if it needs no
+  change to `soc/` or the reference model's behaviour, otherwise a request),
+  or else over the UART (SLIP); more programs under Linux (for example Lua,
+  a small web server answering a request from the host); boot time measured
+  and the biggest costs named.
