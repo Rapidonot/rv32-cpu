@@ -4,6 +4,107 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-10 - backup run (Opus), sixth: X3, the chip's layout: OpenROAD runs (owner's approval); the SoC laid out on GF180, routed with no violations, timing met at 25 MHz at all corners; DRC and LVS with KLayout; a self-test of the flow in the gate
+
+Took over at 06:44 UTC: no RUNLOCK, before 2026-12-11T06:00Z (the owner's
+window for this backup run). No `claude/wip-*` branch of the main
+builder's was touched.
+
+**Gate.** `make check`, started 06:45 UTC on the arrival tree (detached):
+**passed**, 06:45 to 09:23, exit 0, `CHECK PASSED`, with the layout work
+beside it. make read the Makefile at 06:45, before `chip-layout-selftest`
+joined the gate; the later stages read the scripts as they then were (this
+run changed `run_board.py`, `chip_pdk.py` and `chip_cells.py` compatibly:
+`chip_cells.py` writes the synthesized netlist's models byte for byte as
+before, and the gate's `chip` stage ran on it). `make chip-layout-selftest`
+was run separately on the final tree and passed.
+
+**1. The tools** (owner's approval of 2026-12-10). `scripts/chip_tools.py`
+fetches micromamba 2.10.0 from conda-forge (SHA-256 checked) and installs
+OpenROAD `2.0_12381_g01bba3695` (litex-hub, SHA-256 checked) with its 52
+libraries from conda.anaconda.org's `main` channel into `build/eda`; every
+package and checksum is in `docs/CHIP.md`. **Running OpenROAD was allowed
+this time** (it was refused by the permission system on 2026-12-10, fourth
+run). KLayout 0.28.16 from apt (`scripts/setup.sh`). Magic 8.3.105 and
+Netgen 1.5.133 from apt were installed and tried: that Magic cannot read the
+PDK's technology file (errors in its `extract` section), so the checks use
+the PDK's KLayout decks. `scripts/chip_pdk.py --signoff` keeps the cells'
+GDS, SPICE and the decks from the same PDK package.
+
+**2. The flow** (`asic/layout.tcl`, `asic/def2gds.py`, `scripts/chip_drc.py`,
+`scripts/chip_lvs.py`, `asic/lvs_compare.py`, `scripts/chip_layout.py`,
+`make chip-layout`). What it took to get the chip through, each step found
+by a run that failed (all in `docs/CHIP.md`):
+- 50% utilisation, placement aiming at 60% density, the global router
+  offered 90% of the tracks: no global overflow, but the detailed router
+  kept ~64,000 shorts (mostly Metal2) after three passes; stopped.
+- Offered 50% of Metal2 and 70% of the rest: global routing failed
+  ("congestion too high"), all in the left 55% of the die: the placer had
+  packed the cells there (target density = utilisation + 10%).
+- Target density = utilisation + 2%, offered 70% / 80%: at 40% the detailed
+  route went 37,000 -> 16,900 in two passes (stopped to free the machine);
+  **at 30%: 31,200 -> 13,031 -> 12,373 -> 1,038 -> 118 -> 12 -> 0.**
+- On a small block: the power straps did not reach the core ring, so the
+  labelled VDD and VSS were an isolated ring (LVS saw unnamed supplies);
+  routing on Metal1 gave Metal1 spacing violations (M1.2a) the router could
+  not see; the PDK's LVS deck extracts every n-well strip as a net of its
+  own and the substrate as one global net, so its own comparison can never
+  match (`asic/lvs_compare.py` compares the same netlists with bodies tied
+  to the supplies, and checks the pins by name: KLayout's comparer let a
+  cut-off output pin pass).
+
+**3. The chip's layout** (figures from OpenROAD's log and reports in `build/chip_layout`; `report.txt`
+is written by `make chip-layout`'s last step, not run here): die 1,885.7 x
+1,885.7 um = 3.556 mm² without pads; 1.515 mm² of cells (44% of the core
+after resizing); 22,331 taps, 946 end caps, 425 buffers, 11,953 cells
+resized, a clock tree of 585 buffers, 606 antenna diodes; 7.15 m of wire on
+Metal2 to Metal5; **0 violations left by the router**. **Timing after
+routing** (OpenRCX extraction, propagated clock, 40 ns): setup slack +18.88
+ns typical, **+0.73 ns slow** (125 °C, 4.5 V), +24.33 ns fast; hold +0.55,
++1.31, +0.26 ns: **met at 25 MHz at all three corners**; the worst paths
+(flip-flop to flip-flop) allow 47.4 / 25.5 / 63.8 MHz. Remaining, stated in
+the report: **189 nets over the antenna ratios** (diodes only after global
+routing), **736 outputs over the fan-out limit of 10** (465 of them clock
+tree leaf buffers) and **1 over its load capacitance**. **Design rules:**
+**0 violations** with the PDK's KLayout deck (53 tables, 24 minutes), without its connectivity rules (stopped after 34 CPU minutes still building connectivity; they run on the self-test's block). **LVS:** the first comparison of the whole chip (the deck's extraction 5 minutes, the comparison about an hour) **did not match**, on one thing only: the 606 antenna cells, whose diodes the deck extracts in the top cell while the schematic has them inside the cell (every other cell and the pins matched; the top cell was skipped). `asic/lvs_compare.py` now dissolves that cell on both sides and ties the diodes' well and substrate sides; **its rerun on the chip was still running when this run ended**, so LVS of the chip is open. **The routed netlist** (`chip_layout.v`, with
+everything OpenROAD added; cell models proven equal to the PDK's, 121
+cells) **passes `sw/tiny` and `sw/chipcheck`** through the bootloader in
+Verilator, with the same cycle counts as the synthesized netlist.
+**`make chip-layout` was not run end to end in one piece:** the layout
+above is OpenROAD running `asic/layout.tcl` with the parameters
+`chip_layout.py` now passes (run by hand in a scratch directory beside two
+other trials, then moved to `build/chip_layout`), followed by its later
+steps one at a time (GDS, DRC with `--no-connectivity`, LVS, the cell
+models, the two simulations). X3 stays unticked until the one target has
+reproduced it.
+
+**4. That the checks can fail** (`make chip-layout-selftest`, added to
+`make check`, 1.5 minutes): `asic/selftest.v` (362 cells) through the same
+synthesis steps, `asic/layout.tcl`, GDS, DRC (with the connectivity rules)
+and LVS must be clean; two Metal2 shapes breaking width and spacing must be
+reported (M2.1, M2.2a); a schematic with two inputs of a `nand2` swapped and
+a layout with a routed wire cut out must both fail LVS. The cut wire passed
+until the pin-name check was added.
+
+**Not done / honest limits:** no pads or pad ring, no metal fill, density
+rules not checked; the DRC of the whole chip leaves out the deck's
+connectivity rules (its connectivity step was still running after 34 CPU
+minutes; they run on the self-test's block); LVS does not check that wells
+and substrate are tied to the supplies; antenna, fan-out and one capacitance
+violation remain; the simulations of the routed netlist are zero-delay (no
+SDF); RAM is still flip-flops (no SRAM macros).
+
+**Upkeep:** `make os-mutants` was started at 09:38 (`-j 3`, beside the
+LVS comparison) and had not finished its baseline when the run ended: no
+result, stopped. `make ooo-mutants` and the last 115 RTL mutants not run:
+the machine was busy with the gate and the layout all run.
+
+**Next for the backup builder:** run `make chip-layout` end to end (about two
+hours: OpenROAD 25 minutes, DRC 25, LVS an hour, simulations 15) and tick
+X3 if it reproduces these figures; repair antennas after detailed routing
+too (189 nets left); then the upkeep put off (`make ooo-mutants`, `make
+os-mutants`, the last 115 RTL mutants).
+
 ## 2026-12-10 - backup run (Opus), fifth: X2 done: rcc, the project's C compiler, builds all 30 programs of the OS (their sessions pass on the model and on the RTL) and compiles itself to a fixed point
 
 Took over at 03:44 UTC: no RUNLOCK, `claude/dev` idle since 01:59 (1 h 45

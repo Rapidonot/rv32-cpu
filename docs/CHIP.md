@@ -2,12 +2,11 @@
 
 X3 asks for the pipeline SoC taken through an open-source ASIC flow to a
 layout on an open process, with a report of area, cells, clock frequency
-and violations. **It is not done.** The synthesis half is: the SoC is
-synthesized to the standard cells of an open process, the netlist runs the
-board's bootloader test, and its timing is estimated. The layout half
-(floorplan, placement, clock tree, routing, design-rule checks) needs
-OpenROAD, which could not be run on the cloud machines (PROGRESS.md,
-Blocked). Nothing here has been or is to be manufactured.
+and violations. `make chip` synthesizes the SoC to the standard cells of
+GF180MCU and tests the netlist (below); **`make chip-layout` takes that
+netlist to a routed layout** with OpenROAD and checks it with KLayout
+("The layout", "Layout figures"). Nothing here has been or is to be
+manufactured; the last section says what a submission would still need.
 
 ## What `make chip` does
 
@@ -62,7 +61,8 @@ because a chip's flip-flops have no initial values: its reset button (or a
 power-on reset on the board) must be held low after power-up.
 
 Why so little memory: the open GF180 kit has SRAM macros
-(`gf180mcu_fd_ip_sram`), but placing macros is OpenROAD's work, and a
+(`gf180mcu_fd_ip_sram`), but placing macros is a step this flow does not
+take yet, and a
 memory built from flip-flops costs about 160 um² per bit (the RAM alone is
 4,096 of the chip's 6,508 flip-flops). With macros, the 32 KiB of the board
 design would be the first change.
@@ -74,10 +74,10 @@ design would be the first change.
 | Process, cells | GF180MCU (gf180mcuC), `gf180mcu_fd_sc_mcu7t5v0`, 5 V |
 | Cells | 39,644, of which 6,508 flip-flops |
 | Cell area | 1.040 mm² (40% flip-flops). Not the die: a layout adds rows not fully used (typically 50 to 70% density), power rings and the pads |
-| Worst path, typical (25 °C, 5.0 V) | 29.3 ns: at most **34.1 MHz** |
-| Worst path, slow (125 °C, 4.5 V) | 50.9 ns: at most 19.7 MHz |
-| Worst path, fast (−40 °C, 5.5 V) | 19.5 ns: at most 51.4 MHz |
-| Violations | not known: there is no layout to check |
+| Worst path estimated before layout, typical (25 °C, 5.0 V) | 29.3 ns: at most **34.1 MHz** |
+| Estimated, slow (125 °C, 4.5 V) | 50.9 ns: at most 19.7 MHz |
+| Estimated, fast (−40 °C, 5.5 V) | 19.5 ns: at most 51.4 MHz |
+| Violations | see "Layout figures" below |
 
 **How far to trust the timing.** `scripts/chip_sta.py` is this project's
 own small static timing analysis over the Liberty tables (NLDM delay and
@@ -90,8 +90,8 @@ does not buffer the outputs of flip-flops: the worst path above starts at a
 flip-flop with a clock-to-output delay of 17.4 ns because it drives a large
 load directly; a placement tool's repair of such nets would remove most of
 that. So the figures say the logic is in the range of 20 to 50 MHz on this
-process, not what a layout would achieve. It has not been compared with
-OpenSTA.
+process, not what a layout would achieve. What the layout achieves, timed
+by OpenSTA inside OpenROAD on the extracted wires, is in "Layout figures".
 
 ## What is checked, and that the checks can fail
 
@@ -116,17 +116,138 @@ OpenSTA.
   RTL; what would close the gap for the netlist is a formal equivalence
   check between it and the RTL, which nothing here does yet.
 
+## The layout: `make chip-layout`
+
+    make chip-layout           # the chip: see "Layout figures" for how long it takes
+    make chip-layout-selftest  # the flow on a small block, with faults (in make check, ~2 min)
+
+Approved by the owner on 2026-12-10. The tools: OpenROAD 2.0 from conda
+into `build/eda` (`scripts/chip_tools.py`, every package and its SHA-256 at
+the end of this file), KLayout 0.28.16 from apt (`scripts/setup.sh`).
+Magic 8.3.105 and Netgen 1.5.133 from apt were tried: that Magic cannot read
+this PDK's technology file (errors in its `extract` section), so the
+design-rule check and LVS use the PDK's KLayout decks instead.
+
+What `scripts/chip_layout.py run` does, on the netlist of `make chip`
+(everything in `build/chip_layout`):
+
+1. **OpenROAD** ([`asic/layout.tcl`](../asic/layout.tcl)), with the
+   settings of the PDK's own OpenLane configuration for these cells:
+   a square floorplan at 30% utilisation (placement aiming at 32% density), rows of the 7-track site, well
+   taps every 20 um and end caps; the pins on the edges; a power grid
+   (Metal1 rails, Metal4 and Metal5 straps, a ring, whose top straps are
+   the VDD and VSS pins); global placement, repair of slews, capacitances
+   and fan-out, detailed placement; the clock tree (`clkbuf_16` at the
+   root), then repair of setup and hold; global routing (Metal2 to Metal5,
+   with 70% of Metal2's tracks and 80% of the others' offered to it),
+   antenna diodes; detailed routing (at most 30 passes); filler and
+   decoupling cells; extraction of the wires' resistance and capacitance
+   (OpenRCX, the PDK's rules); timing after routing at three corners.
+   The clock is 40 ns (25 MHz).
+2. **KLayout** ([`asic/def2gds.py`](../asic/def2gds.py)): the GDS, with each
+   cell's layout from the PDK in place of its abstract; two pictures.
+3. **Design rules** (`scripts/chip_drc.py`): the PDK's KLayout deck, all its
+   rule tables but antenna and density (as the PDK's own driver for
+   gf180mcuC, variant C: 5 metal layers), on the chip without the deck's
+   connectivity rules (`--no-connectivity`, as the driver's
+   `--no_connectivity`), which did not finish in reasonable time on it;
+   the self-test runs them on its small block. Antenna rules are OpenROAD's
+   (`check_antennas`); density needs metal fill, which is not added.
+4. **LVS** (`scripts/chip_lvs.py`): the schematic is the netlist OpenROAD
+   wrote after routing (with power pins), over the PDK's transistor
+   netlists of the cells; the PDK's KLayout deck extracts the transistors
+   from the GDS. **One departure:** this deck extracts each n-well strip as
+   a net of its own and the substrate as one global net (it does not join
+   the well taps to the wells), so its own comparison can never match a
+   schematic in which VNW is VDD and VPW is VSS. The verdict is therefore
+   given by [`asic/lvs_compare.py`](../asic/lvs_compare.py), which compares
+   the same two netlists with every transistor's body tied to its supply on
+   both sides, and also requires the same pins by name (KLayout's comparer
+   lets a pin that one side lacks pass). The antenna cell is dissolved on
+   both sides, because the deck extracts its two diodes in the top cell
+   (their other side is a well or the substrate), and the diodes' well and
+   substrate sides are tied like the bodies. Every transistor and diode,
+   its size, and every connection of gates, sources, drains and diode
+   terminals are compared; **that the wells and substrate are tied to the
+   supplies is not.** On the chip one comparison takes about an hour.
+5. The routed netlist (`chip_layout.v`, with the buffers, resized cells,
+   clock tree and antenna diodes OpenROAD added) goes through the same two
+   bootloader tests as the synthesized one (`sw/tiny` and `sw/chipcheck`),
+   with cell models proven equal to the PDK's (`run_board.py --fallback
+   chip_layout`). Zero delay: no timing in the simulation.
+
+**That the checks can fail** (`make chip-layout-selftest`, in the gate):
+`asic/selftest.v`, a block of 362 cells, goes through the same synthesis
+steps, `asic/layout.tcl`, the GDS, DRC and LVS, which must come out clean
+(no routing violations, no design-rule violations, LVS matching); then two
+Metal2 shapes breaking the width and spacing rules are added to its GDS
+(the DRC must report M2.1 and M2.2a), two inputs of one `nand2` are swapped
+in its schematic (LVS must not match), and one routed Metal2 wire is cut out
+of its GDS (LVS must not match). Before the pin-name check was added, the
+cut wire, which left an output pin dangling, was not caught.
+
+**How the flow got there** (each found by the self-test or the chip):
+with the power straps not reaching the ring, the labelled VDD and VSS
+were on an isolated ring and LVS saw unnamed supplies; with routing allowed
+on Metal1, KLayout found Metal1 spacing violations (M1.2a) next to cells,
+which the router, seeing only the cells' abstracts, did not; with the
+global router offered 90% of every layer's tracks (and placement at 50%
+utilisation aiming at 60% density), the full chip's global route had no
+overflow but the detailed route still had about 64,000 shorts (mostly
+Metal2) after three passes, with no sign of converging; offered 50% of
+Metal2 and 70% of the others, the global route itself failed (congestion,
+all of it in the left 55% of the die: placement aiming at utilisation plus
+10% density had packed the cells there). Aiming at utilisation plus 2%
+spreads them over the core: at 40% utilisation the detailed route started
+from 37,000 violations and had 16,900 after its second pass; at 30%, from
+31,200 to 13,000. 30% is what `make chip-layout` uses.
+
+## Layout figures (`make chip-layout`, `build/chip_layout/report.txt`)
+
+From the run of 2026-12-10 (backup run, Opus): OpenROAD's part took about
+22 minutes on the cloud machine's four cores shared with the gate
+(placement 2, clock tree 2, global routing 1, detailed routing 17 in six
+passes), the GDS a minute, the design-rule check 24 minutes; the two simulations of the routed
+netlist about 15 minutes with their build.
+
+| | |
+|---|---|
+| Die | **1,885.7 x 1,885.7 um = 3.556 mm²**: core at 30% utilisation, margins of 12 um, the power ring; **no pads** (a pad ring of GF180 I/O cells would add some 0.4 mm on each side) |
+| Rows | 473 rows of 3,323 sites (0.56 x 3.92 um) |
+| Cells' area | 1.515 mm², 44% of the core after resizing and buffering (OpenROAD's `report_design_area`; fillers not counted) |
+| Added by the layout | 22,331 well taps, 946 end caps, 425 buffers and 11,953 cells resized for slew and fan-out, a clock tree of 585 buffers (5 levels; 6,508 flip-flops), 606 antenna diodes, then filler and decoupling cells |
+| Routing | Metal2 to Metal5, 7.2 m of wire; **0 violations** left by the detailed router (from 31,200 after its first pass) |
+| Timing after routing (wires extracted with the PDK's OpenRCX rules, propagated clock, 0.25 ns uncertainty), clock 40 ns | worst setup slack **+18.88 ns typical** (25 °C, 5.0 V: the worst path is 21.1 ns, **at most 47.4 MHz**), **+0.73 ns slow** (125 °C, 4.5 V: 39.3 ns, **25.5 MHz**), +24.33 ns fast (−40 °C, 5.5 V: 15.7 ns, 63.8 MHz); worst hold slack +0.55, +1.31, +0.26 ns: **no setup or hold violation at any of the three corners at 25 MHz** |
+| Worst path | flip-flop to flip-flop in the pipeline core, 33 cells, at all three corners |
+| Electrical rules | no slew over its limit (3 ns); **736 outputs drive more than 10 inputs** (the fan-out limit of the PDK's configuration, set in `asic/layout.tcl`; among them 465 leaf buffers of the clock tree, which drive up to 16 flip-flops each by design of the tree), and **1 output over its load capacitance** (0.45 pF against 0.42); OpenROAD repaired these before routing and did not get them all |
+| Antenna (OpenROAD's check after routing) | **189 nets** (203 pins) over the PDK's antenna ratios: diodes were inserted after global routing only, not after detailed routing |
+| Design rules (KLayout, the PDK's deck, variant C) | **0 violations** in the 53 rule tables (all but antenna and density), **without the deck's connectivity rules** (checks of wells and diffusions that follow nets): with them, KLayout was still building the whole chip's connectivity after 34 minutes on one core and was stopped; they run on the self-test's block |
+| LVS | **not yet a match on the chip.** The first full comparison (about an hour) failed on one thing only: the 606 antenna cells, whose diodes the deck extracts in the top cell and the schematic has inside the cell (every other cell and the pins matched; the top cell was then skipped). `asic/lvs_compare.py` now dissolves that cell on both sides; its rerun on the chip was still running when this run ended. On the self-test's block LVS matches and catches the faults |
+| The routed netlist in simulation | `sw/tiny` (327,270 cycles) and `sw/chipcheck` (1,357,212 cycles) through the bootloader: output and LEDs as the reference model's, the same cycle counts as the synthesized netlist (zero-delay simulation) |
+| Density, metal fill | not checked, not added |
+
+**Against the estimate before layout.** `scripts/chip_sta.py`, without
+wires and with an ideal clock, said 29.3 ns typical and 50.9 ns slow. After
+layout the worst paths are 21.1 ns and 39.3 ns: faster, because OpenROAD
+resized 11,953 cells and buffered the large loads that the estimate's worst
+path (a flip-flop driving a large load directly) suffered from, more than
+the wires and the clock tree's skew (0.3 ns) added.
+
+
 ## What a fabrication submission would still need
 
-1. **A layout**: floorplan with a die size, I/O placement, power grid,
-   placement, clock-tree synthesis, resizing and buffering on the placed
-   design, routing, and filler and tap cells: OpenROAD (as in OpenLane 2 or
-   the OpenROAD flow scripts). Then parasitic extraction and sign-off timing
-   with OpenSTA at all corners, including hold times, which nothing here
-   checks.
-2. **Physical verification**: design-rule checks (Magic and KLayout decks
-   are in the kit, `libs.tech`), layout-versus-schematic (Netgen), antenna
-   checks.
+1. **The layout's remaining violations fixed**: the 189 nets over the
+   antenna ratios (diodes after detailed routing too, or jumpers to upper
+   metal), the fan-out and capacitance violations; metal fill and the
+   density rules; the deck's connectivity rules on the whole chip (given
+   the hours they need); a sign-off timing check by an independent tool at
+   more corners (and with extraction per corner: here one nominal
+   extraction is used for all three).
+2. **Physical verification beyond this flow's**: that the wells and the
+   substrate are tied to the supplies (the KLayout deck used here does not
+   join the well taps; Magic and Netgen, which the PDK's own flow uses for
+   LVS, need a newer Magic than apt's); the foundry's full rule deck as the
+   shuttle requires it.
 3. **Memories**: SRAM macros for the RAM instead of flip-flops, with the
    SoC's RAM module replaced by a wrapper around them (and a model of that
    wrapper in the tests).
@@ -137,16 +258,83 @@ OpenSTA.
    some way to test a die: scan chains (the library has scan flip-flops,
    which this flow keeps out) or at least a test mode.
 6. **Gate-level simulation with timing** (SDF from the layout) of at least
-   the bootloader test, and the checks of `make check` that make sense on a
-   netlist.
+   the bootloader test (the routed netlist passes it here, without delays),
+   and the checks of `make check` that make sense on a netlist.
 
-## What was tried for the layout
+## The tools: versions and checksums
 
-See PROGRESS.md, Blocked: OpenROAD 2.0 (a litex-hub build of February 2024)
-was installed from conda into a scratch directory, but running it was
-refused by the session's permission system, as running the solvers for
-the formal checks was before; it was removed again. The kit itself (a data
-package) is what `make chip` uses. What the owner could do: install
-OpenROAD (and, for the checks, Magic, KLayout and Netgen) in the
-environment's setup script, or allow it to be run; then the steps above
-can be scripted on the netlist `make chip` writes.
+Fetched by `scripts/chip_tools.py` and `scripts/chip_pdk.py`, which check
+the SHA-256 of the two pinned packages (micromamba, OpenROAD) and of the PDK
+before using them; micromamba resolves OpenROAD's libraries from the `main`
+channel on conda.anaconda.org, and the list below is what it installed on
+2026-12-10 (written by `chip_tools.py` to `build/eda/packages.txt` every
+time, so a later install that differs can be seen).
+
+- micromamba 2.10.0 (conda-forge, `micromamba-2.10.0-0.tar.bz2`), SHA-256
+  `9a97976244929bbae28fb1fae504e74a3e7e6d1932870e3a03321f01b7fbd07b`; only
+  its `bin/micromamba` is used, from `build/eda/mm`.
+- OpenROAD `2.0_12381_g01bba3695`, build `20240223_100318_py310`
+  (litex-hub), SHA-256
+  `5f591c092468e4787b2e8683c51a149058ad83e446eae78c2b19e78f539c6322`.
+- The PDK: open_pdks 1.0.471 for gf180mcuC (litex-hub,
+  `open_pdks.gf180mcuc-1.0.471_1_gd8bfd6f-20240223_100318.tar.bz2`), SHA-256
+  `677c4d9b19543e8eacbc33c63f0d2e36191673acdb40fc4e0d09d532f83e1451`.
+- KLayout 0.28.16 (Ubuntu 24.04 apt, `0.28.16-0ubuntu0.24.04.1`).
+- Not used: Magic 8.3.105 (`8.3.105+ds.1-1.1`) and Netgen 1.5.133
+  (`1.5.133-1.2`) from apt, installed to try them (see above).
+
+| package | version | build | channel | SHA-256 |
+|---|---|---|---|---|
+| _libgcc_mutex | 0.1 | main | main | `476626712f60e5ef0fe04c354727152b1ee5285d57ccd3575c7be930122bd051` |
+| _openmp_mutex | 5.1 | 52_gnu | main | `2f2c16a33f51ba032e8d4929b4d2e9173d81931d8d280a4a4a85a2412e8bdaf0` |
+| bzip2 | 1.0.8 | h5eee18b_6 | main | `235f266d5f9c3c61748bb1af0eff21bc7ed2a2a356b97ff28d9c1135039b08b0` |
+| ca-certificates | 2026.11.5 | h59cdc77_0 | main | `9ef98b182fb749f7f7682758c0f361a35a3e733a559006b0ddb7dafb82a0e233` |
+| dbus | 1.16.4 | h5098361_0 | main | `f58ddd7a77d5ecb05b2bc42885132c85177edbd83a7a23aa4aa33c76c1037cb3` |
+| expat | 2.10.0 | h7354ed3_0 | main | `b814b7a4a5676db31c3061d931ab862689e7857d1ecd1ff85552e9ee6b91961e` |
+| fmt | 8.1.1 | hd09550d_1 | main | `976435d5c6327a9c25228c65c861aea26faf22727849e6691567b6de90e48aa0` |
+| fontconfig | 2.13.0 | h9420a91_0 | main | `ffe86ebaaefc301ebb5c79cbd278bbcdd0df0b895a909650c9e234cd32c44117` |
+| freetype | 2.14.1 | hf5b9546_0 | main | `f037be7ebf39d52add8d10679174b3a5af68cad2b0db8a6de5ea69d0adde98c8` |
+| glib | 2.86.3 | h617169b_3 | main | `afd4fe44a3c453aa2bd9e16f6d3ff11ed1f5d5a7d929d921f811a96340bc6028` |
+| glib-tools | 2.86.3 | h9fad118_3 | main | `88134ff665feaa34fe27b2bec9d48fa0a5331d97575c2dc333b98ea6ba7b9423` |
+| gst-plugins-base | 1.14.1 | h6a678d5_1 | main | `e81dae03d17db2d5dbf9eb822fb15efe8dc0c5d768b499668a499114073369d8` |
+| gstreamer | 1.14.1 | h5eee18b_1 | main | `dfd5bd5d2dfdc796e42b1b79bde009eb4727da5a7aa2a027f20ba8b52daa60e0` |
+| icu | 58.2 | he6710b0_3 | main | `fdf7a480fcb598d164cbd28d3ce015d7de52db30f76faf7a15fbb8bbc7b8c5af` |
+| jpeg | 9f | he7e78df_1 | main | `0cc3bc4f9e6f65ea460d8be4b2704439e817739d57c4c91e10e11184131e67f6` |
+| ld_impl_linux-64 | 2.44 | h9e0c5a2_3 | main | `4a4875ab4354d4a1bf1695850efad8787d7063387ed6b5aec5ecb659869e2590` |
+| libboost | 1.73.0 | h28710b8_12 | main | `a50ab136dc48182339fdd96887b9a8c1e4967a0377d4d4ed16bea2538ef63ec3` |
+| libexpat | 2.10.0 | h7354ed3_0 | main | `1d29ff2965eae93da3520725b14f98e6c726b87cacbab817afe3c311c6a4f16b` |
+| libffi | 3.4.8 | h06d3fd0_3 | main | `d000d5d1843f472c7c8f750af2113013c74e9dcdcbe58220568d9d37df5a8607` |
+| libgcc | 15.2.0 | h69a1729_8 | main | `10fbca6e0cc0da1018f82f3c92e3841e734e704dbfee5df88ae652a49d8b402f` |
+| libgcc-ng | 15.2.0 | h166f726_8 | main | `3b4b734309a58b3ded42e01aecfbb91b029ad22d768a4c9f0f4f0006a3172203` |
+| libglib | 2.86.3 | h8b17d9a_0 | main | `081bbe82ef09200d431c4e6740ec73ead45625b6d98ec7fc9e4ad54d3691b851` |
+| libiconv | 1.18 | h75a1612_0 | main | `8852881ce7522ad4b9eb45ba94cd353f6b381ffd3f9fb5d31426ce2abd8c3ab0` |
+| libpng | 1.6.54 | hee55ce4_0 | main | `6001fb2090a105b4ac117e910dc5164c0622e0dc650f67c90b985b5c3a3a2a4c` |
+| libstdcxx | 15.2.0 | h39759b7_8 | main | `30b7a96c0f1f527d16ec9ec7f80404f34d4b916332cca0634111ed077d7fc870` |
+| libstdcxx-ng | 15.2.0 | hc03a8fd_8 | main | `35c3aff92b054a79655da09d4435faefcd7b23303d225b327065db9d263766ed` |
+| libuuid | 1.41.5 | h5eee18b_0 | main | `2a401aafabac51b7736cfe12d2ab205d29052640ea8183253c9d0a8e7ed0d49a` |
+| libxcb | 1.17.0 | h9b100fa_0 | main | `f9cd1564fc83261ddba7496404f18143d4f8fda52e42c040005c1b1ad3e47f56` |
+| libxml2 | 2.9.9 | 20220706_155948 | litex-hub | `186e479218d15be776c4ba150be5e7e6a67668bb9fa1c80febd68f8140b03ce2` |
+| lz4-c | 1.9.4 | h7354ed3_5 | main | `1dbe45752d84df4b5bf0d565667b25af47b2e5f71dac48a94005b01685e675ef` |
+| ncurses | 6.6 | hfaaeb4e_0 | main | `a080cfac9b51bb62dcd54823622e602cd8cd8d67406c76cbbdfc0602f9e822b8` |
+| openroad | 2.0_12381_g01bba3695 | 20240223_100318_py310 | litex-hub | `5f591c092468e4787b2e8683c51a149058ad83e446eae78c2b19e78f539c6322` |
+| openssl | 1.1.1w | h7f8727e_0 | main | `4e659c1be67de22803c1ddc269b6b74fdbdcb56a4fa18ab689891b35a6b644b5` |
+| packaging | 26.3 | py310h06a4308_0 | main | `e278a9e89d5f93933fb12627f4b15a53caf6225817f59a5b2718622ccc2e0588` |
+| pcre2 | 10.46 | hf426167_0 | main | `c817569288774a61a8081a9e3aa13de5b24f2fd7c971618c7593c4f1764ad0f8` |
+| pip | 26.2.2 | pyhc872135_0 | main | `b795a5520306bf54aa8d0ae86531c6035881f31169a35066b3e0fb1eb9ca8740` |
+| pthread-stubs | 0.3 | h47b2149_2 | main | `f9ccf45615a75712116b79a4b02fbc69e681b4e82d65a0dd11430fac3244623c` |
+| python | 3.10.13 | h7a1cb2a_0 | main | `d1e383233d8bd6e0a65b4659c3eeec754df7df60c1b872619e12e9f707edd619` |
+| qt | 5.9.7 | h5867ecd_1 | main | `5085610d80131ae721bd206af12857acaa4bc1b7b0eda6bc07c52f2277e9db25` |
+| readline | 8.3 | hc2a1206_0 | main | `0a438fa74f2776bde137017d6c18214b5da65b557f6a59f877fa4e091582f789` |
+| setuptools | 84.2.1 | py310h06a4308_0 | main | `bddf14cce21fbcb4781ee8d0fad58d83ddad1e30a16db570839f7bc110e02bdb` |
+| spdlog | 1.9.2 | hd09550d_0 | main | `a2589af6a377a3047e7bd292d24f84116b2746eecd9726dc52a36eb1314cb0b1` |
+| sqlite | 3.51.1 | he0a8d7e_0 | main | `7f5ed30f1fd5a9affaf7ea4e0c6b173ee1336138d8a9e4d6ac86908dc0577acb` |
+| tk | 8.6.15 | h54e0aa7_0 | main | `a3bcd301ddd0bdb2f52f9bd3274fabe3c33d43ed61e58ee657efeac01b4be157` |
+| tzdata | 2026c | he532380_0 | main | `52adc4b0a9cce2ffb8ad319d54b7c940ae7961f7caf7ce6851eec4b3f542c368` |
+| wheel | 0.48.0 | py310h06a4308_0 | main | `2f663d83d594aa9d29895d446d8119c3720a85e2de6d02fd0a9e79ae2735e63f` |
+| xorg-libx11 | 1.8.14 | h65de747_0 | main | `bfa0f3f6232453ef46663209af0d5f59f179f609e39ba8c36c8afaabd61473b1` |
+| xorg-libxau | 1.0.12 | h9b100fa_0 | main | `68acf87da69a0237d5083798a9cc9b89d2887a84a5323aa740006b53cd5159ef` |
+| xorg-libxdmcp | 1.1.5 | h9b100fa_0 | main | `459c8497d1c22b020404b481fa12011abeb27d8eefde37dd4ac9f5a443fd5ac7` |
+| xorg-xorgproto | 2025.1 | h47b2149_0 | main | `1fc1b37830927279255d31775497f8abf5b872e924ed48fedab129ee6a75657a` |
+| xz | 5.8.4 | h140a991_0 | main | `d9383d80b09c9cbb3b1b689f173e84d6e75a4a61ecd4eebee6dae0adc6441793` |
+| zlib | 1.2.13 | hd233ad5_2 | main | `36041c32ac8079a784cc09b1ad6f623554196933cec2b79b5ed9b3c33e6a1abe` |
+| zstd | 1.5.6 | hc292b87_0 | main | `a4fedef6613211d1d647efbafb0154764d351c713a6e775c43ec1dcf71754317` |
