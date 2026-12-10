@@ -161,7 +161,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: cc-test cc-rtl cc-mutants chip chip-layout chip-layout-selftest chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-memlat ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip-layout chip-layout-selftest chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-memlat ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -870,6 +870,11 @@ cc-test: ref $(BUILD)/cc/rcc
 	python3 scripts/os_session.py --rcc $(BUILD)/cc/rcc --rcc-skip=$(RCC_SKIP)
 	python3 scripts/os_gfx.py --rcc $(BUILD)/cc/rcc --rcc-skip=$(RCC_SKIP)
 	python3 scripts/cc_self_test.py
+# Not in check (rcc's CoreMark alone is 380 million cycles of simulation):
+# rcc's code against gcc -O2's on the benchmarks that rcc can compile, on
+# the pipeline's RTL, each result verified (docs/CC.md, "Against gcc").
+cc-bench: $(BUILD)/cc/rcc sim-soc
+	python3 scripts/cc_bench.py
 cc-mutants: ref
 	python3 scripts/cc_mutants.py
 # cc-rtl: the OS's shell sessions with os/bin compiled by rcc, on the RTL

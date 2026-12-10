@@ -13,8 +13,14 @@
 #define HAS_STDIO   0
 #define HAS_PRINTF  0       /* ee_printf is in core_portme.c, on sw/common's printf */
 
+#ifdef __GNUC__
 #define COMPILER_VERSION "GCC" __VERSION__
 #define COMPILER_FLAGS   "-O2 -march=rv32im_zicsr -mabi=ilp32 (sw/coremark/build.txt)"
+#else
+/* rcc, this project's compiler (scripts/cc_bench.py), which has neither. */
+#define COMPILER_VERSION "rcc"
+#define COMPILER_FLAGS   "none (rcc does not optimise; scripts/cc_bench.py)"
+#endif
 #define MEM_LOCATION     "STATIC"
 
 typedef signed short   ee_s16;

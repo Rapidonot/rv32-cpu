@@ -143,6 +143,58 @@ given four of these bugs, failed with two (the tools seldom compare
 negative numbers or copy odd-sized structs); the self-compilation test
 failed with all four tried.
 
+## Against gcc on the benchmarks (`make cc-bench`, not in the gate)
+
+`scripts/cc_bench.py` builds each vendored benchmark that `make bench`
+runs twice, as `scripts/run_soc.py` builds it: once with gcc `-O2` as
+always, and once with the benchmark's own C files (the ones under
+`third_party/`) compiled by rcc with the same include directories and
+definitions. The library and start-up code (`sw/common`) and each
+benchmark's port in `sw/` stay gcc's in both (the ports read the cycle
+counter with inline assembly, which rcc does not have). Both builds run
+on the pipeline's RTL in Verilator and must pass what `make bench`
+requires: the benchmark's own check of its result and its expected
+output. rcc's CoreMark prints "rcc" where gcc's prints its version and
+flags (`sw/coremark/core_portme.h`); every other line, the CRCs
+included, must be as in `expected.txt`. About ten minutes, nearly all of
+it rcc's CoreMark.
+
+Run of 2026-12-10 (backup run, Opus; pipeline core, memory answering in
+the next cycle, iterative multiplier; cycles as `make bench` counts
+them, bytes are the whole program):
+
+| benchmark | gcc -O2 | rcc | rcc / gcc | size, gcc / rcc |
+|---|---|---|---|---|
+| CoreMark (100 iterations) | 39,356,743 | 380,585,706 | 9.67 | 11,216 / 48,392 |
+| median | 4,729 | 71,709 | 15.16 | 5,232 / 12,164 |
+| multiply | 23,818 | 237,081 | 9.95 | 3,204 / 9,456 |
+| towers | 3,899 | 42,490 | 10.90 | 3,384 / 11,608 |
+| vvadd | 2,422 | 28,584 | 11.80 | 5,520 / 11,536 |
+| memcpy | 20,052 | 20,077 | 1.00 | 18,144 / 23,760 |
+| spmv | 1,036,919 | 1,457,789 | 1.41 | 45,568 / 53,312 |
+
+**Geometric mean over the seven: rcc's code takes 5.95 times gcc
+-O2's cycles.** Leave out `memcpy` and `spmv`, whose time is mostly in
+code that stays gcc's (the library's `memcpy`; libgcc's soft-float
+double arithmetic), and it is 11.3 times: what a compiler that
+sends every expression through the stack costs against one that keeps
+values in registers. Not built by rcc, with rcc's reason: **Dhrystone**
+(pre-ANSI C: function definitions without a return type and with
+old-style parameter lists, calls of undeclared functions, and its main
+file reads the cycle counter with inline assembly), **qsort** (GNU
+`typeof`) and **rsort** (an `asm` statement). For the rvbench programs
+rcc has a `stdatomic.h` (`cc/include`): their shared `util.h` includes
+it for a barrier between harts that these programs never use;
+fetch-and-add there is a plain load and store, atomic only on one hart.
+
+**That the comparison can fail**: with rcc's injected bug
+`postinc_new_value` (`x++` gives the new value) the run fails, caught by
+CoreMark's own check ("list crc 0x8a8e - should be 0xe714"; the other
+benchmarks use `x++` only as a statement); with `shr_always_arith` (`>>` of an
+unsigned value shifts in the sign) every figure came out the same: these
+benchmarks never shift an unsigned value with its top bit set, which is
+what `make cc-test`'s `arith.c` is for.
+
 ## Left to do
 
 - Structs passed and returned by value; `long double`.
