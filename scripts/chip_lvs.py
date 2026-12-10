@@ -261,7 +261,8 @@ def main():
     # The verdict: the same two netlists compared with the transistors'
     # bodies tied to the supplies (asic/lvs_compare.py says why).
     r = subprocess.run(["klayout", "-b", "-r", str(Path(__file__).resolve().parent.parent / "asic/lvs_compare.py"),
-                        "-rd", f"layout={extracted}", "-rd", f"schematic={sch}", "-rd", f"top={top}"],
+                        "-rd", f"layout={extracted}", "-rd", f"schematic={sch}", "-rd", f"top={top}",
+                        "-rd", f"sub={a.sub}"],
                        capture_output=True, text=True)
     (out / "compare.log").write_text(r.stdout + r.stderr)
     print("\n".join(r.stdout.splitlines()[-20:]))

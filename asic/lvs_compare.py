@@ -3,7 +3,7 @@
 # GDS with the schematic, with every transistor's body tied to its supply
 # on both sides (p-channel to VDD, n-channel to VSS).
 #
-#   klayout -b -r asic/lvs_compare.py -rd layout=... -rd schematic=... -rd top=chip_top
+#   klayout -b -r asic/lvs_compare.py -rd layout=... -rd schematic=... -rd top=chip_top [-rd sub=...]
 #
 # Why the bodies: this PDK's KLayout deck extracts each n-well strip as a net
 # of its own (it does not join the well taps' n-diffusion to the well) and
@@ -14,6 +14,11 @@
 # compared; whether the wells are tied to the supplies is not (docs/CHIP.md).
 import sys
 import pya
+
+try:
+    sub
+except NameError:
+    sub = "gf180mcu_gnd"        # the substrate net's name (chip_lvs.py --sub)
 
 
 def read(path):
@@ -28,6 +33,18 @@ def tie_bodies(nl):
         vdd, vss = nets.get("VDD"), nets.get("VSS")
         for d in c.each_device():
             cls = d.device_class().name.lower()
+            # The antenna cell's diodes: n+ in the substrate (anode on the
+            # substrate) and p+ in an n-well (cathode on the well).
+            if "nd2ps" in cls:
+                if vss is None:
+                    vss = c.create_net("VSS")
+                d.connect_terminal("A", vss)
+                continue
+            if "pd2nw" in cls:
+                if vdd is None:
+                    vdd = c.create_net("VDD")
+                d.connect_terminal("C", vdd)
+                continue
             if "pfet" in cls:
                 if vdd is None:
                     vdd = c.create_net("VDD")
@@ -57,6 +74,12 @@ lay = read(layout)
 sch = read(schematic)
 for nl in (lay, sch):
     keep_top(nl)
+    # The deck extracts the antenna cell's diodes in the chip's top cell
+    # (their other side is the well or the substrate, which belong to the
+    # top), the schematic has them inside the cell: the cell is dissolved
+    # on both sides.
+    for c in [c for c in nl.each_circuit() if c.name.lower().endswith("__antenna")]:
+        nl.flatten_circuit(c)
     tie_bodies(nl)
     nl.make_top_level_pins()
     # Cells without devices (fillers, taps, end caps) are dissolved; nothing
@@ -93,7 +116,8 @@ for cp in xref.each_circuit_pair():
 # that one side lacks pass (a port whose wire is cut off in the layout loses
 # its pin there): the chip's pins must be the same by name on both sides.
 def pin_names(nl):
-    return {p.name().upper() for p in nl.circuit_by_name(top).each_pin()}
+    # Not the substrate's: with the bodies tied, it connects nothing.
+    return {p.name().upper() for p in nl.circuit_by_name(top).each_pin()} - {sub.upper()}
 
 
 only_lay = pin_names(lay) - pin_names(sch)
