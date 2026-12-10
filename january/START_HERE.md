@@ -16,10 +16,10 @@ What is in the kit (`PROGRESS.md` has the detail):
 
 | Part | State |
 |---|---|
-| Steps 1 to 5 of the ladder, with bitstreams | here |
-| Prebuilt programs for steps 4 and 5 | here |
+| Steps 1 to 6 of the ladder, with bitstreams | here |
+| Prebuilt programs for steps 4 and 5, and the monitor (something to show) | here |
 | Three fallbacks for step 4: RAM in other block RAMs, no block RAM at all, half the clock | here, see "If step 4 fails" |
-| Steps for the operating system | the OS does not exist yet |
+| The operating system and Linux | not on the board: they need supervisor mode and far more memory than the board's block RAM (see "Something to show someone") |
 
 ## What you need
 
@@ -194,7 +194,7 @@ answers; Ctrl-C leaves).
 ### Something to show someone (after step 4)
 
 The monitor, a small command line with a few programs (`sw/monitor`;
-ROADMAP S7, begun). With the step 4 bitstream loaded, press reset, then:
+ROADMAP S7). With the step 4 bitstream loaded, press reset, then:
 
 ```
 scripts/upload.py PORT --bin january/programs/monitor.bin --no-terminal
@@ -235,7 +235,8 @@ openFPGALoader -b tangnano9k -m january/bitstreams/step6_demo.fs
 screen PORT 115200
 ```
 
-Press the reset button (S1) with `screen` open: the greeting and the
+Press the reset button (the same button as in step 4: pin 4, `btn_rst_n`;
+whether it is printed S1 or S2 is not known) with `screen` open: the greeting and the
 prompt `> ` appear. Then as above (`help`, `mandel`, `life`, ...). Reset
 copies the monitor from the ROM again and it greets again. There is no
 bootloader in this design: it cannot load other programs; for those, go
