@@ -13,8 +13,6 @@ _start:
         li   s1, 0x10010000         # GPIO
         la   t0, trap
         csrw mtvec, t0
-        la   s2, hello
-        jal  puts
         li   s3, 0x12345678         # the signature
         li   s4, 0                  # iteration
         la   s5, buf
@@ -82,18 +80,23 @@ loop:
         sw   s3, 0(t1)
         sh   s4, 6(t1)
         sb   s3, 9(t1)
-        lw   t2, 0(t1)
-        lh   t3, 2(t1)
-        lhu  t4, 6(t1)
-        lb   t5, 9(t1)
-        lbu  t6, 1(t1)
-        add  t2, t2, t3
-        add  t2, t2, t4
+        mv   t2, zero
+        li   t3, 0                  # every byte offset, every width
+4:      add  t4, t1, t3
+        lb   t5, 0(t4)
+        lbu  t6, 1(t4)
+        lh   a2, 0(t4)              # misaligned at offset 1 and 3
+        lhu  a3, 2(t4)
+        lw   a4, 0(t4)              # misaligned at offsets 1 to 3
         add  t2, t2, t5
-        add  t2, t2, t6
-        lw   t3, 3(t1)              # misaligned
-        add  t2, t2, t3
-
+        xor  t2, t2, t6
+        add  t2, t2, a2
+        xor  t2, t2, a3
+        add  t2, t2, a4
+        slli t2, t2, 1
+        addi t3, t3, 1
+        andi t5, t3, 4
+        beqz t5, 4b
         slli t3, t2, 5
         srli t4, t2, 27
         or   t2, t3, t4
@@ -104,6 +107,11 @@ loop:
         andi t1, s4, 3
         bnez t1, 1f
         ecall                       # trap adds mcause and mepc's low bits
+        li   t1, 0x0ffffffc         # a load from nowhere: an access fault
+        and  t1, s3, t1             # whose mtval is the address
+        lui  t2, 0x40000
+        or   t1, t1, t2
+        lw   t2, 0(t1)
 1:      addi s4, s4, 1
         andi t1, s4, 7
         bnez t1, 2f
@@ -116,11 +124,14 @@ loop:
         jal  putc
 3:      j    3b
 
+        .balign 4                   # mtvec's low bits are its mode
 trap:   csrr t1, mcause
         csrr t2, mepc
         add  s3, s3, t1
         andi t2, t2, 0xff
         xor  s3, s3, t2
+        csrr t2, mtval
+        add  s3, s3, t2
         csrr t2, mepc
         addi t2, t2, 4
         csrw mepc, t2
@@ -142,22 +153,11 @@ hex:    mv   s6, ra
         jal  putc
         jr   s6
 
-# puts: the string at s2. Uses a0, s2, s6.
-puts:   mv   s6, ra
-1:      lbu  a0, 0(s2)
-        beqz a0, 2f
-        jal  putc
-        addi s2, s2, 1
-        j    1b
-2:      jr   s6
-
 putc:   lw   t0, 0(s0)              # TXDATA: bit 31 = busy
         bltz t0, putc
         sw   a0, 0(s0)
         ret
 
-        .section .rodata
-hello:  .asciz "chipcheck\n"
         .section .bss
         .balign 4
 buf:    .space 32
