@@ -13,6 +13,9 @@ Usage: scripts/cc_self_test.py [--rcc PATH] [-v]
    the same programs: the compiler compiled by itself behaves as the
    compiler compiled by gcc. (The assembly itself is checked by
    scripts/cc_test.py, which runs it.)
+4. The bootstrap's fixed point: /bin/rcc also compiles rcc's own source
+   (cc/*.c, with the OS's headers, from the disk) inside the OS, and must
+   write exactly the assembly that /bin/rcc itself was assembled from.
 
 Exits non-zero on any difference.
 """
@@ -28,7 +31,7 @@ import os_session  # noqa: E402
 
 ROOT = isa.ROOT
 SRCS = ["lex.c", "parse.c", "gen.c", "main.c"]
-RAM = 16 << 20
+RAM = 64 << 20          # rcc never frees: compiling its parse.c takes about 8 MiB
 MAX = 4_000_000_000
 
 
@@ -73,9 +76,17 @@ def main():
              "/src/cctest.h": (ROOT / "tests/cc/cctest.h").read_bytes()}
     for p in progs:
         extra[f"/src/{p.name}"] = p.read_bytes()
+    # rcc's source and the headers it is compiled with, for step 4
+    extra["/cc"] = None
+    for p in sorted((ROOT / "cc").glob("*.[ch]")):
+        extra[f"/cc/{p.name}"] = p.read_bytes()
+    for d, src in (("/inc", ROOT / "cc/include"), ("/libc", libc / "include"), ("/osinc", run_os.OS / "include")):
+        for p in sorted(src.rglob("*")):
+            extra[d + "/" + str(p.relative_to(src))] = None if p.is_dir() else p.read_bytes()
     disk = run_os.build_disk(hexf, 8192, extra, tests=False)
     cmds = [f"rcc -I/src /src/{p.name}" for p in progs]
-    typed = os_session.typed_text("\n".join(cmds + ["exit"]) + "\n")
+    boot = [f"rcc -I/inc -I/libc -I/osinc /cc/{s}" for s in SRCS]
+    typed = os_session.typed_text("\n".join(cmds + boot + ["exit"]) + "\n")
     result, output = run_os.run(hexf, "ref", typed, MAX, RAM, disk, work / "disk.out.img",
                                 idle=os_session.IDLE, prompts="$", idle_unasked=os_session.IDLE_UNASKED,
                                 timeout=3000)
@@ -100,13 +111,26 @@ def main():
                             f"{gl[i] if i < len(gl) else '<end>'!r}, on the host {wl[i] if i < len(wl) else '<end>'!r}")
         else:
             print(f"ok   {p.name}: {len(wl := want.splitlines())} lines of assembly, the same as the host's rcc")
+    for s, cmd in zip(SRCS, boot):
+        want = (work / f"{s}.s").read_text()
+        got = next((x[len(cmd) + 1:] for x in parts if x.startswith(cmd + "\n")), None)
+        if got is None:
+            problems.append(f"cc/{s}: the command was not seen on the console")
+        elif got != want:
+            gl, wl = got.splitlines(), want.splitlines()
+            i = next((i for i, (x, y) in enumerate(zip(gl, wl)) if x != y), min(len(gl), len(wl)))
+            problems.append(f"cc/{s} compiled on the OS differs at line {i + 1} of {len(wl)}: "
+                            f"{gl[i] if i < len(gl) else '<end>'!r} against {wl[i] if i < len(wl) else '<end>'!r}")
+        else:
+            print(f"ok   cc/{s}: {len(want.splitlines())} lines, the same as /bin/rcc was built from (fixed point)")
     insns = result.split("cycles=")[-1] if "cycles=" in result else "?"
     if problems:
         for x in problems:
             print("FAIL " + x)
         return 1
     print(f"rcc compiled by rcc, on the OS (reference model): {len(progs)} of {len(progs)} programs compiled to "
-          f"the same assembly as the host's rcc; {insns} instructions")
+          f"the same assembly as the host's rcc, and rcc's own {len(SRCS)} files to the assembly it was built from; "
+          f"{insns} instructions")
     return 0
 
 

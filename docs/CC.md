@@ -109,7 +109,14 @@ as gcc `-O2`'s; `scripts/cc_test.py` prints both counts.
    `/bin/rcc`, the OS is booted on the reference model with it and the
    test programs on its disk, and at the shell `/bin/rcc` compiles each
    test program. The console must show exactly the assembly the host's rcc
-   writes for it (about 17,000 lines; 202 million instructions). rcc's own
+   writes for it (about 17,000 lines). **And the bootstrap's fixed
+   point:** `/bin/rcc`, inside the OS, compiles rcc's own source (with the
+   OS's headers, from the disk) and must write exactly the assembly that
+   `/bin/rcc` was itself assembled from: 78,674 lines, equal. The whole
+   session is 1,157 million instructions on a 64 MiB machine (rcc never
+   frees memory, and compiling its `parse.c` needs about 8 MiB; on the
+   16 MiB machine it ran out and died with a segmentation fault, because
+   rcc does not check what `malloc` returns: a known weakness). rcc's own
    source uses `long long` for constants, so this also runs 64-bit code
    compiled by rcc.
 
