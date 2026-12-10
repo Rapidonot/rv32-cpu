@@ -234,12 +234,27 @@ resized 11,953 cells and buffered the large loads that the estimate's worst
 path (a flip-flop driving a large load directly) suffered from, more than
 the wires and the clock tree's skew (0.3 ns) added.
 
+**Antenna repair after detailed routing: tried, not kept (2026-12-10,
+seventh backup run).** OpenROAD's own flow scripts follow `detailed_route`
+with rounds of `check_antennas`, `repair_antennas` and `detailed_route`.
+Tried in `asic/layout.tcl` on the self-test's block (`ANT_ITERS=3
+scripts/chip_selftest.py`): the block has no antenna violations, so only
+`check_antennas` ran, and yet KLayout then found **120 Metal2 minimum-area
+violations (M2.3)** where the unchanged flow has none, twice in a row. The
+DEFs differ in the routes: after `check_antennas` in the same session, the
+router's small Metal2 patches (`RECT` shapes that bring a short piece of
+wire up to the minimum area) are gone and the wires are rewritten as via
+stacks. That is why the flow runs `check_antennas` only after the DEF and
+netlists are written. Repairing antennas after detailed routing would need
+either a newer OpenROAD or a separate session that reroutes from the
+written DEF; neither was tried.
+
 
 ## What a fabrication submission would still need
 
 1. **The layout's remaining violations fixed**: the 189 nets over the
    antenna ratios (diodes after detailed routing too, or jumpers to upper
-   metal), the fan-out and capacitance violations; metal fill and the
+   metal; see the note below), the fan-out and capacitance violations; metal fill and the
    density rules; the deck's connectivity rules on the whole chip (given
    the hours they need); a sign-off timing check by an independent tool at
    more corners (and with extraction per corner: here one nominal
