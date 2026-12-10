@@ -4,6 +4,91 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-10 - backup run (Opus), fifth: X2 done: rcc, the project's C compiler, builds all 30 programs of the OS (their sessions pass on the model and on the RTL) and compiles itself to a fixed point
+
+Took over at 03:44 UTC: no RUNLOCK, `claude/dev` idle since 01:59 (1 h 45
+min). No `claude/wip-*` branch of the main builder's was touched.
+
+**Gate.** `make check` started 03:44 UTC on the arrival tree; still running when this was written (it read its Makefile before `cc-test` and `cc-rtl` joined it). If this line was not replaced, the run was cut off before the gate finished.
+
+**1. X2: rcc** (`cc/`, `docs/CC.md`, about 4,000 lines with its headers).
+Written in this run from nothing: tokenizer and preprocessor (`lex.c`),
+a parser that makes every implicit conversion an explicit node
+(`parse.c`), a stack-machine code generator for RV32IM (`gen.c`). It
+writes assembly for the GNU assembler. In steps, each committed with its
+tests:
+- integers up to 32 bits, pointers, structs, unions, initializers,
+  switch, goto, variadic functions, the preprocessor;
+- `__attribute__` (aligned honoured on globals, packed refused);
+  `cc/include` (stdarg, stddef, stdint, stdbool, limits);
+- `long long` (pairs in `a0:a1`, libgcc for multiply, divide, shifts);
+  constants are `long long` inside rcc and wrapped to each node's type, so
+  that rcc computes the same on the 64-bit host and on the machine;
+- the whole ilp32 argument layout (64-bit split at `a7`, 8-byte aligned
+  on the stack, even pairs through `...`);
+- `float` and `double`, soft-float through libgcc as gcc does for this
+  ABI, with constant folding and `math.h`'s builtins;
+- `setjmp`: the stack machine had values pending on the stack across the
+  call (the address of `r` in `int r = setjmp(env)`), which the code
+  before `longjmp` overwrote: the `libc` session died with a segmentation
+  fault. Around a call of `setjmp` rcc now copies what is pending into the
+  frame and back.
+
+**2. Tests** (`make cc-test` and `make cc-rtl`, both added to `make
+check`; the gate of this run had read its Makefile before, so both were
+run on the final tree separately, see Gate):
+- `scripts/cc_test.py`: 11 programs in `tests/cc/`, each built by rcc and
+  by gcc `-O2` and run on the reference model as the SoC: same output,
+  213 lines (hashes of every operator over edge values in every integer
+  and floating type, and of every conversion, among them). `abi.c`,
+  `float.c` and `setjmp.c` are linked with files in `tests/cc/helpers/`
+  that are always gcc's, so in rcc's build calls cross between the two
+  compilers both ways. 12 erroneous programs must be refused with their
+  messages.
+- The OS with all 30 programs of `os/bin` built by rcc (`os_session.py
+  --rcc`, `os_gfx.py --rcc`): the 7 shell sessions pass on the model and
+  on the RTL (Verilator, 321,690,121 cycles against 225,129,840 with gcc's
+  programs); 6 of the 8 graphics sessions (857 pictures) on the model. The
+  other two, `boot` and `gpu`, show the free memory, which depends on code
+  size, and are not run with rcc's programs; `lamps_all` gets four times
+  the cycle limit (1,090 million instructions with rcc's slow code).
+- `scripts/cc_self_test.py`: rcc compiled by rcc is `/bin/rcc` in the OS;
+  inside the OS it compiles the 11 test programs to the host rcc's
+  assembly, and rcc's own source to exactly the assembly it was built
+  from (the bootstrap's fixed point, 78,674 lines; 1.17 billion
+  instructions on a 64 MiB machine). On a 16 MiB machine it first died of
+  a null pointer when memory ran out: rcc now checks `malloc`.
+- Proven able to fail: `make cc-mutants`, 67 deliberate compiler bugs,
+  **67 of 67 caught**. On the way: two looked caught only because parallel
+  runs shared a build directory (`cc_test.py --out` now); two were
+  equivalent to the unchanged compiler and were replaced; eight survived
+  until tests were added (adjacent strings, odd-sized struct copies,
+  `long long` with `unsigned int`, and five floating ones: a `++` and a
+  `--` that cancelled, no float through `...`, no conversion to unsigned
+  above 2^31, no inexact `f` constant, no folded float sum used as a
+  double). Of four compiler bugs tried on the OS sessions alone, two were
+  caught there (the tools seldom compare negatives or copy odd structs);
+  the self-compilation test caught all four tried.
+
+**3. Upkeep.** The full RTL mutant run (`run_mutants.py --first -j 2`)
+was started at 04:20 beside the gate (with `--first`: a mutant stops at
+the first check that catches it) and stopped by me at 05:17 so that the
+gate could finish within the run: **the first 252 of the 367 in
+`tests/mutants.txt`, on the RTL as it is now, 252 caught, none survived**
+(baseline passed first; caught by: ISA tests 120, directed 86, SoC
+programs 23, wait states 8, the build without C 6, random programs 5, the
+slow multiplier 2, benchmark budgets 2). Not reached: the last 115 (49 in
+the supervisor logic, 17 video, 15 `mq_`, 11 GPU connection, 6 branch
+predictor, and 17 others). Log not kept in the repo (build output).
+
+**Not done:** structs passed by value, `long double`, optimisation (rcc's
+code runs 1.1 to 12.6 times gcc `-O2`'s instructions on the tests).
+`make os-mutants` is still due.
+
+**Next for the backup builder:** the upkeep (the rest of the RTL
+mutants, `make os-mutants`); X3's layout if OpenROAD becomes runnable.
+The Opus track has nothing else left.
+
 ## 2026-12-10 - backup run (Opus), fourth: X3 (the chip) half done: the SoC synthesized to GF180MCU cells and its netlist tested (`make chip`, in the gate); the layout blocked on OpenROAD
 
 Took over at 23:44 UTC on 2026-12-09: no RUNLOCK, `claude/dev` idle since
