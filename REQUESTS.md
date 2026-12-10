@@ -178,8 +178,11 @@ return therefore costs about a cycle and a half more than one the core
 finds out at execution. Unverified guess: past a predicted return the
 core runs far ahead and its loads take the single data port from the
 stores waiting at the head of the reorder buffer for their answers
-(the loss grows with the memory's latency: 9% at one cycle, 29% at
-three cycles later, 51% at ten on `returns`). I did not look further
+(the loss grows with the memory's latency: on `returns`, 15% more
+cycles with the stack than with `OOO_BP_RAS=0` at one cycle, 33% with
+every answer three cycles later; with ten cycles later, measured only
+against the injected bug `o_returns_not_predicted`, 653,903 against
+434,064 cycles, 51%). I did not look further
 (the design is not mine to change). `docs/OOO.md`, "X4: the plan", measured the stack's gain on the
 one-wide core (Dhrystone 478.1 to 465.1); on the wide core it has turned
 into a loss.
