@@ -25,7 +25,7 @@ import run_isa_tests as isa  # noqa: E402
 
 LIST = ROOT / "tests/cc_mutants.txt"
 WORK = isa.BUILD / "cc_mutants"
-SRCS = ["lex.c", "parse.c", "gen.c", "main.c"]
+SRCS = ["lex.c", "parse.c", "gen.c", "opt.c", "main.c"]
 
 
 def read_mutants():

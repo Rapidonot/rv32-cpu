@@ -859,9 +859,9 @@ clean:
 # as the host's rcc (scripts/cc_self_test.py).
 # cc-mutants (not in check): every deliberate bug in tests/cc_mutants.txt,
 # put into a copy of cc/, must make cc-test fail.
-$(BUILD)/cc/rcc: cc/rcc.h cc/lex.c cc/parse.c cc/gen.c cc/main.c
+$(BUILD)/cc/rcc: cc/rcc.h cc/lex.c cc/parse.c cc/gen.c cc/opt.c cc/main.c
 	@mkdir -p $(BUILD)/cc
-	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -o $@ cc/lex.c cc/parse.c cc/gen.c cc/main.c
+	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -o $@ cc/lex.c cc/parse.c cc/gen.c cc/opt.c cc/main.c
 # RCC_SKIP: programs of os/bin to leave to gcc (none: rcc compiles all).
 RCC_SKIP :=
 cc-test: ref $(BUILD)/cc/rcc

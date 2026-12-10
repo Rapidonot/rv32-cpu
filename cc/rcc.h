@@ -168,6 +168,14 @@ Obj *parse(void);
 int is_setjmp(char *name);
 void codegen(Obj *prog, FILE *out);
 
+/* ---- opt.c ---- */
+extern int opt_level;                    /* 0: -O0, as gen.c writes it */
+void opt_line(char *line);
+void opt_flush(FILE *out, int fn);
+void opt_begin(int save_base, int wide_result);  /* a function: where s1..s11 may be saved (0: nowhere);
+                                                   whether it returns 8 bytes in a0:a1 */
+void opt_local(int offset);              /* a local that may be kept in a register */
+
 /* ---- errors ---- */
 void error(char *fmt, ...);
 void error_tok(Token *tok, char *fmt, ...);

@@ -1,9 +1,9 @@
 /* main.c - rcc's command line.
  *
- *   rcc [-I dir]... [-D name[=value]]... [-o out.s] file.c
+ *   rcc [-O0] [-I dir]... [-D name[=value]]... [-o out.s] file.c
  *
  * Writes RV32IM assembly (ilp32) for the GNU assembler; "-o -" or no -o
- * writes to standard output.
+ * writes to standard output. -O0 turns the optimiser (opt.c) off.
  */
 #include "rcc.h"
 
@@ -20,6 +20,10 @@ int main(int argc, char **argv) {
             char *eq = strchr(d, '=');
             if (eq) define_macro(strndup_(d, eq - d), eq + 1);
             else define_macro(d, "1");
+        } else if (!strcmp(a, "-O0")) {
+            opt_level = 0;
+        } else if (!strcmp(a, "-O") || !strcmp(a, "-O1")) {
+            opt_level = 1;
         } else if (a[0] == '-' && a[1]) {
             error("unknown option %s", a);
         } else {
