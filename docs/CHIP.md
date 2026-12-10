@@ -34,10 +34,19 @@ Blocked). Nothing here has been or is to be manufactured.
    that follows.
 4. The netlist goes where `tb/tb_board.v` expects the board's fallback
    without block RAM (`tb/chip_shim.v`), and `scripts/run_board.py --sim
-   gate --fallback chip --test quick` runs the bootloader test on it: the
-   bootloader in the netlist's ROM answers, `sw/tiny` is sent over the UART
-   at the real bit rate, runs and prints, and the LEDs are checked
-   (327,270 clock cycles).
+   gate --fallback chip` runs two tests on it, each through the bootloader
+   in the netlist's ROM at the UART's real bit rate: `--test quick` sends
+   `sw/tiny`, which prints and sets the LEDs (327,270 clock cycles); `--test
+   load --prog chipcheck` sends [`sw/chipcheck`](../sw/chipcheck/chipcheck.S),
+   476 bytes that fill the chip's RAM with a buffer of 32: 48 rounds of a
+   signature through every kind of RV32IMAC instruction (compressed ones
+   among them), shifts by varying amounts, every branch, loads of every
+   width at every byte offset (misaligned ones too), a CSR, and in every
+   fourth round an `ecall` and a load from nowhere, whose trap handler adds
+   `mcause`, `mepc` and `mtval` to the signature (1,357,212 clock cycles).
+   Its printout and LEDs must equal the reference model's
+   (`scripts/chip_expected.py` checks the stored ones against the model
+   every time); the RTL of the same SoC gives the same.
 5. `scripts/chip_sta.py` estimates the timing at the typical, slow and fast
    corners, and `scripts/chip_report.py` writes `build/chip/report.txt`.
 
@@ -89,9 +98,23 @@ OpenSTA.
 - The cell models equal the PDK's: three faults put into the generated
   models (an `and2` made an `or2`, a flip-flop storing the inverse, an
   `oai21` made an `and`) were each caught by `chip_cells.py --check`.
-- The netlist test: faults put into the netlist (one gate replaced by a
-  gate of another function) are listed with their results in PROGRESS.md
-  (backup run of 2026-12-10).
+- The netlist test: `scripts/chip_faults.py` (not in the gate, about three
+  minutes a fault) replaces one gate of the netlist by a gate of another
+  function with the same pins, chosen with a fixed seed, and runs both
+  tests. With `--count 10`: **5 of 10 caught.** The five survivors each
+  feed one or a few flip-flops whose value matters only for some data:
+  one bit of the load result (`mem_result[25]`), one of an operand
+  register (`ex_rs1v[14]`), one of the RAM's instruction read port, bit 9
+  of the fetch buffer's last two entries, and a decode of the fetched word.
+  The first version of `sw/chipcheck` (without `mtval`, the access fault and
+  the loads at every offset) had let the first three of these through, one
+  of which fed only `mtval` and is caught now; the bootloader test alone
+  caught 1 of 6 tried by hand. So the netlist test shows
+  that synthesis kept the design working, not that every gate is right: a
+  program that fits in 512 bytes and runs for a million cycles reaches
+  only part of the logic. The design itself is tested far more widely as
+  RTL; what would close the gap for the netlist is a formal equivalence
+  check between it and the RTL, which nothing here does yet.
 
 ## What a fabrication submission would still need
 
