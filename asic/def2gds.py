@@ -48,7 +48,7 @@ ly.write(gds_out)
 print(f"def2gds: {gds_out}: top cell {top.name}, {len(used)} kinds of cell, "
       f"die {top.dbbox().width():.1f} x {top.dbbox().height():.1f} um")
 
-# Pictures: the whole chip, and a corner close up.
+# Pictures: the whole chip, and its lower left corner (80 um square) close up.
 if png:
     view = pya.LayoutView()
     view.load_layout(gds_out, False)
@@ -58,7 +58,7 @@ if png:
     view.set_config("grid-visible", "false")
     view.zoom_fit()
     view.save_image(png + "_full.png", 1600, 1600)
-    b = view.box()
-    view.zoom_box(pya.DBox(b.left, b.bottom, b.left + b.width() / 12, b.bottom + b.height() / 12))
+    b = top.dbbox()
+    view.zoom_box(pya.DBox(b.left, b.bottom, b.left + 80, b.bottom + 80))
     view.save_image(png + "_corner.png", 1600, 1600)
     print(f"def2gds: pictures {png}_full.png, {png}_corner.png")
