@@ -38,7 +38,14 @@ lines.append(f"  {tc:6d} cells, {tf:5d} flip-flops, {ta / 1e6:.3f} mm2  in all (
 for c in CORNERS:
     r = subprocess.run([sys.executable, str(ROOT / "scripts/chip_sta.py"), "--lib",
                         str(LIB / f"gf180mcu_fd_sc_mcu7t5v0__{c}.lib"), "--netlist", str(NET)],
-                       capture_output=True, text=True, check=True)
+                       capture_output=True, text=True)
+    if r.returncode:
+        # It refuses a netlist with a combinational loop. The flat copy of
+        # this one has some, which the first chip's netlist does not
+        # (docs/CHIP.md, "The second chip"); the timing is OpenSTA's after
+        # the layout.
+        lines.append(f"  {c}: no estimate: " + (r.stdout + r.stderr).strip().splitlines()[-1])
+        continue
     lines.append("  " + r.stdout.splitlines()[0])
 out = "\n".join(lines) + "\n"
 (ROOT / "build/chip2/report.txt").write_text(out)

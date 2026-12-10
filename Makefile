@@ -161,7 +161,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip-layout chip-layout-selftest chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-memlat ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-memlat ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -969,3 +969,25 @@ chip-layout: chip
 	python3 scripts/run_board.py --sim gate --fallback chip_layout --test load --prog chipcheck --march rv32imac --max-cycles 3000000 > $(BUILD)/chip_layout/sim2.txt || (cat $(BUILD)/chip_layout/sim2.txt; exit 1)
 	cat $(BUILD)/chip_layout/sim1.txt $(BUILD)/chip_layout/sim2.txt > $(BUILD)/chip_layout/sims.txt
 	python3 scripts/chip_layout.py report
+
+# The second chip's layout (roadmap X6, docs/CHIP.md, "The second chip"):
+# as chip-layout, on the netlist of make chip2, with each block placed in
+# a region of its own (asic/regions2.tcl); the routed netlist runs the same
+# two tests as the synthesized one; docs/chip2-layout.png names the regions.
+chip2-pictures:
+	python3 scripts/chip_layout.py --chip chip2 pictures
+
+chip2-layout: chip2
+	python3 scripts/chip_tools.py
+	python3 scripts/chip_pdk.py --signoff
+	python3 scripts/chip_layout.py --chip chip2 run --threads $(NPROC)
+	@mkdir -p $(BUILD)/sim_board_chip2_layout_gate
+	python3 scripts/chip_cells.py --lib $(CHIP_LIB)/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib --netlist $(BUILD)/chip2_layout/chip_layout.v --out $(BUILD)/chip2_layout/cells.v --check $(CHIP_LIB)/verilog
+	rm -f $(BUILD)/sim_board_chip2_layout_gate/Vtb_board
+	verilator --cc --exe -O2 -Wno-fatal -Wno-lint -Wno-style --top-module tb_board -GFALLBACK=2 -Mdir $(BUILD)/sim_board_chip2_layout_gate -o Vtb_board \
+		tb/tb_board.v tb/chip2_shim.v $(BUILD)/chip2_layout/chip_layout.v $(BUILD)/chip2_layout/cells.v $(abspath tb/sim_board.cpp) > $(BUILD)/sim_board_chip2_layout_gate/verilate.log 2>&1 || (tail -30 $(BUILD)/sim_board_chip2_layout_gate/verilate.log; exit 1)
+	$(MAKE) -s -C $(BUILD)/sim_board_chip2_layout_gate -f Vtb_board.mk -j $(NPROC) > $(BUILD)/sim_board_chip2_layout_gate/compile.log 2>&1 || (tail -30 $(BUILD)/sim_board_chip2_layout_gate/compile.log; exit 1)
+	python3 scripts/run_board.py --sim gate --fallback chip2_layout --test quick --max-cycles 3000000 > $(BUILD)/chip2_layout/sim1.txt || (cat $(BUILD)/chip2_layout/sim1.txt; exit 1)
+	python3 scripts/run_board.py --sim gate --fallback chip2_layout --test load --prog chip2gpu --march rv32imac --max-cycles 6000000 > $(BUILD)/chip2_layout/sim2.txt || (cat $(BUILD)/chip2_layout/sim2.txt; exit 1)
+	cat $(BUILD)/chip2_layout/sim1.txt $(BUILD)/chip2_layout/sim2.txt > $(BUILD)/chip2_layout/sims.txt
+	python3 scripts/chip_layout.py --chip chip2 report

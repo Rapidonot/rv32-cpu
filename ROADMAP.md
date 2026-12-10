@@ -773,6 +773,17 @@ what it needs changed there goes in `REQUESTS.md`.
   by hand). If the whole does not fit the cloud machine's time or memory,
   say so with figures and lay out the largest honest part. The out-of-order
   core may be added later, once the main builder calls it stable.
+  *Begun 2026-12-10 (backup run, Opus, ninth run):* `make chip2`
+  (`asic/chip2_top.v`: the pipeline core, the GPU, 1 KiB of RAM, a 32 x 16
+  framebuffer and depth buffer, all in flip-flops) synthesizes it to
+  97,639 GF180 cells (3.197 mm² of cells) with the core, GPU, RAM and
+  video device kept as blocks; `sw/chip2gpu` has the GPU draw and prints
+  the picture, equal to the reference model's on the RTL and on the
+  netlist. The first netlist drew wrong textured pixels (a synthesis
+  fault in mapping from memory, cause not found; a round trip through a
+  generic netlist avoids it, `docs/CHIP.md`). The layout's regions
+  (`asic/regions2.tcl`) work in global placement; routing, timing, DRC,
+  LVS and the labelled picture are not yet run (`make chip2-layout`).
 - [ ] **X7 - A chip ready to be made.** Take the X6 chip (or X3's, if X6
   could not be finished) to what an open shuttle for GF180 would accept:
   an I/O ring with the PDK's pad cells, the antenna, fan-out and load

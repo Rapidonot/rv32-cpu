@@ -142,6 +142,9 @@ filler_placement [list ${lib}__fillcap_64 ${lib}__fillcap_32 ${lib}__fillcap_16 
     ${lib}__fillcap_8 ${lib}__fillcap_4 ${lib}__fill_2 ${lib}__fill_1]
 check_placement
 write_def $out/chip.def
+if {[info exists ::env(REGIONS)]} {
+    report_regions
+}
 write_verilog $out/chip_layout.v
 write_verilog -include_pwr_gnd $out/chip_layout_pwr.v
 write_db $out/chip.odb

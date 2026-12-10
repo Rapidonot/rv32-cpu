@@ -1,4 +1,4 @@
-# The chip (roadmap X3): how far it has got
+# The chip (roadmap X3, and X6: the CPU with the GPU): how far it has got
 
 X3 asks for the pipeline SoC taken through an open-source ASIC flow to a
 layout on an open process, with a report of area, cells, clock frequency
@@ -7,6 +7,8 @@ GF180MCU and tests the netlist (below); **`make chip-layout` takes that
 netlist to a routed layout** with OpenROAD and checks it with KLayout
 ("The layout", "Layout figures"). Nothing here has been or is to be
 manufactured; the last section says what a submission would still need.
+The second chip, with the GPU (X6, `make chip2`), has a section of its own:
+"The second chip (X6)".
 
 ## What `make chip` does
 
@@ -297,6 +299,126 @@ stacks. That is why the flow runs `check_antennas` only after the DEF and
 netlists are written. Repairing antennas after detailed routing would need
 either a newer OpenROAD or a separate session that reroutes from the
 written DEF; neither was tried.
+
+
+## The second chip (X6): the CPU and the GPU
+
+Roadmap X6 asks for a larger chip with the pipeline core and the GPU side
+by side, each in a region of its own, tested with a program that has the
+GPU draw. State on 2026-12-10 (ninth backup run): **synthesized and tested
+as RTL and as netlist (`make chip2`); the layout flow with the regions is
+written and its placement tried, but the layout has not yet been run
+through routing, DRC or LVS.**
+
+    make chip2          # about 10 minutes; not in make check
+    make chip2-layout   # the layout (not yet run end to end)
+
+### What it is
+
+[`asic/chip2_top.v`](../asic/chip2_top.v): the first chip's SoC with the
+GPU, connected as the simulation SoC connects it (`soc/rv32_soc.v`
+compiled with `SOC_GPU`: the GPU reads RAM through the data port in the
+cycles the processor leaves free and draws into the video device's
+framebuffer), and the video outputs (four bits a colour, syncs, data
+enable; 720 x 480 at 27 MHz). Memories are flip-flops and logic, so they
+are small: **1 KiB of RAM, a framebuffer of 32 x 16 pixels** (shown four
+times enlarged) **and a depth buffer of 32 x 16** inside the GPU. Nothing
+in `rtl/`, `gpu/` or `soc/` is changed.
+
+[`asic/synth2.ys`](../asic/synth2.ys) keeps four blocks as modules of
+their own (the core, the GPU, the RAM, the video device), so that the
+layout can give each a region and the die picture can name them from the
+netlist; everything else (bus, ROM, UART, timer, GPIO, reset) is the top
+level.
+
+### The test: `sw/chip2gpu`
+
+[`sw/chip2gpu`](../sw/chip2gpu/chip2gpu.S) (650 bytes, 680 with its data)
+sets the palette, writes a texture and a sprite into RAM and has the GPU
+draw a list ([`list.inc`](../sw/chip2gpu/list.inc), made with the driver's
+triangle setup by [`gen/list.c`](../sw/chip2gpu/gen/list.c)): a fill with
+depth, a shaded and dithered triangle that reaches past the framebuffer's
+right edge, a textured one crossing it in depth, a flat one tested against
+the depth buffer without writing it, a keyed blit and a keyed copy. Then
+the processor reads the 32 x 16 pixels back through the bus and prints
+them. On the reference model (whose framebuffer is 160 x 120) it prints
+the same pixels, found with the width that the video device's SIZE
+register gives; `scripts/chip2_expected.py` checks the stored output
+against the model every time (and that `list.inc` is what `gen/list.c`
+prints). `make chip2` loads it through the bootloader at the UART's real
+bit rate:
+
+| | |
+|---|---|
+| RTL (Verilator) | output equal to the model's, 2,880,664 cycles |
+| netlist after synthesis | `sw/tiny` (327,270 cycles) and `sw/chip2gpu`: equal to the model's, 2,880,664 cycles |
+
+That the test can fail: with the depth test inverted in a copy of
+`gpu/rtl/gpu.v` (`!(z < zq)` made `(z < zq)`), the RTL run fails at line 3
+of the picture. Two milder bugs were not caught, because the scene does
+not exercise them: the texture's height taken as its width (the texture
+is square) and `<` made `<=` in the depth test (no two depths are equal).
+The test also caught a real fault (below).
+
+### A synthesis fault found by the test
+
+The first netlist drew different textured pixels from the RTL. A
+testbench that runs the RTL GPU and the netlist's GPU side by side on the
+same inputs found the first difference: two of the triangle's
+accumulators (the texture coordinates) stepped by other amounts than the
+RTL's from the first pixel on. By elimination: the generic netlist before
+cell mapping is right; the GPU synthesized alone with the whole flow is
+right; within the whole chip, mapping straight from yosys' memory is wrong
+with ABC alone, without the project's ABC script, and with ABC run on one
+module at a time. Writing the generic netlist out and reading it back
+before mapping gives a GPU whose outputs equal the RTL's in every cycle of
+the test, so that is what `asic/synth2.ys` does. The cause was not found.
+The first chip's flow (one flat module) was not changed; its netlist
+tests pass as before.
+
+### Size (`make chip2`, `build/chip2/report.txt`)
+
+| Block | Cells | Flip-flops | Cell area |
+|---|---:|---:|---:|
+| the core (RV32IMAC pipeline) | 17,216 | 2,626 | 0.455 mm² |
+| the GPU, with its 32 x 16 x 16-bit depth buffer | 36,052 | 9,587 | 1.166 mm² |
+| the RAM, 1 KiB | 31,326 | 8,256 | 1.193 mm² |
+| the video device, with its 32 x 16 x 4-bit framebuffer | 10,685 | 2,343 | 0.327 mm² |
+| the rest: bus, boot ROM, UART, timer, GPIO, reset | 2,360 | 315 | 0.056 mm² |
+| **in all** | **97,639** | **23,127** | **3.197 mm²** |
+
+2.5 times the first chip's cells (39,644) and 3.1 times its cell area;
+three quarters of the flip-flops are memory (RAM, depth buffer,
+framebuffer). A die at the first chip's 30% utilisation would be about
+3.3 x 3.3 mm without pads.
+
+Timing: `scripts/chip_sta.py` refuses the flat copy of this netlist (it
+finds cells on combinational loops, the first chip's netlist has none,
+the nets involved being the core's instruction-fetch request and its reset); the cause is not yet known, and
+whether the loops are real or an artefact of flattening the kept modules
+is for the layout's OpenSTA to say.
+
+### The layout: regions
+
+[`asic/regions2.tcl`](../asic/regions2.tcl) gives each block a region of
+the core (left: the core above the RAM; right: the GPU above the video
+device; between them a strip for the rest), sized from the blocks' cell
+areas, and puts each block's cells into it by their hierarchical names.
+OpenROAD's global placer in this version keeps a group of cells in its
+region only when the group belongs to a power domain (tried first without:
+every core cell landed outside its region), so each block's group is
+attached to one (all on the one supply). With that, in a trial on this
+netlist, global placement put all but 51, 64, 90 and 249 of the core's,
+RAM's, GPU's and video device's cells (17,111, 31,103, 36,040 and 10,588)
+inside their regions, and all 2,399 top-level cells in the strip; the
+detailed placer then legalizes every cell into its region (it fails on a
+cell in the wrong one). The target density had to be raised to 0.5 (the
+placer's suggestion at 0.32 was 0.47). `scripts/chip_layout.py --chip
+chip2` runs the first chip's flow with these settings into
+`build/chip2_layout` and draws `docs/chip2-layout.png` with each region's
+box and name taken from the boxes the placer was given (`regions.txt`) and
+the core's edge from the routed DEF. **None of this has been run beyond
+global placement yet.**
 
 
 ## What a fabrication submission would still need

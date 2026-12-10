@@ -13,7 +13,13 @@
     chip_layout.py report   build/chip_layout/report.txt from what `run` and
                             the simulations of the routed netlist left
 
-Everything is under build/chip_layout. `run` fails if a step fails to run,
+    --chip chip2            the second chip (roadmap X6: the CPU and the GPU,
+                            make chip2-layout): build/chip2_layout, the
+                            netlist of make chip2, the blocks' regions of
+                            asic/regions2.tcl, and docs/chip2-layout.png
+                            with the regions named
+
+Everything is under build/chip_layout (build/chip2_layout). `run` fails if a step fails to run,
 if the routed design is not complete (unrouted nets, cells not placed) or if
 LVS does not match; the counts of remaining violations (design rules,
 antenna, timing) are reported as they are, not failed on.
@@ -28,6 +34,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
 OUT = BUILD / "chip_layout"
+CHIP = "chip"
 PDK = BUILD / "pdk/gf180mcuC"
 OPENROAD = BUILD / "eda/env/bin/openroad"
 PERIOD = 40.0       # ns: the clock the layout is built for (25 MHz)
@@ -37,6 +44,16 @@ GRT_ADJ_M2 = 0.3    # share of Metal2's tracks the global router may not use
 GRT_ADJ = 0.2       # the same for Metal3 to Metal5
 
 
+def chip_env():
+    """What differs between the two chips."""
+    if CHIP == "chip2":
+        # Global placement with regions needs a higher target density than
+        # the first chip's (its suggestion at 0.32: 0.47).
+        return dict(NETLIST=str(BUILD / "chip2/chip2_synth.v"), TOP="chip2_top",
+                    REGIONS=str(ROOT / "asic/regions2.tcl"), PL_DENSITY="0.5")
+    return dict(NETLIST=str(BUILD / "chip/chip_synth.v"))
+
+
 def run(a):
     OUT.mkdir(parents=True, exist_ok=True)
     for f in OUT.glob("*"):
@@ -44,7 +61,7 @@ def run(a):
             f.unlink()
     env = dict(os.environ, PDK=str(PDK), OUT=str(OUT), UTIL=str(UTIL), PERIOD=str(PERIOD), DRT_ITERS=str(DRT_ITERS),
                GRT_ADJ_M2=str(GRT_ADJ_M2), GRT_ADJ=str(GRT_ADJ),
-               THREADS=str(a.threads), NETLIST=str(BUILD / "chip/chip_synth.v"),
+               THREADS=str(a.threads), **chip_env(),
                RCX_RULES=str(PDK / "libs.tech/openlane/rules.openrcx.gf180mcuC.nom"))
     log = OUT / "layout.log"
     print(f"chip_layout: OpenROAD, asic/layout.tcl (log {log})", flush=True)
@@ -86,9 +103,66 @@ def check(a):
 def pictures(out):
     """chip-layout.png (the whole die) and chip-closeup.png (25 um at its
     centre) from the GDS: asic/chip_pictures.py. `make chip-pictures` writes
-    them into docs/."""
+    them into docs/. For the second chip chip2-layout.png and
+    chip2-closeup.png, and the die picture gets the regions' names."""
     subprocess.run(["klayout", "-b", "-r", str(ROOT / "asic/chip_pictures.py"),
-                    "-rd", f"gds={OUT / 'chip.gds'}", "-rd", f"out={out}"], check=True)
+                    "-rd", f"gds={OUT / 'chip.gds'}", "-rd", f"out={out}", "-rd", f"prefix={CHIP}"], check=True)
+    if CHIP == "chip2":
+        label(Path(out) / "chip2-layout.png")
+
+
+def label(png):
+    """Draws each region's box and name on the die picture, from the boxes
+    asic/regions2.tcl gave the placer (regions.txt, database units) and the
+    core area of the routed DEF; the band between the core and the die's
+    edge is the power ring. Nothing is placed by hand: if the regions move,
+    the labels move with them."""
+    from PIL import Image, ImageDraw, ImageFont
+    deftext = (OUT / "chip.def").read_text()
+    d = re.search(r"DIEAREA \( (\d+) (\d+) \) \( (\d+) (\d+) \)", deftext)
+    dx0, dy0, dx1, dy1 = map(int, d.groups())
+    rows = [tuple(map(int, m)) for m in re.findall(r"^ROW \S+ \S+ (\d+) (\d+) N\w* DO (\d+) BY 1 STEP (\d+) 0", deftext, re.M)]
+    cx0 = min(r[0] for r in rows)
+    cy0 = min(r[1] for r in rows)
+    cx1 = max(r[0] + r[2] * r[3] for r in rows)
+    ys = sorted({r[1] for r in rows})
+    cy1 = ys[-1] + (ys[-1] - ys[-2])
+    img = Image.open(png).convert("RGB")
+    W, H = img.size
+    def px(x, y):
+        return ((x - dx0) / (dx1 - dx0) * W, (1 - (y - dy0) / (dy1 - dy0)) * H)
+    draw = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.truetype("DejaVuSans-Bold.ttf", W // 40)
+        small = ImageFont.truetype("DejaVuSans-Bold.ttf", W // 70)
+    except OSError:
+        font = small = ImageFont.load_default()
+    names = {"cpu": "CPU core", "ram": "RAM (1 KiB)", "gpu": "GPU (and depth buffer)",
+             "video": "video and framebuffer", "bus": "bus"}
+    for line in (OUT / "regions.txt").read_text().split("\n"):
+        if not line.strip():
+            continue
+        name, x0, y0, x1, y1, n = line.split()
+        (ax, ay), (bx, by) = px(int(x0), int(y1)), px(int(x1), int(y0))
+        draw.rectangle([ax, ay, bx, by], outline=(255, 255, 255), width=max(2, W // 600))
+        text = names.get(name, name)
+        cxp, cyp = (ax + bx) / 2, (ay + by) / 2
+        f = font if bx - ax > W / 6 else small
+        if name == "bus":
+            # A narrow strip: its name runs down it.
+            t = Image.new("RGBA", (int(by - ay), int((bx - ax))), (0, 0, 0, 0))
+            ImageDraw.Draw(t).text((t.size[0] / 2, t.size[1] / 2), f"{text}, {n} cells", font=small,
+                                   fill=(255, 255, 255), anchor="mm", stroke_width=3, stroke_fill=(0, 0, 0))
+            t = t.rotate(90, expand=True)
+            img.paste(t, (int(ax), int(ay)), t)
+            continue
+        draw.text((cxp, cyp), f"{text}\n{n} cells", font=f, fill=(255, 255, 255), anchor="mm",
+                  align="center", stroke_width=4, stroke_fill=(0, 0, 0))
+    (ax, ay), (bx, by) = px(cx0, cy1), px(cx1, cy0)
+    draw.rectangle([ax, ay, bx, by], outline=(255, 255, 255), width=1)
+    draw.text((W / 2, ay / 2), "power ring (between the core and the die's edge)", font=small,
+              fill=(255, 255, 255), anchor="mm", stroke_width=3, stroke_fill=(0, 0, 0))
+    img.save(png)
 
 
 def grab(pattern, text, default="?"):
@@ -98,7 +172,9 @@ def grab(pattern, text, default="?"):
 
 def report(a):
     text = (OUT / "layout.log").read_text()
-    lines = ["The chip's layout (make chip-layout): GF180MCU (gf180mcuC), "
+    what = "The second chip's layout, the CPU and the GPU (make chip2-layout)" if CHIP == "chip2" \
+        else "The chip's layout (make chip-layout)"
+    lines = [what + ": GF180MCU (gf180mcuC), "
              "gf180mcu_fd_sc_mcu7t5v0, OpenROAD " + grab(r"^OpenROAD (\S+)", text, "2.0")]
     m = re.search(r"Design area (\d+) u\^2 (\d+)% utilization", text)
     die = re.search(r"\[INFO IFP-0001\].*|DIEAREA.*", (OUT / "chip.def").read_text())
@@ -143,7 +219,11 @@ def report(a):
     sims = OUT / "sims.txt"
     if sims.exists():
         lines += sims.read_text().splitlines()
-    lines.append("Pictures: build/chip_layout/chip-layout.png, chip-closeup.png (make chip-pictures writes the same into docs/); "
+    if CHIP == "chip2":
+        lines += ["Regions (asic/regions2.tcl; database units, 2000 a micron): name, box, cells of the netlist in it"]
+        lines += ["  " + l for l in (OUT / "regions.txt").read_text().splitlines()]
+        lines += [l.replace("chip-layout: ", "  ") for l in text.splitlines() if l.startswith("chip-layout: placed ")]
+    lines.append(f"Pictures: {OUT.relative_to(ROOT)}/{CHIP}-layout.png, {CHIP}-closeup.png (make {CHIP}-pictures writes the same into docs/); "
                  "chip_full.png, chip_corner.png in the PDK's colours")
     (OUT / "report.txt").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
@@ -153,10 +233,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("what", choices=["run", "check", "pictures", "report"])
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--chip", choices=["chip", "chip2"], default="chip")
     a = ap.parse_args()
+    global OUT, CHIP
+    CHIP = a.chip
+    if CHIP == "chip2":
+        OUT = BUILD / "chip2_layout"
     if a.what == "pictures":
         if not (OUT / "chip.gds").exists():
-            sys.exit("chip_layout: no build/chip_layout/chip.gds: run make chip-layout first")
+            sys.exit(f"chip_layout: no {OUT / 'chip.gds'}: run make {CHIP}-layout first")
         pictures(ROOT / "docs")
         return
     {"run": run, "check": check, "report": report}[a.what](a)

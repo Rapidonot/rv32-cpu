@@ -17,18 +17,21 @@ setattr -mod -set keep_hierarchy 1 $paramod*rv32_core $paramod*gpu $paramod*soc_
 synth -top chip2_top -flatten
 # The generic netlist is written out and read back before the cells are
 # mapped. Mapped straight from memory (as asic/synth.ys does for the first
-# chip, one module), the GPU came out wrong: its triangles' texture
-# coordinates stepped by other amounts than the RTL's, so the textured
-# pixels of sw/chip2gpu differed (PROGRESS.md, 2026-12-10, ninth backup
-# run). The generic netlist itself, and the same mapping applied to it after
-# this round trip, simulate exactly as the RTL does; the cause in memory was
-# not found. The netlist tests of make chip2 are what show the result right.
+# chip), the GPU came out wrong: two of its triangles' accumulators stepped
+# by other amounts than the RTL's, so the textured pixels of sw/chip2gpu
+# differed (PROGRESS.md, 2026-12-10, ninth backup run). Also wrong: ABC
+# alone without the flip-flop mapping, ABC without asic/abc.script, ABC run
+# on one module at a time. Right: the generic netlist; the GPU synthesized
+# alone from memory with this whole flow; and this round trip, whose GPU
+# matches the RTL's outputs in every cycle of sw/chip2gpu. The cause was
+# not found. The netlist tests of make chip2 are what show the result.
 write_verilog -noattr build/chip2/chip2_generic.v
 design -reset
 read_verilog build/chip2/chip2_generic.v
 read_liberty -lib build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib
 hierarchy -top chip2_top
 proc
+techmap
 opt_clean
 dfflibmap -liberty build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib -dont_use *sdff* -dont_use *icgt*
 abc -D 20000 -liberty build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib -dont_use *sdff* -dont_use *icgt* -script asic/abc.script
@@ -39,5 +42,6 @@ check -assert
 tee -o build/chip2/stat.txt stat -liberty build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib
 write_verilog -noattr -noexpr build/chip2/chip2_synth.v
 # A flat copy for scripts/chip_sta.py, which reads one module.
+setattr -mod -unset keep_hierarchy
 flatten
 write_verilog -noattr -noexpr build/chip2/chip2_flat.v

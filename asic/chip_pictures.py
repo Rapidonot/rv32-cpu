@@ -2,6 +2,7 @@
 #
 #   klayout -b -r asic/chip_pictures.py -rd gds=build/chip_layout/chip.gds \
 #           -rd out=docs [-rd die_px=2400] [-rd close_px=1600] [-rd close=25]
+#           [-rd prefix=chip2]
 #
 # Writes <out>/chip-layout.png (the whole die: the routing layers only, one
 # colour each, so the wires' density and the power grid show; every cell
@@ -14,6 +15,7 @@ import pya
 die_px = int(globals().get("die_px", "2400"))
 close_px = int(globals().get("close_px", "1600"))
 close = float(globals().get("close", "25"))
+prefix = globals().get("prefix", "chip")    # chip2 for the second chip (X6)
 
 # name, layer/datatype, colour, dither pattern (0 solid, 1 hollow, 2.. hatched)
 CELL_LAYERS = [
@@ -65,13 +67,13 @@ b = top.dbbox()
 # power grid on Metal4 and Metal5 lie over the signal wiring.
 show(view, [x for x in ROUTE_LAYERS if not x[0].startswith("Via")], False, solid=True)
 view.zoom_box(b)
-view.save_image(f"{out}/chip-layout.png", die_px, die_px)
+view.save_image(f"{out}/{prefix}-layout.png", die_px, die_px)
 
 # The close-up: the cells' layers solid, the wires above them hatched or
 # in outline so that what lies under them shows through.
 show(view, CELL_LAYERS + ROUTE_LAYERS, False)
 c = b.center()
 view.zoom_box(pya.DBox(c.x - close / 2, c.y - close / 2, c.x + close / 2, c.y + close / 2))
-view.save_image(f"{out}/chip-closeup.png", close_px, close_px)
-print(f"chip_pictures: {out}/chip-layout.png (die {b.width():.1f} x {b.height():.1f} um), "
-      f"{out}/chip-closeup.png ({close:g} x {close:g} um at the centre)")
+view.save_image(f"{out}/{prefix}-closeup.png", close_px, close_px)
+print(f"chip_pictures: {out}/{prefix}-layout.png (die {b.width():.1f} x {b.height():.1f} um), "
+      f"{out}/{prefix}-closeup.png ({close:g} x {close:g} um at the centre)")

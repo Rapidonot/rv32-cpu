@@ -100,3 +100,26 @@ foreach {name fx0 fy0 fx1 fy1 prefix} $regions {
     puts $rf "$name $x0 $y0 $x1 $y1 $n"
 }
 close $rf
+
+# After placement (asic/layout.tcl calls it at the end): how many of each
+# region's cells lie outside it (by the cell's centre). The detailed
+# placer's check_placement already fails on a cell in the wrong region;
+# this puts the counts in the report.
+proc report_regions {} {
+    set block [ord::get_db_block]
+    foreach g [$block getGroups] {
+        set b [lindex [[$g getRegion] getBoundaries] 0]
+        set out 0
+        set n 0
+        foreach i [$g getInsts] {
+            incr n
+            set bb [$i getBBox]
+            set x [expr {([$bb xMin] + [$bb xMax]) / 2}]
+            set y [expr {([$bb yMin] + [$bb yMax]) / 2}]
+            if {$x < [$b xMin] || $x > [$b xMax] || $y < [$b yMin] || $y > [$b yMax]} {
+                incr out
+            }
+        }
+        puts "chip-layout: placed [$g getName]: $out of $n cells outside its region"
+    }
+}
