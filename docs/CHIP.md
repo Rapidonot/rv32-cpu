@@ -212,6 +212,7 @@ netlist about 15 minutes with their build.
 
 | | |
 |---|---|
+| Instances | 165,399: 41,303 logic cells (buffers, clock tree and antenna diodes included) and 124,096 taps, end caps, fillers and decoupling cells |
 | Die | **1,885.7 x 1,885.7 um = 3.556 mm²**: core at 30% utilisation, margins of 12 um, the power ring; **no pads** (a pad ring of GF180 I/O cells would add some 0.4 mm on each side) |
 | Rows | 473 rows of 3,323 sites (0.56 x 3.92 um) |
 | Cells' area | 1.515 mm², 44% of the core after resizing and buffering (OpenROAD's `report_design_area`; fillers not counted) |
@@ -222,7 +223,7 @@ netlist about 15 minutes with their build.
 | Electrical rules | no slew over its limit (3 ns); **736 outputs drive more than 10 inputs** (the fan-out limit of the PDK's configuration, set in `asic/layout.tcl`; among them 465 leaf buffers of the clock tree, which drive up to 16 flip-flops each by design of the tree), and **1 output over its load capacitance** (0.45 pF against 0.42); OpenROAD repaired these before routing and did not get them all |
 | Antenna (OpenROAD's check after routing) | **189 nets** (203 pins) over the PDK's antenna ratios: diodes were inserted after global routing only, not after detailed routing |
 | Design rules (KLayout, the PDK's deck, variant C) | **0 violations** in the 53 rule tables (all but antenna and density), **without the deck's connectivity rules** (checks of wells and diffusions that follow nets): with them, KLayout was still building the whole chip's connectivity after 34 minutes on one core and was stopped; they run on the self-test's block |
-| LVS | **not yet a match on the chip.** The first full comparison (about an hour) failed on one thing only: the 606 antenna cells, whose diodes the deck extracts in the top cell and the schematic has inside the cell (every other cell and the pins matched; the top cell was then skipped). `asic/lvs_compare.py` now dissolves that cell on both sides; its rerun on the chip was still running when this run ended. On the self-test's block LVS matches and catches the faults |
+| LVS | **netlists match**: 127 kinds of cell (2,046 transistors and diodes among them) and the top cell with its 41,303 logic cells, 11 pins and the supplies (`asic/lvs_compare.py`; the deck's extraction 5 minutes, the comparison about 45 minutes). The first full comparison failed on one thing only: the 606 antenna cells, whose diodes the deck extracts in the top cell while the schematic has them inside the cell; that cell is now dissolved on both sides. Not checked: that the wells and the substrate are tied to the supplies |
 | The routed netlist in simulation | `sw/tiny` (327,270 cycles) and `sw/chipcheck` (1,357,212 cycles) through the bootloader: output and LEDs as the reference model's, the same cycle counts as the synthesized netlist (zero-delay simulation) |
 | Density, metal fill | not checked, not added |
 

@@ -128,7 +128,7 @@ def report(a):
                                                 grab(r"\[INFO ANT-0002\] (.*)", text, "see antenna.rpt")))
     lvs = (OUT / "lvs/compare.log").read_text()
     lines.append("LVS (KLayout: the GF180MCU deck's extraction, bodies tied to the supplies): " +
-                 lvs.strip().splitlines()[-1].replace("lvs_compare: ", ""))
+                 [l for l in lvs.splitlines() if l.startswith("lvs_compare:")][-1].replace("lvs_compare: ", ""))
     sims = OUT / "sims.txt"
     if sims.exists():
         lines += sims.read_text().splitlines()

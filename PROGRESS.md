@@ -4,7 +4,7 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
-## 2026-12-10 - backup run (Opus), sixth: X3, the chip's layout: OpenROAD runs (owner's approval); the SoC laid out on GF180, routed with no violations, timing met at 25 MHz at all corners; DRC and LVS with KLayout; a self-test of the flow in the gate
+## 2026-12-10 - backup run (Opus), sixth: X3, the chip's layout: OpenROAD runs (owner's approval); the SoC laid out on GF180, routed with no violations, timing met at 25 MHz at all corners; DRC clean (without the connectivity rules) and LVS matching with KLayout; a self-test of the flow in the gate
 
 Took over at 06:44 UTC: no RUNLOCK, before 2026-12-11T06:00Z (the owner's
 window for this backup run). No `claude/wip-*` branch of the main
@@ -66,7 +66,7 @@ ns typical, **+0.73 ns slow** (125 °C, 4.5 V), +24.33 ns fast; hold +0.55,
 the report: **189 nets over the antenna ratios** (diodes only after global
 routing), **736 outputs over the fan-out limit of 10** (465 of them clock
 tree leaf buffers) and **1 over its load capacitance**. **Design rules:**
-**0 violations** with the PDK's KLayout deck (53 tables, 24 minutes), without its connectivity rules (stopped after 34 CPU minutes still building connectivity; they run on the self-test's block). **LVS:** the first comparison of the whole chip (the deck's extraction 5 minutes, the comparison about an hour) **did not match**, on one thing only: the 606 antenna cells, whose diodes the deck extracts in the top cell while the schematic has them inside the cell (every other cell and the pins matched; the top cell was skipped). `asic/lvs_compare.py` now dissolves that cell on both sides and ties the diodes' well and substrate sides; **its rerun on the chip was still running when this run ended**, so LVS of the chip is open. **The routed netlist** (`chip_layout.v`, with
+**0 violations** with the PDK's KLayout deck (53 tables, 24 minutes), without its connectivity rules (stopped after 34 CPU minutes still building connectivity; they run on the self-test's block). **LVS:** the first comparison of the whole chip (the deck's extraction 5 minutes, the comparison about an hour) did not match, on one thing only: the 606 antenna cells, whose diodes the deck extracts in the top cell while the schematic has them inside the cell (every other cell and the pins matched; the top cell was skipped). `asic/lvs_compare.py` now dissolves that cell on both sides and ties the diodes' well and substrate sides; **rerun on the chip (09:25 to 10:11): netlists match** (127 kinds of cell, the top cell with its 41,303 logic cells and 11 pins). **The routed netlist** (`chip_layout.v`, with
 everything OpenROAD added; cell models proven equal to the PDK's, 121
 cells) **passes `sw/tiny` and `sw/chipcheck`** through the bootloader in
 Verilator, with the same cycle counts as the synthesized netlist.
@@ -75,8 +75,8 @@ above is OpenROAD running `asic/layout.tcl` with the parameters
 `chip_layout.py` now passes (run by hand in a scratch directory beside two
 other trials, then moved to `build/chip_layout`), followed by its later
 steps one at a time (GDS, DRC with `--no-connectivity`, LVS, the cell
-models, the two simulations). X3 stays unticked until the one target has
-reproduced it.
+models, the two simulations), and `chip_layout.py report` at the end.
+X3 stays unticked until the one target has reproduced it.
 
 **4. That the checks can fail** (`make chip-layout-selftest`, added to
 `make check`, 1.5 minutes): `asic/selftest.v` (362 cells) through the same
@@ -94,16 +94,18 @@ and substrate are tied to the supplies; antenna, fan-out and one capacitance
 violation remain; the simulations of the routed netlist are zero-delay (no
 SDF); RAM is still flip-flops (no SRAM macros).
 
-**Upkeep:** `make os-mutants` was started at 09:38 (`-j 3`, beside the
-LVS comparison) and had not finished its baseline when the run ended: no
-result, stopped. `make ooo-mutants` and the last 115 RTL mutants not run:
-the machine was busy with the gate and the layout all run.
+**Upkeep:** `make os-mutants` (`scripts/os_mutants.py -j 3`, 09:38 to
+10:16, beside the LVS comparison): **237 of 237 caught** by the kernel
+tests, the filesystem tests, the sessions, the pictures and Lua's test
+suite, on the code as it is (the unchanged baseline passed first). `make
+ooo-mutants` and the last 115 RTL mutants were not run: the machine was
+busy with the gate and the layout all run.
 
 **Next for the backup builder:** run `make chip-layout` end to end (about two
 hours: OpenROAD 25 minutes, DRC 25, LVS an hour, simulations 15) and tick
 X3 if it reproduces these figures; repair antennas after detailed routing
-too (189 nets left); then the upkeep put off (`make ooo-mutants`, `make
-os-mutants`, the last 115 RTL mutants).
+too (189 nets left); then the upkeep put off (`make ooo-mutants`, the last
+115 RTL mutants).
 
 ## 2026-12-10 - backup run (Opus), fifth: X2 done: rcc, the project's C compiler, builds all 30 programs of the OS (their sessions pass on the model and on the RTL) and compiles itself to a fixed point
 

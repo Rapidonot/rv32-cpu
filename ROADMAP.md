@@ -729,10 +729,10 @@ January kit, the docs and the README figures current.
   `build/chip_layout/report.txt`: die 3.556 mm² without pads, router's
   violations 0, timing after routing met at 25 MHz at all three corners
   (worst path 47.4 MHz typical, 25.5 MHz slow), design rules 0 violations (without the deck's connectivity rules),
-  LVS not yet a match on the chip (the first comparison failed only on the antenna cell's diodes, which the deck extracts one level up; fixed, rerun unfinished); remaining: 189 antenna nets, 736 fan-out and 1
+  LVS matching (with the bodies tied to the supplies: the wells' ties are not checked); remaining: 189 antenna nets, 736 fan-out and 1
   capacitance violations, no pads or fill. `make chip-layout-selftest`, in
   the gate, proves the DRC and LVS catch injected faults. `docs/CHIP.md`
-  says what a submission would still need. Not ticked: LVS of the chip has not matched yet, and `make chip-layout` has not been run end to end in one piece (PROGRESS.md).
+  says what a submission would still need. Not ticked: `make chip-layout` has not been run end to end in one piece (PROGRESS.md); the next backup run does that.
 
 - [x] **X2 - Own C compiler (last, if time remains).** A C compiler written for
   this project targeting the CPU, good enough to build programs for the OS.
