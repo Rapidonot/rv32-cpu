@@ -342,3 +342,17 @@
 @cc/lex.c
 -        if (j > 0 && toks[i].kind == TK_STR && toks[j - 1].kind == TK_STR) {
 +        if (j > 0 && toks[i].kind == TK_STR && toks[j - 1].kind == TK_STR && 0) {
+
+# ---------------------------------------------------------- typeof and asm (2026-12-10)
+
+== typeof_always_int: typeof gives int whatever its operand
+@cc/parse.c
+-            ty = is_typename(TOK) ? typename_() : expr()->ty;
++            ty = is_typename(TOK) ? typename_() : expr()->ty;
++            ty = ty_int;
+
+== asm_operands_dropped: an empty asm's operands are not evaluated
+@cc/parse.c
+-                cur = cur->next = e;
+-                expect(")");
++                expect(")");

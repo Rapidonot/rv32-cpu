@@ -129,11 +129,12 @@ as gcc `-O2`'s; `scripts/cc_test.py` prints both counts.
    source uses `long long` for constants, so this also runs 64-bit code
    compiled by rcc.
 
-**Proven able to fail** (`make cc-mutants`, not in the gate, about a
-minute): 67 deliberate bugs in `tests/cc_mutants.txt` (in the code
-generator, 32-bit, 64-bit and floating, the calling convention, `setjmp`, the parser's types and conversions, the
-lexer and the preprocessor), each put into a copy of `cc/`, must make
-`cc_test.py` fail: 67 of 67 are caught. One of the 64-bit ones
+**Proven able to fail** (`make cc-mutants`, not in the gate, a few
+minutes): 69 deliberate bugs in `tests/cc_mutants.txt` (in the code
+generator, 32-bit, 64-bit and floating, the calling convention, `setjmp`, the parser's types and conversions, `typeof`
+and the empty `asm`, the lexer and the preprocessor), each put into a
+copy of `cc/`, must make `cc_test.py` fail: 69 of 69 are caught (run
+2026-12-10, after `typeof` and `asm` were added). One of the 64-bit ones
 (`long long` with `unsigned int` done in `unsigned long long`) survived
 until `longlong.c` mixed the two; five of the floating ones survived the
 first `float.c` (a `++` and a `--` that cancelled a wrong constant, no
