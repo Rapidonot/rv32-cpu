@@ -90,6 +90,16 @@ are the reference model's framebuffer, written by `scripts/os_gfx.py
 compares the same sessions' pictures with the RTL's video output. Not seen
 on a monitor either.
 
+![The chip's layout: the whole die, routing layers only](docs/chip-layout.png)
+
+The SoC laid out as a chip on GF180MCU by `make chip-layout`
+([docs/CHIP.md](docs/CHIP.md), "Pictures of the layout"): the whole die,
+1.89 x 1.89 mm, showing only its four routing layers (Metal2 yellow,
+Metal3 magenta, Metal4 cyan, Metal5 orange). A close-up of the cells and
+wires at its centre is [docs/chip-closeup.png](docs/chip-closeup.png).
+Both are written by `make chip-pictures` from the layout; nothing has been
+manufactured.
+
 ## Try it
 
 ```

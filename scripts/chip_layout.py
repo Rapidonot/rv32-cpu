@@ -8,6 +8,8 @@
                             design-rule check (chip_drc.py) and layout versus
                             schematic (chip_lvs.py)
     chip_layout.py check    only the steps after OpenROAD (GDS, DRC, LVS)
+    chip_layout.py pictures the two pictures of docs/CHIP.md into docs/, from
+                            the GDS that `run` left (make chip-pictures)
     chip_layout.py report   build/chip_layout/report.txt from what `run` and
                             the simulations of the routed netlist left
 
@@ -66,6 +68,7 @@ def check(a):
                     "-rd", f"pdk={PDK}", "-rd", f"def_in={OUT / 'chip.def'}",
                     "-rd", f"gds_out={OUT / 'chip.gds'}", "-rd", f"png={OUT / 'chip'}"],
                    check=True)
+    pictures(OUT)
     # Without the deck's connectivity rules (well and diffusion checks that
     # follow nets): on the whole chip, their connectivity step was still
     # running after half an hour on one core (docs/CHIP.md).
@@ -78,6 +81,14 @@ def check(a):
                     "--verilog", str(OUT / "chip_layout_pwr.v"), "--def", str(OUT / "chip.def"),
                     "--gds", str(OUT / "chip.gds"), "--out", str(OUT / "lvs"),
                     "--threads", str(a.threads)], check=True)
+
+
+def pictures(out):
+    """chip-layout.png (the whole die) and chip-closeup.png (25 um at its
+    centre) from the GDS: asic/chip_pictures.py. `make chip-pictures` writes
+    them into docs/."""
+    subprocess.run(["klayout", "-b", "-r", str(ROOT / "asic/chip_pictures.py"),
+                    "-rd", f"gds={OUT / 'chip.gds'}", "-rd", f"out={out}"], check=True)
 
 
 def grab(pattern, text, default="?"):
@@ -132,16 +143,22 @@ def report(a):
     sims = OUT / "sims.txt"
     if sims.exists():
         lines += sims.read_text().splitlines()
-    lines.append("Pictures: build/chip_layout/chip_full.png, chip_corner.png")
+    lines.append("Pictures: build/chip_layout/chip-layout.png, chip-closeup.png (make chip-pictures writes the same into docs/); "
+                 "chip_full.png, chip_corner.png in the PDK's colours")
     (OUT / "report.txt").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["run", "check", "report"])
+    ap.add_argument("what", choices=["run", "check", "pictures", "report"])
     ap.add_argument("--threads", type=int, default=4)
     a = ap.parse_args()
+    if a.what == "pictures":
+        if not (OUT / "chip.gds").exists():
+            sys.exit("chip_layout: no build/chip_layout/chip.gds: run make chip-layout first")
+        pictures(ROOT / "docs")
+        return
     {"run": run, "check": check, "report": report}[a.what](a)
 
 

@@ -145,7 +145,8 @@ What `scripts/chip_layout.py run` does, on the netlist of `make chip`
    (OpenRCX, the PDK's rules); timing after routing at three corners.
    The clock is 40 ns (25 MHz).
 2. **KLayout** ([`asic/def2gds.py`](../asic/def2gds.py)): the GDS, with each
-   cell's layout from the PDK in place of its abstract; two pictures.
+   cell's layout from the PDK in place of its abstract; pictures (see
+   "Pictures of the layout").
 3. **Design rules** (`scripts/chip_drc.py`): the PDK's KLayout deck, all its
    rule tables but antenna and density (as the PDK's own driver for
    gf180mcuC, variant C: 5 metal layers), on the chip without the deck's
@@ -201,6 +202,45 @@ all of it in the left 55% of the die: placement aiming at utilisation plus
 spreads them over the core: at 40% utilisation the detailed route started
 from 37,000 violations and had 16,900 after its second pass; at 30%, from
 31,200 to 13,000. 30% is what `make chip-layout` uses.
+
+## Pictures of the layout
+
+![The whole die: the routing layers](chip-layout.png)
+
+**The whole die** (`docs/chip-layout.png`, 2400 x 2400 pixels, about
+0.8 um a pixel): only the four routing layers, each in one colour (Metal2
+yellow, Metal3 magenta, Metal4 cyan, Metal5 orange, in that order, so the
+upper layers cover the lower), because every cell layer drawn at this
+scale is a uniform wash. The power ring runs round the edge and the straps
+of the power grid cross the die on Metal4 and Metal5. The block on the left
+where Metal4 and Metal5 are dense is where the placer put the most tightly
+connected logic (its wires climb to the upper layers to cross it); the
+looser regions on the right are wired mostly on Metal2 and Metal3. The dark
+margins are filler cells with no wiring over them.
+
+![A close-up of 25 um at the centre of the die](chip-closeup.png)
+
+**A close-up** (`docs/chip-closeup.png`, 25 x 25 um at the centre of the
+die, 64 pixels a micrometre): every layer. The cells stand in rows 3.92 um
+high between the horizontal Metal1 power rails (blue, solid), alternate
+rows flipped so that neighbours share a rail; inside them the diffusion
+(green), the polysilicon gates (red) and the cells' own Metal1 wiring
+(blue). Over them the routed wires in outline: Metal2 (yellow, vertical),
+Metal3 (magenta, horizontal), Metal4 (cyan, vertical), Metal5 (orange,
+horizontal), with the vias between them and the contacts from Metal1 down
+to diffusion and polysilicon in white. The short rows of three white vias
+lined up on every other rail, a little right of the middle, are where a
+vertical power strap of the grid comes down to the rails.
+
+The pictures are generated, not drawn: `make chip-pictures` writes both
+into `docs/` from the GDS that `make chip-layout` left in
+`build/chip_layout` (KLayout running
+[`asic/chip_pictures.py`](../asic/chip_pictures.py), a few seconds; the
+same GDS gives the same files byte for byte). `make chip-layout` writes the
+same two into `build/chip_layout`, beside `chip_full.png` and
+`chip_corner.png` (the die and its lower left 80 um in the PDK's own
+colours, which show little at either scale). The ones here are from the
+GDS of 2026-12-10's run (md5 `e433e38f240a969248d5ea47b43891f4`).
 
 ## Layout figures (`make chip-layout`, `build/chip_layout/report.txt`)
 
