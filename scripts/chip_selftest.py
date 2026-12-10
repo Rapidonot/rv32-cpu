@@ -57,7 +57,7 @@ write_verilog -noattr -noexpr {rel}/selftest_synth.v
 """)
     sh([str(BUILD / "fpga-venv/bin/yowasp-yosys"), "-q", str(ys.relative_to(ROOT))], cwd=ROOT)
     env = dict(os.environ, PDK=str(PDK), OUT=str(OUT), UTIL="40", PERIOD="40", THREADS="2",
-               DRT_ITERS="30", GRT_ADJ_M2="0.3", GRT_ADJ="0.2", NETLIST=str(OUT / "selftest_synth.v"),
+               DRT_ITERS="30", GRT_ADJ_M2="0.3", GRT_ADJ="0.2", PL_DENSITY="0.5", NETLIST=str(OUT / "selftest_synth.v"),
                RCX_RULES=str(PDK / "libs.tech/openlane/rules.openrcx.gf180mcuC.nom"))
     log = sh([str(BUILD / "eda/env/bin/openroad"), "-exit", "-no_init",
               str(ROOT / "asic/layout.tcl")], cwd=OUT, env=env)

@@ -84,7 +84,10 @@ stage placement
 # Target density just above the utilisation: the cells spread over the whole
 # core. With utilisation + 0.1 they filled about half of it and the chip's
 # global route failed there (congestion).
-global_placement -density [expr {$util / 100.0 + 0.02}] -pad_left 0 -pad_right 0
+# (A small block, where the well taps take a larger share, needs more:
+# PL_DENSITY overrides it; the self-test uses 0.5.)
+set density [expr {[info exists ::env(PL_DENSITY)] ? $::env(PL_DENSITY) : $util / 100.0 + 0.02}]
+global_placement -density $density -pad_left 0 -pad_right 0
 estimate_parasitics -placement
 repair_design
 detailed_placement
