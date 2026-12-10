@@ -169,8 +169,18 @@ latency, 19,989 returns predicted by the stack, **none of them
 mispredicted**, 1 other JALR and 3,999 branches mispredicted (the
 benchmark's unpredictable branch, half of its 8,000 calls of `mid`). So
 the cycles are lost elsewhere while the core runs ahead past correctly
-predicted returns; I did not find where (the design is not mine to
-change). `docs/OOO.md`, "X4: the plan", measured the stack's gain on the
+predicted returns. The same probe in the core built with
+`OOO_BP_RAS=0`, on `returns` with memory in the next cycle: at least
+12,534 returns found wrong when they execute (the probe printed every
+50th event, so this is a lower bound) and 3,966 branches, and the run is
+still 30,000 cycles faster than with the stack. A correctly predicted
+return therefore costs about a cycle and a half more than one the core
+finds out at execution. Unverified guess: past a predicted return the
+core runs far ahead and its loads take the single data port from the
+stores waiting at the head of the reorder buffer for their answers
+(the loss grows with the memory's latency: 9% at one cycle, 29% at
+three cycles later, 51% at ten on `returns`). I did not look further
+(the design is not mine to change). `docs/OOO.md`, "X4: the plan", measured the stack's gain on the
 one-wide core (Dhrystone 478.1 to 465.1); on the wide core it has turned
 into a loss.
 
