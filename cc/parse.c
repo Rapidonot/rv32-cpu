@@ -219,6 +219,7 @@ static Node *conditional(void);
 static Node *cast(void);
 static long const_expr(void);
 static long eval(Node *n, char **label);
+static long eval_addr(Node *n, char **label);
 static Node *compound_stmt(void);
 static Node *new_cast(Node *e, Type *ty);
 
@@ -472,11 +473,13 @@ static Type *type_suffix(Type *ty) {
 }
 
 static Type *declarator(Type *ty, Token **name) {
-    while (consume("*"))
+    while (consume("*")) {
+        ty = pointer_to(ty);
         for (;;) {
             if (consume("const") || consume("volatile") || consume("restrict") || consume("__restrict")) continue;
             break;
         }
+    }
     if (peek("(") && !is_typename(&toks[pos + 1]) && !equal(&toks[pos + 1], ")")) {
         /* a nested declarator: parse what follows it first */
         int start = pos + 1;
@@ -1666,6 +1669,7 @@ static Node *primary(void) {
         pos++;
         expect("(");
         Node *ap = assign();
+        if (consume(",")) assign();      /* gcc's form names the last parameter */
         expect(")");
         if (!cur_fn->ty->variadic) error_tok(tok, "va_start in a function without ...");
         Node *n = new_node(ND_VA_START, tok);
@@ -1711,8 +1715,25 @@ static Node *primary(void) {
 
 /* --------------------------------------------------- constant expressions */
 
+/* The address of a global object, as label + offset. */
+static long eval_addr(Node *n, char **label) {
+    if (n->kind == ND_VAR && !n->var->is_local) {
+        if (!label) error_tok(n->tok, "an address is not an integer constant");
+        *label = n->var->asm_name ? n->var->asm_name : n->var->name;
+        return 0;
+    }
+    if (n->kind == ND_DEREF) return eval(n->lhs, label);
+    if (n->kind == ND_MEMBER) return eval_addr(n->lhs, label) + n->member->offset;
+    if (n->kind == ND_FUNCREF) {
+        if (!label) error_tok(n->tok, "an address is not an integer constant");
+        *label = n->name;
+        return 0;
+    }
+    error_tok(n->tok, "not a constant address");
+    return 0;
+}
+
 static long eval(Node *n, char **label) {
-    char *l2 = 0;
     long a, b;
     switch (n->kind) {
     case ND_NUM: return n->val;
@@ -1762,44 +1783,18 @@ static long eval(Node *n, char **label) {
     case ND_NEG: return (int)-eval(n->lhs, 0);
     case ND_LOGAND: return eval(n->lhs, 0) && eval(n->rhs, 0);
     case ND_LOGOR: return eval(n->lhs, 0) || eval(n->rhs, 0);
-    case ND_ADDR: {
-        /* &global, &global.member, &global[k] */
-        Node *e = n->lhs;
-        long off = 0;
-        while (e->kind == ND_MEMBER || (e->kind == ND_DEREF)) {
-            if (e->kind == ND_MEMBER) {
-                off += e->member->offset;
-                e = e->lhs;
-            } else {
-                /* *(p + k) where p is an array */
-                long o = eval(e->lhs, &l2);
-                if (!l2) error_tok(e->tok, "not a constant address");
-                if (!label) error_tok(n->tok, "an address is not an integer constant");
-                *label = l2;
-                return o + off;
-            }
-        }
-        if (e->kind == ND_VAR && !e->var->is_local) {
-            if (!label) error_tok(n->tok, "an address is not an integer constant");
-            *label = e->var->asm_name ? e->var->asm_name : e->var->name;
-            return off;
-        }
-        error_tok(n->tok, "not a constant address");
-        return 0;
-    }
+    case ND_ADDR:
+        return eval_addr(n->lhs, label);
     case ND_VAR:
+    case ND_DEREF:
+    case ND_MEMBER:
+        /* an array's value is its address */
         if (n->ty->kind != TY_ARRAY) break;
-        if (n->var->is_local) break;
-        if (!label) error_tok(n->tok, "an address is not an integer constant");
-        *label = n->var->asm_name ? n->var->asm_name : n->var->name;
-        return 0;
+        return eval_addr(n, label);
     case ND_FUNCREF:
         if (!label) error_tok(n->tok, "an address is not an integer constant");
         *label = n->name;
         return 0;
-    case ND_DEREF:
-        /* &a[k] arrives as ADDR(DEREF(...)); a plain a[k] is not constant */
-        break;
     }
     error_tok(n->tok, "not a constant expression");
     return 0;
@@ -1907,6 +1902,7 @@ static void global_var(Type *base, VarAttr *attr) {
 Obj *parse(void) {
     pos = 0;
     init_types();
+    push_scope("__builtin_va_list")->type_def = pointer_to(ty_char);
     while (TOK->kind != TK_EOF) {
         VarAttr attr = {0};
         Type *base = declspec(&attr);
