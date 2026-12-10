@@ -52,6 +52,9 @@ static void branches(void) {
     printf("branches %x\n", hash);
 }
 
+/* CoreMark's way of taking bits: ~ of a shifted constant */
+#define u_bits(x, from, n) (((x) >> (from)) & (~(0xffffffffu << (n))))
+
 /* operations with a constant operand */
 static void constants(void) {
     hash = 0;
@@ -64,11 +67,14 @@ static void constants(void) {
         mix(x << 5); mix(u >> 0); mix(x >> 1); mix(u / 4); mix(x % 8); mix(x / 3);
         mix(x < 100); mix(u < 100u); mix(x < -1); mix(u < 0xfffff000u); mix(x == 2047); mix(x != 0);
         mix(5 - x); mix(16 * x); mix(3 + x); mix(0x7f0 & x);
+        mix(u % 256u); mix(u % 2048u); mix(u % 4096u); mix(u % 1u); mix(u / 1024u); mix(u / 1u);
+        mix(u / 0x80000000u); mix(x % 256); mix(x / 256);
     }
     /* locals whose values are known where they are used: folded */
     unsigned big = 0xfffffff0u;
     int neg = -5;
     mix(big < 7u); mix(neg < 3); mix((unsigned)neg < 3u); mix(big >> 4); mix(neg >> 1);
+    mix(~neg); mix(-neg); mix(!neg); mix(!!big); mix(u_bits(big, 4, 7));
     mix(neg & 0xff); mix(big | 3); mix(neg ^ 0x7ff); mix(neg + 2047); mix(big << 3);
     printf("constants %x\n", hash);
 }

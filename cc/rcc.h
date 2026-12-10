@@ -172,8 +172,8 @@ void codegen(Obj *prog, FILE *out);
 extern int opt_level;                    /* 0: -O0, as gen.c writes it */
 void opt_line(char *line);
 void opt_flush(FILE *out, int fn);
-void opt_begin(int save_base, int wide_result);  /* a function: where s1..s11 may be saved (0: nowhere);
-                                                   whether it returns 8 bytes in a0:a1 */
+void opt_begin(int save_base, int result_words); /* a function: where s1..s11 may be saved (0: nowhere);
+                                                   how many of a0, a1 its result takes (0: void) */
 void opt_local(int offset, int size, int is_unsigned);   /* a local that may be kept in a register */
 
 /* ---- errors ---- */

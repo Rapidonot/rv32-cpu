@@ -371,8 +371,8 @@
 
 == opt_wide_result_low_only: a function returning 8 bytes is taken to return only a0
 @cc/opt.c
--    ret_regs = wide_result ? AT_RET : AT_RET & ~(1u << R_A1);
-+    ret_regs = AT_RET & ~(1u << R_A1);
+-    if (result_words < 2) ret_regs &= ~(1u << R_A1);
++    ret_regs &= ~(1u << R_A1);
 
 == opt_branch_target_ignored: liveness does not follow branches
 @cc/opt.c
@@ -435,7 +435,11 @@
 
 == opt_imm_shift_wrong: a multiply by 2^n shifts by n + 1
 @cc/opt.c
+-                    iop = "slli";
+-                    imm = 0;
 -                    while ((1LL << imm) != k) imm++;
++                    iop = "slli";
++                    imm = 0;
 +                    while ((1LL << imm) != k) imm++;
 +                    imm++;
 
@@ -542,3 +546,29 @@
 -    int ms = -1, mr = -1;
 +        if (promoted & (1u << sreg[n]) & 0) return;
 +    int ms = -1, mr = -1;
+
+== opt_remu_mask_wrong: an unsigned remainder by 2^n keeps one bit too many
+@cc/opt.c
+-                    iop = "andi";                   /* unsigned x % 2^n */
+-                    imm = k - 1;
++                    iop = "andi";                   /* unsigned x % 2^n */
++                    imm = 2 * k - 1;
+
+== opt_divu_shift_short: an unsigned division by 2^n shifts by n - 1
+@cc/opt.c
+-                    iop = "srli";                   /* unsigned x / 2^n */
+-                    imm = 0;
+-                    while ((1LL << imm) != k) imm++;
++                    iop = "srli";                   /* unsigned x / 2^n */
++                    imm = -1;
++                    while ((1LL << (imm + 1)) != k) imm++;
+
+== opt_void_result_any: every function is taken to return nothing in a0
+@cc/opt.c
+-    if (result_words < 1) ret_regs &= ~(1u << R_A0);
++    ret_regs &= ~(1u << R_A0);
+
+== opt_fold_not_as_neg: ~K folded as -K
+@cc/opt.c
+-            c = !strcmp(y->op, "not") ? ~a : !strcmp(y->op, "neg")
++            c = !strcmp(y->op, "not") ? -a : !strcmp(y->op, "neg")

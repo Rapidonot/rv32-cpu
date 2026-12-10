@@ -586,6 +586,15 @@ static int rule_imm(int i) {
             strcpy(d, y->a[0]);
             make(j, "li", d, num, 0);
             any = 1;
+        } else if (y->cls == C_M2 && reg(y->a[1]) == x && in(y->op, "not neg seqz snez")) {
+            int a = (int)k;
+            c = !strcmp(y->op, "not") ? ~a : !strcmp(y->op, "neg") ? (int)(0u - (unsigned)a) :
+                !strcmp(y->op, "seqz") ? a == 0 : a != 0;
+            char num[24], d[48];
+            snprintf(num, sizeof num, "%d", (int)c);
+            strcpy(d, y->a[0]);
+            make(j, "li", d, num, 0);
+            any = 1;
         } else if (k == 0) {
             any |= replace_uses(y, xs, "zero");
         } else if (y->cls == C_R3) {
@@ -609,6 +618,13 @@ static int rule_imm(int i) {
                 } else if (r2 && in(y->op, "sll srl sra")) {
                     iop = !strcmp(y->op, "sll") ? "slli" : !strcmp(y->op, "srl") ? "srli" : "srai";
                     imm = k & 31;
+                } else if (r2 && !strcmp(y->op, "remu") && k > 0 && !(k & (k - 1)) && fits12(k - 1)) {
+                    iop = "andi";                   /* unsigned x % 2^n */
+                    imm = k - 1;
+                } else if (r2 && !strcmp(y->op, "divu") && k > 0 && !(k & (k - 1))) {
+                    iop = "srli";                   /* unsigned x / 2^n */
+                    imm = 0;
+                    while ((1LL << imm) != k) imm++;
                 } else if (!strcmp(y->op, "mul") && k > 0 && !(k & (k - 1)) && k < 0x40000000) {
                     iop = "slli";
                     imm = 0;
@@ -924,9 +940,11 @@ static void frameless(void) {
         if (ins[i].kind == K_INSN) kill(i);
 }
 
-void opt_begin(int base, int wide_result) {
+void opt_begin(int base, int result_words) {
     save_base = base;
-    ret_regs = wide_result ? AT_RET : AT_RET & ~(1u << R_A1);
+    ret_regs = AT_RET;
+    if (result_words < 2) ret_regs &= ~(1u << R_A1);
+    if (result_words < 1) ret_regs &= ~(1u << R_A0);
     ncands = 0;
     promoted = 0;
 }
@@ -1103,5 +1121,5 @@ void opt_flush(FILE *out, int fn) {
         fputc('\n', out);
     }
     nins = 0;
-    if (fn) opt_begin(0, 1);
+    if (fn) opt_begin(0, 2);
 }

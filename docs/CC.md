@@ -105,11 +105,11 @@ nothing and then uses neither sp nor fp loses its frame altogether.
 
 `rcc -O0` turns all this off and writes gen.c's code as before.
 
-On the test programs rcc's code now runs from 1.0 times (`preproc.c`,
-mostly in the library's printf) to 6.6 times (`arith.c`, mostly
-libgcc's 64-bit routines... see `scripts/cc_test.py`'s counts) as many
-instructions as gcc `-O2`'s; before the optimiser it was 1.1 to 12.6
-times. On the benchmarks, below.
+On the test programs rcc's code now runs from 1.02 times (`preproc.c`,
+mostly in the library's printf) to 5.68 times (`longlong.c`: 64-bit locals stay in
+memory, only locals of 1, 2 or 4 bytes get registers) as many instructions as gcc `-O2`'s, `arith.c` 3.91 times;
+before the optimiser it was 1.1 to 12.6 times (`arith.c`).
+`scripts/cc_test.py` prints both counts. On the benchmarks, below.
 
 ## How it is tested (`make cc-test`, in `make check`)
 

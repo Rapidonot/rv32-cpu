@@ -916,7 +916,7 @@ static void gen_function(Obj *f) {
     /* the optimiser may keep locals in s1..s11, saved here (opt.c) */
     int promote = opt_level > 0 && !f->calls_setjmp;
     if (promote) off = align_to(off + 44, 4);
-    opt_begin(promote ? -off : 0, is8(f->ty->ret));
+    opt_begin(promote ? -off : 0, f->ty->ret->kind == TY_VOID ? 0 : is8(f->ty->ret) ? 2 : 1);
     for (Obj *v = f->locals; v; v = v->next) {
         if (v->stack_param) continue;
         int al = v->ty->align < 4 ? 4 : v->ty->align;
