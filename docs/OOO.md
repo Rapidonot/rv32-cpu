@@ -843,10 +843,41 @@ types with 2,300.
 
 ## Injected bugs
 
-`make ooo-mutants` (`tests/ooo_mutants.txt`, 129 deliberate bugs in
+`make ooo-mutants` (`tests/ooo_mutants.txt`, 144 deliberate bugs in
 `rtl_ooo/`; `scripts/run_mutants.py --ooo --first` builds the core with
 each and requires one of its checks to fail). `make check` itself only
 checks that all of them still apply.
+
+**Twenty-third run (2026-12-11): the four of the fetch unit's requests
+that survived the twenty-second run; 144 bugs.** (The twenty-second run
+had added 17, for the refill of lines and the data cache's fault: 145.
+Of those only what is named here and in PROGRESS.md has been through
+the runner.)
+
+- `fp_flushed_word_kept` (a word asked for before FENCE.I emptied the
+  cache is kept when it arrives): needed a test.
+  `tests/directed/ooo_fetch_stale.S` patches an instruction a few words
+  behind the store in the same line, the line being in the data cache
+  so that the store goes through the store buffer and FENCE.I retires
+  the cycle after its write; the old word, asked for just before the
+  write, arrives just after. Only then: a store that waits for its own
+  write at the head retires after the answer, and by then every older
+  fetch has been answered too.
+- `s_fp_pmp_newest_word` (PMP judges a fetch by the newest request's
+  address): needed a build. Several fetches are under way only with a
+  latency, and the gate had the supervisor build only on the ideal
+  memory. `make ooo-smode-memlat` (in `make ooo`): the supervisor build
+  with every answer three cycles late; `pmp_exec`, `rvc_fetch_fault`
+  and `smode_pmp_modes` fail there with the bug.
+- `fp_back_to_lookups_early` changed nothing as written (a lookup waits
+  for the answers by a second condition); written again with both.
+- `fp_no_room` was not a bug and is taken out: the term it removed is
+  caution (the reason, and how it was checked, are in the file). It
+  also means the fetch unit asks later than it needs to.
+
+The three through the runner (`--ooo --first -j 1`, the unchanged core
+passing every check first): **3 of 3 caught** (memlat: 2; smode-memlat:
+1).
 
 **Twenty-first run (2026-12-11), on the merged tree: 129 bugs** (21
 new: 13 `sb_*`, 6 `g_*`, `f_jump_word_not_kept`,
