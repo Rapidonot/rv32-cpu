@@ -474,8 +474,8 @@
 +    assign      dc_fill = sp_rsp && !ld_stale;
 
 == d_fill_wrong_word: a read's answer is kept under the address being looked up when it arrives
--                .f_word  (rf_fill ? {rf_line, rf_rsp_off} : ld_pword),
-+                .f_word  (rf_fill ? {rf_line, rf_rsp_off} : d_pword),
+-                .f_word  (rf_fill ? {rf_line[rf_rsp_fb], rf_rsp_off} : ld_pword),
++                .f_word  (rf_fill ? {rf_line[rf_rsp_fb], rf_rsp_off} : d_pword),
 
 == d_cache_past_store: a load takes its word from the cache although an older store to some of its bytes is waiting
 -    wire m_cached = m_load && m_easy && !o_unknown && !o_hit && dc_hit;    // from the cache
@@ -602,7 +602,7 @@
 +    assign dbus_req_wdata = held ? held_wdata : sb_req ? sb_data[sb_t - {{(SBB-1){1'b0}}, 1'b1}] : (own_req && hd_req) ? hd_req_wdata : 32'd0;
 
 == sb_sent_ahead_too: a store that will go into the buffer is also sent to the bus a cycle ahead
--                           !((SB != 0) && dc_nx_here);
+-                           !((SB != 0) && (dc_nx_here || `RF_HAS(r_pword[nx][29:3])));
 +                           1'b1;
 
 == sb_never: no store ever goes into the store buffer
@@ -618,16 +618,16 @@
 # rf_asked_twice change no result and are the budgets' to catch.
 
 == rf_stale_kept: a refill's answer is kept although a store to its word was seen while it was on its way
--    wire          rf_wr    = dcw_en && dcw_word[29:3] == rf_line;
-+    wire          rf_wr    = 1'b0 && dcw_en && dcw_word[29:3] == rf_line;
+-                    if (dcw_en && dcw_word[29:3] == rf_line[i]) begin
++                    if (1'b0 && dcw_en && dcw_word[29:3] == rf_line[i]) begin
 
 == rf_error_kept: a refill's answer is kept although memory refused the read
--    wire          rf_fill = rf_rsp && !dl_rsp_err && rf_keep[rf_rsp_off];
-+    wire          rf_fill = rf_rsp && rf_keep[rf_rsp_off];
+-    wire          rf_fill = rf_rsp && !dl_rsp_err && rf_keep[rf_rsp_fb][rf_rsp_off];
++    wire          rf_fill = rf_rsp && rf_keep[rf_rsp_fb][rf_rsp_off];
 
 == rf_wrong_word: a refill's answer is kept under the word that is asked for next
--                .f_word  (rf_fill ? {rf_line, rf_rsp_off} : ld_pword),
-+                .f_word  (rf_fill ? {rf_line, rf_next} : ld_pword),
+-                .f_word  (rf_fill ? {rf_line[rf_rsp_fb], rf_rsp_off} : ld_pword),
++                .f_word  (rf_fill ? {rf_line[rf_rsp_fb], rf_next} : ld_pword),
 
 == rf_answer_waited_for: a refill's answer is taken for the answer somebody waits for
 -                oq_sb[oq_t]  <= req_who == B_SB || req_who == B_RF;
@@ -648,12 +648,12 @@
 +    wire [2:0]  pick     = (sb_req && !rf_req) ? B_SB : !own_req ? B_RF : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
 
 == rf_never: no line is ever refilled
--    wire        rf_req   = (DC_REFILL != 0) && rf_todo != 8'd0;
-+    wire        rf_req   = 1'b0 && rf_todo != 8'd0;
+-    wire        rf_req   = (DC_REFILL != 0) && rf_has_todo != 4'd0;
++    wire        rf_req   = 1'b0 && rf_has_todo != 4'd0;
 
 == rf_asked_twice: a load asks the bus for a word that is on its way with a refill
--    wire          rf_coming = d_pword[29:3] == rf_line && rf_keep[d_pword[2:0]];
-+    wire          rf_coming = 1'b0 && d_pword[29:3] == rf_line && rf_keep[d_pword[2:0]];
+-    wire          rf_coming = (rf_dm[0] && rf_keep[0][d_pword[2:0]]) || (rf_dm[1] && rf_keep[1][d_pword[2:0]]) ||
++    wire          rf_coming = 1'b0 && (rf_dm[0] && rf_keep[0][d_pword[2:0]]) || 1'b0 && (rf_dm[1] && rf_keep[1][d_pword[2:0]]) ||
 
 # ------------------------------- the fetch unit's requests one behind the other
 # (docs/OOO.md, "The refill of a line"; twenty-second run.) fp_never
@@ -708,6 +708,50 @@
 -    wire idle = (PIPE != 0) ? pn < 4'd7 : (!pending || rsp_valid);
 +    wire idle = (1'b0) ? pn < 4'd7 : (!pending || rsp_valid);
 
+# --------------------------------------------- several refills at a time
+# (docs/OOO.md, "Several refills at a time"; twenty-second run, on the
+# branch claude/wip-ooo-fills.) fl_no_store_fill, fl_store_does_not_wait
+# and fl_one change no result and are the budgets' to catch.
+
+== fl_wrong_buffer: a refill's answer is taken for the buffer that asks next, not its own
+-    wire [1:0]  rf_rsp_fb  = oq_fb[oq_h];
++    wire [1:0]  rf_rsp_fb  = rf_sel;
+
+== fl_reuses_busy: a fill buffer whose reads are still on their way is given to another line
+-    wire [3:0]  rf_idle  = ~rf_busy & ((4'd1 << NF) - 4'd1);
++    wire [3:0]  rf_idle  = ~rf_has_todo & ((4'd1 << NF) - 4'd1);
+
+== fl_parked_forever: a load is set aside in the cycle the last thing that would wake it happens
+-    wire m_park   = m_miss && (rf_coming || rf_start_all) && !rf_wake;
++    wire m_park   = m_miss && (rf_coming || rf_start_all);
+
+== fl_write_does_not_wake: a load set aside for a word is not woken when a store to that word gives the word up
+-    wire          rf_wake  = rf_rsp || dcw_en || (hd_rsp && dl_rsp_err);
++    wire          rf_wake  = rf_rsp || (hd_rsp && dl_rsp_err);
+
+== fl_held_buffer_lost: a refill's read that the bus did not take at once is counted for the first buffer
+-                held_fb    <= rf_sel;
++                held_fb    <= 2'd0;
+
+== fl_store_fill_any_address: a store's line is fetched whatever its address is
+-    assign rf_start_st  = rf_ok && (DC_STFILL != 0) && (SB != 0) && m_store && m_easy && dc_lwv == 8'd0;
++    assign rf_start_st  = rf_ok && (DC_STFILL != 0) && (SB != 0) && m_store && dc_lwv == 8'd0;
+
+== fl_store_waits_forever: a store waits for its line although nothing of it is on its way any more
+-    wire [3:0]  rf_busy     = rf_has_todo | {rf_out[3] != 4'd0, rf_out[2] != 4'd0, rf_out[1] != 4'd0, rf_out[0] != 4'd0};
++    wire [3:0]  rf_busy     = rf_has_todo | {rf_out[3] != 4'd0, rf_out[2] != 4'd0, rf_out[1] != 4'd0, rf_out[0] != 4'd0} | rf_fresh;
+
+== fl_no_store_fill: no line is fetched for a store
+-    assign rf_start_st  = rf_ok && (DC_STFILL != 0) && (SB != 0) && m_store && m_easy && dc_lwv == 8'd0;
++    assign rf_start_st  = 1'b0 && (DC_STFILL != 0) && (SB != 0) && m_store && m_easy && dc_lwv == 8'd0;
+
+== fl_store_does_not_wait: a store whose line is on its way is written to the bus at the head all the same
+-    wire        h_rf_wait = (SB != 0) && h_memop && h_known && `RF_HAS(r_pword[head][29:3]);
++    wire        h_rf_wait = 1'b0 && h_memop && h_known && `RF_HAS(r_pword[head][29:3]);
+
+== fl_one: one line is refilled at a time
+-    localparam NF = (DC_FILLS < 1) ? 1 : (DC_FILLS > 4) ? 4 : DC_FILLS;
++    localparam NF = 1;
 # (Twenty-second run.) A fault that was in the data cache since the
 # eighteenth run, found by `rsort` on a branch: tests/directed/ooo_refill.S,
 # part H, is the test for it.
