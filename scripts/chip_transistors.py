@@ -304,7 +304,11 @@ def main():
 # and gpu/rtl/gpu.v).
 MEM_RX = {
     "chip": {"RAM": r"^soc\.genblk1\.g_ram\.ram\.lane[0-3]\["},
-    "chip2": {"RAM": r"TO_BE_SET", "framebuffer": r"TO_BE_SET", "depth buffer": r"TO_BE_SET"},
+    # The second chip keeps its blocks as modules, so a block's nets carry
+    # its instance's name and a separator before their own.
+    "chip2": {"RAM": r"^soc\.genblk1\.g_ram\.ram[./\\]+lane[0-3]\[",
+              "framebuffer": r"^soc\.g_video\.video[./\\]+fb\[",
+              "depth buffer": r"^soc\.gpu[./\\]+zmem\["},
 }
 
 if __name__ == "__main__":
