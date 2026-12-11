@@ -4,6 +4,258 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-11 - twenty-second scheduled run: NOTHING OF IT IS ON `claude/dev` (the gate did not finish; the work is on `claude/wip-ooo-icpipe`): both caches fetch whole lines (`memcpy` with memory at thirty cycles: 139,783 cycles to 35,385); a fault in the data cache that has been on `claude/dev` since the eighteenth run found, and mended on the branch; on branches, not gated: several refills at a time, a store's line fetched, a stride prefetcher, and random programs that would have found the fault
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
+done.** `REQUESTS.md` is empty (nothing was in it). **Nothing has been
+on a board or a monitor.**
+
+Read these first:
+
+**0. `claude/dev` is as the twenty-first run left it, plus this entry
+and the README's status. The fault of item 1 is therefore still in
+`claude/dev`.** Everything below is on the branch
+`claude/wip-ooo-icpipe` (commit `d965aed` is the tree the gate ran on;
+two later commits change only `tests/ooo_mutants.txt` and documents).
+Why: item 6. The gate passed every target up to `board-test` on that
+tree and then stopped at `formal` for a reason of the machine's, with
+35 minutes of the run left and thirteen targets not run; and four of
+the new injected bugs survive (item 3). The rule is that `claude/dev`
+always passes `make check`, so I did not merge. **The next run: gate
+that branch in the main checkout and merge it** (Next, 1). Where the
+items below say "now" or "`claude/dev`", read "on that branch".
+
+**1. A fault in the out-of-order core's data cache, there since the
+eighteenth run (2026-12-08 or so), is mended.** The cache is
+direct-mapped; two addresses 16 KiB apart share a line. If a read's
+answer for one address took the line in the very cycle a store changed
+a word the cache held of the other address, at the same place in the
+line, the line got the new address and its word there the store's
+data: the next load of that word was handed another address's store.
+`rtl_ooo/ooo_dcache.v` now leaves the cache alone for such a write
+(`w_gone`); memory has it, as always.
+
+- How it was found: not by a test. On the branch with several refills
+  (item 4) `rsort` stopped with a store to an address that was not
+  memory; a copy of the core with a shadow of memory as the retired
+  stores left it, compared with every word the cache handed out, gave
+  the cycle and the word, and the events on that line of the cache gave
+  the two statements. (The checker was not kept: it lives in the core's
+  module and reads 4 MiB of shadow. It would be worth having in the
+  testbench; see Next.)
+- The test: `tests/directed/ooo_refill.S`, part H (60 cases). **With
+  the fix taken out it fails on the default build with no wait states**
+  (the load is handed `0x00008d18`, the store's data, where memory has
+  `0x4e004104`); with it, it passes. The injected bug
+  `d_evicted_write_lands` is the old behaviour.
+- **What it means for what was reported before: every figure and every
+  pass of the out-of-order core since the eighteenth run was with this
+  fault in the core.** The official tests, the random programs, the
+  benchmarks (which verify their results), the operating system and
+  Linux never showed it. I do not know whether any of them ever met it.
+
+**2. Both caches fetch whole lines now** (`docs/OOO.md`, "The refill of
+a line"; `OOO_DC_REFILL`, `OOO_IC_PIPE`).
+
+- The data cache: a load that misses brings the other seven words of
+  its line, as reads nobody waits for, one whenever the bus is free,
+  without waiting for each answer (the memory model takes a request a
+  cycle). An answer is kept only if no write to its word was seen since
+  the refill began. A load whose word is on its way waits for it. One
+  line at a time.
+- The fetch unit: it already fetched a line at a miss, one request at a
+  time; now the requests follow each other, up to seven under way.
+  Answers that come after a predicted jump sent the unit elsewhere
+  still go into the cache; after a flush they do not.
+- **The bus itself still has one request at a time** (the testbench's
+  rule, unchanged, on both buses). What is under way together is so in
+  the memory model. The testbench was not changed: a refill's reads
+  carry the mark a speculative load's read has.
+
+Figures (`make ooo-bench`, `make ooo-bench-lat LAT=9`, `LAT=29`;
+simulation, per clock cycle, iterative multiplier; the tree that is now
+`claude/dev`):
+
+| the memory answers after | Dhrystone, cycles a run | DMIPS/MHz | CoreMark, cycles an iteration | per MHz | `memcpy`, cycles | `vvadd` | `rsort` | `qsort` | `towers` |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 cycle (the SoC's memory) | 176.8 | 3.220 | 175,725 | 5.691 | 9,577 | 1,049 | 66,281 | 72,091 | 2,844 |
+| 4 cycles | 177.0 | 3.216 | 175,729 | 5.691 | 10,604 | 1,249 | 69,152 | 72,938 | 2,946 |
+| 10 cycles | 177.7 | 3.203 | 175,741 | 5.690 | 15,165 | 1,979 | 76,755 | 74,812 | 3,257 |
+| 30 cycles | 180.3 | 3.157 | 175,825 | 5.687 | 35,385 | 5,019 | 109,090 | 81,877 | 4,593 |
+| 30 cycles, before this run | 194.4 | 2.928 | 176,085 | 5.679 | 139,783 | 20,288 | 235,840 | 138,033 | 10,295 |
+
+(Measured before the data cache's fix went in. The gate's `ooo-bench` ran on the mended tree and passed the budgets, which are these figures + 2%; the operating system's 21 kernel tests there: 15,809,322 clock cycles, 15,826,927 before.)
+One figure is worse than before: `qsort` on the ideal memory, 71,788
+to 72,091 (0.4%); not looked into. `memcpy` at thirty cycles is still
+3.7 times what it is on the ideal memory: a line costs the latency
+once, one line is fetched at a time, a store to a line the cache has
+nothing of waits for its write, and nothing fetches ahead. Item 4 is
+about that. The README has the tables and the two new rows of "what
+each technique gained"; no row is called the headline (your ruling).
+
+**3. Injected bugs: 145 now** (129, and 7 for the data cache's refill,
+`rf_*`; 8 for the fetch unit's requests, `fp_*`; 1 for the fault of
+item 1). The fragments of ten older ones moved with the code and were
+rewritten to mean what they meant. **Two of the eight `rf_*` I first
+wrote were not bugs**, and the runner took both through every check
+without a failure before I saw why: one left out a term that is
+caution and not need (a store written in the cycle a refill begins is
+on the bus before the refill's reads, so they bring the new word), and
+is taken out, with the reason in the file; the other changed when a
+request is valid and not which one is made, so nothing changed, and is
+written again as what its name says.
+
+- Through the runner (`--ooo --first -j 2`, the unchanged core passing
+  every check first; on the tree with the data cache's refill, before
+  the fetch unit's change and the fix; beside two other heavy jobs):
+  the 8 rewritten older ones of that tree and 4 of the `rf_*`, **12 of
+  12 caught** (isa: 4; directed: 4; stall: 3; memlat: 1). Then the two
+  that were not bugs, at which I stopped it.
+- By hand (a script that applies one to a copy of the final tree and
+  runs `isa`, `directed-verilator`, `stall-verilator`, `ooo-memlat`,
+  `ooo-bench`, or for `s_*` `smode-verilator` and its stall run, until
+  one fails; no baseline of its own, the gate being that): the 8
+  `fp_*`. **4 caught** (`fp_kills_one`: memlat; `fp_bus_two_requests`:
+  stall, by the testbench's rule; `s_fp_fault_overtakes`: smode;
+  `fp_never`: the budgets at latency 3, `towers` 3,595 against 3,004).
+  **4 SURVIVE: `fp_flushed_word_kept`, `fp_no_room`,
+  `fp_back_to_lookups_early`, `s_fp_pmp_newest_word`.** These are
+  holes in the tests of the fetch unit's requests, not yet looked at:
+  each needs a test (a flush with words of the old path on their way at
+  a latency; the buffer full with requests under way; PMP ending
+  inside a line of code in the supervisor build), or to be shown not to
+  be a bug as two of mine were. **This alone would keep the fetch
+  unit's change from being called done.**
+- `d_evicted_write_lands`: by hand, fails `ooo_refill` (item 1).
+- Not run at all: `rf_overtakes_buffer` as rewritten, `rf_never`,
+  `rf_asked_twice` (the last two change only cycles).
+
+- **Not done: the runner over the 105 older ones** (the twenty-first
+  run's item; still open), and over the ones above on the final tree.
+
+**4. On the branch `claude/wip-ooo-fills`, measured, not through the
+gate** (`docs/OOO.md` there, "Several refills at a time"). It has the
+tree of item 2 and on top of it:
+
+- up to four lines fetched at a time (fill buffers);
+- a load that misses while another load's read is on the bus has its
+  line fetched instead of waiting, and loads whose word is on its way
+  are set aside in the issue queue instead of holding the memory port;
+- a store's line fetched when its address is known, so that the store
+  goes into the store buffer when it retires;
+- a stride prefetcher (16 entries by the instruction's address; the
+  line sixteen steps ahead, in the same page).
+
+| cycles | `claude/dev` now, ideal memory | the branch | `claude/dev` now, memory at thirty cycles | the branch |
+|---|---|---|---|---|
+| `memcpy` | 9,577 | 8,907 | 35,385 | 21,383 |
+| `vvadd` | 1,049 | 1,065 | 5,019 | 2,327 |
+| `rsort` | 66,281 | 66,497 | 109,090 | 94,613 |
+| `qsort` | 72,091 | 71,460 | 81,877 | 73,940 |
+| `median` | 2,508 | 2,484 | 5,050 | 3,466 |
+
+(The branch's thirty-cycle column was measured before the data cache's
+fix was merged into it; the ideal column after.) **What it has passed:
+the official, directed and random tests on Verilator with and without
+wait states, and the benchmarks at those two latencies. Nothing else:
+not Icarus, not the supervisor build, not the operating system.** Its
+ten injected bugs (`fl_*`) have not been run, the prefetcher has no
+test and no injected bugs of its own, and `ooo_refill.S` there has
+parts for the fill buffers and the store's line (E to G). `vvadd` and
+`rsort` are a little worse on the ideal memory with it.
+
+**5. Random programs that would have found the fault of item 1, on the
+branch `claude/wip-random-alias`, not gated.** The random programs use
+4 KiB of data, so no two of their addresses ever share a line of a 16
+KiB cache: that is why 200 seeds a build, on every build, never showed
+the fault. On the branch `scripts/gen_random.py` has a second region
+16 KiB behind the first, a few words used in both, and a sequence (a
+word of the first read and stored to, the word at the same place of
+the second loaded right behind, twice). **With the old fault injected,
+22 of 200 seeds fail on the out-of-order core (11 with wait states); on
+the mended core all 200 pass.** A second region and the few words
+alone, without the sequence, caught nothing (200 of 200 with the fault
+in). It changes every seed's program, for the pipeline too, so it
+needs the whole gate (the coverage check, Icarus, every build's random
+runs) before it can go in; none of that is done.
+
+**6. The gate.** **Not passed: it did not finish.** `make check` on
+commit `d965aed`, one invocation, alone but for the by-hand injected
+bugs at low priority, 13:26 to 15:06 UTC: `lint mutants-apply ooo` (all
+nine parts) `isa-ref isa isa-iverilog directed random coverage stall
+mulslow norvc smode soc-test video-test demo-quick bench board-test`
+passed. Then `formal` stopped at once: `build/formal/riscv-formal is
+not riscv-formal at c992aa6...; run scripts/setup.sh`. I ran the gate
+in a second checkout (`git worktree`), and `scripts/setup.sh` had put
+riscv-formal into the first one's `build/`. That is my mistake, not a
+failure of the design; the twenty-first run's checkouts must have had
+it. **Not run on this tree: `formal board-gate january-test gpu-test
+gpu-soc-test os-check web-test linux-boot board-demo chip
+chip-layout-selftest cc-test cc-rtl`.** None of them reads `rtl_ooo/`,
+and the only other files the branch changes are
+`tests/directed/ooo_refill.S` (which the pipeline's directed runs took,
+and passed), `tests/ooo_mutants.txt`, the out-of-order rows of
+`tests/perf_budget.txt` and documents; but they were not run, and I
+have no gate on arrival to point to either (item 7).
+
+**7. During the run** I stopped two gates of my own before they were
+done. The gate on arrival (started 12:17 UTC in a second checkout) had
+passed `lint`, `mutants-apply` and, of `make ooo`, everything up to the
+supervisor build's random paging programs on Icarus, nothing failed,
+when I stopped it at 13:02 to give the machine to the gate on the
+changed tree. That one (the tree of item 2 without the fix of item 1)
+was 42 minutes in, nothing failed, when the fault of item 1 was found;
+I stopped it, mended the fault and started the gate of item 5 on the
+mended tree. Three heavy jobs beside each other on four processors was
+my doing and cost the first two gates; the nineteenth and twenty-first
+runs said the same of themselves.
+
+### What was done
+
+- `rtl_ooo/rv32_core.v`: the refill of a data cache line (`rf_*`,
+  `B_RF`, `oq_rf`/`oq_off`), `OOO_DC_REFILL`; the instruction bus held
+  to one request at a time in the core (`ip_wait`), a queue of the
+  physical words of fetches under way for PMP (`ipq`), a failed
+  fetch's answer held back while real ones are on their way;
+  `OOO_IC_PIPE`.
+- `rtl_ooo/ooo_fetch.v`: requests under way together (`pq_*`).
+- `rtl_ooo/ooo_dcache.v`: the fix (`w_gone`); the line's valid bits
+  given out (`l_wv`).
+- `tests/directed/ooo_refill.S` (new; the pipeline runs it too, as
+  loads and stores): 232 lines' worth of stores around a refill, a
+  line where no memory is, and part H.
+- `tests/ooo_mutants.txt`: 17 new, 10 rewritten.
+- `tests/perf_budget.txt`: the out-of-order core's rows lowered to what
+  it takes now (+2%; `returns` +0.5% as before).
+- `docs/OOO.md` ("The refill of a line", the fault under "The data
+  cache", "Figures", "X4: the plan", the testbench section), README,
+  ROADMAP.
+- Branches: `claude/wip-ooo-fills` (item 4). `claude/wip-ooo-refill`
+  and `claude/wip-ooo-icpipe` are this run's steps on the way and are
+  behind it: `claude/wip-ooo-icpipe` contains both.
+
+### Next
+
+1. **`claude/wip-ooo-icpipe` through `make check` in the main
+   checkout (or with `build/formal` linked into the other), one gate,
+   nothing beside it; tests for the four surviving `fp_*`; then merge.**
+   This comes before everything else: the fix of item 1 is in it.
+1b. **`claude/wip-ooo-fills` through the gate**: its injected bugs
+   through the runner, a test and injected bugs for the prefetcher, the
+   supervisor build and the operating system on it, budgets, then
+   merge. Then the second-level cache, and with it the headline row.
+2. **The shadow of memory as a check in the testbench** (what found
+   item 1): every word the data cache hands a load compared with
+   memory as the retired stores left it. It says where and when; the
+   trace comparison only says that a load that retired had a wrong
+   value, and only if a program makes the case (item 5).
+3. The runner over the injected bugs not run on this tree (item 3),
+   alone on the machine.
+4. Gate and merge `claude/wip-random-alias` (item 5) and
+   `claude/wip-uart-pause` (the twenty-first run's item, untouched in
+   this run).
+5. A branch target buffer; a second load a cycle.
+
 ## 2026-12-11 - twenty-first scheduled run: the twentieth run's work found on a branch and merged (a store buffer, a fault in the fetch unit mended, the group renamed past a branch): Dhrystone 3.2 DMIPS/MHz, 2.9 with memory at thirty cycles; the backup builder's three requests answered (Linux loses typed bytes to the testbench's typing rate, not to the core)
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
