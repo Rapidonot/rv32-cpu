@@ -472,11 +472,8 @@ requests (`fp_*`, two of them in the supervisor build's part);
 
 ### Several refills at a time
 
-*(Twenty-second run. **On the branch `claude/wip-ooo-fills`, not on
-`claude/dev`: it has passed the official, directed and random tests on
-Verilator with and without wait states and nothing else. Its injected
-bugs have not been run. The next run takes it through the gate or says
-why not.**)*
+*(Twenty-second run; its injected bugs run in the twenty-fourth: "The
+prefetcher", below.)*
 
 Three things on top of "The refill of a line", which fetched one line
 at a time and only behind a load's own read:
@@ -534,7 +531,7 @@ Tests: `tests/directed/ooo_refill.S`, parts E to G (misses in six lines
 one behind the other with stores into them; stores of words, bytes and
 halves to lines nothing has touched, behind a divide and not, and to a
 line where no memory is; a load on a mispredicted path whose line the
-right path stores into). Ten injected bugs (`fl_*`), **not yet run**.
+right path stores into). Ten injected bugs (`fl_*`): 8 caught, 2 survive ("The prefetcher").
 
 ### The prefetcher
 
@@ -629,7 +626,21 @@ change, and two instructions sharing an entry) and
 `tests/directed/smode_prefetch.S` (machine mode with MPRV over eight
 virtual pages that are eight physical pages in another order). Three
 injected bugs (`pf_never`, `pf_loads_one_word`, `s_pf_virtual_page`):
-PF_MUTANTS
+through the runner in the twenty-fourth run (beside the gate, on the
+tree before the two tests were shortened to fit the directed tests'
+100,000 cycles) the ten `fl_*` and `pf_never`: 9 caught (2 by directed
+tests, 2 with wait states, 1 by the random programs, 4 by the budgets,
+`pf_never` among them), **2 survive: `fl_no_store_fill` and
+`fl_store_does_not_wait`**. With the prefetcher there, a core that
+fetches no line for a store is *faster* on the SoC's memory (`memcpy`
+8,907 to 8,743, `vvadd` 1,065 to 996, `rsort` 66,497 to 66,198) and
+mixed at thirty cycles (`memcpy` 21,383 to 20,547, `rsort` 94,613 to
+98,049, `median` 3,466 to 3,514): no budget without a latency of
+thirty can see a loss. The budgets at thirty cycles behind the second
+level (`ooo-l2`, `rsort` + 0.5%) should; **not tried through the
+runner**, and whether `OOO_DC_STFILL` stays on is open.
+`s_pf_virtual_page` by hand: `smode_prefetch` fails with it (a read
+marked speculative at `0x00400bc0`). `pf_loads_one_word`: not run.
 
 Two things that look like bugs and are not, so that nobody injects
 them: leaving out the test of the page while the line is still put
@@ -755,7 +766,11 @@ core with it (memory after ten cycles): the official tests on both
 simulators, the directed and random tests with and without wait
 states, and the supervisor build the same way. The benchmarks at
 thirty cycles with it are in `make ooo-bench` with budgets of their
-own (`ooo-l2`). Eleven injected bugs (`l2_*`): L2_MUTANTS
+own (`ooo-l2`). Eleven injected bugs (`l2_*`): with each of the ten in
+the cache's own files `tb/tb_l2.v` fails (tried one by one with a
+script that applies the fragment and runs the testbench on Icarus; not
+through the runner); `l2_core_never_asks`, in the core, has not been
+tried.
 
 Three things that look like bugs and are not: a line that both sides'
 answers, or an answer and a write, change in one cycle (the code lets
