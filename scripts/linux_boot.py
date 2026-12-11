@@ -17,7 +17,8 @@ Checked on each:
     timestamps written [<t>], equals linux/tests/session.expected.
 --update writes session.expected from the reference model's run instead.
 --on ooo runs the out-of-order core (OOO=1) in the same SoC instead, built
-in build/linux_ooo (not part of make linux-boot: REQUESTS.md, 1).
+in build/linux_ooo, with the session typed at the board's rate
+(+uart_pause=2300; not part of make linux-boot).
 """
 import argparse
 import re
@@ -45,7 +46,12 @@ def run(on, hexf, typed, timeout):
     if on == "ref":
         cmd = [linux_build.BUILD / "ref/rv32_ref", "+soc=1", "+smode=1", f"+ram={linux_build.RAM_BYTES}"] + args
     elif on == "ooo":
-        cmd = [OOO_OUT / "sim_soc/Vtb_soc"] + args
+        # Typed at the board's rate, a character every 2,340 clock cycles,
+        # not every 340 as the testbench types otherwise: OpenSBI's receive
+        # interrupt takes 293 cycles on this core (157 to its read of the
+        # byte), so any SBI call under way when a character arrives loses
+        # the next one at the faster rate (docs/OOO.md, "Linux").
+        cmd = [OOO_OUT / "sim_soc/Vtb_soc"] + args + ["+uart_pause=2300"]
     else:
         cmd = [OUT / "sim_soc/Vtb_soc"] + args
     r = subprocess.run([str(c) for c in cmd], capture_output=True, timeout=timeout)

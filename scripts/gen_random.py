@@ -77,6 +77,8 @@ WORD_CORNERS = [0, 1, 0xffffffff, 0x80000000, 0x7fffffff, 0x55555555,
                 0xaaaaaaaa, 0xfffffffe, 0x80000001, 0x0000ffff, 0xffff0000,
                 0x000000ff, 0x00008000, 0x00000800, 0xfffff800]
 DATA_BYTES = 4096
+FAR_BYTES = 16384       # how far behind rnd_data the second region lies
+HOT = [0x7c0, 0x7c4, 0x7dc, 0x7e0]      # places used in both regions (mem())
 
 R_OPS = ["add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra", "or", "and"]
 I_OPS = ["addi", "slti", "sltiu", "xori", "ori", "andi"]
@@ -218,8 +220,33 @@ class Gen:
         else:
             self.emit(f"{op} {self.dst()}, {self.src()}, {self.src()}")
 
+    def alias(self):
+        """A word of the first region read, stored to, and the word at the
+        same place of the second region loaded right behind the store,
+        twice: in a cache where the two share a line, the second
+        region's word arrives while the store is being written."""
+        hot = self.r.choice(HOT)
+        def at(region, text):
+            base = self.dst(allow_zero=False)
+            self.emit(f"la {base}, {region} + {hot}")
+            self.budget -= 1
+            self.emit(text.format(base=base))
+        at("rnd_data", "lw %s, 0({base})" % self.dst())
+        for _ in range(self.r.randint(0, 3)):
+            self.arith()
+        at("rnd_data", "sw %s, 0({base})" % self.src())
+        for _ in range(self.r.randint(0, 2)):
+            self.arith()
+        at("rnd_far", "lw %s, 0({base})" % self.dst())
+        for _ in range(self.r.randint(0, 3)):
+            self.arith()
+        at("rnd_far", "lw %s, 0({base})" % self.dst())
+
     def mem(self):
         """A load or store through a base register set up just before it."""
+        if self.r.random() < 0.06:
+            self.alias()
+            return
         base = self.dst(allow_zero=False)
         store = self.r.random() < 0.5
         op, size = self.r.choice(STORES if store else LOADS)
@@ -231,7 +258,20 @@ class Gen:
             target = self.r.choice(self.pmp_edges) + self.r.randint(-5, 4)
             target = min(max(target, 0), DATA_BYTES - 4)
         off = self.imm12()
-        self.emit(f"la {base}, rnd_data + {target - off}")   # auipc + addi
+        # A second region lies FAR_BYTES behind the first: in a
+        # direct-mapped cache of that size or a power of two smaller the
+        # two share lines, and a program that uses the same place in both
+        # makes them take a line from each other. One access in three
+        # goes to one of a few words (HOT) in one region or the other,
+        # so that such pairs meet within a few instructions. (No PMP
+        # entry of the program covers the second region.)
+        region = "rnd_data"
+        if self.r.random() < 0.33:
+            target = self.r.choice(HOT) + (target % 4 if size < 4 else 0)
+            target -= target % size
+            if self.r.random() < 0.5:
+                region = "rnd_far"
+        self.emit(f"la {base}, {region} + {target - off}")   # auipc + addi
         self.budget -= 1
         if store:
             self.emit(f"{op} {self.src()}, {off}({base})")
@@ -978,6 +1018,11 @@ class Gen:
         # program ever covers: accesses here always succeed (hazard()).
         out.append("rnd_scratch:")
         for _ in range(16):
+            out.append(f"        .word {self.word():#010x}")
+        # The second region (mem()): as large as the first.
+        out.append(f"        .space {FAR_BYTES - DATA_BYTES - 64}")
+        out.append("rnd_far:")
+        for _ in range(DATA_BYTES // 4):
             out.append(f"        .word {self.word():#010x}")
         return "\n".join(out) + "\n"
 

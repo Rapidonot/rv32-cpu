@@ -161,7 +161,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-memlat ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-memlat ooo-smode-memlat ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -560,6 +560,7 @@ ooo:
 	$(OOO_MAKE) ooo-rob64
 	$(OOO_MAKE) ooo-late
 	$(OOO_MAKE) ooo-memlat
+	$(OOO_MAKE) ooo-smode-memlat
 	$(OOO_MAKE) soc-test
 	$(OOO_MAKE) ooo-bench
 	$(OOO_MAKE) ooo-os
@@ -606,6 +607,18 @@ ooo-memlat:
 		tb/tb_memlat.v $(OOO_DIR)/ooo_memlat.v > $(BUILD)/memlat_unit/verilate.log 2>&1 || (cat $(BUILD)/memlat_unit/verilate.log; exit 1)
 	$(BUILD)/memlat_unit/verilator/Vtb_memlat > $(BUILD)/memlat_unit/verilator.log; grep "^MEMLAT" $(BUILD)/memlat_unit/verilator.log; grep -q "^MEMLAT PASS" $(BUILD)/memlat_unit/verilator.log
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/memlat VEXTRA=-DOOO_MEM_LAT=3 IVTOP=-DOOO_MEM_LAT=3 isa isa-iverilog directed-verilator random-verilator stall-verilator
+
+# The supervisor build with every answer three cycles later. Only with a
+# latency are several fetches under way at a time, and only the
+# supervisor build has what judges each of them by its own address (PMP
+# on the physical word, the faults of translation held back behind real
+# answers): the injected bug s_fp_pmp_newest_word survives the
+# supervisor build on the ideal memory and the default build with a
+# latency, and fails three directed tests here.
+# (Called with OOO=1, by the above and by scripts/run_mutants.py.)
+ooo-smode-memlat:
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/smode_lat3 SMODE=1 VEXTRA="-GSUPERVISOR=1 -DOOO_MEM_LAT=3" \
+		isa directed-verilator random-paging-verilator stall-verilator
 
 # (Called with OOO=1, by the above.)
 ooo-bench: sim-soc

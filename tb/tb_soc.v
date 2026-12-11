@@ -12,7 +12,12 @@
 // It can also type: +uart_in=<text> is what a user at the terminal would
 // enter, lines separated by '|'. Each time the program sends the prompt
 // character '>', the next line is sent to the SoC's receiver, followed by a
-// newline, with pauses of 300 clock cycles between characters. A line that
+// newline, with pauses of 300 clock cycles between characters
+// (+uart_pause=<n> for another pause: the UART here is ten times faster
+// than the board's, so that a typed character arrives every 340 cycles; a
+// system that needs most of that to take one character has no room for
+// anything else, and 2300 types at the rate of 115,200 baud on the 27 MHz
+// board, a character every 2,340 cycles). A line that
 // starts with '!' is sent without pauses (the '!' itself is not sent), to
 // show what happens when the program does not keep up. The character after
 // a '~' is sent with a low stop bit, a framing error (the '~' is not sent).
@@ -233,6 +238,7 @@ module tb_soc (
         in_pos = 0;
         if (!$value$plusargs("uart_idle=%d", idle_n)) idle_n = 0;
         if (!$value$plusargs("uart_idle_unasked=%d", idle_unasked)) idle_unasked = idle_n;
+        if (!$value$plusargs("uart_pause=%d", pause_n)) pause_n = 300;
         prompts = ">";
         if ($value$plusargs("uart_prompt=%s", prompts)) begin end
     end
@@ -250,6 +256,7 @@ module tb_soc (
     reg  [7:0]      ch;
     integer         idle_n;         // +uart_idle, 0: lines are typed at once on '>'
     integer         idle_unasked;   // +uart_idle_unasked
+    integer         pause_n;        // +uart_pause: clock cycles between typed characters
     reg  [8*8-1:0]  prompts;        // +uart_prompt
     reg             armed;          // a prompt was the last thing sent
     reg             sent_other;     // the monitor saw a character that is neither prompt nor space
@@ -297,7 +304,7 @@ module tb_soc (
                     tx_left <= tx_left - 4'd1;
                     if (tx_left == 4'd1) begin
                         uart_rx <= 1'b1;
-                        pause   <= burst ? 16'd0 : 16'd300;
+                        pause   <= burst ? 16'd0 : pause_n[15:0];
                     end
                 end else begin
                     tx_cnt <= tx_cnt - 16'd1;
