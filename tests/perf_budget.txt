@@ -9,6 +9,7 @@
 #         ooo      the out-of-order core (rtl_ooo/, 'make ooo'), iterative multiplier, rv32im code
 #         ooo-fast the same with the single-cycle multiplier
 #         ooo-lat3 as ooo, with every memory answer three cycles later (the memory model)
+#         ooo-l2   as ooo, with memory answering after 30 cycles and the second-level cache (4 cycles)
 # cycles: Dhrystone: the 500 timed runs; CoreMark: its "Total ticks" (100
 #         iterations); the others: their measured region.
 #
@@ -115,3 +116,18 @@ ooo-lat3 memcpy           9117   # measured 8939
 ooo-lat3 spmv           521851   # measured 511619
 ooo-lat3 calls         176669   # measured 173205
 ooo-lat3 returns        166676   # measured 165847; +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it
+
+# The out-of-order core behind its second-level cache (OOO_L2=1), memory
+# answering after thirty cycles (OOO_MEM_LAT=29); twenty-fourth run.
+ooo-l2   dhrystone       91886   # measured 90085
+ooo-l2   coremark     17933513   # measured 17581876
+ooo-l2   median           3535   # measured 3466
+ooo-l2   multiply         8647   # measured 8478
+ooo-l2   qsort           75395   # measured 73917
+ooo-l2   rsort           92996   # measured 92534; +0.5%, not 2: without the second level it takes 94613 (2.2% more), and nothing else here notices if the core stops asking it
+ooo-l2   towers           4685   # measured 4594
+ooo-l2   vvadd            2373   # measured 2327
+ooo-l2   memcpy          21810   # measured 21383
+ooo-l2   spmv           560276   # measured 549291
+ooo-l2   calls          177231   # measured 173756
+ooo-l2   returns        169537   # measured 166213

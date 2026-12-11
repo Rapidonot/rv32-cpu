@@ -166,7 +166,7 @@
 +    wire        bus_free = 1'b1;
 
 == o_bus_request_changes: a request that was not accepted is not held
--            held <= dbus_req_valid && !dbus_req_ready;
+-            held <= dq_valid && !dq_ready;
 +            held <= 1'b0;
 
 == o_bus_answer_misrouted: every answer on the bus is taken for the retiring instruction's
@@ -192,8 +192,8 @@
 +                        resv_valid <= 1'b0;
 
 == o_amo_returns_new: an AMO returns what the second answer on the bus carries
--    wire [31:0] load_lo  = (hs == HS_W2) ? first_rdata : dl_rsp_rdata;
-+    wire [31:0] load_lo  = dl_rsp_rdata;
+-    wire [31:0] load_lo  = (hs == HS_W2) ? first_rdata : da_rsp_rdata;
++    wire [31:0] load_lo  = da_rsp_rdata;
 
 == o_operand_not_reported: the retire port reports zero for the first source register
 -                wb_rs1v <= h_a;
@@ -466,11 +466,11 @@
 +    assign l_hit  = 1'b0;
 
 == d_error_kept: a write answered with an error leaves the cache as it is
--                .clear   (hd_rsp && dl_rsp_err),
+-                .clear   (hd_rsp && da_rsp_err),
 +                .clear   (1'b0),
 
 == d_fill_error: the answer to a read is kept even if it is an error
--    assign      dc_fill = sp_rsp && !dl_rsp_err && !ld_stale;
+-    assign      dc_fill = sp_rsp && !da_rsp_err && !ld_stale;
 +    assign      dc_fill = sp_rsp && !ld_stale;
 
 == d_fill_wrong_word: a read's answer is kept under the address being looked up when it arrives
@@ -586,16 +586,16 @@
 +    wire [2:0]  pick     = (own_req && hd_req) ? B_HEAD : sb_req ? B_SB : !own_req ? B_RF : mmu_req_valid ? B_PTW : B_SPEC;
 
 == sb_stale_fill: the answer to a read that a buffered store has overtaken is kept in the cache
--    assign      dc_fill = sp_rsp && !dl_rsp_err && !ld_stale;
-+    assign      dc_fill = sp_rsp && !dl_rsp_err;
+-    assign      dc_fill = sp_rsp && !da_rsp_err && !ld_stale;
++    assign      dc_fill = sp_rsp && !da_rsp_err;
 
 == sb_fencei_does_not_wait: FENCE.I retires while stores before it are still in the buffer
 -    wire h_simple_go = h_simple && !(r_fencei[head] && !sb_quiet);
 +    wire h_simple_go = h_simple;
 
 == sb_answer_taken_for_another: the answer to a buffered store's write is taken for the answer somebody waits for
--    wire        rsp_n    = dl_rsp_valid && !oq_sb[oq_h];     // an answer somebody waits for
-+    wire        rsp_n    = dl_rsp_valid;
+-    wire        rsp_n    = da_rsp_valid && !oq_sb[oq_h];     // an answer somebody waits for
++    wire        rsp_n    = da_rsp_valid;
 
 == sb_wrong_order: the store buffer gives the bus its newest store first
 -    assign dbus_req_wdata = held ? held_wdata : sb_req ? sb_data[sb_h] : (own_req && hd_req) ? hd_req_wdata : 32'd0;
@@ -622,7 +622,7 @@
 +                    if (1'b0 && dcw_en && dcw_word[29:3] == rf_line[i]) begin
 
 == rf_error_kept: a refill's answer is kept although memory refused the read
--    wire          rf_fill = rf_rsp && !dl_rsp_err && rf_keep[rf_rsp_fb][rf_rsp_off];
+-    wire          rf_fill = rf_rsp && !da_rsp_err && rf_keep[rf_rsp_fb][rf_rsp_off];
 +    wire          rf_fill = rf_rsp && rf_keep[rf_rsp_fb][rf_rsp_off];
 
 == rf_wrong_word: a refill's answer is kept under the word that is asked for next
@@ -726,8 +726,8 @@
 +    wire m_park   = m_miss && (rf_coming || rf_start_all);
 
 == fl_write_does_not_wake: a load set aside for a word is not woken when a store to that word gives the word up
--    wire          rf_wake  = rf_rsp || dcw_en || (hd_rsp && dl_rsp_err);
-+    wire          rf_wake  = rf_rsp || (hd_rsp && dl_rsp_err);
+-    wire          rf_wake  = rf_rsp || dcw_en || (hd_rsp && da_rsp_err);
++    wire          rf_wake  = rf_rsp || (hd_rsp && da_rsp_err);
 
 == fl_held_buffer_lost: a refill's read that the bus did not take at once is counted for the first buffer
 -                held_fb    <= rf_sel;
@@ -775,3 +775,63 @@
 == s_pf_virtual_page: the address ahead, which nothing has translated, is taken for a physical one
 -    assign        pf_line  = {d_pword[29:10], pf_ahead[11:5]};
 +    assign        pf_line  = pf_ahead[31:5];
+
+# ------------------------------------------------------- the second level
+# (docs/OOO.md, "The second level"; rtl_ooo/ooo_l2.v and ooo_l2_side.v.
+# Only builds with OOO_L2=1 have it: these are tried on `make ooo-l2`,
+# which is the cache by itself in tb/tb_l2.v and then the core with it,
+# and on the benchmarks' budgets with it.)
+
+== l2_write_missed: a write the bus accepts does not change the word the second level has
+@rtl_ooo/ooo_l2.v
+-    wire          w_do    = w_en && d_here;
++    wire          w_do    = 1'b0;
+
+== l2_old_answer_kept: an answer on its way is kept although its word was written meanwhile
+@rtl_ooo/ooo_l2_side.v
+-                    if (s_word[i] == w_word)
++                    if (1'b0)
+
+== l2_answer_in_write_cycle: an answer that arrives in the cycle of a write to its word is kept
+@rtl_ooo/ooo_l2.v
+-    wire          df_do   = up && dx_keep && !(w_en && d_word == dx_word) && !(w_do && w_line == df_line);
++    wire          df_do   = up && dx_keep && !(w_do && w_line == df_line);
+
+== l2_fetch_in_write_cycle: a fetch accepted in the cycle of a write to its word has its answer kept
+@rtl_ooo/ooo_l2.v
+-        .keep (i_fill && !i_hit && !(w_en && d_word == i_word)),
++        .keep (i_fill && !i_hit),
+
+== l2_line_keeps_others_words: a line taken by another address keeps the words it had
+@rtl_ooo/ooo_l2.v
+-                c_wv[df_line]  <= (c_tag[df_line] == df_tag ? c_wv[df_line] : 8'd0) | (8'd1 << dx_word[2:0]);
++                c_wv[df_line]  <= c_wv[df_line] | (8'd1 << dx_word[2:0]);
+
+== l2_error_kept: the word of an answer that is an error is kept
+@rtl_ooo/ooo_l2_side.v
+-    assign x_keep    = m_valid && !m_err && s_keep[m_slot];
++    assign x_keep    = m_valid && s_keep[m_slot];
+
+== l2_overtakes: memory's answer is handed on at once, also when an older request has not been answered
+@rtl_ooo/ooo_l2_side.v
+-    wire m_now = m_valid && m_slot == h;        // memory answers the oldest request of all
++    wire m_now = m_valid;
+
+== l2_hit_at_once: a read answered from the second level is answered in the next cycle, whatever L2_LAT says
+@rtl_ooo/ooo_l2_side.v
+-                s_done[t] <= hit && L2_LAT == 0;
++                s_done[t] <= hit;
+
+== l2_answers_unasked: a read the core did not offer to the second level is answered from it
+@rtl_ooo/ooo_l2.v
+-    assign        d_hit   = d_look && d_here && d_wstrb == 4'b0000;        // (a write is never answered here)
++    assign        d_hit   = d_here && d_wstrb == 4'b0000;
+
+== l2_never: nothing is ever answered from the second level
+@rtl_ooo/ooo_l2.v
+-    wire          up = z[LB];
++    wire          up = 1'b0;
+
+== l2_core_never_asks: the data side offers no read to the second level
+-                .d_look      (dq_valid && !held && (req_who == B_SPEC || req_who == B_RF) && d_plain),
++                .d_look      (1'b0),
