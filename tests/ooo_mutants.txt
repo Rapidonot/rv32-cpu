@@ -382,15 +382,15 @@
 
 == f_cache_keeps_errors: a word that could not be fetched is kept in the cache as if it had been
 @rtl_ooo/ooo_fetch.v
--    assign wr      = arriving && !rsp_err && !flush && !ic_clear;
-+    assign wr      = arriving && !flush && !ic_clear;
+-    assign wr      = pending && rsp_valid && !pq_drop[pq_h] && !rsp_err && !flush && !ic_clear;
++    assign wr      = pending && rsp_valid && !pq_drop[pq_h] && !flush && !ic_clear;
 
 # (Twentieth run.) What the fetch unit did until then; it changes no
 # result, only cycles: the budgets are what catches it (Dhrystone took
 # 117,922 cycles with it and takes 93,406 without; tests/perf_budget.txt).
 == f_jump_word_not_kept: a word out of which a jump is taken in the cycle it arrives from the bus is not kept in the cache
 @rtl_ooo/ooo_fetch.v
--    assign wr      = arriving && !rsp_err && !flush && !ic_clear;
+-    assign wr      = pending && rsp_valid && !pq_drop[pq_h] && !rsp_err && !flush && !ic_clear;
 +    assign wr      = arriving && !rsp_err && !restart && !ic_clear;
 
 == f_cache_never_cleared: FENCE.I and changes to translation and protection leave the cache as it is
@@ -648,3 +648,44 @@
 == rf_asked_twice: a load asks the bus for a word that is on its way with a refill
 -    wire          rf_coming = d_pword[29:3] == rf_line && rf_keep[d_pword[2:0]];
 +    wire          rf_coming = 1'b0 && d_pword[29:3] == rf_line && rf_keep[d_pword[2:0]];
+
+# ------------------------------- the fetch unit's requests one behind the other
+# (docs/OOO.md, "The refill of a line"; twenty-second run.) fp_never
+# changes no result and is the budgets' to catch (at a latency).
+
+== fp_kills_one: when the fetch unit is sent elsewhere only the oldest request under way is given up
+@rtl_ooo/ooo_fetch.v
+-                pq_kill   <= 8'hff;
++                pq_kill[pq_h] <= 1'b1;
+
+== fp_flushed_word_kept: a word asked for before a flush is kept in the instruction cache when its answer comes
+@rtl_ooo/ooo_fetch.v
+-            if (flush || ic_clear)
++            if (1'b0)
+
+== fp_no_room: a request is made without room in the buffer for the answers of those before it
+@rtl_ooo/ooo_fetch.v
+-    assign req_valid = !rst && filling && fill_more && !restart && idle && left + {2'd0, pl, 1'b0} <= 7'd28;
++    assign req_valid = !rst && filling && fill_more && !restart && idle && left <= 7'd28;
+
+== fp_back_to_lookups_early: the fetch unit returns to lookups at an answer while later ones of the line are still to come
+@rtl_ooo/ooo_fetch.v
+-                if (!pending_kill && !fill_more && pl == 4'd1)
++                if (!pending_kill && !fill_more)
+
+== fp_bus_two_requests: the fetch unit's request is put on the bus before the bus has answered the last one
+-    wire ip_free = !ip_wait || ibus_rsp_valid;
++    wire ip_free = 1'b1;
+
+== s_fp_fault_overtakes: a fetch that fails in translation is answered while real answers are still on their way
+-            wire f_fake    = fq_valid && !f_hold && (f_pf || f_af || f_wfault) && fq_none;
++            wire f_fake    = fq_valid && !f_hold && (f_pf || f_af || f_wfault);
+
+== s_fp_pmp_newest_word: PMP judges an answer by the address of the newest request under way, not its own
+-            wire [29:0] if_pword = ipq[ipq_h];
++            wire [29:0] if_pword = ipq[ipq_t - 3'd1];
+
+== fp_never: the fetch unit waits for each answer before it asks for the next word
+@rtl_ooo/ooo_fetch.v
+-    wire idle = (PIPE != 0) ? pn < 4'd7 : (!pending || rsp_valid);
++    wire idle = (1'b0) ? pn < 4'd7 : (!pending || rsp_valid);

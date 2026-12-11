@@ -129,6 +129,12 @@
 `ifndef OOO_DC_REFILL
 `define OOO_DC_REFILL 1
 `endif
+// 1: the fetch unit asks for the words of a line one behind the other
+// without waiting for each answer (rtl_ooo/ooo_fetch.v, PIPE); 0: one
+// request at a time.
+`ifndef OOO_IC_PIPE
+`define OOO_IC_PIPE 1
+`endif
 `ifndef OOO_EARLY
 `define OOO_EARLY 1
 `endif
@@ -191,6 +197,7 @@ module rv32_core #(
     // bus (a power of two; 0: none).
     parameter        SB = `OOO_SB,
     parameter        DC_REFILL = `OOO_DC_REFILL,
+    parameter        IC_PIPE = `OOO_IC_PIPE,
     parameter        PAST_NT = `OOO_PAST_NT,
     parameter        GH = 64,
     // Where a load may be made before it is known to retire: physical
@@ -386,7 +393,7 @@ module rv32_core #(
     wire        mmu_req_valid;
     wire [31:0] mmu_req_addr;
     wire [29:0] mmu_pmp_word;
-    wire        fq_valid, fq_ready, fr_valid, fr_err;
+    wire        fq_valid, fq_ready, fr_valid, fr_err, fq_none;
     wire [31:0] fq_addr, fr_rdata;
     wire [29:0] f_pmp_word;
     /* verilator lint_on UNUSEDSIGNAL */
@@ -405,7 +412,7 @@ module rv32_core #(
     generate
         if (OWN_FETCH != 0) begin : own_fetch
             // Four are cut from the buffer; the core takes the first.
-            ooo_fetch #(.RESET_PC(RESET_PC), .RVC(RVC), .FW(4), .IC_BITS(IC_BITS)) fetch (
+            ooo_fetch #(.RESET_PC(RESET_PC), .RVC(RVC), .FW(4), .IC_BITS(IC_BITS), .PIPE(IC_PIPE)) fetch (
                 .clk         (clk),
                 .rst         (rst),
                 .flush       (f_flush),
@@ -419,6 +426,7 @@ module rv32_core #(
                 .req_valid   (fq_valid),
                 .req_ready   (fq_ready),
                 .req_addr    (fq_addr),
+                .req_none    (fq_none),
                 .rsp_valid   (fr_valid),
                 .rsp_err     (fr_err),
                 .rsp_rdata   (fr_rdata),
@@ -435,6 +443,7 @@ module rv32_core #(
             assign id_fetch_err  = f_err[0];
             assign id_fetch_err2 = f_err2[0];
         end else begin : their_fetch
+            assign fq_none = 1'b1;      // (it never asks while it waits)
             assign f_valid = {3'd0, if_valid};
             assign f_pc    = {96'd0, id_pc};
             assign f_raw   = {96'd0, id_raw};
@@ -467,11 +476,24 @@ module rv32_core #(
         end
     endgenerate
 
+    // The instruction bus itself has one request at a time (bus rule 3),
+    // whatever the memory model behind it lets the fetch unit have under
+    // way.
+    reg  ip_wait;                       // the bus has accepted a request and not answered it
+    wire ip_free = !ip_wait || ibus_rsp_valid;
+    always @(posedge clk) begin
+        if (rst)
+            ip_wait <= 1'b0;
+        else if (ibus_req_valid && ibus_req_ready)
+            ip_wait <= 1'b1;
+        else if (ibus_rsp_valid)
+            ip_wait <= 1'b0;
+    end
     generate
         if (!S) begin : fbus_plain
-            assign ibus_req_valid = fq_valid;
+            assign ibus_req_valid = fq_valid && ip_free;
             assign ibus_req_addr  = fq_addr;
-            assign fq_ready       = ibus_req_ready;
+            assign fq_ready       = ip_free && ibus_req_ready;
             assign fr_valid       = il_rsp_valid;
             assign fr_err         = il_rsp_err || pmp_f_deny;
             assign fr_rdata       = il_rsp_rdata;
@@ -488,12 +510,19 @@ module rv32_core #(
             wire f_pf      = f_xlate && f_hit && !f_perm_ok;
             wire f_af      = f_xlate && f_hit && f_perm_ok && f_ppn[21:20] != 2'b00;
             wire f_wfault  = f_xlate && !f_hit && mmu_fault && !mmu_fault_data && mmu_fault_vpn == f_vpn;
-            wire f_fake    = fq_valid && !f_hold && (f_pf || f_af || f_wfault);
+            // (A fetch that fails here is answered in the next cycle:
+            // only when no real answer is still on its way, which would
+            // then come behind it.)
+            wire f_fake    = fq_valid && !f_hold && (f_pf || f_af || f_wfault) && fq_none;
             reg  fake_rsp, fake_pf;
-            reg  [29:0] if_pword;
+            // The physical words asked for and not yet answered, oldest
+            // first: PMP looks at the answer's.
+            reg  [29:0] ipq [0:7];
+            reg  [2:0]  ipq_h, ipq_t;
+            wire [29:0] if_pword = ipq[ipq_h];
             assign f_vpn          = fq_addr[31:12];
             assign f_walk         = fq_valid && !f_hold && f_xlate && !f_hit;
-            assign ibus_req_valid = fq_valid && !f_hold && f_ok;
+            assign ibus_req_valid = fq_valid && !f_hold && f_ok && ip_free;
             assign ibus_req_addr  = f_xlate ? {f_ppn[19:0], fq_addr[11:0]} : fq_addr;
             assign fq_ready       = f_fake || (ibus_req_valid && ibus_req_ready);
             assign fr_valid       = il_rsp_valid || fake_rsp;
@@ -504,11 +533,17 @@ module rv32_core #(
             always @(posedge clk) begin
                 if (rst) begin
                     fake_rsp <= 1'b0;
+                    ipq_h    <= 3'd0;
+                    ipq_t    <= 3'd0;
                 end else begin
                     fake_rsp <= f_fake;
                     fake_pf  <= f_pf || (f_wfault && mmu_fault_page);
-                    if (ibus_req_valid && ibus_req_ready)
-                        if_pword <= ibus_req_addr[31:2];
+                    if (ibus_req_valid && ibus_req_ready) begin
+                        ipq[ipq_t] <= ibus_req_addr[31:2];
+                        ipq_t      <= ipq_t + 3'd1;
+                    end
+                    if (il_rsp_valid)
+                        ipq_h <= ipq_h + 3'd1;
                 end
             end
         end

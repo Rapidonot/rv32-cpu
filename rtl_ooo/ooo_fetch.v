@@ -26,9 +26,12 @@
 // the words that were there go into the buffer. Lookups follow each
 // other every cycle while they hit. At the first word that is missing,
 // the unit turns to the bus: it requests that word and the rest of its
-// line one at a time (as rv32_fetch does: one request outstanding, never
-// one whose answer would have nowhere to go), puts each in the cache and
-// in the buffer, and returns to lookups at the end of the line.
+// line, puts each in the cache and in the buffer, and returns to lookups
+// at the end of the line. The requests follow each other as the bus
+// takes them, without waiting for the answers (PIPE; up to seven under
+// way, never one whose answer would have nowhere to go): the answers
+// come in the order of the requests (docs/OOO.md, "The refill of a
+// line"). PIPE = 0: one request at a time, as rv32_fetch does.
 //
 // The buffer holds 16-bit parcels, as rv32_fetch's does, up to 32 of
 // them. The instructions handed over are cut from its head, and from
@@ -48,7 +51,8 @@ module ooo_fetch #(
     parameter [31:0] RESET_PC = 32'h8000_0000,
     parameter        RVC = 1,
     parameter        FW = 4,            // instructions handed over in a cycle, at most (1 to 4)
-    parameter        IC_BITS = 9        // 2^IC_BITS lines of 32 bytes
+    parameter        IC_BITS = 9,       // 2^IC_BITS lines of 32 bytes
+    parameter        PIPE = 1           // 1: a line's requests follow each other without waiting for answers
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -68,6 +72,7 @@ module ooo_fetch #(
     output wire        req_valid,
     input  wire        req_ready,
     output wire [31:0] req_addr,
+    output wire        req_none,        // no request is waiting for its answer
     input  wire        rsp_valid,
     input  wire        rsp_err,
     input  wire [31:0] rsp_rdata,
@@ -124,11 +129,21 @@ module ooo_fetch #(
     reg        fskip;                   // ... of which only the upper half is wanted
     reg        filling;                 // words are coming from the bus; no lookups
     reg        fill_more;               // ... and more are to be requested
-    reg        pending;                 // a request waits for its answer
-    reg        pending_kill;            // ... which is to be thrown away
-    reg        pending_skip;
-    reg [29:0] pending_word;
-    reg [1:0]  pending_priv;
+    // Requests that wait for their answers, oldest first (the answers
+    // come in this order).
+    reg [29:0] pq_word [0:7];
+    reg [1:0]  pq_priv [0:7];
+    reg [7:0]  pq_skip;
+    reg [7:0]  pq_kill;                 // the answer is not for the buffer (the unit went elsewhere meanwhile)
+    reg [7:0]  pq_drop;                 // ... nor for the cache (a flush, or the cache was emptied)
+    reg [2:0]  pq_h, pq_t;
+    reg [3:0]  pn;                      // how many
+    reg [3:0]  pl;                      // ... of them for the buffer
+    wire       pending      = pn != 4'd0;
+    wire       pending_kill = pq_kill[pq_h];
+    wire       pending_skip = pq_skip[pq_h];
+    wire [29:0] pending_word = pq_word[pq_h];
+    wire [1:0]  pending_priv = pq_priv[pq_h];
     reg        f2_v;                    // a lookup was sent in the last cycle
     reg [29:0] f2_word;
     reg [2:0]  f2_n;                    // for this many words (1 to 4)
@@ -284,7 +299,7 @@ module ooo_fetch #(
     // A lookup: when lookups are what is going on, nothing is outstanding
     // on the bus that would arrive beside its answer, and there is room
     // for what it may bring (eight parcels) on top of what is there.
-    wire        lookups = !filling && !miss && !(pending && !pending_kill);
+    wire        lookups = !filling && !miss && pl == 4'd0;
     wire        look    = !rst && (restart ? !hold : (lookups && left <= 7'd16));
     wire [29:0] look_word = restart ? restart_pc[31:2] : fword;
     wire [3:0]  to_end  = 4'd8 - {1'b0, look_word[2:0]};
@@ -292,10 +307,11 @@ module ooo_fetch #(
     assign rd      = look;
     assign rd_line = look_word[IC_BITS+2:3];
 
-    // A request on the bus: one at a time, and only with room for its
-    // answer.
-    wire idle = !pending || rsp_valid;
-    assign req_valid = !rst && filling && fill_more && !restart && idle && left <= 7'd28;
+    // A request on the bus: only with room for its answer and for the
+    // answers of those before it (two parcels each).
+    wire idle = (PIPE != 0) ? pn < 4'd7 : (!pending || rsp_valid);
+    assign req_valid = !rst && filling && fill_more && !restart && idle && left + {2'd0, pl, 1'b0} <= 7'd28;
+    assign req_none  = !pending;
     assign req_addr  = {fword, 2'b00};
     wire   req_fire  = req_valid && req_ready;
 
@@ -305,11 +321,14 @@ module ooo_fetch #(
     // word of this address in this mode all the same. (It used not to be
     // kept then, and a jump that is the first word fetched at a jump's
     // target was asked of the bus every time it ran; docs/OOO.md, "The
-    // front end".) Not on a flush: that may be a change of what can be
-    // fetched.
+    // front end".) So is a word whose answer comes after the unit was
+    // sent elsewhere by such a jump (pq_kill without pq_drop): the rest
+    // of a line that was asked for behind the jump's word. Not on a
+    // flush, and not what was asked for before one: that may be a change
+    // of what can be fetched.
     wire [IC_BITS-1:0] p_line = pending_word[IC_BITS+2:3];
     wire [TW-1:0]      p_tag  = {pending_priv, pending_word[29:IC_BITS+3]};
-    assign wr      = arriving && !rsp_err && !flush && !ic_clear;
+    assign wr      = pending && rsp_valid && !pq_drop[pq_h] && !rsp_err && !flush && !ic_clear;
     assign wr_line = p_line;
     assign wr_off  = pending_word[2:0];
     assign wr_data = rsp_rdata;
@@ -333,8 +352,12 @@ module ooo_fetch #(
             fskip        <= 1'b0;
             filling      <= 1'b0;
             fill_more    <= 1'b0;
-            pending      <= 1'b0;
-            pending_kill <= 1'b0;
+            pq_h         <= 3'd0;
+            pq_t         <= 3'd0;
+            pn           <= 4'd0;
+            pl           <= 4'd0;
+            pq_kill      <= 8'd0;
+            pq_drop      <= 8'd0;
             f2_v         <= 1'b0;
             bhead        <= 5'd0;
             bcount       <= 6'd0;
@@ -350,18 +373,20 @@ module ooo_fetch #(
 
             // ---- the bus
             if (pending && rsp_valid) begin
-                pending      <= 1'b0;
-                pending_kill <= 1'b0;
+                pq_h <= pq_h + 3'd1;
                 // (The last word of the line: back to lookups.)
-                if (!pending_kill && !fill_more)
+                if (!pending_kill && !fill_more && pl == 4'd1)
                     filling <= 1'b0;
             end
+            pn <= pn + {3'd0, req_fire} - {3'd0, pending && rsp_valid};
+            pl <= pl + {3'd0, req_fire} - {3'd0, arriving};
             if (req_fire) begin
-                pending      <= 1'b1;
-                pending_kill <= 1'b0;
-                pending_word <= fword;
-                pending_skip <= fskip;
-                pending_priv <= priv;
+                pq_word[pq_t] <= fword;
+                pq_priv[pq_t] <= priv;
+                pq_skip[pq_t] <= fskip;
+                pq_kill[pq_t] <= 1'b0;
+                pq_drop[pq_t] <= 1'b0;
+                pq_t         <= pq_t + 3'd1;
                 fword        <= fword + 30'd1;
                 fskip        <= 1'b0;
                 if (fword[2:0] == 3'd7)
@@ -392,13 +417,17 @@ module ooo_fetch #(
                 head_pc   <= restart_pc;
                 filling   <= 1'b0;
                 fill_more <= 1'b0;
-                if (pending && !rsp_valid)
-                    pending_kill <= 1'b1;
+                // (No request is accepted in such a cycle: all that are
+                // under way are older.)
+                pq_kill   <= 8'hff;
+                pl        <= 4'd0;
                 if (!look) begin
                     fword <= restart_pc[31:2];
                     fskip <= restart_odd;
                 end
             end
+            if (flush || ic_clear)
+                pq_drop <= 8'hff;
         end
     end
 endmodule
