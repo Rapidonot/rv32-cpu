@@ -4,6 +4,220 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-11 - twenty-first scheduled run: the twentieth run's work found on a branch and merged (a store buffer, a fault in the fetch unit mended, the group renamed past a branch): Dhrystone 3.2 DMIPS/MHz, 2.9 with memory at thirty cycles; the backup builder's three requests answered (Linux loses typed bytes to the testbench's typing rate, not to the core)
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
+done.** `REQUESTS.md` is empty again. **Nothing has been on a board or a
+monitor.**
+
+Read these first:
+
+**1. There was a twentieth run, and it left no entry.** It took the lock
+on 2026-12-09 at 05:14 UTC, worked until at least 06:18 and was cut off:
+no entry here, the lock not released by it, and its work only on the
+branch `claude/wip-ooo-fetch`. It had
+merged the nineteenth run's store buffer there and added two things of
+its own. I found the branch by looking for branches ahead of
+`claude/dev`, merged it onto today's tree (one conflict, the budgets;
+the backup builder's rows for `sw/returns` measured again), and took it
+through the gate. What it contains (`docs/OOO.md` now has a section for
+each; the twentieth run had written none):
+
+- **A store buffer** (nineteenth run): a known store to a line the data
+  cache has words of retires at once into a buffer of eight and is
+  written to the bus afterwards. The memory model became a line of
+  registers for it: a request a cycle, each answer late by the latency.
+- **A fault in the fetch unit, mended** (twentieth run): a jump that was
+  the first word fetched at another jump's target was not kept in the
+  instruction cache, because the redirect it causes arrived with it. It
+  was asked of the bus every time it ran, and Dhrystone has one in its
+  loop. This alone took Dhrystone from 235.8 to 186.8 cycles a run. So
+  the figures of the eighteenth and nineteenth runs were a fifth worse
+  than the design deserved, and the terrible ones at a latency (0.265
+  DMIPS/MHz at thirty cycles) were mostly this one jump paying the
+  latency every iteration.
+- **The group renamed in a cycle goes on behind a branch predicted not
+  taken** (twentieth run): 186.8 to 176.8.
+
+**2. The figures** (`make ooo-bench`, `make ooo-bench-lat LAT=9`,
+`LAT=29`; this tree; simulation, per clock cycle, iterative multiplier):
+
+| the memory answers after | Dhrystone, cycles a run | DMIPS/MHz | CoreMark, cycles an iteration | per MHz | `memcpy`, cycles | `vvadd` | `rsort` |
+|---|---|---|---|---|---|---|---|
+| 1 cycle (the SoC's memory) | 176.8 | 3.220 | 175,725 | 5.691 | 10,575 | 1,277 | 68,065 |
+| 4 cycles | 178.5 | 3.188 | 175,757 | 5.690 | 21,691 | 3,206 | 81,535 |
+| 10 cycles | 182.2 | 3.123 | 175,824 | 5.687 | 48,943 | 7,148 | 115,668 |
+| 30 cycles | 194.4 | 2.928 | 176,085 | 5.679 | 139,783 | 20,288 | 235,840 |
+
+(The pipeline, ideal memory: 484.1, 1.176; 393,567, 2.541; 20,052;
+2,422; 171,162.) **Do not read the first two columns alone.** Dhrystone
+and CoreMark run for hundreds of iterations inside two 16 KiB caches, so
+after the first iteration they hardly touch the memory, whatever it
+costs. The small benchmarks run once over memory nothing has touched
+and show what the latency does to this core as it is: a miss costs a
+request and the whole latency for every word. `memcpy` at thirty cycles
+takes seven times what the pipeline takes on an ideal memory. The README
+gives the whole table and says so; no row is called the headline (your
+ruling). The README also has, at last, the table of what each technique
+gained that X4's "Done when" asks for. The operating system's 21 kernel
+tests: 15,826,927 clock cycles (22,777,035 before; the pipeline
+32,805,161).
+
+**3. `REQUESTS.md`, all three items** (the backup builder's; removed
+from the file, which now carries a short answer for it):
+
+- **1 and 2, typed bytes lost under Linux: not a fault of either core.**
+  The question was whether a pending machine interrupt is taken
+  promptly in supervisor mode around `wfi`. Counters in a copy of the
+  out-of-order core (not kept), over the whole boot and session: a
+  pending, enabled interrupt was never left waiting more than 40
+  cycles (383 receive interrupts). What loses the bytes: the testbench's
+  UART is ten times the board's speed and types a character every 341
+  cycles (`tb/tb_soc.v`: 40 cycles a character and a pause of 300;
+  OpenSBI's platform file says 2,340, which is the board), and OpenSBI's
+  receive interrupt on this core takes 293 cycles from trap to return
+  (median; 400 to 421 for a line's first character) and reads the byte
+  157 cycles in. The loss, by the cycle counts: an interrupt returns,
+  Linux is in machine mode again within 46 cycles for something else,
+  the next character arrives, machine mode returns 239 cycles later,
+  the interrupt is taken at once, and its read comes 55 cycles after the
+  character behind has arrived and been dropped. **Typed with 2,300
+  cycles between characters (the board's 115,200 baud at 27 MHz), the
+  out-of-order core boots the same image, runs the whole session with
+  the model's output, loses nothing and powers off after 142,676,690
+  cycles** (the pipeline: 177,474,670). The pipeline passes at 341
+  because its handler happens to fit. The earlier image's oops
+  (`pick_task_fair`) was not seen and not looked for.
+  On the branch `claude/wip-uart-pause` (by hand, not through the
+  gate): `tb/tb_soc.v` takes `+uart_pause=<n>` (300 if not given;
+  `sw/echo` unchanged at 12,784 cycles on both simulators) and
+  `scripts/linux_boot.py --on ooo` types with 2,300 and passes. Whoever
+  runs next may gate and merge it; it is the backup builder's ground
+  (tests and the Linux scripts) as much as mine.
+- **3, faster with the return stack off: no longer.** Measured the same
+  way on the merged core: `returns` 165,824 cycles with the stack,
+  169,729 with `OOO_BP_RAS=0`; CoreMark 175,725 against 175,981;
+  Dhrystone 176.8 both; the same order at four cycles of latency. The
+  backup builder's guess (loads past a predicted return taking the data
+  port from stores waiting at the head) fits: the loss went when the
+  stores stopped waiting there. The gain is small (2.3% on the benchmark
+  written to need the stack).
+
+**4. Injected bugs: the three old survivors and the new ones are
+caught; the older 105 have not been run again.** 129 in `tests/ooo_mutants.txt`:
+21 came with the merge, and one of the earlier 109, `ml_shown_twice`,
+was taken out by the nineteenth run when it rewrote the memory model
+(its fragment no longer exists; `ml_second_answer_lost` stands in its
+place). I would rather say so than have the count explain itself.
+
+- `o_early_load_survives`: caught by the mended `ooo_wrong_path_load`
+  with wait states (through the runner, in this run).
+- `o_returns_not_predicted`: over Dhrystone's budget (96,881 cycles
+  against 90,150) and `returns`' (by hand: `make ooo-bench` on a copy of
+  the core with the bug).
+- `o_return_stack_not_restored`: costs 1.1% on `returns` (167,693
+  against 165,824) and 0.65% on `calls`, inside the 2% the budgets
+  allowed. **I lowered the budgets of `returns` to +0.5%** (`ooo` and
+  `ooo-lat3`); the bug is over them, by hand and through the runner. A
+  tighter budget is a stronger test, but it is thin: README, "Needs
+  owner" 10.
+- **The 21 new ones and the three above, through the runner**
+  (`--ooo --first -j 1`, the unchanged core passing every check first;
+  beside the gate at low priority, then alone): **22 of the 24 had been through it when the run ended, all caught**. By the
+  first check that failed: bench: 6; stall: 5; isa: 5; directed: 4; memlat: 2.
+  (`bench` is the budgets: those bugs change no result, only
+  cycles. `sb_sent_ahead_too` is over by 0.5% on `median`, which is
+  thin.)
+  Not through the runner: `sb_never`, `sb_bus_two_requests` (`sb_never` is over seven budgets by hand).
+- **Not done: the runner over the 105 older ones on the merged tree.**
+
+**5. The gate: every target of `make check` passed on the merged tree
+(commit `6c1bd87`), but in three checkouts side by side, not one
+invocation, and the gate on arrival was not completed.** In order:
+
+- 09:15 UTC: `make check` on arrival, in a second checkout. 09:19: the
+  same on the merged tree, in a third. At 09:58 the first had passed
+  lint, the injected bugs' check and, of `make ooo`, everything up to
+  the supervisor build's random paging programs on Icarus, with nothing
+  failed; I stopped it there, because two gates and my measurements on
+  four processors would not have finished inside the run. The merged
+  tree contains the arrival tree. The nineteenth run did the same and
+  said it should not be done again; I did it again, and the reason is
+  the same: the gate is now longer than half a run.
+- The merged tree's gate, one invocation: `lint`, `mutants-apply`,
+  `ooo` (all nine parts), `isa-ref isa isa-iverilog directed
+  random coverage stall mulslow norvc smode`: passed. At 11:19, two
+  hours after its start, the harness stopped it at its limit for
+  background jobs, in the pipeline's `soc-test` (13 of whose runs had
+  passed). `soc-test video-test demo-quick bench board-test` then run
+  by name in the same checkout: passed, 11:31.
+- From 10:12, the rest of the list by name in the two other checkouts
+  of the same commit, one from `formal` on (`formal board-gate
+  january-test gpu-test gpu-soc-test os-check`), one from the end
+  backwards (`cc-rtl cc-test chip-layout-selftest chip board-demo
+  linux-boot web-test`). All passed: the
+  first six by 11:34 (`formal` 17 minutes, `board-gate` 14, `os-check`
+  47), the other seven by 11:02.
+- After the gate's `ooo-bench` had run, the budgets of `returns` were
+  lowered (item 4): `make OOO=1 BUILD=build/ooo ooo-bench` run again on
+  that file, passed. The documents were written after the gate.
+
+So: every target passed once on the tree that is now `claude/dev`, none
+in the same invocation as all the others. A gate in one piece, alone on
+this machine, is about two hours now. **If you want every run to have
+one, the gate has to be split** (say, `make check` without the chip,
+Linux, the web page and the compiler on RTL, and a `make check-all` the
+last run of a day does); that is yours to decide, I have not changed it.
+
+**6. Experiments on branches, not kept** (found while merging):
+`claude/wip-ooo-ld2` (twentieth run): loads over two words answered from
+the data cache; no benchmark here has one in its measured region, so
+nothing gained; no test, no injected bugs; left on its branch.
+
+**7. During the run the owner pushed to `claude/dev`** (ROADMAP: five
+more items for the backup builder). My push was refused once for it; I
+merged (nothing rewritten). **For X8 there, which asks for a commit I
+call stable:** I do not call the out-of-order core stable. X4's memory
+side is next and will change both caches and the data bus's rules. The
+newest gated state of `rtl_ooo/` is this run's (commit `6c1bd87`;
+everything after it on `claude/dev` is documents, a budget and the
+roadmap). A die shot of it now would be of a core whose caches fetch a
+word at a time.
+
+### What was done
+
+- Merged `claude/wip-ooo-fetch` (`rtl_ooo/rv32_core.v`, `ooo_fetch.v`,
+  `ooo_dcache.v`, `ooo_memlat.v`; `tb/tb_top.v`, `tb/tb_memlat.v`;
+  `tests/directed/ooo_store_buffer.S`, `ooo_past_branch.S`,
+  `ooo_wrong_path_load.S`; `tests/ooo_mutants.txt`; budgets).
+- `tests/perf_budget.txt`: rows for `returns` on the merged core;
+  `returns` at +0.5% for `ooo` and `ooo-lat3`.
+- `docs/OOO.md`: "The store buffer", "A memory with a latency" (the
+  model as it is now), the fetch unit's fix, the group past a branch,
+  "Linux on this core", "Figures" (the table over four latencies and
+  the small benchmarks beside it), "X4: the plan" (the new steps, the
+  return stack measured again).
+- README (status, the two tables under the status block, notes 5 and
+  10), ROADMAP (X4's state), `REQUESTS.md` (emptied, with answers).
+- Branch `claude/wip-uart-pause` (item 3).
+
+### Next
+
+1. **The memory side, which the table in item 2 says is what is wrong
+   now**: the refill of a whole line with several requests under way
+   (the model already takes a request a cycle; the testbench's rule of
+   one request at a time has to learn about refills as it learnt about
+   the store buffer's writes), for both caches; then a second level and
+   a stride prefetcher. `memcpy` and `vvadd` at ten and thirty cycles
+   are the measure.
+2. The runner over the injected bugs not yet run on this tree (item 4),
+   detached, alone if possible.
+3. Gate and merge `claude/wip-uart-pause`, and then Linux on the
+   out-of-order core can go into `make linux-boot` (the backup
+   builder's to add).
+4. A branch target buffer (a jump predicted taken still costs the words
+   fetched behind it), a second load a cycle.
+
 ## 2026-12-11 - backup run (Opus), eleventh: the transistors of both chips counted (X3: 961,499 MOS and 1,212 diodes; X6: 2,957,709 and 2,338), two ways that agree; the chips' timing after routing corrected (X3 does not meet 25 MHz at the slow corner: 20.1 MHz; X6: 14.5 MHz)
 
 Took over at 05:44 UTC: no RUNLOCK, before 2026-12-11T08:00Z (the owner's

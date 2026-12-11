@@ -584,7 +584,10 @@ speculative would be caught only by the new check on the address.
 `make ooo`, which `make check` runs. In the eighteenth run, on the
 wide core with the data cache, it printed, with nothing failing (the
 numbers are that run's; in the nineteenth it passed again, with 71
-directed tests, and the two builds marked as new):
+directed tests, and the two builds marked as new; in the twenty-first,
+on the merged core, with 73 directed tests, the benchmarks at the new
+budgets with `returns` among them, and the 21 kernel tests in
+15,826,927 clock cycles):
 
 | part of `make ooo` | what passed |
 |---|---|
@@ -667,10 +670,22 @@ types with 2,300.
 
 ## Injected bugs
 
-`make ooo-mutants` (`tests/ooo_mutants.txt`, 97 deliberate bugs in
+`make ooo-mutants` (`tests/ooo_mutants.txt`, 129 deliberate bugs in
 `rtl_ooo/`; `scripts/run_mutants.py --ooo --first` builds the core with
 each and requires one of its checks to fail). `make check` itself only
 checks that all of them still apply.
+
+**Twenty-first run (2026-12-11), on the merged tree: 129 bugs** (21
+new: 13 `sb_*`, 6 `g_*`, `f_jump_word_not_kept`,
+`ml_second_answer_lost`; `ml_shown_twice` was taken out with the code
+it was in, when the memory model became a line of registers). The three
+survivors below and the 21 new ones through the runner (`--ooo --first
+-j 1`): **22 of the 24 had been through it when the run ended, all caught**, by the first check that failed: bench: 6; stall: 5; isa: 5; directed: 4; memlat: 2. Not through the runner: `sb_never`, `sb_bus_two_requests` (`sb_never` is over seven budgets by hand).
+`o_early_load_survives` by the mended `ooo_wrong_path_load` with wait
+states; `o_returns_not_predicted` by Dhrystone's and `returns`'
+budgets; `o_return_stack_not_restored` by `returns`' budget, held to
++0.5% for it (the bug costs 1.1% there). The other 105 have not been
+run again on the merged tree.
 
 **Backup run (Opus), 2026-12-10 (seventh): the 89 through the runner on
 the core as it is on `claude/dev` (commit 843e815): 87 caught, 2
@@ -1182,7 +1197,7 @@ run's on the merged tree).
 |---|---|---|---|---|---|---|
 | the nineteenth run's core | `-DOOO_SB=0 -DOOO_PAST_NT=0` and the injected bug `f_jump_word_not_kept` | 235.8 | 401.6 | 189,542 | 220,404 | |
 | **+ a store buffer** ("The store buffer") | the default | 235.8 | **343.8** | 189,522 | **212,911** | **yes: nothing on the ideal memory (`rsort`, `qsort` half a percent worse), at four cycles Dhrystone 14%, `towers` 6,087 to 3,682, `rsort` 151,173 to 88,001** |
-| **+ the fetch unit keeps a word a jump is taken out of as it arrives** ("The front end") | the default (the old behaviour is the injected bug `f_jump_word_not_kept`) | **186.8** | **188.5** | (not recorded) | (not recorded) | **yes: Dhrystone 21% on the ideal memory, 45% at four cycles. It was a fault, not a technique: one jump in Dhrystone's loop went to the bus every time** |
+| **+ the fetch unit keeps a word a jump is taken out of as it arrives** ("The front end") | the default (the old behaviour is the injected bug `f_jump_word_not_kept`) | **186.8** | **188.5** | 177,606 | (not recorded) | **yes: Dhrystone 21% on the ideal memory, 45% at four cycles. It was a fault, not a technique: one jump in Dhrystone's loop went to the bus every time** |
 | **+ the group goes on behind a branch predicted not taken** ("Renaming several") | the default; `-DOOO_PAST_NT=0` without | **176.8** | **178.5** | **175,725** | **175,757** | **yes: Dhrystone 5%, CoreMark 1% (177,606 before), `qsort` 5%** |
 
 At ten cycles the last row has 182.2 and 175,824, at thirty 194.4 and
@@ -1260,11 +1275,8 @@ side.
 
 **What is still owed on the wide core:**
 
-1. **Injected bugs** ("Injected bugs"): `o_early_load_survives` is
-   caught by nothing on `claude/dev` (the mended test is on
-   `claude/wip-ooo-sb`); and the runner over the 89 that have not been through it on
-   the core as it now is (`python3 scripts/run_mutants.py --ooo
-   --first`; alone on the machine it should take about two hours).
+1. **Injected bugs** ("Injected bugs"): the runner over the 105 that
+   have not been through it on the merged tree (twenty-first run).
 2. Its size. `make ooo-synth-stat` was tried on it in the eighteenth
    run: yosys (the WebAssembly build this project installs) stopped
    with an exception after 28 minutes, with the two caches and the
@@ -1273,34 +1285,18 @@ side.
 
 **Then, in this order** (as the eighteenth run left it):
 
-1. **The store buffer, on `claude/wip-ooo-sb`** (nineteenth run; not
-   through `make ooo` or the gate). A store that is known (one word,
-   translated, permitted) and whose line the data cache has words of
-   retires into a buffer of eight and is written to the bus afterwards,
-   one a cycle, without waiting for answers; the memory model there is
-   a line of registers (a memory that takes a request a cycle and
-   answers each `MEM_LAT` + 1 cycles later, in order), and while the
-   buffer holds anything nothing else of the core's goes on the data
-   bus. The testbench's rule is turned round for those stores (a retired
-   store must be followed by exactly its write, in order, before any
-   other request). By hand on Verilator it passed the official,
-   directed and random tests, with wait states, at latency 3, and the
-   supervisor build's, before its last change (a store that can go into
-   the buffer is not sent ahead); since then the official and directed
-   tests with and without wait states, and the directed ones at latency
-   3. It has a directed test (`ooo_store_buffer.S`)
-   and 13 injected bugs. By hand, each bug on a copy of the core
-   through the official and directed tests with and without wait states
-   and the directed tests at latency 3: 11 fail something, three of
-   them only that test and only with wait states, after the test was
-   reworked twice because four had survived it; the other two change no
-   result and are the budgets' to catch, which has not been tried. To
-   do: the budgets at latency 3 measured again, `make ooo` whole, the
-   runner, the gate, and this document's section on it.
-2. **The rest of a memory that is not ideal**: the refill of a whole
-   line (the model must then give the words of a line one a cycle
-   behind the first), loads over two words from the cache (the table
-   above says why), then a second-level cache and a stride prefetcher.
+1. *(Done: the store buffer, merged in the twenty-first run; "The
+   store buffer".)*
+2. **The rest of a memory that is not ideal, which is what the figures
+   now say is wrong** ("Figures": `memcpy` 10,575 cycles on the ideal
+   memory, 139,783 at thirty cycles): the refill of a whole line with
+   its requests under way together (the model takes a request a cycle
+   since the store buffer; the testbench's rule of one request at a
+   time must learn about refills as it learnt about the buffer's
+   writes), then a second-level cache and a stride prefetcher. Loads
+   over two words from the cache were tried in the twentieth run
+   (`claude/wip-ooo-ld2`): no benchmark here has one in its measured
+   region, nothing gained, not kept.
    And a cache hit that takes more than the cycle the address is formed
    in.
 3. A second load a cycle. Tried as a sketch in the eighteenth run, on
