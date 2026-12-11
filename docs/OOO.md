@@ -15,7 +15,10 @@ retired a cycle; three ALUs. Not begun: everything on the data side
 at a time), a branch target buffer, a larger window. "X4: the plan and
 what each step gained" has the figures of every step and what is to do
 next; "Simulating it with Icarus Verilog" is about what the width cost
-there. Nothing is known about its clock frequency, and it has not been
+there. *(That paragraph is the seventeenth run's. Since then: a data
+cache, a store buffer, a model of a memory with a latency, and, in the
+twenty-second run, the refill of whole lines; each has its section
+below.)* Nothing is known about its clock frequency, and it has not been
 placed or routed for any FPGA.
 
 ## What it is
@@ -147,18 +150,44 @@ load that may look at it:
 - A write answered with an error empties the cache: nobody knows here
   what memory did with it.
 
+**A fault that was here from the eighteenth run to the twenty-second.**
+The cache is direct-mapped, so two addresses 16 KiB apart share a line.
+If a read's answer for one of them took the line in the very cycle a
+store changed a word the cache held of the other, at the same place in
+the line, the line got the new address and its word there got the
+store's data: the next load of that word of the new address was handed
+the other address's store. Both statements in `ooo_dcache.v` were right
+by themselves and nothing looked at the two together for this case
+(for a write that *brings* a word the case was written out: `both`).
+Now a write to a word whose line is going to another address in that
+cycle leaves the cache alone (`w_gone`); memory has the write, as
+always. It needs a load of one address and a store to its partner, to
+the same word of the line, meeting in one cycle; no test had it, and
+the official tests, the random programs, the benchmarks and the
+operating system never showed it (whether they ever met it I do not
+know). `rsort` showed it at once on a branch where lines are fetched
+for stores ("Several refills at a
+time", on `claude/wip-ooo-fills`), as a store to an address that was
+not memory. `tests/directed/ooo_refill.S`, part H, makes it happen on
+the core as it is here (60 cases; without the fix the first fails
+with the SoC's memory and no wait states: the load is handed
+`0x00008d18`, the store's data, where memory has `0x4e004104`), and
+the injected bug `d_evicted_write_lands` is the old behaviour. **Every
+figure of this core from the eighteenth run on was measured with this
+fault in it.** The benchmarks verify their results, so no figure rests
+on a wrong computation that was noticed; I cannot say more than that.
+
 Nothing else writes the memory this region is: in the SoC, RAM at
 `0x8000_0000` is written through the core's data bus and by nothing
 else (the GPU and the video device have the framebuffer, which is not
 RAM; the disk is a device). A system with a second writer of RAM (a
 second core: X5) needs more than this.
 
-**What it is not, yet.** There is no refill of a line: the bus carries
-one word a request, and a miss costs what a load cost before. So a word
-is fast the second time it is read, or the first time if it was written
-whole, and a loop that reads fresh memory (`memcpy`, `vvadd`) gains
-nothing: those two are now held by the bus itself, one request a cycle
-for a loop that needs a read and a write per word. And a hit in the
+**What it is not, yet.** *(Since the twenty-second run a load that
+misses brings the rest of its line: "The refill of a line", below. What
+this paragraph said of `memcpy` and `vvadd` was true until then.)* A
+store to a line the cache has nothing of still fetches nothing, and
+waits at the head for the answer to its write. And a hit in the
 cycle the address is formed is generous: caches of real cores take two
 to four cycles from address to data. The figures say what this design
 does per clock cycle, not how long its cycle would be.
@@ -275,9 +304,11 @@ is not part of the core and is inside it only because the SoC's files
 are what the board designs are built from and must not change for this
 core. Devices answer later too, which changes nothing they do.
 
-What it is not: a line of words is still fetched one request at a time,
-each paying the whole latency; a real memory gives the rest of a line
-right behind its first word. That belongs to the next steps.
+What it was not until the twenty-second run: a line of words was
+fetched one request at a time, each paying the whole latency; a real
+memory gives the rest of a line right behind its first word. Both
+caches now ask for a line's words one behind the other ("The refill of
+a line", next).
 
 What checks it. That the model takes exactly the cycles it says is
 nothing a program can show, so it has a test of its own
@@ -303,6 +334,141 @@ answer, and a jump the fetch unit asked the bus for every time
 CoreMark, which run for long in little memory, hardly notice the
 latency once the caches are warm; the small benchmarks, which run once
 over memory nothing has touched, pay for every word.
+
+### The refill of a line
+
+*(Twenty-second run.)* Until now a miss in either cache cost a request
+and the whole latency of the memory for every word: `memcpy` took
+139,783 cycles with a memory answering after thirty cycles against
+10,575 on the ideal one. The memory model has taken a request a cycle
+since the store buffer; now both caches use that.
+
+**The data cache** (`OOO_DC_REFILL`, 1; 0: as before). A speculative
+read that misses, and is offered to the bus while no refill is going
+on, starts one: the words of its line (eight words, 32 bytes, aligned)
+that the cache does not have are asked for behind it, in order from
+the word after the one that missed and round. These are reads nobody
+waits for. One goes to the bus whenever the bus takes a request and
+nothing else wants it (the order: the store buffer's writes, the head
+of the reorder buffer, the page-table walker, a load's own read, then
+the refill), and unlike those, without waiting for the answer of the
+request before. The answers come in the order of the requests; the
+queue that says whose each answer is (`oq_*`) now knows a refill's and
+which word of the line it is for. One line at a time: a miss while a
+refill is going on fetches its own word only, as before.
+
+A load whose word is on its way with a refill waits for it and does
+not ask a second time (`rf_coming`).
+
+What keeps the cache right is the rule it already had, made to cover
+answers that are several cycles away: **an answer is kept only if no
+write to its word has been seen since the refill began** (`rf_keep`: a
+bit a word, cleared by every write the cache is told of, the store
+buffer's as they go in and the head's as the bus accepts them, also in
+the cycle the refill begins). Such a read may have been taken by the
+memory before the write, and its answer would then be the old word.
+The word is simply not refilled; nothing waits for it. A read that
+memory refuses puts nothing in the cache. A write that memory refuses
+empties the cache, as before, and gives up everything a refill has on
+its way.
+
+Two things this does that a load's own read did not:
+
+- It reads words no instruction asked for. They are words of the line
+  of a load that was translated and permitted, in the region where
+  reading has no side effect (`SPEC_BASE`/`SPEC_MASK`); a line never
+  leaves that region. The testbench treats them as the speculative
+  reads they are (`dut.dbus_req_spec`): they must be reads of RAM.
+- It may read a word that PMP or the page tables would not let the
+  running program read (a line can lie across the end of a PMP region;
+  not across a page). The word is then in the cache under its physical
+  address, and nothing can load it from there without being translated
+  and permitted first, as every load is before it looks in the cache.
+  No test here has a PMP region that ends inside a line with a load on
+  the allowed side; this rests on the argument.
+
+**The fetch unit** (`OOO_IC_PIPE`, 1; 0: as before). It already asked
+for the rest of a line at a miss, one request at a time. Now the
+requests follow each other without waiting for the answers: up to
+seven under way (`pq_*` in `ooo_fetch.v`), each only with room in the
+buffer for its answer and for those before it. When the unit is sent
+elsewhere, every request under way is given up for the buffer
+(`pq_kill`). If it was a predicted jump that sent it, the answers still
+go into the cache: they are words of that address in that mode. If it
+was a flush, or the cache was emptied meanwhile, they do not
+(`pq_drop`): what may be fetched may have changed. Two things in the
+core's own part of the path had assumed one request: PMP judges an
+answer by its physical word, which is now the oldest of a queue of
+them, and a fetch that fails in translation, which is answered without
+the bus in the next cycle, now waits until no real answer is on its
+way that it would overtake.
+
+**The bus itself still has one request at a time** (bus rule 3; the
+testbench checks it on both buses): a request is not offered before
+the last one was answered there. With the SoC's memory that is a
+request a cycle. What is under way together is under way in the memory
+model, between the bus and the core: this is a statement about the
+memory being modelled (one that takes a new request every cycle and
+answers each after its latency), not a change to the bus of this
+project.
+
+**What it gained** (cycles; `make ooo-bench`, `make ooo-bench-lat
+LAT=9`, `LAT=29`; each column a tree of this run, the first the
+twenty-first run's):
+
+| | the memory answers after | before | + the data cache's refill | + the fetch unit's requests together |
+|---|---|---|---|---|
+| Dhrystone, a run | 1 cycle | 176.8 | 176.8 | 176.8 |
+| | 4 | 178.5 | 178.5 | 177.0 |
+| | 10 | 182.2 | 182.1 | 177.7 |
+| | 30 | 194.4 | 193.9 | 180.3 |
+| CoreMark, an iteration | 1 cycle | 175,725 | 175,725 | 175,725 |
+| | 30 | 176,085 | 176,085 | 175,825 |
+| `memcpy` | 1 cycle | 10,575 | 9,577 | 9,577 |
+| | 4 | 21,691 | 10,715 | 10,604 |
+| | 10 | 48,943 | 15,508 | 15,165 |
+| | 30 | 139,783 | 36,468 | 35,385 |
+| `vvadd` | 1 cycle | 1,277 | 1,049 | 1,049 |
+| | 4 | 3,206 | 1,299 | 1,249 |
+| | 10 | 7,148 | 2,125 | 1,979 |
+| | 30 | 20,288 | 5,485 | 5,019 |
+| `rsort` | 1 cycle | 68,065 | 66,281 | 66,281 |
+| | 30 | 235,840 | 113,049 | 109,090 |
+| `median` | 1 cycle | 2,721 | 2,508 | 2,508 |
+| | 30 | 17,142 | 6,305 | 5,050 |
+| `towers` | 1 cycle | 2,844 | 2,844 | 2,844 |
+| | 30 | 10,295 | 10,295 | 4,593 |
+| `qsort` | 1 cycle | 71,788 | 72,091 | 72,091 |
+| | 30 | 138,033 | 84,560 | 81,877 |
+
+Both kept. One figure is worse: `qsort` on the ideal memory, by 0.4%
+(a load that waits for a word on its way with a refill gets it a cycle
+or two later than it would have had it by asking itself; I did not
+look further). With the fetch unit's change nothing moves on the ideal
+memory: there the bus answers in the next cycle anyway.
+
+**What is still wrong**, by the same table: `memcpy` at thirty cycles
+is 3.7 times what it is on the ideal memory. A line costs the whole
+latency once, when its first word is asked for, and nothing asks
+before a load is there to miss (no prefetcher); there is one refill at
+a time, so a miss in a second line while the first is on its way
+fetches one word; and a store to a line the cache has nothing of
+fetches nothing and waits at the head of the reorder buffer for its
+write to be answered, once for every line `memcpy` writes. "X4: the
+plan" has these next.
+
+**Tests.** `tests/directed/ooo_refill.S`: a store to each word of a
+line behind the load that starts the line's refill, at eight distances
+from it (whole words, which the cache takes at once, and bytes, which
+it does not); a store in front of the load that retires around the
+cycle the refill begins; lines of which a word was stored to before;
+and a line where no memory is, where every load must trap, also of a
+word a refill asked for. 232 lines, none touched before; whether a
+case meets its moment depends on when the bus answers, so the test
+counts with wait states and at latency 3 as well. Eight injected bugs
+for the data cache's refill (`rf_*`) and eight for the fetch unit's
+requests (`fp_*`, two of them in the supervisor build's part);
+"Injected bugs" says what became of them.
 
 ## Branch prediction
 
@@ -578,6 +744,13 @@ load retires with is still compared with the reference model's.
 
 The marks are the core's own word. A core that marked a device read as
 speculative would be caught only by the new check on the address.
+
+Since the twenty-second run the reads of a refill ("The refill of a
+line") carry the same mark: they belong to no instruction either. The
+testbench was not changed for them. It still holds both buses to one
+request at a time; the requests that are under way together are so in
+the memory model inside the core, whose answers the testbench compares
+with the bus's, cycle for cycle.
 
 ## What has been run
 
@@ -995,6 +1168,39 @@ the first table, is what a memory that is not ideal does to this core
 as it stands, and it is what the refill of lines, the second level and
 the prefetcher are for.
 
+**Twenty-second run: with the refill of lines** ("The refill of a
+line": a load that misses brings the rest of its line, and the fetch
+unit asks for a line's words one behind the other; the same commands;
+the memory model as before, a request a cycle and each answer late by
+the latency; no second level, no prefetcher, one refill at a time):
+
+| the memory answers after | Dhrystone, cycles per run | DMIPS/MHz | CoreMark, cycles per iteration | iterations/s per MHz |
+|---|---|---|---|---|
+| 1 cycle (the SoC's memory as it is) | 176.8 | 3.220 | 175,725 | 5.691 |
+| 4 cycles | 177.0 | 3.216 | 175,729 | 5.691 |
+| 10 cycles | 177.7 | 3.203 | 175,741 | 5.690 |
+| 30 cycles | 180.3 | 3.157 | 175,825 | 5.687 |
+
+| cycles, the memory answering after | 1 cycle | 4 | 10 | 30 |
+|---|---|---|---|---|
+| `median` | 2,508 | 2,664 | 3,037 | 5,050 |
+| `multiply` | 8,223 | 8,271 | 8,386 | 9,235 |
+| `qsort` | 72,091 | 72,938 | 74,812 | 81,877 |
+| `rsort` | 66,281 | 69,152 | 76,755 | 109,090 |
+| `towers` | 2,844 | 2,946 | 3,257 | 4,593 |
+| `vvadd` | 1,049 | 1,249 | 1,979 | 5,019 |
+| `memcpy` | 9,577 | 10,604 | 15,165 | 35,385 |
+| `spmv` | 507,652 | 512,996 | 522,468 | 559,655 |
+| `calls` | 173,183 | 173,205 | 173,299 | 173,762 |
+| `returns` | 165,824 | 165,852 | 165,921 | 166,210 |
+
+The first table still flatters the core, for the reason given above;
+the second is the one to read. `memcpy` at thirty cycles is now 1.8
+cycles an instruction (it was seven), `vvadd` 2.1 (8.4), and both are
+still far from what they take on the ideal memory: each line still
+costs the whole latency once, there is one refill at a time, and a
+store to a line the cache has nothing of waits for its write.
+
 The pipeline's and the last column are this tree's (`make bench`, `make
 ooo-bench`; CoreMark runs 100 iterations since the seventeenth run,
 because 40 fell under CoreMark's own ten-second rule on the wide core);
@@ -1287,14 +1493,25 @@ side.
 
 1. *(Done: the store buffer, merged in the twenty-first run; "The
    store buffer".)*
-2. **The rest of a memory that is not ideal, which is what the figures
-   now say is wrong** ("Figures": `memcpy` 10,575 cycles on the ideal
-   memory, 139,783 at thirty cycles): the refill of a whole line with
-   its requests under way together (the model takes a request a cycle
-   since the store buffer; the testbench's rule of one request at a
-   time must learn about refills as it learnt about the buffer's
-   writes), then a second-level cache and a stride prefetcher. Loads
-   over two words from the cache were tried in the twentieth run
+2. **The rest of a memory that is not ideal.** Done in the
+   twenty-second run: the refill of a line in the data cache and the
+   fetch unit's requests one behind the other ("The refill of a line"
+   has the table of what each gained: `memcpy` at thirty cycles of
+   latency 139,783 cycles to 35,385, Dhrystone there 194.4 cycles a run
+   to 180.3). Next, in this order, each measured on `memcpy`, `vvadd`
+   and `rsort` at ten and thirty cycles:
+   - **more than one refill at a time** (a few line buffers, each
+     answer in the queue marked with its buffer): everything below
+     needs it;
+   - **a store's line fetched when its address is known**, so that the
+     line is there when the store retires and the store goes into the
+     store buffer instead of waiting at the head for its write (once a
+     line in `memcpy` now);
+   - **a stride prefetcher** that starts the next line's refill before
+     a load misses in it;
+   - **a second-level cache**, and with it the headline row the owner
+     ruled on: main memory at thirty cycles behind the caches.
+   Loads over two words from the cache were tried in the twentieth run
    (`claude/wip-ooo-ld2`): no benchmark here has one in its measured
    region, nothing gained, not kept.
    And a cache hit that takes more than the cycle the address is formed

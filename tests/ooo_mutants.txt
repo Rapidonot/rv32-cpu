@@ -110,12 +110,12 @@
 # ------------------------------------------------------- loads and stores
 
 == o_load_past_unknown_store: a load goes to the bus past an older store whose address is not known
--    wire m_bus    = m_load && m_easy && !o_unknown && !o_hit && !dc_hit && ld_state == LD_IDLE;
-+    wire m_bus    = m_load && m_easy && !o_hit && !dc_hit && ld_state == LD_IDLE;
+-    wire m_bus    = m_load && m_easy && !o_unknown && !o_hit && !dc_hit && ld_state == LD_IDLE && !rf_coming;
++    wire m_bus    = m_load && m_easy && !o_hit && !dc_hit && ld_state == LD_IDLE && !rf_coming;
 
 == o_load_past_matching_store: a load goes to the bus although an older store to its bytes is waiting
--    wire m_bus    = m_load && m_easy && !o_unknown && !o_hit && !dc_hit && ld_state == LD_IDLE;
-+    wire m_bus    = m_load && m_easy && !o_unknown && !o_covers && !dc_hit && ld_state == LD_IDLE;
+-    wire m_bus    = m_load && m_easy && !o_unknown && !o_hit && !dc_hit && ld_state == LD_IDLE && !rf_coming;
++    wire m_bus    = m_load && m_easy && !o_unknown && !o_covers && !dc_hit && ld_state == LD_IDLE && !rf_coming;
 
 == o_forward_partial: a store that covers only part of a load's bytes is forwarded whole
 -    wire          o_covers = o_hit && (o_lanes & m_lanes8[3:0]) == m_lanes8[3:0];
@@ -382,15 +382,15 @@
 
 == f_cache_keeps_errors: a word that could not be fetched is kept in the cache as if it had been
 @rtl_ooo/ooo_fetch.v
--    assign wr      = arriving && !rsp_err && !flush && !ic_clear;
-+    assign wr      = arriving && !flush && !ic_clear;
+-    assign wr      = pending && rsp_valid && !pq_drop[pq_h] && !rsp_err && !flush && !ic_clear;
++    assign wr      = pending && rsp_valid && !pq_drop[pq_h] && !flush && !ic_clear;
 
 # (Twentieth run.) What the fetch unit did until then; it changes no
 # result, only cycles: the budgets are what catches it (Dhrystone took
 # 117,922 cycles with it and takes 93,406 without; tests/perf_budget.txt).
 == f_jump_word_not_kept: a word out of which a jump is taken in the cycle it arrives from the bus is not kept in the cache
 @rtl_ooo/ooo_fetch.v
--    assign wr      = arriving && !rsp_err && !flush && !ic_clear;
+-    assign wr      = pending && rsp_valid && !pq_drop[pq_h] && !rsp_err && !flush && !ic_clear;
 +    assign wr      = arriving && !rsp_err && !restart && !ic_clear;
 
 == f_cache_never_cleared: FENCE.I and changes to translation and protection leave the cache as it is
@@ -427,7 +427,7 @@
 
 == d_write_not_seen: a store written to memory leaves the cache's copy of the word as it was
 @rtl_ooo/ooo_dcache.v
--            if (w_en && w_here)
+-            if (w_en && w_here && !w_gone)
 +            if (w_en && w_here && 1'b0)
 
 == d_write_whole_word: a store of some bytes of a cached word replaces all of it
@@ -474,8 +474,8 @@
 +    assign      dc_fill = sp_rsp && !ld_stale;
 
 == d_fill_wrong_word: a read's answer is kept under the address being looked up when it arrives
--                .f_word  (ld_pword),
-+                .f_word  (d_pword),
+-                .f_word  (rf_fill ? {rf_line, rf_rsp_off} : ld_pword),
++                .f_word  (rf_fill ? {rf_line, rf_rsp_off} : d_pword),
 
 == d_cache_past_store: a load takes its word from the cache although an older store to some of its bytes is waiting
 -    wire m_cached = m_load && m_easy && !o_unknown && !o_hit && dc_hit;    // from the cache
@@ -570,20 +570,20 @@
 +    wire        h_sb_go  = h_sb_elig;
 
 == sb_cache_not_written: a store that goes into the store buffer is not written to the data cache
--                .w_en    (sb_push || (bus_fire && dbus_req_wstrb != 4'b0000 && req_who != B_SB)),
-+                .w_en    (bus_fire && dbus_req_wstrb != 4'b0000 && req_who != B_SB),
+-    assign dcw_en   = sb_push || (bus_fire && dbus_req_wstrb != 4'b0000 && req_who != B_SB);
++    assign dcw_en   = bus_fire && dbus_req_wstrb != 4'b0000 && req_who != B_SB;
 
 == sb_cache_written_twice: the store buffer's writes change the data cache again when the bus accepts them
--                .w_en    (sb_push || (bus_fire && dbus_req_wstrb != 4'b0000 && req_who != B_SB)),
-+                .w_en    (sb_push || (bus_fire && dbus_req_wstrb != 4'b0000)),
+-    assign dcw_en   = sb_push || (bus_fire && dbus_req_wstrb != 4'b0000 && req_who != B_SB);
++    assign dcw_en   = sb_push || (bus_fire && dbus_req_wstrb != 4'b0000);
 
 == sb_read_overtakes: a speculative read goes to the bus before the stores in the buffer
--    wire [1:0]  pick     = sb_req ? B_SB : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
-+    wire [1:0]  pick     = (sb_req && !sp_req) ? B_SB : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
+-    wire [2:0]  pick     = sb_req ? B_SB : !own_req ? B_RF : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
++    wire [2:0]  pick     = (sb_req && !(own_req && sp_req)) ? B_SB : !own_req ? B_RF : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
 
 == sb_head_overtakes: the instruction at the head goes to the bus before the stores in the buffer
--    wire [1:0]  pick     = sb_req ? B_SB : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
-+    wire [1:0]  pick     = hd_req ? B_HEAD : sb_req ? B_SB : mmu_req_valid ? B_PTW : B_SPEC;
+-    wire [2:0]  pick     = sb_req ? B_SB : !own_req ? B_RF : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
++    wire [2:0]  pick     = (own_req && hd_req) ? B_HEAD : sb_req ? B_SB : !own_req ? B_RF : mmu_req_valid ? B_PTW : B_SPEC;
 
 == sb_stale_fill: the answer to a read that a buffered store has overtaken is kept in the cache
 -    assign      dc_fill = sp_rsp && !dl_rsp_err && !ld_stale;
@@ -598,8 +598,8 @@
 +    wire        rsp_n    = dl_rsp_valid;
 
 == sb_wrong_order: the store buffer gives the bus its newest store first
--    assign dbus_req_wdata = held ? held_wdata : sb_req ? sb_data[sb_h] : hd_req ? hd_req_wdata : 32'd0;
-+    assign dbus_req_wdata = held ? held_wdata : sb_req ? sb_data[sb_t - {{(SBB-1){1'b0}}, 1'b1}] : hd_req ? hd_req_wdata : 32'd0;
+-    assign dbus_req_wdata = held ? held_wdata : sb_req ? sb_data[sb_h] : (own_req && hd_req) ? hd_req_wdata : 32'd0;
++    assign dbus_req_wdata = held ? held_wdata : sb_req ? sb_data[sb_t - {{(SBB-1){1'b0}}, 1'b1}] : (own_req && hd_req) ? hd_req_wdata : 32'd0;
 
 == sb_sent_ahead_too: a store that will go into the buffer is also sent to the bus a cycle ahead
 -                           !((SB != 0) && dc_nx_here);
@@ -612,3 +612,94 @@
 == sb_bus_two_requests: the store buffer puts a write on the bus before the bus has answered the last request
 -    wire        p_free   = !p_wait || dbus_rsp_valid;
 +    wire        p_free   = 1'b1;
+
+# ------------------------------------------------- the refill of a line
+# (docs/OOO.md, "The refill of a line"; twenty-second run.) rf_never and
+# rf_asked_twice change no result and are the budgets' to catch.
+
+== rf_stale_kept: a refill's answer is kept although a store to its word was seen while it was on its way
+-    wire          rf_wr    = dcw_en && dcw_word[29:3] == rf_line;
++    wire          rf_wr    = 1'b0 && dcw_en && dcw_word[29:3] == rf_line;
+
+== rf_error_kept: a refill's answer is kept although memory refused the read
+-    wire          rf_fill = rf_rsp && !dl_rsp_err && rf_keep[rf_rsp_off];
++    wire          rf_fill = rf_rsp && rf_keep[rf_rsp_off];
+
+== rf_wrong_word: a refill's answer is kept under the word that is asked for next
+-                .f_word  (rf_fill ? {rf_line, rf_rsp_off} : ld_pword),
++                .f_word  (rf_fill ? {rf_line, rf_next} : ld_pword),
+
+== rf_answer_waited_for: a refill's answer is taken for the answer somebody waits for
+-                oq_sb[oq_t]  <= req_who == B_SB || req_who == B_RF;
++                oq_sb[oq_t]  <= req_who == B_SB;
+
+# (Two that were here in the twenty-second run's first list were not
+# bugs, and the runner took them through every check without a
+# failure. rf_start_misses_store, which left out the term of rf_want
+# for a store written in the cycle a refill begins: that store's write
+# is on the bus before any of the refill's reads but the load's own,
+# so the reads bring the new word and keeping them is right; the term
+# is caution, not need. rf_overtakes_buffer, as first written, changed
+# only when a request is valid and not which one is made: nothing
+# changed. It is written again here as what its name says.)
+
+== rf_overtakes_buffer: with a store in the buffer and a refill's read to ask for, the request is made as the refill's
+-    wire [2:0]  pick     = sb_req ? B_SB : !own_req ? B_RF : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
++    wire [2:0]  pick     = (sb_req && !rf_req) ? B_SB : !own_req ? B_RF : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
+
+== rf_never: no line is ever refilled
+-    wire        rf_req   = (DC_REFILL != 0) && rf_todo != 8'd0;
++    wire        rf_req   = 1'b0 && rf_todo != 8'd0;
+
+== rf_asked_twice: a load asks the bus for a word that is on its way with a refill
+-    wire          rf_coming = d_pword[29:3] == rf_line && rf_keep[d_pword[2:0]];
++    wire          rf_coming = 1'b0 && d_pword[29:3] == rf_line && rf_keep[d_pword[2:0]];
+
+# ------------------------------- the fetch unit's requests one behind the other
+# (docs/OOO.md, "The refill of a line"; twenty-second run.) fp_never
+# changes no result and is the budgets' to catch (at a latency).
+
+== fp_kills_one: when the fetch unit is sent elsewhere only the oldest request under way is given up
+@rtl_ooo/ooo_fetch.v
+-                pq_kill   <= 8'hff;
++                pq_kill[pq_h] <= 1'b1;
+
+== fp_flushed_word_kept: a word asked for before a flush is kept in the instruction cache when its answer comes
+@rtl_ooo/ooo_fetch.v
+-            if (flush || ic_clear)
++            if (1'b0)
+
+== fp_no_room: a request is made without room in the buffer for the answers of those before it
+@rtl_ooo/ooo_fetch.v
+-    assign req_valid = !rst && filling && fill_more && !restart && idle && left + {2'd0, pl, 1'b0} <= 7'd28;
++    assign req_valid = !rst && filling && fill_more && !restart && idle && left <= 7'd28;
+
+== fp_back_to_lookups_early: the fetch unit returns to lookups at an answer while later ones of the line are still to come
+@rtl_ooo/ooo_fetch.v
+-                if (!pending_kill && !fill_more && pl == 4'd1)
++                if (!pending_kill && !fill_more)
+
+== fp_bus_two_requests: the fetch unit's request is put on the bus before the bus has answered the last one
+-    wire ip_free = !ip_wait || ibus_rsp_valid;
++    wire ip_free = 1'b1;
+
+== s_fp_fault_overtakes: a fetch that fails in translation is answered while real answers are still on their way
+-            wire f_fake    = fq_valid && !f_hold && (f_pf || f_af || f_wfault) && fq_none;
++            wire f_fake    = fq_valid && !f_hold && (f_pf || f_af || f_wfault);
+
+== s_fp_pmp_newest_word: PMP judges an answer by the address of the newest request under way, not its own
+-            wire [29:0] if_pword = ipq[ipq_h];
++            wire [29:0] if_pword = ipq[ipq_t - 3'd1];
+
+== fp_never: the fetch unit waits for each answer before it asks for the next word
+@rtl_ooo/ooo_fetch.v
+-    wire idle = (PIPE != 0) ? pn < 4'd7 : (!pending || rsp_valid);
++    wire idle = (1'b0) ? pn < 4'd7 : (!pending || rsp_valid);
+
+# (Twenty-second run.) A fault that was in the data cache since the
+# eighteenth run, found by `rsort` on a branch: tests/directed/ooo_refill.S,
+# part H, is the test for it.
+== d_evicted_write_lands: a write to a word whose line is taken by another address in that cycle is stored under the new address
+@rtl_ooo/ooo_dcache.v
+-            if (w_en && w_here && !w_gone)
++            if (w_en && w_here)

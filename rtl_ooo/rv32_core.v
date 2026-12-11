@@ -123,6 +123,18 @@
 `ifndef OOO_SB
 `define OOO_SB 8
 `endif
+// 1: a load that misses the data cache brings the rest of its line of
+// eight words behind it (docs/OOO.md, "The refill of a line"); 0: only
+// its own word, as before.
+`ifndef OOO_DC_REFILL
+`define OOO_DC_REFILL 1
+`endif
+// 1: the fetch unit asks for the words of a line one behind the other
+// without waiting for each answer (rtl_ooo/ooo_fetch.v, PIPE); 0: one
+// request at a time.
+`ifndef OOO_IC_PIPE
+`define OOO_IC_PIPE 1
+`endif
 `ifndef OOO_EARLY
 `define OOO_EARLY 1
 `endif
@@ -184,6 +196,8 @@ module rv32_core #(
     // The store buffer: stores that have retired and are not yet on the
     // bus (a power of two; 0: none).
     parameter        SB = `OOO_SB,
+    parameter        DC_REFILL = `OOO_DC_REFILL,
+    parameter        IC_PIPE = `OOO_IC_PIPE,
     parameter        PAST_NT = `OOO_PAST_NT,
     parameter        GH = 64,
     // Where a load may be made before it is known to retire: physical
@@ -379,7 +393,7 @@ module rv32_core #(
     wire        mmu_req_valid;
     wire [31:0] mmu_req_addr;
     wire [29:0] mmu_pmp_word;
-    wire        fq_valid, fq_ready, fr_valid, fr_err;
+    wire        fq_valid, fq_ready, fr_valid, fr_err, fq_none;
     wire [31:0] fq_addr, fr_rdata;
     wire [29:0] f_pmp_word;
     /* verilator lint_on UNUSEDSIGNAL */
@@ -398,7 +412,7 @@ module rv32_core #(
     generate
         if (OWN_FETCH != 0) begin : own_fetch
             // Four are cut from the buffer; the core takes the first.
-            ooo_fetch #(.RESET_PC(RESET_PC), .RVC(RVC), .FW(4), .IC_BITS(IC_BITS)) fetch (
+            ooo_fetch #(.RESET_PC(RESET_PC), .RVC(RVC), .FW(4), .IC_BITS(IC_BITS), .PIPE(IC_PIPE)) fetch (
                 .clk         (clk),
                 .rst         (rst),
                 .flush       (f_flush),
@@ -412,6 +426,7 @@ module rv32_core #(
                 .req_valid   (fq_valid),
                 .req_ready   (fq_ready),
                 .req_addr    (fq_addr),
+                .req_none    (fq_none),
                 .rsp_valid   (fr_valid),
                 .rsp_err     (fr_err),
                 .rsp_rdata   (fr_rdata),
@@ -428,6 +443,7 @@ module rv32_core #(
             assign id_fetch_err  = f_err[0];
             assign id_fetch_err2 = f_err2[0];
         end else begin : their_fetch
+            assign fq_none = 1'b1;      // (it never asks while it waits)
             assign f_valid = {3'd0, if_valid};
             assign f_pc    = {96'd0, id_pc};
             assign f_raw   = {96'd0, id_raw};
@@ -460,11 +476,24 @@ module rv32_core #(
         end
     endgenerate
 
+    // The instruction bus itself has one request at a time (bus rule 3),
+    // whatever the memory model behind it lets the fetch unit have under
+    // way.
+    reg  ip_wait;                       // the bus has accepted a request and not answered it
+    wire ip_free = !ip_wait || ibus_rsp_valid;
+    always @(posedge clk) begin
+        if (rst)
+            ip_wait <= 1'b0;
+        else if (ibus_req_valid && ibus_req_ready)
+            ip_wait <= 1'b1;
+        else if (ibus_rsp_valid)
+            ip_wait <= 1'b0;
+    end
     generate
         if (!S) begin : fbus_plain
-            assign ibus_req_valid = fq_valid;
+            assign ibus_req_valid = fq_valid && ip_free;
             assign ibus_req_addr  = fq_addr;
-            assign fq_ready       = ibus_req_ready;
+            assign fq_ready       = ip_free && ibus_req_ready;
             assign fr_valid       = il_rsp_valid;
             assign fr_err         = il_rsp_err || pmp_f_deny;
             assign fr_rdata       = il_rsp_rdata;
@@ -481,12 +510,19 @@ module rv32_core #(
             wire f_pf      = f_xlate && f_hit && !f_perm_ok;
             wire f_af      = f_xlate && f_hit && f_perm_ok && f_ppn[21:20] != 2'b00;
             wire f_wfault  = f_xlate && !f_hit && mmu_fault && !mmu_fault_data && mmu_fault_vpn == f_vpn;
-            wire f_fake    = fq_valid && !f_hold && (f_pf || f_af || f_wfault);
+            // (A fetch that fails here is answered in the next cycle:
+            // only when no real answer is still on its way, which would
+            // then come behind it.)
+            wire f_fake    = fq_valid && !f_hold && (f_pf || f_af || f_wfault) && fq_none;
             reg  fake_rsp, fake_pf;
-            reg  [29:0] if_pword;
+            // The physical words asked for and not yet answered, oldest
+            // first: PMP looks at the answer's.
+            reg  [29:0] ipq [0:7];
+            reg  [2:0]  ipq_h, ipq_t;
+            wire [29:0] if_pword = ipq[ipq_h];
             assign f_vpn          = fq_addr[31:12];
             assign f_walk         = fq_valid && !f_hold && f_xlate && !f_hit;
-            assign ibus_req_valid = fq_valid && !f_hold && f_ok;
+            assign ibus_req_valid = fq_valid && !f_hold && f_ok && ip_free;
             assign ibus_req_addr  = f_xlate ? {f_ppn[19:0], fq_addr[11:0]} : fq_addr;
             assign fq_ready       = f_fake || (ibus_req_valid && ibus_req_ready);
             assign fr_valid       = il_rsp_valid || fake_rsp;
@@ -497,11 +533,17 @@ module rv32_core #(
             always @(posedge clk) begin
                 if (rst) begin
                     fake_rsp <= 1'b0;
+                    ipq_h    <= 3'd0;
+                    ipq_t    <= 3'd0;
                 end else begin
                     fake_rsp <= f_fake;
                     fake_pf  <= f_pf || (f_wfault && mmu_fault_page);
-                    if (ibus_req_valid && ibus_req_ready)
-                        if_pword <= ibus_req_addr[31:2];
+                    if (ibus_req_valid && ibus_req_ready) begin
+                        ipq[ipq_t] <= ibus_req_addr[31:2];
+                        ipq_t      <= ipq_t + 3'd1;
+                    end
+                    if (il_rsp_valid)
+                        ipq_h <= ipq_h + 3'd1;
                 end
             end
         end
@@ -1082,11 +1124,11 @@ module rv32_core #(
     // =================================================================
     // The data bus: one request at a time, from three places.
     // =================================================================
-    localparam [1:0] B_HEAD = 2'd0, B_PTW = 2'd1, B_SPEC = 2'd2, B_SB = 2'd3;
+    localparam [2:0] B_HEAD = 3'd0, B_PTW = 3'd1, B_SPEC = 3'd2, B_SB = 3'd3, B_RF = 3'd4;
     reg         bus_wait;               // a request (not a store buffer's) was accepted and its answer is not there yet
-    reg  [1:0]  bus_owner;              // whose
+    reg  [2:0]  bus_owner;              // whose
     reg         held;                   // a request was offered and not accepted
-    reg  [1:0]  held_who;
+    reg  [2:0]  held_who;
     reg  [31:0] held_addr, held_wdata;
     reg  [3:0]  held_wstrb;
     // The store buffer (docs/OOO.md, "The store buffer"): stores that
@@ -1111,7 +1153,9 @@ module rv32_core #(
     // model answers late (MEM_LAT) and in order; the bus itself still has
     // one request at a time (p_wait: bus rule 3).
     localparam OQ = 16;
-    reg  [OQ-1:0] oq_sb;
+    reg  [OQ-1:0] oq_sb;                // nobody waits for it: a store buffer's write, or a refill's read
+    reg  [OQ-1:0] oq_rf;                // a refill's read
+    reg  [2:0]  oq_off [0:OQ-1];        // ... of this word of the line
     reg  [3:0]  oq_h, oq_t;
     reg  [4:0]  oq_n;
     reg         p_wait;                 // the bus has accepted a request and not answered it
@@ -1124,14 +1168,40 @@ module rv32_core #(
     wire [3:0]  hd_req_wstrb;
     wire        sp_req;                 // a speculative load does
     wire [31:0] sp_req_addr;
-    wire [1:0]  pick     = sb_req ? B_SB : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
+    // The refill of a line of the data cache (docs/OOO.md, "The refill
+    // of a line"). A speculative read that missed brings the other words
+    // of its line behind it: reads nobody waits for, one whenever the bus
+    // takes a request and nothing else wants it, their answers in order
+    // behind the first (the memory model takes a request a cycle). One
+    // line at a time.
+    reg  [26:0] rf_line;                // the line (a word address without its last three bits)
+    reg  [2:0]  rf_base;                // the word that missed: the others are asked for in order behind it
+    reg  [7:0]  rf_todo;                // words still to be asked for
+    reg  [7:0]  rf_keep;                // words whose answer is still to come and will be kept
+    reg  [3:0]  rf_out;                 // reads accepted and not answered
+    wire        rf_act   = rf_todo != 8'd0 || rf_out != 4'd0;
+    reg  [2:0]  rf_next;                // the next word to ask for
+    integer     rfi;
+    reg  [2:0]  rf_c;
+    always @* begin
+        rf_next = rf_base;
+        for (rfi = 7; rfi >= 1; rfi = rfi - 1) begin
+            rf_c = rf_base + rfi[2:0];
+            if (rf_todo[rf_c])
+                rf_next = rf_c;
+        end
+    end
+    wire        rf_req   = (DC_REFILL != 0) && rf_todo != 8'd0;
     wire        any_req  = hd_req || mmu_req_valid || sp_req;
-    wire [1:0]  req_who  = held ? held_who : pick;
-    assign dbus_req_valid = held || (p_free && oq_room && (sb_req || (bus_free && any_req)));
+    wire        own_req  = bus_free && any_req;         // one whose answer is waited for
+    wire [2:0]  pick     = sb_req ? B_SB : !own_req ? B_RF : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
+    wire [2:0]  req_who  = held ? held_who : pick;
+    assign dbus_req_valid = held || (p_free && oq_room && (sb_req || own_req || rf_req));
     assign dbus_req_addr  = held ? held_addr  : sb_req ? {sb_word[sb_h], 2'b00} :
+                            !own_req ? {rf_line, rf_next, 2'b00} :
                             hd_req ? hd_req_addr : mmu_req_valid ? mmu_req_addr : sp_req_addr;
-    assign dbus_req_wdata = held ? held_wdata : sb_req ? sb_data[sb_h] : hd_req ? hd_req_wdata : 32'd0;
-    assign dbus_req_wstrb = held ? held_wstrb : sb_req ? sb_strb[sb_h] : hd_req ? hd_req_wstrb : 4'd0;
+    assign dbus_req_wdata = held ? held_wdata : sb_req ? sb_data[sb_h] : (own_req && hd_req) ? hd_req_wdata : 32'd0;
+    assign dbus_req_wstrb = held ? held_wstrb : sb_req ? sb_strb[sb_h] : (own_req && hd_req) ? hd_req_wstrb : 4'd0;
     assign dbus_req_ptw   = dbus_req_valid && req_who == B_PTW;
     wire        bus_fire  = dbus_req_valid && dbus_req_ready;
     wire        hd_fire   = bus_fire && req_who == B_HEAD;
@@ -1141,6 +1211,11 @@ module rv32_core #(
     // (It leaves the buffer when it is first offered: from then on the
     // request is the bus's, or kept in held_*.)
     wire        sb_pop    = dbus_req_valid && req_who == B_SB && !held;
+    // (So does a refill's read leave rf_todo.)
+    wire        rf_offer  = dbus_req_valid && req_who == B_RF && !held;
+    wire        rf_fire   = bus_fire && req_who == B_RF;
+    wire        rf_rsp    = dl_rsp_valid && oq_rf[oq_h];
+    wire [2:0]  rf_rsp_off = oq_off[oq_h];
     wire        hd_rsp    = bus_wait && rsp_n && bus_owner == B_HEAD;
     wire        ptw_rsp   = bus_wait && rsp_n && bus_owner == B_PTW;
     wire        sp_rsp    = bus_wait && rsp_n && bus_owner == B_SPEC;
@@ -1148,8 +1223,9 @@ module rv32_core #(
     // before (dut.dbus_req_sb), and the store retiring now has gone into
     // the store buffer (dut.wb_sb, below).
     wire        dbus_req_sb = dbus_req_valid && req_who == B_SB;
-    // For testbenches: this request is a speculative read.
-    wire        dbus_req_spec = dbus_req_valid && req_who == B_SPEC;
+    // For testbenches: this request is a speculative read (a load's, or
+    // a refill's: a read of memory that belongs to no instruction).
+    wire        dbus_req_spec = dbus_req_valid && (req_who == B_SPEC || req_who == B_RF);
 
     // =================================================================
     // Retirement: the head of the reorder buffer
@@ -1470,6 +1546,13 @@ module rv32_core #(
     wire          dc_hit;
     wire [31:0]   dc_word;
     wire          dc_fill;              // a speculative read's answer: a word of memory
+    wire [7:0]    dc_lwv;               // the words the cache has of the load's line
+    // A refill's answer, if no write to its word has been seen since the
+    // refill began (rf_keep): such an answer may be older than the write.
+    wire          rf_fill = rf_rsp && !dl_rsp_err && rf_keep[rf_rsp_off];
+    // What the cache is told of as a write (its w_en, below).
+    wire          dcw_en;
+    wire [29:0]   dcw_word;
     reg  [29:0]   ld_pword;
     generate
         if (DCACHE != 0) begin : dcache
@@ -1482,34 +1565,49 @@ module rv32_core #(
                 .l_word  (d_pword),
                 .l_hit   (dc_hit),
                 .l_data  (dc_word),
+                .l_wv    (dc_lwv),
                 .p_lword (r_pword[head][29:3]),
                 .p_here  (dc_line_here),
                 .q_lword (r_pword[nx][29:3]),
                 .q_here  (dc_nx_here),
                 // (Also if the load it was read for has been dropped.)
-                .f_en    (dc_fill),
-                .f_word  (ld_pword),
+                .f_en    (dc_fill || rf_fill),
+                .f_word  (rf_fill ? {rf_line, rf_rsp_off} : ld_pword),
                 .f_data  (dl_rsp_rdata),
                 // A store's write: as it goes into the store buffer,
                 // or else as the bus accepts it (never both in a cycle:
                 // what goes into the buffer is the head, and no other
                 // write of the head's side is on its way then).
-                .w_en    (sb_push || (bus_fire && dbus_req_wstrb != 4'b0000 && req_who != B_SB)),
+                .w_en    (dcw_en),
                 .w_alloc (sb_push || (dbus_req_addr & SPEC_MASK) == SPEC_BASE),
-                .w_word  (sb_push ? r_pword[head] : dbus_req_addr[31:2]),
+                .w_word  (dcw_word),
                 .w_strb  (sb_push ? r_lanes[head] : dbus_req_wstrb),
                 .w_data  (sb_push ? r_mdata[head] : dbus_req_wdata)
             );
         end else begin : no_dcache
             assign dc_hit  = 1'b0;
             assign dc_word = 32'd0;
+            assign dc_lwv  = 8'd0;
             assign dc_line_here = 1'b0;
             assign dc_nx_here = 1'b0;
             /* verilator lint_off UNUSEDSIGNAL */
-            wire unused_dc = &{1'b0, dc_fill, ld_pword, 1'b0};
+            wire unused_dc = &{1'b0, dc_fill, rf_fill, dcw_en, dcw_word, ld_pword, 1'b0};
             /* verilator lint_on UNUSEDSIGNAL */
         end
     endgenerate
+
+    assign dcw_en   = sb_push || (bus_fire && dbus_req_wstrb != 4'b0000 && req_who != B_SB);
+    assign dcw_word = sb_push ? r_pword[head] : dbus_req_addr[31:2];
+    // A write to a word of the line that is being refilled.
+    wire          rf_wr    = dcw_en && dcw_word[29:3] == rf_line;
+    // The load's word is on its way with a refill: it waits for it
+    // rather than ask for the word a second time.
+    wire          rf_coming = d_pword[29:3] == rf_line && rf_keep[d_pword[2:0]];
+    // A refill begins with a speculative read that is offered to the bus
+    // while none is going on: the words of its line the cache has not.
+    wire          rf_start;
+    wire [7:0]    rf_want  = ~dc_lwv & ~(8'd1 << d_pword[2:0]) &
+                             ~((dcw_en && dcw_word[29:3] == d_pword[29:3]) ? (8'd1 << dcw_word[2:0]) : 8'd0);
 
     // One speculative read on the bus at a time.
     localparam [1:0] LD_IDLE = 2'd0, LD_REQ = 2'd1, LD_WAIT = 2'd2;
@@ -1525,10 +1623,11 @@ module rv32_core #(
     wire m_slow   = m_load && !m_easy;                              // to be done at retirement
     wire m_cached = m_load && m_easy && !o_unknown && !o_hit && dc_hit;    // from the cache
     wire m_fwd    = (m_load && m_easy && !o_unknown && o_covers) || m_cached;     // from the store, or the cache
-    wire m_bus    = m_load && m_easy && !o_unknown && !o_hit && !dc_hit && ld_state == LD_IDLE;
+    wire m_bus    = m_load && m_easy && !o_unknown && !o_hit && !dc_hit && ld_state == LD_IDLE && !rf_coming;
     assign sp_req      = m_bus;
     assign sp_req_addr = {d_pword, 2'b00};
     wire m_sent   = m_bus && sp_offer;                              // on the bus, or offered to it
+    assign rf_start = (DC_REFILL != 0) && (DCACHE != 0) && m_sent && !rf_act;
     wire m_store  = m_turn && !m_is_ld;                             // its address is taken
     wire m_store_d = m_store && q_r2[sel_mem[QB-1:0]];              // ... and its data with it
     assign go_mem = m_slow || m_fwd || m_sent || m_store_d;
@@ -1863,6 +1962,9 @@ module rv32_core #(
             oq_h     <= 4'd0;
             oq_t     <= 4'd0;
             oq_n     <= 5'd0;
+            rf_todo  <= 8'd0;
+            rf_keep  <= 8'd0;
+            rf_out   <= 4'd0;
             sb_h     <= {SBB{1'b0}};
             sb_t     <= {SBB{1'b0}};
             sb_n     <= {(SBB+1){1'b0}};
@@ -1885,7 +1987,7 @@ module rv32_core #(
                 held_wdata <= dbus_req_wdata;
                 held_wstrb <= dbus_req_wstrb;
             end
-            if (bus_fire && req_who != B_SB) begin
+            if (bus_fire && req_who != B_SB && req_who != B_RF) begin
                 bus_wait  <= 1'b1;
                 bus_owner <= req_who;
             end else if (rsp_n) begin
@@ -1896,8 +1998,34 @@ module rv32_core #(
             else if (dbus_rsp_valid)
                 p_wait <= 1'b0;
             if (bus_fire) begin
-                oq_sb[oq_t] <= req_who == B_SB;
-                oq_t        <= oq_t + 4'd1;
+                oq_sb[oq_t]  <= req_who == B_SB || req_who == B_RF;
+                oq_rf[oq_t]  <= req_who == B_RF;
+                oq_off[oq_t] <= dbus_req_addr[4:2];
+                oq_t         <= oq_t + 4'd1;
+            end
+            // ---------------- the refill of a line
+            // (A write to a word of the line, or one that memory refuses,
+            // comes last: from then on nothing is known here about what
+            // is on its way.)
+            rf_out <= rf_out + {3'd0, rf_fire} - {3'd0, rf_rsp};
+            if (rf_start) begin
+                rf_line <= d_pword[29:3];
+                rf_base <= d_pword[2:0];
+                rf_todo <= rf_want;
+                rf_keep <= rf_want;
+            end else begin
+                if (rf_offer)
+                    rf_todo[rf_next] <= 1'b0;
+                if (rf_rsp)
+                    rf_keep[rf_rsp_off] <= 1'b0;
+                if (rf_wr) begin
+                    rf_todo[dcw_word[2:0]] <= 1'b0;
+                    rf_keep[dcw_word[2:0]] <= 1'b0;
+                end
+                if (hd_rsp && dl_rsp_err) begin
+                    rf_todo <= 8'd0;
+                    rf_keep <= 8'd0;
+                end
             end
             if (dl_rsp_valid)
                 oq_h <= oq_h + 4'd1;

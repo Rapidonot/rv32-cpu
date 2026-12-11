@@ -598,32 +598,43 @@ core's.
   what each technique gained, and the memory model's latencies are stated
   beside every figure.
   *Begun 2026-12-08 (sixteenth run), not done.* On `claude/dev` since
-  the twenty-first run (2026-12-11): branch prediction (TAGE, return
+  the twenty-second run (2026-12-11): branch prediction (TAGE, return
   stack, indirect targets); a fetch unit with an instruction cache;
   four instructions renamed and retired a cycle, the group going on
   behind a branch predicted not taken; three ALUs; a data cache
-  (write-through, a word at a time; no refill of lines); a store's
-  address before its data; **a store buffer**; a model of a memory with
-  a stated latency (`rtl_ooo/ooo_memlat.v`, `OOO_MEM_LAT`: every answer
-  on both buses that many cycles later, a request a cycle). Dhrystone
-  DMIPS/MHz and CoreMark per MHz: **3.220 and 5.691 with memory
-  answering in the next cycle, 3.188 and 5.690 after four cycles, 3.123
-  and 5.687 after ten, 2.928 and 5.679 after thirty**; those two
-  programs live inside the caches, and the small benchmarks show what
-  the latency costs where they do not (`memcpy`: 10,575 cycles, 21,691,
-  48,943, 139,783). All of X1's checks pass on it (`make ooo`, in the
-  gate), and builds with a reorder buffer of 64, with branches acted on
-  at retirement, and with a latency of three. The README has the table
-  of what each technique gained. It boots Linux to the shell and runs
-  the backup builder's session when typed at the board's rate (branch
+  (write-through); a store's address before its data; a store buffer;
+  a model of a memory with a stated latency (`rtl_ooo/ooo_memlat.v`,
+  `OOO_MEM_LAT`: every answer on both buses that many cycles later, a
+  request a cycle); **and the refill of whole lines: a load that misses
+  the data cache brings the other seven words of its line, and the
+  fetch unit asks for a line's words one behind the other** (one line
+  at a time). Dhrystone DMIPS/MHz and CoreMark per MHz: **3.220 and
+  5.691 with memory answering in the next cycle, 3.216 and 5.691 after
+  four cycles, 3.203 and 5.690 after ten, 3.157 and 5.687 after
+  thirty**; those two programs live inside the caches, and the small
+  benchmarks show what the latency costs where they do not (`memcpy`:
+  9,577 cycles, 10,604, 15,165, 35,385; before the refill 10,575,
+  21,691, 48,943, 139,783). **A fault in the data cache that had been
+  there since the eighteenth run was found and mended in the
+  twenty-second** (`docs/OOO.md`, "The data cache"). All of X1's
+  checks pass on it (`make ooo`, in the gate), and builds with a
+  reorder buffer of 64, with branches acted on at retirement, and with
+  a latency of three. The README has the table of what each technique
+  gained. It boots Linux to the shell and runs the backup builder's
+  session when typed at the board's rate (branch
   `claude/wip-uart-pause`, not through the gate). Its injected bugs
-  (129): README, out-of-order row. **Not begun:** the refill of whole
-  lines (several requests under way), loads over two words from the
+  (146): README, out-of-order row. **On a branch, measured, not
+  through the gate** (`claude/wip-ooo-fills`; `docs/OOO.md` there,
+  "Several refills at a time"): up to four lines fetched at a time, a
+  store's line fetched when its address is known, loads set aside
+  while their word is on its way, and a stride prefetcher (`memcpy`
+  after thirty cycles: 35,385 cycles to 21,383; on the SoC's memory
+  9,577 to 8,907). **Not begun:** a second level, several loads and
+  stores a cycle, a branch target buffer, loads past unresolved stores
+  with a predictor, move elimination, loads over two words from the
   cache (tried on `claude/wip-ooo-ld2`, gained nothing on these
-  benchmarks, not kept), a second level, the prefetcher, several loads
-  and stores a cycle, a branch target buffer, loads past unresolved
-  stores with a predictor, move elimination, a larger window (measured
-  twice: not what is short).
+  benchmarks, not kept), a larger window (measured twice: not what is
+  short).
 
 - [ ] **X5 - Multi-core.** Several cores (a parameter; test with 2 and 4)
   sharing memory: an interrupt controller with inter-processor interrupts,

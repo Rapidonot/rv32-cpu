@@ -40,6 +40,7 @@ module ooo_dcache #(
     input  wire [29:0] l_word,
     output wire        l_hit,
     output wire [31:0] l_data,
+    output wire [7:0]  l_wv,            // the words of its line that are here
     // does the cache have any word of this line (a word address without
     // its last three bits)?
     input  wire [26:0] p_lword,
@@ -78,6 +79,7 @@ module ooo_dcache #(
     wire [DC_BITS-1:0] l_line = l_word[DC_BITS+2:3];
     assign l_hit  = dc_wv[l_word[DC_BITS+2:0]] && dc_tag[l_line] == l_word[29:DC_BITS+3];
     assign l_data = dc_data[l_word[DC_BITS+2:0]];
+    assign l_wv   = dc_tag[l_line] == l_word[29:DC_BITS+3] ? dc_wv[{l_line, 3'd0} +: 8] : 8'd0;
 
     wire [DC_BITS-1:0] p_line = p_lword[DC_BITS-1:0];
     assign p_here = dc_wv[{p_line, 3'd0} +: 8] != 8'd0 && dc_tag[p_line] == p_lword[26:DC_BITS];
@@ -99,6 +101,12 @@ module ooo_dcache #(
     // tags: then the later statement below has the line, and the earlier
     // one's word is not marked.)
     wire               both   = f_keep && w_new && f_line == w_line;
+    // A word read from memory that takes the line from another address
+    // in the very cycle a write changes a word of that other address:
+    // the line is the new address's from now on, and the write's data
+    // must not land in it (it would be the new address's word at that
+    // place, with the old address's data). Memory has the write.
+    wire               w_gone = f_keep && f_line == w_line && f_tag != w_tag;
 
     always @(posedge clk) begin
         if (rst || clear) begin
@@ -110,7 +118,7 @@ module ooo_dcache #(
                 dc_wv[{f_line, 3'd0} +: 8] <= (dc_tag[f_line] == f_tag ? dc_wv[{f_line, 3'd0} +: 8] : 8'd0) |
                                               (8'd1 << f_word[2:0]);
             end
-            if (w_en && w_here)
+            if (w_en && w_here && !w_gone)
                 dc_data[w_word[DC_BITS+2:0]] <= (dc_data[w_word[DC_BITS+2:0]] & ~w_bits) | (w_data & w_bits);
             if (w_new) begin
                 dc_data[w_word[DC_BITS+2:0]] <= w_data;
