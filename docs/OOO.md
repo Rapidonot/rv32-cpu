@@ -150,6 +150,32 @@ load that may look at it:
 - A write answered with an error empties the cache: nobody knows here
   what memory did with it.
 
+**A fault that was here from the eighteenth run to the twenty-second.**
+The cache is direct-mapped, so two addresses 16 KiB apart share a line.
+If a read's answer for one of them took the line in the very cycle a
+store changed a word the cache held of the other, at the same place in
+the line, the line got the new address and its word there got the
+store's data: the next load of that word of the new address was handed
+the other address's store. Both statements in `ooo_dcache.v` were right
+by themselves and nothing looked at the two together for this case
+(for a write that *brings* a word the case was written out: `both`).
+Now a write to a word whose line is going to another address in that
+cycle leaves the cache alone (`w_gone`); memory has the write, as
+always. It needs a load of one address and a store to its partner, to
+the same word of the line, meeting in one cycle; no test had it, the
+official tests, the random programs, both benchmarks and the operating
+system ran for four days without meeting it, and `rsort` met it at once
+on a branch where lines are fetched for stores ("Several refills at a
+time", on `claude/wip-ooo-fills`), as a store to an address that was
+not memory. `tests/directed/ooo_refill.S`, part H, makes it happen on
+the core as it is here (60 cases; without the fix the first fails
+with the SoC's memory and no wait states: the load is handed
+`0x00008d18`, the store's data, where memory has `0x4e004104`), and
+the injected bug `d_evicted_write_lands` is the old behaviour. **Every
+figure of this core from the eighteenth run on was measured with this
+fault in it.** The benchmarks verify their results, so no figure rests
+on a wrong computation that was noticed; I cannot say more than that.
+
 Nothing else writes the memory this region is: in the SoC, RAM at
 `0x8000_0000` is written through the core's data bus and by nothing
 else (the GPU and the video device have the framebuffer, which is not
