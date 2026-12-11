@@ -443,6 +443,72 @@ for the data cache's refill (`rf_*`) and eight for the fetch unit's
 requests (`fp_*`, two of them in the supervisor build's part);
 "Injected bugs" says what became of them.
 
+### Several refills at a time
+
+*(Twenty-second run. **On the branch `claude/wip-ooo-fills`, not on
+`claude/dev`: it has passed the official, directed and random tests on
+Verilator with and without wait states and nothing else. Its injected
+bugs have not been run. The next run takes it through the gate or says
+why not.**)*
+
+Three things on top of "The refill of a line", which fetched one line
+at a time and only behind a load's own read:
+
+- **Up to four lines at a time** (`OOO_DC_FILLS`, 4; 1: as before). A
+  line being fetched has a fill buffer (`rf_*[0..3]`: its address, the
+  words still to ask for, the words still to come); every answer in the
+  queue says which buffer it is for. The buffer that asks next is one
+  that has asked for nothing yet (somebody waits for its first word),
+  else one begun for a load, and one begun for a store last.
+- **A load that misses while another load's read is on the bus** no
+  longer waits for the bus: if a buffer is free its whole line is
+  fetched, its own word first. Such a load, and every load whose word
+  is on its way, is **set aside in the issue queue** (`q_pk`) and does
+  not hold the memory port against the loads and stores behind it; all
+  that are set aside look again whenever an answer of a refill arrives
+  or a write gives a word up. (Before, a load that could not go kept
+  the port: nothing behind it reached the cache or the bus.)
+- **A store's line is fetched when its address is known**
+  (`OOO_DC_STFILL`, 1), if the cache has nothing of the line: by the
+  time the store retires a word of the line is there, which is what
+  lets it go into the store buffer instead of waiting at the head for
+  its write to be answered. A store at the head whose line is on its
+  way waits for the first word of it (`h_rf_wait`). The reads of such a
+  line come last on the bus and the stores, as they retire, take the
+  words they write off the list: with the other order `memcpy` on the
+  ideal memory went from 9,577 cycles to 12,068, the bus carrying eight
+  reads a line of words about to be overwritten.
+
+Figures (cycles; the first column is the tree with "The refill of a
+line", the second this branch):
+
+| | the memory answers after | one refill at a time | several, and a store's line |
+|---|---|---|---|
+| Dhrystone, a run | 1 cycle | 176.8 | 176.8 |
+| | 30 | 180.3 | 180.2 |
+| `memcpy` | 1 cycle | 9,577 | 9,573 |
+| | 30 | 35,385 | 24,942 |
+| `vvadd` | 1 cycle | 1,049 | 1,014 |
+| | 30 | 5,019 | 2,770 |
+| `rsort` | 1 cycle | 66,281 | 66,488 |
+| | 30 | 109,090 | 97,416 |
+| `qsort` | 1 cycle | 72,091 | 72,157 |
+| | 30 | 81,877 | 80,205 |
+| `median` | 30 | 5,050 | 5,012 |
+| `spmv` | 30 | 559,655 | 552,832 |
+
+`rsort` and `qsort` are a little worse on the ideal memory (0.3% and
+0.1%); not looked into. `memcpy` at thirty cycles is now what one would
+expect of a core that starts fetching a line only when a load or store
+first touches it: about 500 pairs of lines, thirty cycles each. A
+prefetcher is what is missing there.
+
+Tests: `tests/directed/ooo_refill.S`, parts E to G (misses in six lines
+one behind the other with stores into them; stores of words, bytes and
+halves to lines nothing has touched, behind a divide and not, and to a
+line where no memory is; a load on a mispredicted path whose line the
+right path stores into). Ten injected bugs (`fl_*`), **not yet run**.
+
 ## Branch prediction
 
 Roadmap X4's first step (sixteenth run). Predictions are made where the
