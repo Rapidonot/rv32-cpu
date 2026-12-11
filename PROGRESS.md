@@ -4,6 +4,130 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-11 - twenty-fourth scheduled run: `claude/wip-fetch-tests` gated and merged (the fetch unit's four surviving injected bugs are dealt with on `claude/dev` now); on the branch `claude/wip-ooo-l2`, NOT on `claude/dev`: the twenty-second run's fills and prefetcher with tests, and a second-level cache (the kernel tests at thirty cycles of latency: 32,478,122 cycles to 25,288,451)
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
+done.** `REQUESTS.md` is empty (nothing was in it). **Nothing has been
+on a board or a monitor.**
+
+**(Written at 21:15 UTC while the gate for `claude/wip-ooo-l2`, commit `fa0c94f`, was running in three checkouts; if this paragraph is still here, the run was cut off before it ended and that branch is NOT gated.)**
+
+Read these first:
+
+**1. `claude/wip-fetch-tests` is merged into `claude/dev`** (commit
+`cfd687e`): `tests/directed/ooo_fetch_stale.S`, `make ooo-smode-memlat`
+(in `make ooo`), the random programs with a second data region 16 KiB
+behind the first, `+uart_pause=<n>` for `tb/tb_soc.v`, and
+`fp_back_to_lookups_early` rewritten, `fp_no_room` taken out (the
+twenty-third run's entry, items 4 and 5). No design change. 144
+injected bugs for the out-of-order core on `claude/dev`.
+
+**2. The gate for it: every target of `make check` passed on `cfd687e`,
+in four invocations in three checkouts of that commit, run side by
+side; there was no gate on arrival** (as in the twenty-third run: the
+merge was gated, not `claude/dev` as it arrived). `make lint
+mutants-apply ooo` in the main checkout (19:16 to 20:49 UTC); `make
+isa-ref` ... `board-test` in a second checkout (19:38 to 20:23), where
+`formal` then stopped because `scripts/setup.sh` puts the riscv-formal
+clone and the FPGA tools' environment under `build/` of the checkout it
+is run in, and the second checkout had neither; with both given to it
+(a copy, a link), `make formal board-gate january-test gpu-test
+gpu-soc-test` passed there (20:23 to 21:06); `make os-check web-test
+linux-boot board-demo chip chip-layout-selftest cc-test cc-rtl` in a
+third (19:41 to 21:03; Linux on the pipeline: 177,474,670 cycles).
+**Side by side the whole gate took 1h50 of wall clock, with other jobs
+of mine on the machine; that is how to make it fit a run.** For the
+next run: `git worktree add --detach <dir> <commit>` twice, copy
+`build/formal/riscv-formal` and link `build/fpga-venv` into each, and
+start the three parts at once. (A stop hook of this environment asks
+that nothing stay unpushed on `claude/dev`; the merge under test was
+therefore on `claude/wip-gate4` until the gate was through. That
+branch is behind `claude/dev` now and can be ignored.)
+
+**3. On the branch `claude/wip-ooo-l2` (which contains
+`claude/wip-ooo-fills`), not on `claude/dev`:**
+
+- **The twenty-second run's several refills, store's line and stride
+  prefetcher, now with the prefetcher's tests and figures.**
+  `tests/directed/ooo_prefetch.S` and `tests/directed/smode_prefetch.S`
+  (new), three injected bugs (`pf_never`, `pf_loads_one_word`,
+  `s_pf_virtual_page`), the budgets lowered to the figures with it.
+  `memcpy`: 9,577 cycles to 8,907 on the SoC's memory, 35,385 to 21,383
+  with memory answering after thirty cycles; `vvadd` there 5,019 to
+  2,327, `median` 5,050 to 3,466, `rsort` 109,090 to 94,613, `qsort`
+  81,877 to 73,940; Dhrystone and CoreMark as before. **Two figures are
+  worse on the SoC's memory**: `vvadd` 1,049 to 1,065, `rsort` 66,281
+  to 66,497 (inside their budgets, which were not raised).
+  `docs/OOO.md`, "The prefetcher", has the table, and other distances
+  tried (8, 32, 64 steps ahead: none better everywhere; 16 kept).
+- **Through the runner** (`--ooo --first -j 2`, the unchanged core
+  passing every check first; beside the gate; on the tree before the
+  two new tests were shortened, below): the ten `fl_*` of the
+  twenty-second run and `pf_never`: **9 of 11 caught** (directed: 2;
+  stall: 2; random: 1; the budgets: 4), **2 survive**:
+  `fl_no_store_fill` and `fl_store_does_not_wait`. I stopped the runner
+  before `pf_loads_one_word` and `s_pf_virtual_page`; the second I
+  tried by hand: `smode_prefetch` fails with it (a read marked
+  speculative at `0x00400bc0`), and passes without.
+- **Why the two survive, and what it says about the design:** with
+  the prefetcher there, taking out the fetch of a store's line makes
+  the core *faster* on the SoC's memory (`memcpy` 8,907 to 8,743,
+  `vvadd` 1,065 to 996, `rsort` 66,497 to 66,198) and at thirty cycles
+  mixed (`memcpy` 21,383 to 20,547; `rsort` 94,613 to 98,049, `median`
+  3,466 to 3,514). No budget on `claude/wip-ooo-fills` sees a loss. On
+  `claude/wip-ooo-l2` the benchmarks at thirty cycles are in the gate
+  with a budget for `rsort` of + 0.5% (`ooo-l2`), which that 3.6%
+  would exceed: **not tried through the runner.** Whether
+  `OOO_DC_STFILL` should stay on is open; I left it on.
+- **A second-level cache** (`rtl_ooo/ooo_l2.v`, `ooo_l2_side.v`;
+  `OOO_L2`, **0 by default**; 256 KiB, one for both sides, a hit
+  answered after four cycles). A read the core may make ahead of
+  retirement and whose word it has is answered from it and never
+  reaches the bus; everything else goes to the bus as before, so the
+  testbench is untouched. `docs/OOO.md`, "The second level", says what
+  keeps it right. Figures, memory answering after thirty cycles: **the
+  operating system's 21 kernel tests 32,478,122 clock cycles without
+  it, 25,288,451 with it (22% fewer); the small benchmarks almost
+  nothing** (`rsort` 94,613 to 92,534, `spmv` 552,870 to 549,291, the
+  rest within a few cycles: they run once over memory nothing has
+  touched). **One figure is worse with it and I do not know why**: the
+  short "smoke" boot after the kernel tests, 442,936 cycles to 527,481.
+  Not looked into.
+- Its tests: `tb/tb_l2.v`, the cache by itself between two sides
+  asking at random and a memory with a latency, every answer checked
+  for order, word, error bit and cycle, on both simulators; then the
+  core with it through the official, directed and random tests with
+  and without wait states, and the supervisor build (`make ooo-l2`, in
+  `make ooo`; all passed by hand). Eleven injected bugs (`l2_*`).
+  **With each of the ten that are in the cache's own files the unit
+  testbench fails** (tried one by one with a script, not the runner);
+  `l2_core_never_asks` (in the core) not tried. **I first wrote the
+  testbench so that it asked the cache to answer writes, and the cache
+  did**: the cache now never answers a write whatever it is asked
+  (`d_hit`), though the core never asks.
+- **A mistake of mine on that branch, found by the gate:** the two new
+  directed tests were 87,449 and 67,142 instructions long, and every
+  directed test must end within 100,000 cycles, also on the pipeline
+  (`TIMEOUT` in `make directed`). I had only run them on the
+  out-of-order core. They are 15,740 and 7,551 now and pass on the
+  pipeline, with wait states, on Icarus, and on the supervisor,
+  `mulslow` and `norvc` builds; `s_pf_virtual_page` still fails the
+  shorter one.
+
+### Next
+
+1. **Gate `claude/wip-ooo-l2` (three parts side by side, item 2) and
+   merge it**, then the runner over `fl_no_store_fill`,
+   `fl_store_does_not_wait`, `pf_loads_one_word`, `l2_core_never_asks`
+   and the ten `l2_*` on that tree.
+2. Why the smoke boot is slower with the second level; whether
+   `OOO_DC_STFILL` stays.
+3. The shadow of memory as a check in the testbench; the runner over
+   the older injected bugs (both still open from earlier runs).
+4. A branch target buffer; a second load a cycle; loads past unknown
+   stores.
+
+
 ## 2026-12-11 - twenty-third scheduled run: the twenty-second run's branch gated and merged (the data cache's fault is mended on `claude/dev` now; both caches fetch whole lines); the four surviving injected bugs of the fetch unit dealt with, on a branch, not gated; the gate no longer fits in one run
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
