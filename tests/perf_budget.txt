@@ -85,6 +85,7 @@ ooo      vvadd           1303   # measured 1277
 ooo      memcpy         10787   # measured 10575
 ooo      spmv          523981   # measured 513706
 ooo      calls         176647   # measured 173183
+ooo      returns       169140   # measured 165824
 
 ooo-fast dhrystone      88114   # measured 86386
 ooo-fast coremark    13677688   # measured 13409498
@@ -97,6 +98,7 @@ ooo-fast vvadd           1303   # measured 1277
 ooo-fast memcpy         10787   # measured 10575
 ooo-fast spmv          328695   # measured 322250
 ooo-fast calls         176647   # measured 173183
+ooo-fast returns       116229   # measured 113950
 
 # The out-of-order core with the memory model at 3: every answer on both
 # buses three cycles later than the SoC's memory gives it (rtl_ooo/ooo_memlat.v;
@@ -112,3 +114,4 @@ ooo-lat3 vvadd           3271   # measured 3206
 ooo-lat3 memcpy         22125   # measured 21691
 ooo-lat3 spmv          554112   # measured 543247
 ooo-lat3 calls         176909   # measured 173440
+ooo-lat3 returns       169311   # measured 165992
