@@ -164,6 +164,11 @@ def main():
             # there in a minute, and the SoC's programs take ten on Icarus.
             checks = CHECKS + [("mulslow", "mulslow"), ("norvc", "norvc"), ("smode", "smode-verilator"),
                                ("rob64", "ooo-rob64"), ("late", "ooo-late"), ("memlat", "ooo-memlat"), ("bench", "ooo-bench"), ("soc", "soc-test")]
+            if m["name"].startswith("l2_"):
+                # The second-level cache: only builds with OOO_L2=1 have it
+                # (the cache by itself and the core with it; then the
+                # benchmarks' budgets with it).
+                checks = [("l2", "ooo-l2"), ("bench", "ooo-bench")]
             if m["name"].startswith("s_"):
                 # ... and with a memory that takes its time: only then are
                 # several fetches under way together (Makefile).

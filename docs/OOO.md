@@ -470,6 +470,316 @@ for the data cache's refill (`rf_*`) and eight for the fetch unit's
 requests (`fp_*`, two of them in the supervisor build's part);
 "Injected bugs" says what became of them.
 
+### Several refills at a time
+
+*(Twenty-second run; its injected bugs run in the twenty-fourth: "The
+prefetcher", below.)*
+
+Three things on top of "The refill of a line", which fetched one line
+at a time and only behind a load's own read:
+
+- **Up to four lines at a time** (`OOO_DC_FILLS`, 4; 1: as before). A
+  line being fetched has a fill buffer (`rf_*[0..3]`: its address, the
+  words still to ask for, the words still to come); every answer in the
+  queue says which buffer it is for. The buffer that asks next is one
+  that has asked for nothing yet (somebody waits for its first word),
+  else one begun for a load, and one begun for a store last.
+- **A load that misses while another load's read is on the bus** no
+  longer waits for the bus: if a buffer is free its whole line is
+  fetched, its own word first. Such a load, and every load whose word
+  is on its way, is **set aside in the issue queue** (`q_pk`) and does
+  not hold the memory port against the loads and stores behind it; all
+  that are set aside look again whenever an answer of a refill arrives
+  or a write gives a word up. (Before, a load that could not go kept
+  the port: nothing behind it reached the cache or the bus.)
+- **A store's line is fetched when its address is known**
+  (`OOO_DC_STFILL`, 1), if the cache has nothing of the line: by the
+  time the store retires a word of the line is there, which is what
+  lets it go into the store buffer instead of waiting at the head for
+  its write to be answered. A store at the head whose line is on its
+  way waits for the first word of it (`h_rf_wait`). The reads of such a
+  line come last on the bus and the stores, as they retire, take the
+  words they write off the list: with the other order `memcpy` on the
+  ideal memory went from 9,577 cycles to 12,068, the bus carrying eight
+  reads a line of words about to be overwritten.
+
+Figures (cycles; the first column is the tree with "The refill of a
+line", the second this branch):
+
+| | the memory answers after | one refill at a time | several, and a store's line |
+|---|---|---|---|
+| Dhrystone, a run | 1 cycle | 176.8 | 176.8 |
+| | 30 | 180.3 | 180.2 |
+| `memcpy` | 1 cycle | 9,577 | 9,573 |
+| | 30 | 35,385 | 24,942 |
+| `vvadd` | 1 cycle | 1,049 | 1,014 |
+| | 30 | 5,019 | 2,770 |
+| `rsort` | 1 cycle | 66,281 | 66,488 |
+| | 30 | 109,090 | 97,416 |
+| `qsort` | 1 cycle | 72,091 | 72,157 |
+| | 30 | 81,877 | 80,205 |
+| `median` | 30 | 5,050 | 5,012 |
+| `spmv` | 30 | 559,655 | 552,832 |
+
+`rsort` and `qsort` are a little worse on the ideal memory (0.3% and
+0.1%); not looked into. `memcpy` at thirty cycles is now what one would
+expect of a core that starts fetching a line only when a load or store
+first touches it: about 500 pairs of lines, thirty cycles each. A
+prefetcher is what is missing there.
+
+Tests: `tests/directed/ooo_refill.S`, parts E to G (misses in six lines
+one behind the other with stores into them; stores of words, bytes and
+halves to lines nothing has touched, behind a divide and not, and to a
+line where no memory is; a load on a mispredicted path whose line the
+right path stores into). Ten injected bugs (`fl_*`): 8 caught, 2 survive ("The prefetcher").
+
+### The prefetcher
+
+*(Twenty-second run, on a branch and without tests; its tests, injected
+bugs and figures are the twenty-fourth run's. `OOO_DC_PF`, 1; 0: none.)*
+
+A stride prefetcher at the memory port. A table of sixteen entries, by
+the address of the instruction (bits 4:1, the next ten as a tag), holds
+where that instruction's last access was, the step from the one before
+and how often the step has repeated (counted to three). An access that
+makes the same step again, for the second time at least, has the line
+**sixteen steps ahead** (`OOO_DC_PF_SHIFT`, 4) fetched, if
+
+- the address ahead is in the same page as the access. It is a virtual
+  address that nothing has translated; the line fetched is the one at
+  its place in the *physical* page of the access. Nothing is ever
+  fetched from another page, so a prefetch cannot read where no memory
+  is or where a device is, if the access itself did not;
+- the cache has nothing of that line and it is not on its way;
+- two fill buffers are free: one is always left for a load that misses.
+
+What it starts is an ordinary refill ("Several refills at a time") that
+nobody waits for: its reads come last on the bus, behind the store
+buffer's writes, the reads somebody waits for and the lines begun for
+loads; a load that then wants a word of it is set aside as for any line
+on its way, and the buffer is moved up in the order. Stores train it as
+loads do (a walk of stores has one word of the line ahead fetched: that
+shows the line is memory, which is what lets the store go into the
+store buffer when it retires). Only accesses of one word to plain
+memory train it; an access that waits at the port is seen every cycle
+and counted once.
+
+How far ahead (twenty-fourth run; `-DOOO_DC_PF_SHIFT=3` to `6`, cycles;
+sixteen steps is what the twenty-second run chose and what is built):
+
+| steps ahead | `memcpy`, memory after 1 cycle | `vvadd` | `rsort` | `qsort` | `memcpy`, after 30 cycles | `vvadd` | `rsort` | `qsort` | `median` |
+|---|---|---|---|---|---|---|---|---|---|
+| 8 | 8,938 | 1,053 | 66,238 | 71,438 | 20,499 | 2,342 | 93,085 | 75,156 | 3,493 |
+| 16 | 8,907 | 1,065 | 66,497 | 71,460 | 21,383 | 2,327 | 94,613 | 73,940 | 3,466 |
+| 32 | 9,584 | 1,042 | 66,627 | 71,473 | 21,266 | 2,546 | 95,826 | 74,047 | 3,515 |
+| 64 | 10,039 | 1,046 | 66,662 | 71,537 | 21,993 | 2,532 | 96,474 | 74,673 | 3,666 |
+
+No distance is better everywhere: eight steps are a little better for
+`memcpy` and `rsort` at thirty cycles and worse for `qsort`; 32 and
+64 are worse on the ideal memory. Sixteen is kept. What the table does
+say is that the distance is not what holds `memcpy` at thirty cycles
+(21,383 cycles against 8,907 on the ideal memory): not looked into
+further. A table by more address bits, or more entries, was not tried.
+
+Figures (`make ooo-bench` for the first two columns of each kind, `make
+ooo-bench-lat LAT=9` and `LAT=29` for the others; simulation, cycles;
+the memory model as before, no second level). "Before" is the tree
+with one refill at a time and no prefetcher ("The refill of a line");
+"now" has several refills, a store's line fetched, and the prefetcher:
+
+| the memory answers after | Dhrystone, cycles a run | DMIPS/MHz | CoreMark, cycles an iteration | per MHz |
+|---|---|---|---|---|
+| 1 cycle (the SoC's memory) | 176.8 | 3.220 | 175,725 | 5.691 |
+| 4 cycles | 177.0 | 3.216 | 175,729 | 5.691 |
+| 10 cycles | 177.7 | 3.203 | 175,741 | 5.690 |
+| 30 cycles | 180.2 | 3.158 | 175,825 | 5.687 |
+
+| cycles, the memory answering after | 1 cycle, before | now | 4, before | now | 10, before | now | 30, before | now | 30, now without the prefetcher |
+|---|---|---|---|---|---|---|---|---|---|
+| `median` | 2,508 | 2,484 | 2,664 | 2,512 | 3,037 | 2,590 | 5,050 | 3,466 | 5,012 |
+| `multiply` | 8,223 | 8,204 | 8,271 | 8,225 | 8,386 | 8,259 | 9,235 | 8,478 | 9,207 |
+| `qsort` | 72,091 | 71,460 | 72,938 | 71,555 | 74,812 | 71,845 | 81,877 | 73,940 | 80,205 |
+| `rsort` | 66,281 | 66,497 | 69,152 | 67,715 | 76,755 | 71,685 | 109,090 | 94,613 | 97,479 |
+| `towers` | 2,844 | 2,844 | 2,946 | 2,946 | 3,257 | 3,257 | 4,593 | 4,594 | 4,594 |
+| `vvadd` | 1,049 | 1,065 | 1,249 | 1,097 | 1,979 | 1,189 | 5,019 | 2,327 | 2,770 |
+| `memcpy` | 9,577 | 8,907 | 10,604 | 8,939 | 15,165 | 9,703 | 35,385 | 21,383 | 25,602 |
+| `spmv` | 507,652 | 507,635 | 512,996 | 511,619 | 522,468 | 520,405 | 559,655 | 552,870 | 552,870 |
+| `calls` | 173,183 | 173,183 | 173,205 | 173,205 | 173,299 | 173,299 | 173,762 | 173,756 | 173,756 |
+| `returns` | 165,824 | 165,822 | 165,852 | 165,847 | 165,921 | 165,922 | 166,210 | 166,213 | 166,213 |
+
+The last column is this tree with `-DOOO_DC_PF=0`. **Two figures are
+worse than before on the ideal memory**: `vvadd` (1,049 to 1,065) and
+`rsort` (66,281 to 66,497); both stay inside their budgets, which were
+not raised. And without the prefetcher this tree is slower at `memcpy`
+on the ideal memory than the tree before it (12,068 cycles against
+9,577): the order in which the fill buffers ask was changed with the
+prefetcher (a buffer somebody waits for asks first), and that order
+without the prefetcher's lines is the slow one "Several refills at a
+time" describes. The budgets (`tests/perf_budget.txt`) are lowered to
+these figures + 2% where the core got faster.
+
+Tests: `tests/directed/ooo_prefetch.S` (walks of loads, of stores and
+of copies in steps of 1 to 1024 bytes, up and down; walks with a store
+in every round to the line 15, 16 or 17 steps ahead, in front of the
+load and behind it; down to the first word of memory; steps that
+change, and two instructions sharing an entry) and
+`tests/directed/smode_prefetch.S` (machine mode with MPRV over eight
+virtual pages that are eight physical pages in another order). Three
+injected bugs (`pf_never`, `pf_loads_one_word`, `s_pf_virtual_page`):
+through the runner in the twenty-fourth run (beside the gate, on the
+tree before the two tests were shortened to fit the directed tests'
+100,000 cycles) the ten `fl_*` and `pf_never`: 9 caught (2 by directed
+tests, 2 with wait states, 1 by the random programs, 4 by the budgets,
+`pf_never` among them), **2 survive: `fl_no_store_fill` and
+`fl_store_does_not_wait`**. With the prefetcher there, a core that
+fetches no line for a store is *faster* on the SoC's memory (`memcpy`
+8,907 to 8,743, `vvadd` 1,065 to 996, `rsort` 66,497 to 66,198) and
+mixed at thirty cycles (`memcpy` 21,383 to 20,547, `rsort` 94,613 to
+98,049, `median` 3,466 to 3,514): no budget without a latency of
+thirty can see a loss. The budgets at thirty cycles behind the second
+level (`ooo-l2`, `rsort` + 0.5%) should; **not tried through the
+runner**, and whether `OOO_DC_STFILL` stays on is open.
+`s_pf_virtual_page` by hand: `smode_prefetch` fails with it (a read
+marked speculative at `0x00400bc0`). `pf_loads_one_word`: not run.
+
+Two things that look like bugs and are not, so that nobody injects
+them: leaving out the test of the page while the line is still put
+together from the access's physical page fetches a line of that same
+page that nobody asked for (time, not correctness); and leaving the
+word a store writes in the cycle the prefetch begins in the list of
+words to fetch changes nothing, because a store that goes into the
+store buffer needs a word of its line in the cache or on its way, and
+the prefetcher starts on neither kind of line, while a store that goes
+to the bus is there before the refill's reads.
+
+### The second level
+
+*(Twenty-fourth run. `OOO_L2`, **0 by default: none**; 1: there.
+`OOO_L2_BITS`, 13: 2^13 lines of 32 bytes, 256 KiB. `OOO_L2_LAT`, 3: a
+read answered from it is answered four cycles after the request.
+`rtl_ooo/ooo_l2.v`, `rtl_ooo/ooo_l2_side.v`.)*
+
+One cache behind both first-level caches, between the core's two sides
+and the memory model: direct-mapped, lines of eight words, a valid bit
+a word, by physical word, like the data cache and sixteen times its
+size. It holds real copies of words: **a read answered from it never
+reaches the bus.**
+
+- **What is answered from it:** a read the core may make ahead of
+  retirement and whose word is there: a fetch from plain memory, a
+  speculative load's read, a read of a refill (the prefetcher's
+  included). Everything else goes to the bus as it always did: every
+  write (the second level is written through, as the first is), the
+  retiring instruction's own reads, the page table walker's, whatever
+  is not plain memory. So the testbench's rules hold unchanged and it
+  was not touched: every write and every read not marked speculative is
+  still held to retirement, and what the memory model hands on
+  (`dut.il_rsp_*`, `dut.dl_rsp_*`) is still compared with the bus's
+  answers, cycle for cycle. What the core's two sides are given are now
+  `ia_rsp_*` and `da_rsp_*`: the second level's, or with none the
+  model's.
+- **What keeps it right** (a word that is there equals memory's): a
+  word comes in only from memory's answer to a read (any read of plain
+  memory, from either side); every write the bus accepts changes the
+  word there, if it is there, in the cycle it is accepted; and an
+  answer that is on its way while a write to its word is accepted (or
+  that was asked for, or arrives, in the cycle of such a write) is
+  handed to whoever asked and not kept. Stores do not bring words in.
+  One cache for both sides means a store to code is in it like any
+  other: nothing is flushed at FENCE.I.
+- **Order.** Each side is answered in the order of its requests,
+  whichever of them went to memory (the core knows whose an answer is
+  by counting): an answer from the second level waits behind an older
+  one from memory. Sixteen requests a side can be under way, which is
+  what the core's own queues allow.
+- **A request the bus was offered and did not accept stays on the
+  bus**, whatever has arrived meanwhile (bus rule 5). *Nothing tests
+  this*: it needs a second read of a word to be under way while the
+  first waits at the bus, which the core does not do; it is there
+  because the rule is.
+- **After a reset** the valid bits are cleared a line a cycle (8,192
+  cycles); until then nothing is answered from it or kept.
+- **The lookup is answered in the cycle of the request**, as the first
+  level's is, from a memory of 65,536 words read without a clock. That
+  is the model's honesty and not a circuit's: what a hit costs is
+  `OOO_L2_LAT`, a number chosen, and a real second level would spend
+  those cycles on the lookup. (`tb/tb_l2.v` checks that a hit is
+  answered exactly `OOO_L2_LAT` + 1 cycles after its request.)
+
+**It is off by default** because on the SoC's memory, which answers in
+the next cycle, a level that takes four could only lose; every figure
+quoted without "second level" is without it.
+
+Figures (`make ooo-bench-lat LAT=9`, `LAT=29`, the same with `L2=1`,
+and with `-DOOO_L2_LAT=0` by hand; simulation, cycles of the measured
+region; the tree with the prefetcher):
+
+| | memory after 10 cycles, no second level | with it (4 cycles) | memory after 30 cycles, no second level | with it (4 cycles) | with it, answering after 1 cycle |
+|---|---|---|---|---|---|
+| Dhrystone (500 runs) | 88,847 | 88,837 | 90,115 | 90,085 | 90,082 |
+| CoreMark (100 iterations) | 17,574,061 | 17,573,966 | 17,582,503 | 17,581,876 | 17,581,857 |
+| `median` | 2,590 | 2,590 | 3,466 | 3,466 | 3,466 |
+| `multiply` | 8,259 | 8,259 | 8,478 | 8,478 | 8,478 |
+| `qsort` | 71,845 | 71,827 | 73,940 | 73,917 | 73,916 |
+| `rsort` | 71,685 | 71,425 | 94,613 | 92,534 | 92,501 |
+| `towers` | 3,257 | 3,257 | 4,594 | 4,594 | 4,594 |
+| `vvadd` | 1,189 | 1,189 | 2,327 | 2,327 | 2,327 |
+| `memcpy` | 9,703 | 9,703 | 21,383 | 21,383 | 21,383 |
+| `spmv` | 520,405 | 519,449 | 552,870 | 549,291 | 549,267 |
+| `calls` | 173,299 | 173,299 | 173,756 | 173,756 | 173,756 |
+| `returns` | 165,922 | 165,922 | 166,213 | 166,213 | 166,213 |
+
+**It gains almost nothing here**: `rsort` 2.2% at thirty cycles,
+`spmv` 0.6%, the rest nothing or a few cycles; and a second level that
+answered in one cycle instead of four would gain nothing more. These
+programs run once over memory nothing has touched: what they wait for
+is the first read of each line, which no cache has. Dhrystone and
+CoreMark live inside the first level. A second level pays where a
+program comes back to more than 16 KiB of something. **The operating
+system's 21 kernel tests, memory answering after thirty cycles:
+32,478,122 clock cycles without the second level, 25,288,451 with it
+(22% fewer).** (`make OOO=1 BUILD=build/x OS_VEXTRA="-GSUPERVISOR=1
+-GPMP_ENTRIES=4 -GRAM_WORDS=1048576 -GRAM_AW=20 -DOOO_MEM_LAT=29
+-DOOO_L2=1" ref os-verilator`, and the same without `-DOOO_L2=1`.)
+**One figure of that same run is worse with it and I do not know why:
+the short "smoke" boot that follows takes 527,481 cycles with the
+second level and 442,936 without.** A read answered from the second
+level is never later than memory's answer would have been, so the
+cause is somewhere else (the kernel waiting for a timer tick that then
+falls differently is a guess, not something I checked). Not looked
+into; it should be before anyone quotes the second level as a gain for
+short programs.
+
+Kept, switched off: the roadmap asks for it, every check passes with
+it, nothing is slower with it at thirty cycles, and it is the level a
+larger program needs. **The row the owner ruled on (main memory at
+thirty cycles behind the caches) is the fourth column**, and it is
+measured.
+
+Tests: `tb/tb_l2.v` (`make ooo-l2`, in `make ooo`): the cache by
+itself, eight lines, between two sides asking at random for a handful
+of words and a memory with a latency and wait states; every answer
+checked for its order, its word (against the memory's content when the
+request was accepted), its error bit and its cycle; 20,000 requests a
+side at each of six pairs of latencies, on both simulators. Then the
+core with it (memory after ten cycles): the official tests on both
+simulators, the directed and random tests with and without wait
+states, and the supervisor build the same way. The benchmarks at
+thirty cycles with it are in `make ooo-bench` with budgets of their
+own (`ooo-l2`). Eleven injected bugs (`l2_*`): with each of the ten in
+the cache's own files `tb/tb_l2.v` fails (tried one by one with a
+script that applies the fragment and runs the testbench on Icarus; not
+through the runner); `l2_core_never_asks`, in the core, has not been
+tried.
+
+Three things that look like bugs and are not: a line that both sides'
+answers, or an answer and a write, change in one cycle (the code lets
+only the first of them change it; without that the later statement
+wins and the result is still right, as far as I can see, but I did not
+want to depend on the order of statements again: "The data cache");
+keeping the answer to a read of what is not plain memory (nothing ever
+looks such a word up); and `i_again`/`!held` above.
+
 ## Branch prediction
 
 Roadmap X4's first step (sixteenth run). Predictions are made where the
