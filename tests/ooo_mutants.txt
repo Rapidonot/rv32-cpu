@@ -759,3 +759,19 @@
 @rtl_ooo/ooo_dcache.v
 -            if (w_en && w_here && !w_gone)
 +            if (w_en && w_here)
+
+# ------------------------------------------------------------ the prefetcher
+# (docs/OOO.md, "The prefetcher". What it fetches is fetched by a fill
+# buffer, whose injected bugs are the fl_* above; these are its own.)
+
+== pf_never: the prefetcher never asks for a line
+-    wire          rf_start_pf = pf_train && pf_hit && pf_same && pf_conf[pf_i] != 2'd0 &&
++    wire          rf_start_pf = 1'b0 && pf_train && pf_hit && pf_same && pf_conf[pf_i] != 2'd0 &&
+
+== pf_loads_one_word: ahead of a load one word of the line is fetched, as ahead of a store, not the line
+-    wire [7:0]    pf_mask  = (m_is_ld ? 8'hff : (8'd1 << pf_ahead[4:2])) &
++    wire [7:0]    pf_mask  = (8'd1 << pf_ahead[4:2]) &
+
+== s_pf_virtual_page: the address ahead, which nothing has translated, is taken for a physical one
+-    assign        pf_line  = {d_pword[29:10], pf_ahead[11:5]};
++    assign        pf_line  = pf_ahead[31:5];

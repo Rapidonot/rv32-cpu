@@ -76,42 +76,42 @@ fast-c   spmv          875362   # measured 858199 with word-aligned jump targets
 # The out-of-order core (roadmap X1), fourteenth run.
 ooo      dhrystone      90148   # measured 88381
 ooo      coremark    17923952   # measured 17572501
-ooo      median          2558   # measured 2508
-ooo      multiply        8387   # measured 8223
-ooo      qsort          73224   # measured 71788
+ooo      median           2533   # measured 2484
+ooo      multiply         8368   # measured 8204
+ooo      qsort           72889   # measured 71460
 ooo      rsort          67606   # measured 66281
 ooo      towers          2901   # measured 2844
 ooo      vvadd           1069   # measured 1049
-ooo      memcpy          9768   # measured 9577
-ooo      spmv          517805   # measured 507652
+ooo      memcpy           9085   # measured 8907
+ooo      spmv           517787   # measured 507635
 ooo      calls         176647   # measured 173183
-ooo      returns       166653   # measured 165824; +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it
+ooo      returns        166651   # measured 165822; +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it
 
 ooo-fast dhrystone      88112   # measured 86385
 ooo-fast coremark    13677688   # measured 13409498
-ooo-fast median          2558   # measured 2508
-ooo-fast multiply        8387   # measured 8223
-ooo-fast qsort          73224   # measured 71788
+ooo-fast median           2533   # measured 2484
+ooo-fast multiply         8368   # measured 8204
+ooo-fast qsort           72889   # measured 71460
 ooo-fast rsort          67606   # measured 66281
 ooo-fast towers          2901   # measured 2844
 ooo-fast vvadd           1069   # measured 1049
-ooo-fast memcpy          9768   # measured 9577
-ooo-fast spmv          322519   # measured 316196
+ooo-fast memcpy           9085   # measured 8907
+ooo-fast spmv           322502   # measured 316179
 ooo-fast calls         176647   # measured 173183
-ooo-fast returns       116229   # measured 113950
+ooo-fast returns        116226   # measured 113948
 
 # The out-of-order core with the memory model at 3: every answer on both
 # buses three cycles later than the SoC's memory gives it (rtl_ooo/ooo_memlat.v;
 # docs/OOO.md, "A memory with a latency"). Nineteenth run.
 ooo-lat3 dhrystone      90264   # measured 88495
 ooo-lat3 coremark    17924336   # measured 17572879
-ooo-lat3 median          2717   # measured 2664
-ooo-lat3 multiply        8436   # measured 8271
-ooo-lat3 qsort          74396   # measured 72938
-ooo-lat3 rsort          70535   # measured 69152
+ooo-lat3 median           2562   # measured 2512
+ooo-lat3 multiply         8389   # measured 8225
+ooo-lat3 qsort           72986   # measured 71555
+ooo-lat3 rsort           69069   # measured 67715
 ooo-lat3 towers          3004   # measured 2946
-ooo-lat3 vvadd           1273   # measured 1249
-ooo-lat3 memcpy         10816   # measured 10604
-ooo-lat3 spmv          523255   # measured 512996
+ooo-lat3 vvadd            1118   # measured 1097
+ooo-lat3 memcpy           9117   # measured 8939
+ooo-lat3 spmv           521851   # measured 511619
 ooo-lat3 calls         176669   # measured 173205
-ooo-lat3 returns       166681   # measured 165852; +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it
+ooo-lat3 returns        166676   # measured 165847; +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it
