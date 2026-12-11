@@ -203,6 +203,55 @@ stores. Six injected bugs (`st_*`); five are caught by the official or
 directed tests, tried by hand; the sixth (`st_address_waits_for_data`,
 the old behaviour) changes no result and is the budgets' to catch.
 
+### The store buffer
+
+*(Written in the nineteenth run, merged in the twenty-first.)*
+
+Until now every store was written to the bus before it retired and
+waited at the head of the reorder buffer for the answer to its write;
+with a memory that answers late that was most of what the core did
+("A memory with a latency"). Now a store that is known (one word,
+translated, permitted) and whose line the data cache has words of
+retires into a buffer of `OOO_SB` (8) entries at once and is written to
+the bus afterwards, oldest first, one whenever the bus takes a request,
+without waiting for the answers of those before it (`-DOOO_SB=0`: no
+buffer, as before).
+
+- Why only lines the cache has: a word of the line being there says the
+  address is memory that has answered before. A write to it will not be
+  refused later, when there is no instruction left to take the trap.
+  Stores to devices, over two words, or to memory not read or written
+  before go the old way.
+- The data cache is written as the store goes into the buffer, so
+  loads behind it find it there; the write is not made a second time
+  when the bus accepts it.
+- While the buffer holds anything, nothing else of the core's goes on
+  the data bus: every other access finds memory as the retired stores
+  left it. A read already under way when a store to its word goes into
+  the buffer is older than the store, and its answer is not kept in the
+  cache.
+- FENCE.I waits for the buffer to drain: what is fetched after it must
+  find every store before it in memory.
+
+The testbench's rule for stores is turned round for these
+(`tb/tb_top.v`): a store that retired into the buffer must be followed
+on the bus by exactly its write (address, data, byte lanes), in order,
+before any other request. `tests/directed/ooo_store_buffer.S`: a load
+over two words right behind a store; twenty-four stores one behind the
+other (more than the buffer holds) read back from memory; two stores to
+the same bytes read back at once, later and from memory; a store of a
+byte and a load of it, or of the byte beside it, from the bus around
+the moment the store goes into the buffer; the instruction behind a
+FENCE.I written by a store in front of it with six more in front of
+that. Some of its cases meet their moment only on some bus timings, so
+it counts with wait states and at latency 3 as well.
+13 injected bugs (`sb_*`; "Injected bugs" says what the
+runner made of them).
+
+What it gains: "X4: the plan and what each step gained". On the ideal
+memory next to nothing; at four cycles of latency Dhrystone 401.6 to
+343.8 cycles a run.
+
 ### A memory with a latency
 
 *(Nineteenth run.)* Every figure of this core before this run was
@@ -212,7 +261,16 @@ inside the core's module, between each of the two buses and the logic
 that reads their answers, and hands every answer on `MEM_LAT` cycles
 after the bus gave it (`-DOOO_MEM_LAT=n`; 0, the default, is wires). So
 with `MEM_LAT` = 3 the memory answers four cycles after a request, on
-the instruction bus and on the data bus alike, for reads and writes. It
+the instruction bus and on the data bus alike, for reads and writes.
+**Since the store buffer (twenty-first run) the model is a line of
+registers: it takes a request a cycle and hands each answer on
+`MEM_LAT` cycles late, in order.** So it models a memory with a
+latency and no limit on how many requests are under way; only the
+store buffer's writes use that (everything else of the core's waits
+for its answer before the next request). A memory that takes one
+request at a time would cost the store buffer its gain; a real one is
+somewhere between, and the caches' refill, when it exists, should be
+held to something stated. It
 is not part of the core and is inside it only because the SoC's files
 are what the board designs are built from and must not change for this
 core. Devices answer later too, which changes nothing they do.
@@ -237,10 +295,14 @@ past the model fail the official tests (17 and 78 of 78) by the
 testbench's rule; none has been through the runner yet.
 
 `make ooo-bench-lat LAT=n` (not in the gate) measures at any latency.
-What the core as it is on `claude/dev` does ("Figures" has the table):
-at 3 Dhrystone takes 401.6 cycles a run against 235.8, at 29 it takes
-2,144. Most of that is stores: each is written to the bus before it
-retires and waits for the answer.
+What the core did in the nineteenth run: at 3 Dhrystone took 401.6
+cycles a run against 235.8, at 29 it took 2,144; most of that was
+stores, each written to the bus before it retired and waiting for the
+answer, and a jump the fetch unit asked the bus for every time
+("The front end"). What it does now is in "Figures": Dhrystone and
+CoreMark, which run for long in little memory, hardly notice the
+latency once the caches are warm; the small benchmarks, which run once
+over memory nothing has touched, pay for every word.
 
 ## Branch prediction
 
@@ -320,6 +382,18 @@ pipeline's `rv32_fetch` in this core (`OOO_FETCH=0` puts that back).
 There is no branch target buffer: a jump predicted taken costs the
 words fetched behind it, as in the pipeline.
 
+**A word out of which a jump is taken in the cycle it arrives**
+(twentieth run, merged in the twenty-first). A redirection drops the
+answer to the request on the bus. But when the word that arrives is
+itself the jump that redirects (the first word fetched at another
+jump's target, decoded and predicted in the cycle it comes), the
+redirect came with it and the word was not written to the cache
+either: such a jump was asked of the bus every time it ran. Dhrystone
+has one in its loop: 235.8 to 186.8 cycles a run on the ideal memory,
+343.8 to 188.5 at four cycles of latency. Now the word is kept.
+Injected bug `f_jump_word_not_kept` (the old behaviour) changes no
+result and fails ten budgets.
+
 ## Renaming several
 
 Roadmap X4 (sixteenth run). Up to `DISPATCH_W` (4) instructions are
@@ -328,7 +402,15 @@ of the fetch unit's four, from the first, as are there and have room (an
 entry in the reorder buffer, a free physical register if one is written,
 an entry in the issue queue if one is needed). The group ends
 
-- behind its first branch or jump: one prediction is made a cycle;
+- behind its first jump, or its first branch if that is predicted
+  taken; **behind a branch predicted not taken it goes on, up to the
+  next branch or jump** (`OOO_PAST_NT`, twentieth run, merged in the
+  twenty-first; 0: the group ends behind every branch, as it did). One
+  prediction is still made a cycle, for the group's first branch or
+  jump (slot `kc`), and a second branch or jump waits for the next
+  cycle. Dhrystone 186.8 to 176.8 cycles a run, CoreMark 177,606 to
+  175,725 an iteration, `qsort` 5%.
+  `tests/directed/ooo_past_branch.S`; six injected bugs (`g_*`);
 - before anything that is not an ordinary instruction in slots 1 to 3:
   what traps, and what is done at the head of the buffer (CSR
   instructions, returns from traps, SFENCE.VMA, FENCE.I, WFI, LR, SC,
@@ -798,11 +880,52 @@ the others):
 | 10 cycles | 793.6 | 0.717 | 308,414 | 3.242 |
 | 30 cycles | 2,144.0 | 0.265 | 621,185 | 1.610 |
 
-At four cycles the core is ahead of the pipeline on an ideal memory by
-a fifth on Dhrystone; at ten it is behind it. Nothing in the core has
-been built for a slow memory yet: every store waits at the head of the
-reorder buffer for the answer to its write, and every word that is not
-in a cache costs a request of its own.
+(At four cycles that core was ahead of the pipeline on an ideal memory
+by a fifth on Dhrystone; at ten it was behind it.)
+
+**Twenty-first run: the core as it is now** (the store buffer, the
+fetch unit keeping a jump's word, the group going on behind a branch
+predicted not taken; `make ooo-bench` for the first two rows, `make
+ooo-bench-lat LAT=9` and `LAT=29` for the others). The memory model
+since the store buffer: a request a cycle, each answer late by the
+latency ("A memory with a latency"). The caches' hits are answered in
+the cycle of the lookup; there is no second level and no refill of
+whole lines.
+
+| the memory answers after | Dhrystone, cycles per run | DMIPS/MHz | CoreMark, cycles per iteration | iterations/s per MHz |
+|---|---|---|---|---|
+| 1 cycle (the SoC's memory as it is) | 176.8 | 3.220 | 175,725 | 5.691 |
+| 4 cycles | 178.5 | 3.188 | 175,757 | 5.690 |
+| 10 cycles | 182.2 | 3.123 | 175,824 | 5.687 |
+| 30 cycles | 194.4 | 2.928 | 176,085 | 5.679 |
+
+**Read this table with the next one.** Dhrystone and CoreMark run for
+hundreds of iterations in a few kilobytes: after the first iteration
+every instruction is in the instruction cache and every word they read
+is in the data cache, and the stores go through the store buffer, so
+the memory's latency is paid almost only at the start (and by the two
+caches being as large as they are: 16 KiB each, larger than either
+program's working set). The small benchmarks run once over arrays
+nothing has touched, and there the latency is paid for every word,
+because a miss still fetches one word a request:
+
+| cycles, the memory answering after | 1 cycle | 4 | 10 | 30 |
+|---|---|---|---|---|
+| `median` | 2,721 | 4,128 | 7,133 | 17,142 |
+| `multiply` | 8,381 | 9,022 | 10,474 | 15,314 |
+| `qsort` | 71,788 | 78,239 | 91,479 | 138,033 |
+| `rsort` | 68,065 | 81,535 | 115,668 | 235,840 |
+| `towers` | 2,844 | 3,599 | 5,145 | 10,295 |
+| `vvadd` | 1,277 | 3,206 | 7,148 | 20,288 |
+| `memcpy` | 10,575 | 21,691 | 48,943 | 139,783 |
+| `spmv` | 513,706 | 543,247 | 604,449 | 815,853 |
+| `calls` | 173,183 | 173,440 | 173,966 | 175,782 |
+| `returns` | 165,824 | 165,992 | 166,356 | 167,570 |
+
+`memcpy` at thirty cycles takes seven cycles an instruction. That, not
+the first table, is what a memory that is not ideal does to this core
+as it stands, and it is what the refill of lines, the second level and
+the prefetcher are for.
 
 The pipeline's and the last column are this tree's (`make bench`, `make
 ooo-bench`; CoreMark runs 100 iterations since the seventeenth run,
@@ -811,17 +934,19 @@ the columns between are what those runs measured on the core as it
 then was (the first two with 40 iterations), and can be had again with
 the switches in "X4: the plan and what each step gained".
 
-Cycles per instruction on the small benchmarks, on the ideal memory:
-`rsort` 0.41, `multiply` 0.46, `qsort` 0.64, `vvadd` 0.64, `spmv` 0.68,
-`towers` 0.76, `memcpy` 0.80, `median` 0.81, and `calls`, which is made
-of branches nobody can predict, 1.17. `memcpy` reads memory it has not
+Cycles per instruction on the small benchmarks, on the ideal memory
+(twenty-first run): `rsort` 0.40, `multiply` 0.40, `vvadd` 0.53,
+`memcpy` 0.53, `qsort` 0.58, `returns` 0.61, `median` 0.64, `spmv`
+0.64, `towers` 0.76, and `calls`, which is made of branches nobody can
+predict, 1.11; Dhrystone 0.41. `memcpy` reads memory it has not
 read before and is held by the bus, which carries one word a cycle for
 a loop that needs a read and a write for every word.
 
 With the single-cycle multiplier (`ooo-fast`), on the ideal memory:
-Dhrystone 232.8 cycles a run, 2.444 DMIPS/MHz (the pipeline: 479.1,
-1.188); CoreMark 149,386 cycles an iteration, 6.694 iterations/s per
-MHz, against the pipeline's 346,587 and 2.885.
+Dhrystone 172.8 cycles a run, 3.294 DMIPS/MHz (the pipeline: 479.1,
+1.188); CoreMark 134,095 cycles an iteration, 7.457 iterations/s per
+MHz, against the pipeline's 346,587 and 2.885. (Nineteenth run: 232.8
+and 149,386.)
 
 The operating system's 21 kernel tests take 22,777,035 clock cycles with
 this core (23,078,369 before the stores' change, 24,232,983 before the data cache, 31,473,775 one wide with
@@ -950,8 +1075,9 @@ OOO_RETIRE_W=1` now), CoreMark at 40 iterations:
 (Re-measured on the four-wide core of 2026-12-10, memory in the next
 cycle, by the backup builder: without the return stack, `OOO_BP_RAS=0`,
 Dhrystone takes 215.9 cycles a run against 235.8 with it, CoreMark
-187,172 cycles an iteration against 189,542. On the wide core the stack
-is a loss; `REQUESTS.md`, 3.)
+187,172 cycles an iteration against 189,542. On that core the stack
+was a loss; on the core of the twenty-first run it is not: "The return
+stack on the wide core", below.)
 
 With all three, Dhrystone runs at 1.00 cycles per instruction: the
 floor of a core that renames one instruction a cycle.
@@ -992,7 +1118,50 @@ n cycles later.
 | 4 cycles | `-DOOO_MEM_LAT=3` | 401.6 | 220,404 | `towers` 2,849 to 6,087 cycles, `vvadd` 1,542 to 3,996, `rsort` 69,527 to 151,173, `memcpy` 16,088 to 32,191 |
 | 10 cycles | `-DOOO_MEM_LAT=9` | 793.6 | 308,414 | |
 | 30 cycles | `-DOOO_MEM_LAT=29` | 2,144.0 | 621,185 | `memcpy` 241,257, twelve cycles an instruction |
-| 4 cycles, **with a store buffer** (on the branch `claude/wip-ooo-sb`, not through `make ooo` or the gate) | `-DOOO_MEM_LAT=3` there | 343.8 | 212,911 | `towers` 3,682, `rsort` 88,001, `spmv` 709,516 to 629,772; with 1 cycle 235.8 and 189,522, `rsort` and `qsort` half a percent worse |
+
+**The store buffer, the jump's word, the group past a branch**
+(nineteenth and twentieth runs, merged and measured again in the
+twenty-first; each row on top of the one before; the first three rows'
+figures are those runs', the last row and the latency columns this
+run's on the merged tree).
+
+| step | switches | Dhrystone, memory after 1 cycle | after 4 | CoreMark, after 1 | after 4 | kept |
+|---|---|---|---|---|---|---|
+| the nineteenth run's core | `-DOOO_SB=0 -DOOO_PAST_NT=0` and the injected bug `f_jump_word_not_kept` | 235.8 | 401.6 | 189,542 | 220,404 | |
+| **+ a store buffer** ("The store buffer") | the default | 235.8 | **343.8** | 189,522 | **212,911** | **yes: nothing on the ideal memory (`rsort`, `qsort` half a percent worse), at four cycles Dhrystone 14%, `towers` 6,087 to 3,682, `rsort` 151,173 to 88,001** |
+| **+ the fetch unit keeps a word a jump is taken out of as it arrives** ("The front end") | the default (the old behaviour is the injected bug `f_jump_word_not_kept`) | **186.8** | **188.5** | (not recorded) | (not recorded) | **yes: Dhrystone 21% on the ideal memory, 45% at four cycles. It was a fault, not a technique: one jump in Dhrystone's loop went to the bus every time** |
+| **+ the group goes on behind a branch predicted not taken** ("Renaming several") | the default; `-DOOO_PAST_NT=0` without | **176.8** | **178.5** | **175,725** | **175,757** | **yes: Dhrystone 5%, CoreMark 1% (177,606 before), `qsort` 5%** |
+
+At ten cycles the last row has 182.2 and 175,824, at thirty 194.4 and
+176,085 ("Figures" has the small benchmarks, where the latency still
+costs what it costs).
+
+**The return stack on the wide core** (`REQUESTS.md` 3, twenty-first
+run). The backup builder found the wide core of 2026-12-10 faster
+without its return stack (Dhrystone 215.9 against 235.8; `returns`
+203,322 against 233,647; at four cycles 270,363 against 359,719) though
+the stack's predictions were right, and guessed that past a predicted
+return the core's loads took the data port from the stores waiting at
+the head. On the merged core, measured the same way
+(`VEXTRA=-DOOO_BP_RAS=0`):
+
+| memory after | benchmark | return stack on (default) | `OOO_BP_RAS=0` |
+|---|---|---|---|
+| 1 cycle | Dhrystone | 176.8 | 176.8 |
+| 1 cycle | CoreMark | **175,725** | 175,981 |
+| 1 cycle | `returns` | **165,824** | 169,729 |
+| 1 cycle | `towers` | **2,844** | 2,862 |
+| 1 cycle | `spmv` | **513,706** | 516,962 |
+| 4 cycles | Dhrystone | **178.5** | 178.6 |
+| 4 cycles | CoreMark | **175,757** | 176,013 |
+| 4 cycles | `returns` | **165,992** | 169,909 |
+
+Nothing is slower with the stack any more; the loss went with the
+stores that waited at the head (the store buffer) and the jump that
+went to the bus. What the stack gains is small (2.3% on `returns`,
+which was written to need it); presumably the indirect-target table
+guesses most returns too (not counted). The budget of `returns` (+2%)
+is under the figure without the stack by a third of a percent.
 
 Where Dhrystone's cycles go at 4 cycles with the store buffer (counters
 in a copy of the core, the whole program): of 276,513 cycles the head of
