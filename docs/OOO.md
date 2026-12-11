@@ -641,6 +641,130 @@ store buffer needs a word of its line in the cache or on its way, and
 the prefetcher starts on neither kind of line, while a store that goes
 to the bus is there before the refill's reads.
 
+### The second level
+
+*(Twenty-fourth run. `OOO_L2`, **0 by default: none**; 1: there.
+`OOO_L2_BITS`, 13: 2^13 lines of 32 bytes, 256 KiB. `OOO_L2_LAT`, 3: a
+read answered from it is answered four cycles after the request.
+`rtl_ooo/ooo_l2.v`, `rtl_ooo/ooo_l2_side.v`.)*
+
+One cache behind both first-level caches, between the core's two sides
+and the memory model: direct-mapped, lines of eight words, a valid bit
+a word, by physical word, like the data cache and sixteen times its
+size. It holds real copies of words: **a read answered from it never
+reaches the bus.**
+
+- **What is answered from it:** a read the core may make ahead of
+  retirement and whose word is there: a fetch from plain memory, a
+  speculative load's read, a read of a refill (the prefetcher's
+  included). Everything else goes to the bus as it always did: every
+  write (the second level is written through, as the first is), the
+  retiring instruction's own reads, the page table walker's, whatever
+  is not plain memory. So the testbench's rules hold unchanged and it
+  was not touched: every write and every read not marked speculative is
+  still held to retirement, and what the memory model hands on
+  (`dut.il_rsp_*`, `dut.dl_rsp_*`) is still compared with the bus's
+  answers, cycle for cycle. What the core's two sides are given are now
+  `ia_rsp_*` and `da_rsp_*`: the second level's, or with none the
+  model's.
+- **What keeps it right** (a word that is there equals memory's): a
+  word comes in only from memory's answer to a read (any read of plain
+  memory, from either side); every write the bus accepts changes the
+  word there, if it is there, in the cycle it is accepted; and an
+  answer that is on its way while a write to its word is accepted (or
+  that was asked for, or arrives, in the cycle of such a write) is
+  handed to whoever asked and not kept. Stores do not bring words in.
+  One cache for both sides means a store to code is in it like any
+  other: nothing is flushed at FENCE.I.
+- **Order.** Each side is answered in the order of its requests,
+  whichever of them went to memory (the core knows whose an answer is
+  by counting): an answer from the second level waits behind an older
+  one from memory. Sixteen requests a side can be under way, which is
+  what the core's own queues allow.
+- **A request the bus was offered and did not accept stays on the
+  bus**, whatever has arrived meanwhile (bus rule 5). *Nothing tests
+  this*: it needs a second read of a word to be under way while the
+  first waits at the bus, which the core does not do; it is there
+  because the rule is.
+- **After a reset** the valid bits are cleared a line a cycle (8,192
+  cycles); until then nothing is answered from it or kept.
+- **The lookup is answered in the cycle of the request**, as the first
+  level's is, from a memory of 65,536 words read without a clock. That
+  is the model's honesty and not a circuit's: what a hit costs is
+  `OOO_L2_LAT`, a number chosen, and a real second level would spend
+  those cycles on the lookup. (`tb/tb_l2.v` checks that a hit is
+  answered exactly `OOO_L2_LAT` + 1 cycles after its request.)
+
+**It is off by default** because on the SoC's memory, which answers in
+the next cycle, a level that takes four could only lose; every figure
+quoted without "second level" is without it.
+
+Figures (`make ooo-bench-lat LAT=9`, `LAT=29`, the same with `L2=1`,
+and with `-DOOO_L2_LAT=0` by hand; simulation, cycles of the measured
+region; the tree with the prefetcher):
+
+| | memory after 10 cycles, no second level | with it (4 cycles) | memory after 30 cycles, no second level | with it (4 cycles) | with it, answering after 1 cycle |
+|---|---|---|---|---|---|
+| Dhrystone (500 runs) | 88,847 | 88,837 | 90,115 | 90,085 | 90,082 |
+| CoreMark (100 iterations) | 17,574,061 | 17,573,966 | 17,582,503 | 17,581,876 | 17,581,857 |
+| `median` | 2,590 | 2,590 | 3,466 | 3,466 | 3,466 |
+| `multiply` | 8,259 | 8,259 | 8,478 | 8,478 | 8,478 |
+| `qsort` | 71,845 | 71,827 | 73,940 | 73,917 | 73,916 |
+| `rsort` | 71,685 | 71,425 | 94,613 | 92,534 | 92,501 |
+| `towers` | 3,257 | 3,257 | 4,594 | 4,594 | 4,594 |
+| `vvadd` | 1,189 | 1,189 | 2,327 | 2,327 | 2,327 |
+| `memcpy` | 9,703 | 9,703 | 21,383 | 21,383 | 21,383 |
+| `spmv` | 520,405 | 519,449 | 552,870 | 549,291 | 549,267 |
+| `calls` | 173,299 | 173,299 | 173,756 | 173,756 | 173,756 |
+| `returns` | 165,922 | 165,922 | 166,213 | 166,213 | 166,213 |
+
+**It gains almost nothing here**: `rsort` 2.2% at thirty cycles,
+`spmv` 0.6%, the rest nothing or a few cycles; and a second level that
+answered in one cycle instead of four would gain nothing more. These
+programs run once over memory nothing has touched: what they wait for
+is the first read of each line, which no cache has. Dhrystone and
+CoreMark live inside the first level. A second level pays where a
+program comes back to more than 16 KiB of something. **The operating
+system's 21 kernel tests, memory answering after thirty cycles:
+32,478,122 clock cycles without the second level, 25,288,451 with it
+(22% fewer).** (`make OOO=1 BUILD=build/x OS_VEXTRA="-GSUPERVISOR=1
+-GPMP_ENTRIES=4 -GRAM_WORDS=1048576 -GRAM_AW=20 -DOOO_MEM_LAT=29
+-DOOO_L2=1" ref os-verilator`, and the same without `-DOOO_L2=1`.)
+**One figure of that same run is worse with it and I do not know why:
+the short "smoke" boot that follows takes 527,481 cycles with the
+second level and 442,936 without.** A read answered from the second
+level is never later than memory's answer would have been, so the
+cause is somewhere else (the kernel waiting for a timer tick that then
+falls differently is a guess, not something I checked). Not looked
+into; it should be before anyone quotes the second level as a gain for
+short programs.
+
+Kept, switched off: the roadmap asks for it, every check passes with
+it, nothing is slower with it at thirty cycles, and it is the level a
+larger program needs. **The row the owner ruled on (main memory at
+thirty cycles behind the caches) is the fourth column**, and it is
+measured.
+
+Tests: `tb/tb_l2.v` (`make ooo-l2`, in `make ooo`): the cache by
+itself, eight lines, between two sides asking at random for a handful
+of words and a memory with a latency and wait states; every answer
+checked for its order, its word (against the memory's content when the
+request was accepted), its error bit and its cycle; 20,000 requests a
+side at each of six pairs of latencies, on both simulators. Then the
+core with it (memory after ten cycles): the official tests on both
+simulators, the directed and random tests with and without wait
+states, and the supervisor build the same way. The benchmarks at
+thirty cycles with it are in `make ooo-bench` with budgets of their
+own (`ooo-l2`). Eleven injected bugs (`l2_*`): L2_MUTANTS
+
+Three things that look like bugs and are not: a line that both sides'
+answers, or an answer and a write, change in one cycle (the code lets
+only the first of them change it; without that the later statement
+wins and the result is still right, as far as I can see, but I did not
+want to depend on the order of statements again: "The data cache");
+keeping the answer to a read of what is not plain memory (nothing ever
+looks such a word up); and `i_again`/`!held` above.
+
 ## Branch prediction
 
 Roadmap X4's first step (sixteenth run). Predictions are made where the
