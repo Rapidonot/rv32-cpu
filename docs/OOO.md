@@ -680,7 +680,7 @@ new: 13 `sb_*`, 6 `g_*`, `f_jump_word_not_kept`,
 `ml_second_answer_lost`; `ml_shown_twice` was taken out with the code
 it was in, when the memory model became a line of registers). The three
 survivors below and the 21 new ones through the runner (`--ooo --first
--j 1`): **22 of the 24 had been through it when the run ended, all caught**, by the first check that failed: bench: 6; stall: 5; isa: 5; directed: 4; memlat: 2. Not through the runner: `sb_never`, `sb_bus_two_requests` (`sb_never` is over seven budgets by hand).
+-j 1`): **all 24 caught**, by the first check that failed: bench: 7; stall: 6; isa: 5; directed: 4; memlat: 2.
 `o_early_load_survives` by the mended `ooo_wrong_path_load` with wait
 states; `o_returns_not_predicted` by Dhrystone's and `returns`'
 budgets; `o_return_stack_not_restored` by `returns`' budget, held to

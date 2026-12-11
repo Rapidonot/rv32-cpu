@@ -123,12 +123,12 @@ place). I would rather say so than have the count explain itself.
   owner" 10.
 - **The 21 new ones and the three above, through the runner**
   (`--ooo --first -j 1`, the unchanged core passing every check first;
-  beside the gate at low priority, then alone): **22 of the 24 had been through it when the run ended, all caught**. By the
-  first check that failed: bench: 6; stall: 5; isa: 5; directed: 4; memlat: 2.
+  beside the gate at low priority, then alone): **all 24 caught**. By the
+  first check that failed: bench: 7; stall: 6; isa: 5; directed: 4; memlat: 2.
   (`bench` is the budgets: those bugs change no result, only
   cycles. `sb_sent_ahead_too` is over by 0.5% on `median`, which is
   thin.)
-  Not through the runner: `sb_never`, `sb_bus_two_requests` (`sb_never` is over seven budgets by hand).
+ 
 - **Not done: the runner over the 105 older ones on the merged tree.**
 
 **5. The gate: every target of `make check` passed on the merged tree
