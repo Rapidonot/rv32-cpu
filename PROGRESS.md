@@ -4,6 +4,126 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-11 - backup run (Opus), tenth: X2b done, rcc optimises (cc-bench 1.85 times gcc -O2's cycles, from 7.23); X6: the second chip built for 20 MHz and laid out again, its GPU test made to catch two more faults, its slow-corner timing found not established; the machine restarted twice under the run
+
+Took over at 22:44 UTC on 2026-12-10: no RUNLOCK, before 2026-12-11T08:00Z
+(the owner's window: the main builder's usage limit is full until 09:00Z).
+No `claude/wip-*` branch of the main builder's was touched.
+
+**The machine restarted twice under this run** (about 23:33 and 23:59
+UTC), each time killing every process: the gate (`make check`, then in
+the out-of-order core's tests), the second chip's netlist simulation or
+layout, and a `make cc-test`. Nothing pushed was lost. After the second,
+the gate was run as a resumable sequence of its own targets (the list of
+`make check`, with `ooo` split into the steps of its recipe; each finished
+step recorded and skipped on a rerun, a script in the run's scratch
+space), so that a restart would cost one step rather than the gate.
+
+**Gate: passed, every step.** The resumable sequence ran from 00:00 to
+03:43 UTC beside the other work, all of `make check`'s targets in its
+order, exit 0 for each (the record of steps and the log are in the run's
+scratch space). The early steps (lint to the board's gate tests) ran on
+the tree before the compiler work was merged; the merge touched only
+`cc/`, its tests and scripts, docs, and the Makefile's rule for building
+rcc, which no step before `cc-test` uses. `chip-layout-selftest`,
+`cc-test` and `cc-rtl` ran on the merged tree with the last change to
+`cc/` (03:20 to 03:43). Later commits change only documentation and the
+pictures. The lock was refreshed at 00:09 and 02:17.
+
+**1. X2b: rcc optimises (done).** `cc/opt.c`, about 1,200 lines, takes
+each function's lines from gen.c (which still writes its stack machine's
+code) and rewrites them before they are written out. It parses the
+instructions it knows (anything else counts as reading and writing every
+register), computes which registers are live after each instruction over
+the function's jumps and branches, and applies rules until none applies,
+each inside a straight run of code: pushes and pops become moves; copies
+propagate and coalesce; dead results are deleted (never loads); addresses
+fold into offsets; constants become immediates or fold (unsigned `/` and
+`%` by 2^n become shifts and masks: rsort went from 4.71 to 1.89 times
+gcc's cycles on that alone, the pipeline's divider being iterative);
+comparisons become branches, a branch over a jump is inverted when its
+target is surely in reach, `&&` and `||` branches are threaded; then
+locals of 1, 2 and 4 bytes whose address is not taken go into registers
+(free temporaries in a function that calls nothing, which then also loses
+its frame; s1..s11, saved in an area gen.c reserves, otherwise), and the
+rules run again. `rcc -O0` writes the old code. Measured
+(`make cc-bench`, pipeline RTL, every result verified): **1.85 times gcc
+-O2's cycles, geometric mean over the nine benchmarks rcc compiles (7.23
+before)**; CoreMark 2.76 (9.67), towers 4.06 (calls of small functions gcc
+inlines), memcpy and spmv about 1 (their time is in gcc's library).
+`make cc-test`: 14 programs equal to gcc's (a new one, `tests/cc/optim.c`,
+aimed at each rule), the OS's sessions with rcc's programs, and the
+self-compile fixed point; `make cc-rtl`: the seven sessions on the RTL in
+249,204,593 cycles (321,690,121 before); `make cc-mutants`: **103 of 103
+caught**, 34 of them new for the optimiser. Of those, ten survived at
+first: five were caught once `optim.c` had a case for them (unsigned
+branches; a local read through a byte pointer with no conversion after;
+folds through `sltiu` and `~`; a frame dropped from a function using s
+registers, which needs three levels of calls to show); one made the
+analysis only more cautious and was replaced by a real bug; four guard
+against bugs no C program reaches through gen.c's code (checked by
+compiling every test, every `os/bin` program and rcc itself with and
+without the change: no instruction differed) and were replaced by a
+reachable neighbour or dropped, with a note in `tests/cc_mutants.txt`.
+**The cost:** the self-compile session inside the OS now takes
+3,658,980,459 of its 4,000,000,000-instruction limit (1,217 million
+before): the optimiser triples rcc's own time. Reading register names
+directly instead of comparing them with all 32 took 20% off on the host
+(same output) and brought it to 3,417,920,612 (in the gate's run, 85% of the limit). Work was done on `claude/wip-rcc-opt` (created and pushed
+by this run, as the owner allowed) and merged into `claude/dev` once
+`cc-test`, `cc-rtl`, `cc-bench` and `cc-mutants` had passed on it.
+
+**2. X6 continued.** (a) **The clock:** at 25 MHz the first layout missed
+the slow corner, so `scripts/chip_layout.py` now builds the second chip
+for 50 ns. The OpenROAD part was run again (00:00 to 01:05 UTC,
+about 64 minutes on two threads beside the gate): router 0 violations,
+every core, RAM and GPU cell in its region (3 of the video device's 11,057
+just outside), 4.384 mm² of cells, the same 10.814 mm² die; timing as the
+flow reports it: typical +21.78 ns, fast +28.85, **slow −1.61 ns, still not
+met** (the core's worst path grew from 46.3 to 51.6 ns at that corner:
+with the looser clock, timing repair did less); hold met at all three;
+antenna 266 nets, fan-out 2,120, slew 141, capacitance 9. (b) **The timing
+is not established.** To time the routed layout at other clocks without
+laying it out again, `scripts/chip_layout.py --chip chip2 sta --period NS`
+(`asic/sta.tcl`) reads the saved design and its SPEF in a fresh OpenROAD
+session with the same constraints. At 50 ns it does not reproduce the
+flow: slow corner −19.07 ns (typical +11.58) against the flow's −1.61
+(+21.78), and +6.65 (+26.79) with the wires extracted in memory instead of
+read from the SPEF. Cell delays differ (the same NAND3 on the worst path:
+1.40 ns in the flow, 2.25 ns in the fresh session), so the parasitics
+used differ; no warning in either; cause not found. No figure from the new
+tool is used; it is marked as not yet trusted in its own header and in
+docs/CHIP.md. (c) **The test:** `sw/chip2gpu` now also draws with its 16
+texels read as an 8 x 2 texture (v to 6) and one flat triangle twice at
+the same depth (962 bytes of program, 992 with data, of the chip's 1,024).
+The two GPU faults the first scene let through, each injected in a copy of
+`gpu.v` and run on the chip's RTL, are caught (texture height from width:
+line 5 differs; `<` made `<=` in the depth test: line 3); the unchanged
+GPU passes. RTL, synthesized netlist and **routed netlist all draw the
+model's picture, 3,611,652 cycles** (`sw/tiny` on the routed netlist too).
+(d) Pictures in docs/ redrawn from the new layout. (e) **Design rules:
+0 violations** (KLayout, the GF180MCU deck, variant C, 53 rule tables,
+without its connectivity rules, as for the first chip; 01:07 to 02:25 UTC
+on two threads). (f) **LVS: not established.** The deck extracted the
+layout by about 02:44; the project's own comparison with the netlist
+(`asic/lvs_compare.py`, bodies tied to the supplies) runs on one core and
+had not finished at 05:05, after 2 h 20 min; it was stopped to end the
+run (the first chip's whole LVS, on a third of the area, took 46 minutes).
+
+**Not done:** X6's LVS (the comparison needs a long run that is not
+interrupted) and its slow-corner timing (the disagreement above first);
+`make chip2-layout` in one piece (it was run in parts: synthesis before
+the first restart, the OpenROAD part, then GDS, DRC and LVS, then the
+routed netlist's tests); inlining and 64-bit locals in rcc; X7, L2.
+
+**Next for the backup builder:** find why a fresh OpenROAD session times
+the routed second chip differently from the flow (try the first chip's
+layout the same way: if the flow's own figures for it also move, the
+first chip's figures are in question too), then settle the second chip's
+clock; LVS of the second chip in a run of its own (more than 2 h 20 min
+for the comparison alone); then X7 and L2. The self-compile test's margin (9%) needs watching
+before the optimiser grows.
+
 ## 2026-12-10 - backup run (Opus), ninth: X6 begun: the chip with the CPU and the GPU synthesized, tested (the GPU's picture equals the model's on RTL, netlist and routed netlist) and laid out with each block in its own region (10.8 mm², 25 MHz not met at the slow corner; DRC and LVS not yet); a synthesis fault found by the test and avoided
 
 Took over at 18:44 UTC: no RUNLOCK, before 2026-12-11T08:00Z (the owner's

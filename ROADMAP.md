@@ -787,6 +787,15 @@ what it needs changed there goes in `REQUESTS.md`.
   slow corner (21.6 MHz)**; the routed netlist passes `sw/chip2gpu`;
   `docs/chip2-layout.png` names the regions. **Not yet: DRC and LVS**, a
   run of `make chip2-layout` in one piece, the slow corner.
+  *Tenth backup run (2026-12-11):* built for 20 MHz and laid out again
+  (router clean; typical and fast met, slow corner −1.61 ns as the flow
+  reports it, and a fresh timing session disagrees with the flow, so the
+  slow corner is not established: docs/CHIP.md, "The second chip's
+  timing"); `sw/chip2gpu` now also catches a texture's height taken from
+  its width and equal depths passing, and the RTL, the synthesized and the
+  routed netlist all draw the model's picture. Design rules: 0 violations (the deck
+  without its connectivity rules). LVS: the comparison had not finished
+  after 2 h 20 min on one core when the run ended; not established.
 - [ ] **X7 - A chip ready to be made.** Take the X6 chip (or X3's, if X6
   could not be finished) to what an open shuttle for GF180 would accept:
   an I/O ring with the PDK's pad cells, the antenna, fan-out and load
@@ -795,11 +804,24 @@ what it needs changed there goes in `REQUESTS.md`.
   Write in `docs/CHIP.md` which shuttle rules it was checked against and
   what, if anything, would still stand between it and a submission. Do not
   submit anything anywhere.
-- [ ] **X2b - rcc optimises.** Register allocation, constant folding,
+- [x] **X2b - rcc optimises.** Register allocation, constant folding,
   better branches and whatever the measurements point to; the aim is about
   twice gcc -O2's cycles on `make cc-bench` (now about 6.5 times). Every
   step keeps `make cc-test`, `cc-rtl`, the self-compile fixed point and the
   compiler mutants green, with new mutants for each new pass.
+  *Done 2026-12-11 (backup run, Opus, tenth):* `cc/opt.c` (docs/CC.md,
+  "Optimisation"): a peephole pass over each function with a liveness
+  analysis (pushes and pops to moves, copies, constants to immediates and
+  folds, addresses into offsets, comparisons into branches, dead code),
+  then locals of 1, 2 and 4 bytes in registers (free temporaries in
+  functions that call nothing, which also lose their frame; s1..s11
+  otherwise). **`make cc-bench`: 1.85 times gcc -O2's cycles** (geometric
+  mean over nine benchmarks; 7.23 before; CoreMark 2.76, from 9.67).
+  `cc-test`, `cc-rtl` (249.2 million cycles, from 321.7), the fixed point
+  and 103 of 103 compiler mutants (34 new) pass. Not done: inlining
+  (towers stays at 4.06 times), 64-bit locals in registers; the
+  self-compile test inside the OS now takes 3.42 of its 4 billion
+  instructions (1.22 before).
 - [ ] **L2 - More Linux.** Networking through a simulated device the
   reference model and the testbench both provide (only if it needs no
   change to `soc/` or the reference model's behaviour, otherwise a request),
