@@ -727,8 +727,11 @@ January kit, the docs and the README figures current.
   *Layout 2026-12-10 (backup run, Opus, sixth run), with OpenROAD as the
   owner approved:* `make chip-layout` reproduces it and writes
   `build/chip_layout/report.txt`: die 3.556 mm² without pads, router's
-  violations 0, timing after routing met at 25 MHz at all three corners
-  (worst path 47.4 MHz typical, 25.5 MHz slow), design rules 0 violations (without the deck's connectivity rules),
+  violations 0, timing after routing **as corrected on 2026-12-11: 36.7 MHz
+  typical, 20.1 MHz at the slow corner, so 25 MHz is not met there** (it
+  said "met at 25 MHz at all three corners, 47.4 MHz typical, 25.5 MHz
+  slow" until the eleventh backup run found those were the routing
+  session's estimates; docs/CHIP.md), design rules 0 violations (without the deck's connectivity rules),
   LVS matching (with the bodies tied to the supplies: the wells' ties are not checked); remaining: 189 antenna nets, 736 fan-out and 1
   capacitance violations, no pads or fill. `make chip-layout-selftest`, in
   the gate, proves the DRC and LVS catch injected faults. `docs/CHIP.md`

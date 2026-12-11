@@ -561,16 +561,16 @@ switch nothing but are transistors on the die.
 
 | | first chip (X3) | second chip (X6) |
 |---|---|---|
-| **MOS transistors, as drawn** | **961,499** (479,901 n-channel, 481,598 p-channel) | X6_MOS |
-| **diodes** | **1,212** | X6_DIODE |
-| from the routed netlist times the PDK's cells | 961,532 MOS, 1,212 diodes: 33 more, the 33 `clkbuf_1` above | X6_NET |
-| of which decoupling capacitors | 410,048 | X6_DECAP |
-| without them (the transistors that switch) | 551,451 | X6_SWITCH |
-| flip-flops and latches | 159,326 | X6_FF |
-| logic gates | 297,434 | X6_LOGIC |
-| buffers, inverters, clock tree | 94,691 | X6_BUF |
-| memories in flip-flops | RAM 4,096 bits: 99,590 | X6_MEMS |
-| **estimate with the memories as 6-transistor SRAM** | **about 886,000** (961,499 − 99,590 + 4,096 × 6 = 886,485); without the decoupling capacitors about 476,000 (476,437) | X6_EST |
+| **MOS transistors, as drawn** | **961,499** (479,901 n-channel, 481,598 p-channel) | **2,957,709** (1,476,685 n-channel, 1,481,024 p-channel) |
+| **diodes** | **1,212** | **2,338** |
+| from the routed netlist times the PDK's cells | 961,532 MOS, 1,212 diodes: 33 more, the 33 `clkbuf_1` above | 2,957,749 MOS, 2,338 diodes: 40 more, its 40 `clkbuf_1` |
+| of which decoupling capacitors | 410,048 | 1,355,278 |
+| without them (the transistors that switch) | 551,451 | 1,602,431 |
+| flip-flops and latches | 159,326 | 559,546 |
+| logic gates | 297,434 | 806,328 |
+| buffers, inverters, clock tree | 94,691 | 236,557 |
+| memories in flip-flops | RAM 4,096 bits: 99,590 | RAM 8,192 bits: 196,612; framebuffer 2,048 bits: 49,368; depth buffer 8,192 bits: 196,608; together 442,588 |
+| **estimate with the memories as 6-transistor SRAM** | **about 886,000** (961,499 − 99,590 + 4,096 × 6 = 886,485); without the decoupling capacitors about 476,000 (476,437) | **about 2,626,000** (2,957,709 − 442,588 + 18,432 × 6 = 2,625,713); without the decoupling capacitors about 1,270,000 (1,270,435) |
 
 **The SRAM estimate is an estimate**, not a measurement: it takes off each
 memory's storage flip-flops (found by the register's name on their Q
@@ -588,10 +588,10 @@ stay the same on a smaller die.
 | Intel 4004 | 1971 | 2,300 | Intel, "The Story of the Intel 4004" (intel.com, Intel Museum) |
 | Intel 8086 | 1978 | 29,000 | Intel, Microprocessor Quick Reference Guide (intel.com press kit) |
 | Intel386 DX | 1985 | 275,000 | the same |
-| Intel486 DX | 1989 | 1,200,000 | the same |
+| Intel486 DX | 1989 | 1,200,000 (Intel's rounding) | the same |
 | Pentium (P5, 60/66 MHz) | 1993 | 3,100,000 | the same |
 | this project's first chip (X3) | 2026 | 961,499 MOS (551,451 without decoupling capacitors) + 1,212 diodes | `make chip-transistors`, above |
-| this project's second chip (X6) | 2026 | X6_ROW | `make chip-transistors`, above |
+| this project's second chip (X6) | 2026 | 2,957,709 MOS (1,602,431 without decoupling capacitors) + 2,338 diodes | `make chip-transistors`, above |
 
 The published figures are Intel's own, as Intel rounds them; they were
 not fetched again in this run (the cloud machine's network policy allows
@@ -602,9 +602,12 @@ memories in dense custom cells (the 486 and Pentium have on-chip caches);
 this project's are standard cells, with every memory in flip-flops. The
 first chip's core (32-bit RISC-V with multiply, divide and compressed
 instructions, 512 bytes of RAM) comes to about twice the 386's count
-without its decoupling capacitors, mostly because a standard-cell
-flip-flop costs 24 to 32 transistors (`dffq_1` to `dffq_4`) where a hand-drawn register bit took
-6 to 8.
+without its decoupling capacitors, and the second (the same core, the GPU,
+2.25 KiB of memories in flip-flops) to between the 486 and the Pentium.
+Much of the difference is storage: a standard-cell flip-flop costs 24 to
+32 transistors (`dffq_1` to `dffq_4`) where an SRAM bit takes 6, which is
+what the SRAM estimate above takes out for the memories (the register file
+and other registers stay in flip-flops).
 
 
 ## What a fabrication submission would still need
