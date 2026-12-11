@@ -269,7 +269,7 @@ the flow is deterministic on this machine.
 | Cells' area | 1.515 mm², 44% of the core after resizing and buffering (OpenROAD's `report_design_area`; fillers not counted) |
 | Added by the layout | 22,331 well taps, 946 end caps, 425 buffers and 11,953 cells resized for slew and fan-out, a clock tree of 585 buffers (5 levels; 6,508 flip-flops), 606 antenna diodes, then filler and decoupling cells |
 | Routing | Metal2 to Metal5, 7.2 m of wire; **0 violations** left by the detailed router (from 31,200 after its first pass) |
-| Timing after routing (wires extracted with the PDK's OpenRCX rules, propagated clock, 0.25 ns uncertainty), clock 40 ns | worst setup slack **+18.88 ns typical** (25 °C, 5.0 V: the worst path is 21.1 ns, **at most 47.4 MHz**), **+0.73 ns slow** (125 °C, 4.5 V: 39.3 ns, **25.5 MHz**), +24.33 ns fast (−40 °C, 5.5 V: 15.7 ns, 63.8 MHz); worst hold slack +0.55, +1.31, +0.26 ns: **no setup or hold violation at any of the three corners at 25 MHz** |
+| Timing after routing (wires extracted with the PDK's OpenRCX rules, propagated clock, 0.25 ns uncertainty), clock 40 ns; **corrected 2026-12-11**, see "Timing after routing: the flow's own figures were wrong" below | worst setup slack **+12.76 ns typical** (25 °C, 5.0 V: **at most 36.7 MHz**), **−9.67 ns slow** (125 °C, 4.5 V: **not met at 25 MHz; at most 20.1 MHz**), +22.67 ns fast (−40 °C, 5.5 V: at most 57.7 MHz); worst hold slack +0.56, +1.30, +0.24 ns: hold met at all three corners. (`scripts/chip_layout.py sta --period 40`: a fresh OpenROAD session, every driver annotated from the SPEF. The figures published until 2026-12-11, +18.88 / +0.73 / +24.33 ns, "25 MHz met at every corner", came from the routing session and were mostly estimates) |
 | Worst path | flip-flop to flip-flop in the pipeline core, 33 cells, at all three corners |
 | Electrical rules | no slew over its limit (3 ns); **736 outputs drive more than 10 inputs** (the fan-out limit of the PDK's configuration, set in `asic/layout.tcl`; among them 465 leaf buffers of the clock tree, which drive up to 16 flip-flops each by design of the tree), and **1 output over its load capacitance** (0.45 pF against 0.42); OpenROAD repaired these before routing and did not get them all |
 | Antenna (OpenROAD's check after routing) | **189 nets** (203 pins) over the PDK's antenna ratios: diodes were inserted after global routing only, not after detailed routing |
@@ -280,10 +280,35 @@ the flow is deterministic on this machine.
 
 **Against the estimate before layout.** `scripts/chip_sta.py`, without
 wires and with an ideal clock, said 29.3 ns typical and 50.9 ns slow. After
-layout the worst paths are 21.1 ns and 39.3 ns: faster, because OpenROAD
-resized 11,953 cells and buffered the large loads that the estimate's worst
-path (a flip-flop driving a large load directly) suffered from, more than
-the wires and the clock tree's skew (0.3 ns) added.
+layout (corrected figures) the worst paths are 27.2 ns and 49.7 ns: a
+little faster, OpenROAD having resized 11,953 cells and buffered the large
+loads that the estimate's worst path suffered from, about as much as the
+wires and the clock tree's latency added back.
+
+**Timing after routing: the flow's own figures were wrong (found
+2026-12-11, eleventh backup run).** The tenth run found that a fresh
+OpenROAD session timing the routed second chip (`asic/sta.tcl`) disagreed
+with the figures `asic/layout.tcl` printed in the session that routed it.
+The same test on this chip's layout (rebuilt identically: same antenna
+count, same router result) disagrees the same way: slow corner −9.67 ns
+fresh against +0.73 ns in the flow. Why: in the routing session the
+parasitics estimated before routing (`estimate_parasitics`) stay in force,
+and this OpenROAD's `read_spef -corner` then changed only the last corner
+read. Shown in a fresh session on this chip: timing with the placement
+estimate gives tt +18.04, ss −0.21 ns; reading the SPEF for the three
+corners after it leaves tt and ss **exactly** at those values and changes
+only ff. In a fresh session without an estimate, reading the SPEF per
+corner annotates every driver (`report_parasitic_annotation`: 0
+unannotated; reading it for one corner only leaves 40,697 drivers of the
+other two unannotated, which then time as without wires), and gives the
+figures above. So the flow's typical and slow figures were essentially the
+router's estimates, not the extracted wires. Since this run
+`scripts/chip_layout.py run` takes the timing from a fresh session
+(`asic/sta.tcl`, which must report 0 unannotated drivers), and
+`asic/layout.tcl`'s own numbers are printed only for comparison, under
+another name. The layout itself (placement, buffering, routing) is
+unchanged; only the figures were wrong. **The first chip does not meet
+25 MHz at the slow corner: at most 20.1 MHz there.**
 
 **Antenna repair after detailed routing: tried, not kept (2026-12-10,
 seventh backup run).** OpenROAD's own flow scripts follow `detailed_route`
@@ -308,8 +333,9 @@ by side, each in a region of its own, tested with a program that has the
 GPU draw. State on 2026-12-11 (tenth backup run): **synthesized and tested
 as RTL and as netlist (`make chip2`); laid out with each block in a region
 of its own and routed with no router violations, now built for 20 MHz
-(50 ns); timing after routing met typical and fast, and at the slow corner
-not established** (below, "The second chip's timing"). Design rules and
+(50 ns); timing after routing (corrected): met typical and fast, **not
+met at the slow corner, at most 14.5 MHz there** (below, "The second chip's
+timing"). Design rules and
 LVS: see "Layout figures" below. `make chip2-layout` has still not been
 run end to end in one piece (the machine restarted twice under the tenth
 run; its parts were run one after another).
@@ -447,7 +473,7 @@ region's cells from that record at the end.
 | Cells | 4.384 mm², 41% of the core |
 | Regions | every cell of the core (17,831 with its buffers), RAM (34,658) and GPU (37,094) inside its region; 3 of the video device's 11,057 just outside |
 | Router | **0 violations** left |
-| Timing after routing at 50 ns (20 MHz), as the flow reports it | typical: slack +21.78 ns; fast: +28.85 ns; **slow (125 °C, 4.5 V): −1.61 ns, not met** (the worst path is inside the core, from one of its flip-flops through about 45 cells and the bus strip back into it); hold met at all three (+0.36, +1.14, +0.19 ns). But see "The second chip's timing" |
+| Timing after routing at 50 ns (20 MHz), a fresh session (`chip_layout.py --chip chip2 sta --period 50`, every driver annotated) | typical: slack +11.58 ns (at most 26.0 MHz); fast: +25.17 ns (40.3 MHz); **slow (125 °C, 4.5 V): −19.07 ns, not met: at most 14.5 MHz**; hold met at all three (+0.51, +1.16, +0.22 ns). The routing session's own figures (+21.78, −1.61, +28.85 ns) were mostly estimates: see "The second chip's timing" |
 | Electrical rules (`report_check_types`) | 141 pins over the maximum slew, 2,120 over the fan-out limit of 10, 9 over their load capacitance |
 | Antenna (OpenROAD's check after routing) | 266 nets over the ratios |
 | Design rules (KLayout, the GF180MCU deck, variant C, without its connectivity rules, as for the first chip) | **0 violations** in 53 rule tables (about 78 minutes on two threads) |
@@ -456,26 +482,26 @@ region's cells from that record at the end.
 
 ### The second chip's timing
 
-At 25 MHz the first layout of this chip missed the slow corner (21.6 MHz
-at most), so `scripts/chip_layout.py` now builds it for 50 ns. The new
-layout missed the slow corner again, by 1.61 ns: with the looser clock
-timing repair did less, and the core's longest path grew from 46.3 to
-51.6 ns at that corner. To time the routed layout at other clocks
-without laying it out again, `scripts/chip_layout.py --chip chip2 sta
---period NS` (asic/sta.tcl) reads the saved design and its extracted
-wires in a fresh OpenROAD session with the same constraints. **It does not
-reproduce the flow's own figures:** at 50 ns it reports a slow-corner
-slack of −19.07 ns (typical +11.58) where the session that routed the chip
-reported −1.61 (typical +21.78), reading the same SPEF the same way; with
-the wires extracted in memory instead of read from the SPEF it reports
-+6.65 ns (typical +26.79). The cell delays differ (the same NAND3 on the
-worst path: 1.40 ns in the flow, 2.25 ns in the fresh session), so the
-parasitics the two sessions use differ; why was not found. Until it is,
-the slow-corner figure of this chip is not established, and none of the
-three numbers is given as its result. For the first chip the flow's
-figures are the only ones made, by the same method.
+At 25 MHz the first layout of this chip missed the slow corner, so
+`scripts/chip_layout.py` builds it for 50 ns. The tenth backup run found
+that a fresh OpenROAD session timing the routed design
+(`scripts/chip_layout.py --chip chip2 sta --period NS`, `asic/sta.tcl`)
+disagreed with the routing session's figures (slow corner −19.07 against
+−1.61 ns). **Settled in the eleventh run:** the routing session's figures
+mixed in the estimates made before routing (the first chip's section,
+"Timing after routing: the flow's own figures were wrong", shows how), and
+the fresh session's, with every driver annotated from the SPEF, are the
+layout's timing. Rebuilt in this run (deterministic: the same router
+result and the same in-session figures to the picosecond), the second chip
+at 50 ns: typical +11.58 ns, fast +25.17 ns, **slow −19.07 ns: at most
+14.5 MHz at the slow corner** (26.0 MHz typical). The worst path is in the
+core. Building for a slower clock helped the routing session's estimate,
+not the chip: timing repair works on the same estimates. To meet a clock at
+the slow corner the layout would need its repair steps to see the real
+wires (repair after routing, which this OpenROAD's flow does not do here)
+or a clock of about 14 MHz; not tried yet.
 
-### Layout figures (2026-12-10, at 25 MHz, the first layout of this chip)
+### Layout figures (2026-12-10, at 25 MHz, the first layout of this chip; its timing row is the routing session's, mostly estimates)
 
 | | |
 |---|---|
@@ -499,6 +525,86 @@ the die's centre), written by `make chip2-pictures` from the GDS.
 
 ![The second chip: CPU, RAM, bus, GPU, video, each in its region](chip2-layout.png)
 
+
+
+## How many transistors (`make chip-transistors`)
+
+Counted on 2026-12-11 (eleventh backup run) by
+[`scripts/chip_transistors.py`](../scripts/chip_transistors.py), two
+independent ways that must agree:
+
+1. **From the layout:** the transistor netlist the PDK's KLayout LVS deck
+   extracts from the GDS (`build/<chip>_layout/lvs/<top>_extracted.cir`,
+   written by `scripts/chip_lvs.py`), each cell's devices counted once per
+   placed instance.
+2. **From the routed netlist:** every cell instance of the netlist OpenROAD
+   wrote after routing, plus the cells only in the routed DEF, times the
+   devices in that cell's netlist in the PDK
+   (`libs.ref/gf180mcu_fd_sc_mcu7t5v0/spice`; the script also checks that
+   the PDK's CDL, which LVS uses, says the same of every cell).
+
+The two are accepted as agreeing only if the layout places exactly the
+netlist's cells, each kind as often, and every difference in devices is a
+cell whose PDK netlist writes as several transistors in parallel what its
+layout draws as one gate (then the PDK's devices, merged in parallel with
+their widths added, must be exactly the layout's, kind, length and width).
+That is so for one cell, `clkbuf_1`: the PDK's netlists split its input
+stage's p-channel transistor (1.05 um wide) into two of 0.525 um, which
+the layout draws as one. So the figures below are **the chip as drawn**,
+from its own extraction. That the check can fail: a copy of the first
+chip's extraction with one transistor taken out of the `nand2_1` cell, and
+another with one flip-flop taken out of the top cell, are both refused
+(exit 1). Diodes are the antenna-protection diodes (two in each antenna
+cell); "decoupling capacitors" are the `fillcap` cells the layout puts in
+empty space, MOS transistors used as capacitors between the supplies, which
+switch nothing but are transistors on the die.
+
+| | first chip (X3) | second chip (X6) |
+|---|---|---|
+| **MOS transistors, as drawn** | **961,499** (479,901 n-channel, 481,598 p-channel) | X6_MOS |
+| **diodes** | **1,212** | X6_DIODE |
+| from the routed netlist times the PDK's cells | 961,532 MOS, 1,212 diodes: 33 more, the 33 `clkbuf_1` above | X6_NET |
+| of which decoupling capacitors | 410,048 | X6_DECAP |
+| without them (the transistors that switch) | 551,451 | X6_SWITCH |
+| flip-flops and latches | 159,326 | X6_FF |
+| logic gates | 297,434 | X6_LOGIC |
+| buffers, inverters, clock tree | 94,691 | X6_BUF |
+| memories in flip-flops | RAM 4,096 bits: 99,590 | X6_MEMS |
+| **estimate with the memories as 6-transistor SRAM** | **about 886,000** (961,499 − 99,590 + 4,096 × 6 = 886,485); without the decoupling capacitors about 476,000 (476,437) | X6_EST |
+
+**The SRAM estimate is an estimate**, not a measurement: it takes off each
+memory's storage flip-flops (found by the register's name on their Q
+pins, and checked to number exactly the memory's bits), counted from the
+PDK's netlists, and adds 6 transistors per bit. Everything else stays as
+laid out, including the memories' read multiplexers and write-enable
+decoding, which stand in for an SRAM's address decoders and sense
+amplifiers; those are not modelled, nor would the decoupling capacitors
+stay the same on a smaller die.
+
+### Beside well-known processors
+
+| processor | year | transistors | source |
+|---|---|---|---|
+| Intel 4004 | 1971 | 2,300 | Intel, "The Story of the Intel 4004" (intel.com, Intel Museum) |
+| Intel 8086 | 1978 | 29,000 | Intel, Microprocessor Quick Reference Guide (intel.com press kit) |
+| Intel386 DX | 1985 | 275,000 | the same |
+| Intel486 DX | 1989 | 1,200,000 | the same |
+| Pentium (P5, 60/66 MHz) | 1993 | 3,100,000 | the same |
+| this project's first chip (X3) | 2026 | 961,499 MOS (551,451 without decoupling capacitors) + 1,212 diodes | `make chip-transistors`, above |
+| this project's second chip (X6) | 2026 | X6_ROW | `make chip-transistors`, above |
+
+The published figures are Intel's own, as Intel rounds them; they were
+not fetched again in this run (the cloud machine's network policy allows
+only the package hosts the owner approved), so they are quoted as
+published, not checked here. They are not like for like: Intel's chips
+were hand-drawn and full-custom, with no decoupling-capacitor fill, their
+memories in dense custom cells (the 486 and Pentium have on-chip caches);
+this project's are standard cells, with every memory in flip-flops. The
+first chip's core (32-bit RISC-V with multiply, divide and compressed
+instructions, 512 bytes of RAM) comes to about twice the 386's count
+without its decoupling capacitors, mostly because a standard-cell
+flip-flop costs 24 to 32 transistors (`dffq_1` to `dffq_4`) where a hand-drawn register bit took
+6 to 8.
 
 
 ## What a fabrication submission would still need
