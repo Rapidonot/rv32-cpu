@@ -305,13 +305,14 @@ written DEF; neither was tried.
 
 Roadmap X6 asks for a larger chip with the pipeline core and the GPU side
 by side, each in a region of its own, tested with a program that has the
-GPU draw. State on 2026-12-10 (ninth backup run): **synthesized and tested
+GPU draw. State on 2026-12-11 (tenth backup run): **synthesized and tested
 as RTL and as netlist (`make chip2`); laid out with each block in a region
-of its own, routed with no router violations, timing after routing at
-three corners (met at 25 MHz typical and fast, not at the slow corner),
-the routed netlist tested, the labelled picture made. Design rules and
-LVS have not been run on it yet**, so `make chip2-layout` has not yet been
-run end to end in one piece.
+of its own and routed with no router violations, now built for 20 MHz
+(50 ns); timing after routing met typical and fast, and at the slow corner
+not established** (below, "The second chip's timing"). Design rules and
+LVS: see "Layout figures" below. `make chip2-layout` has still not been
+run end to end in one piece (the machine restarted twice under the tenth
+run; its parts were run one after another).
 
     make chip2          # about 10 minutes; not in make check
     make chip2-layout   # the layout: OpenROAD 49 minutes on two threads, then DRC and LVS (not yet run)
@@ -336,13 +337,16 @@ level.
 
 ### The test: `sw/chip2gpu`
 
-[`sw/chip2gpu`](../sw/chip2gpu/chip2gpu.S) (650 bytes, 680 with its data)
-sets the palette, writes a texture and a sprite into RAM and has the GPU
+[`sw/chip2gpu`](../sw/chip2gpu/chip2gpu.S) (962 bytes, 992 with its data,
+of the chip's 1,024) sets the palette, writes a texture and a sprite into RAM and has the GPU
 draw a list ([`list.inc`](../sw/chip2gpu/list.inc), made with the driver's
 triangle setup by [`gen/list.c`](../sw/chip2gpu/gen/list.c)): a fill with
 depth, a shaded and dithered triangle that reaches past the framebuffer's
 right edge, a textured one crossing it in depth, a flat one tested against
-the depth buffer without writing it, a keyed blit and a keyed copy. Then
+the depth buffer without writing it, a keyed blit and a keyed copy, a
+triangle reading the same 16 texels as an 8 x 2 texture with v running
+to 6, and one flat triangle drawn twice at the same depth (the second,
+tested and not nearer, must not show). Then
 the processor reads the 32 x 16 pixels back through the bus and prints
 them. On the reference model (whose framebuffer is 160 x 120) it prints
 the same pixels, found with the width that the video device's SIZE
@@ -353,14 +357,17 @@ bit rate:
 
 | | |
 |---|---|
-| RTL (Verilator) | output equal to the model's, 2,880,664 cycles |
-| netlist after synthesis | `sw/tiny` (327,270 cycles) and `sw/chip2gpu`: equal to the model's, 2,880,664 cycles |
+| RTL (Verilator) | output equal to the model's, 3,611,652 cycles |
+| netlist after synthesis | `sw/tiny` (327,270 cycles) and `sw/chip2gpu`: equal to the model's, 3,611,652 cycles |
 
 That the test can fail: with the depth test inverted in a copy of
 `gpu/rtl/gpu.v` (`!(z < zq)` made `(z < zq)`), the RTL run fails at line 3
-of the picture. Two milder bugs were not caught, because the scene does
-not exercise them: the texture's height taken as its width (the texture
-is square) and `<` made `<=` in the depth test (no two depths are equal).
+of the picture. Two milder bugs that the first scene (650 bytes, until the
+tenth backup run) let through are caught since the last two triangles
+were added, each injected in a copy of `gpu.v` and run on the chip's RTL:
+the texture's height taken from its width (`<< lh` made `<< lw`: fails at
+line 5) and `<` made `<=` in the depth test (fails at line 3); the
+unchanged GPU passes the same run.
 The test also caught a real fault (below).
 
 ### A synthesis fault found by the test
@@ -432,7 +439,42 @@ place the antenna repair of global routing crashed the detailed placer
 (DPL-0026, "legalPt called on fixed cell"). The report counts each
 region's cells from that record at the end.
 
-### Layout figures (2026-12-10, `scripts/chip_layout.py --chip chip2 run`, OpenROAD part)
+### Layout figures (2026-12-11, `scripts/chip_layout.py --chip chip2 run`, built for 20 MHz)
+
+| | |
+|---|---|
+| Die | 3,288.5 x 3,288.5 um = **10.814 mm²** without pads, as before |
+| Cells | 4.384 mm², 41% of the core |
+| Regions | every cell of the core (17,831 with its buffers), RAM (34,658) and GPU (37,094) inside its region; 3 of the video device's 11,057 just outside |
+| Router | **0 violations** left |
+| Timing after routing at 50 ns (20 MHz), as the flow reports it | typical: slack +21.78 ns; fast: +28.85 ns; **slow (125 °C, 4.5 V): −1.61 ns, not met** (the worst path is inside the core, from one of its flip-flops through about 45 cells and the bus strip back into it); hold met at all three (+0.36, +1.14, +0.19 ns). But see "The second chip's timing" |
+| Electrical rules (`report_check_types`) | 141 pins over the maximum slew, 2,120 over the fan-out limit of 10, 9 over their load capacitance |
+| Antenna (OpenROAD's check after routing) | 266 nets over the ratios |
+| Design rules, LVS | DRC_LVS_PLACEHOLDER |
+| Routed netlist | ROUTED_PLACEHOLDER |
+
+### The second chip's timing
+
+At 25 MHz the first layout of this chip missed the slow corner (21.6 MHz
+at most), so `scripts/chip_layout.py` now builds it for 50 ns. The new
+layout missed the slow corner again, by 1.61 ns: with the looser clock
+timing repair did less, and the core's longest path grew from 46.3 to
+51.6 ns at that corner. To time the routed layout at other clocks
+without laying it out again, `scripts/chip_layout.py --chip chip2 sta
+--period NS` (asic/sta.tcl) reads the saved design and its extracted
+wires in a fresh OpenROAD session with the same constraints. **It does not
+reproduce the flow's own figures:** at 50 ns it reports a slow-corner
+slack of −19.07 ns (typical +11.58) where the session that routed the chip
+reported −1.61 (typical +21.78), reading the same SPEF the same way; with
+the wires extracted in memory instead of read from the SPEF it reports
++6.65 ns (typical +26.79). The cell delays differ (the same NAND3 on the
+worst path: 1.40 ns in the flow, 2.25 ns in the fresh session), so the
+parasitics the two sessions use differ; why was not found. Until it is,
+the slow-corner figure of this chip is not established, and none of the
+three numbers is given as its result. For the first chip the flow's
+figures are the only ones made, by the same method.
+
+### Layout figures (2026-12-10, at 25 MHz, the first layout of this chip)
 
 | | |
 |---|---|
