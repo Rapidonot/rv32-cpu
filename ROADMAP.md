@@ -838,3 +838,37 @@ what it needs changed there goes in `REQUESTS.md`.
   or else over the UART (SLIP); more programs under Linux (for example Lua,
   a small web server answering a request from the host); boot time measured
   and the biggest costs named.
+- [ ] **W2 - Linux in the browser.** Add to the browser demo (S6) a second
+  page, or a switch on the first, that boots the L1 Linux image (OpenSBI,
+  Linux, BusyBox) on the reference model compiled to WebAssembly, with a
+  terminal to type into. The model unchanged; a headless browser test in
+  the gate types a short session and compares it with the command line's.
+  State the boot time in a common browser. Nothing is published anywhere:
+  the page is built by `make web`, as now.
+- [ ] **X8 - A die shot of the out-of-order core.** Lay out the
+  out-of-order core (`rtl_ooo/`, read only) as a chip of its own on GF180,
+  at a commit the main builder has marked stable in PROGRESS.md, or else at
+  the newest `claude/dev` commit whose gate passed (say which). Use its
+  parameters to fit the cloud machine (smaller caches or predictor tables
+  are allowed; say which sizes and why), never edits. Regions for its main
+  parts (fetch and instruction cache, branch predictor, rename, reorder
+  buffer and issue queue, ALUs, load/store unit and data cache) drawn from
+  the placer's boxes, as X6 did, in `docs/chip3-layout.png`; its transistor
+  count as for the others; the routed netlist runs at least the official
+  tests' smoke set. If it cannot be done on the machine, say so with figures.
+- [ ] **S8 - A tour for people who are not engineers.** `docs/TOUR.md`: one
+  page that shows what the project is and has, in plain words, with the
+  pictures the repo already makes (chips, OS, game, GPU, Linux session,
+  browser demo) and short animations (GIF or APNG, each under 3 MB) made
+  from simulation output: the OS booting, the game played, the GPU drawing.
+  Each claim links to the place in the repo that proves it. No numbers
+  that are not in the README.
+- [ ] **X2c - rcc compiles real programs.** Structs passed and returned by
+  value; then Lua 5.4.7 and Dhrystone (with a K&R-to-ANSI front only if
+  needed, documented) built by rcc, Lua's own test suite passing inside the
+  OS as it does with gcc's build; the results on the RTL.
+- [ ] **O1 - New programs for the OS.** Original programs only (no ports of
+  existing games or their art): a calculator with history, a paint program
+  that uses the GPU, a small text adventure written for this project, a
+  `top`-like process viewer. Each with a typed session in the gate on the
+  model and one on the RTL, and a picture for the tour.
