@@ -138,6 +138,15 @@
 `ifndef OOO_DC_STFILL
 `define OOO_DC_STFILL 1
 `endif
+// 1: a stride prefetcher starts refills ahead of loads and stores that
+// walk through memory in equal steps (docs/OOO.md, "The prefetcher");
+// OOO_DC_PF_SHIFT: how far ahead, as a power of two of steps.
+`ifndef OOO_DC_PF
+`define OOO_DC_PF 1
+`endif
+`ifndef OOO_DC_PF_SHIFT
+`define OOO_DC_PF_SHIFT 4
+`endif
 // 1: the fetch unit asks for the words of a line one behind the other
 // without waiting for each answer (rtl_ooo/ooo_fetch.v, PIPE); 0: one
 // request at a time.
@@ -208,6 +217,8 @@ module rv32_core #(
     parameter        DC_REFILL = `OOO_DC_REFILL,
     parameter        DC_FILLS = `OOO_DC_FILLS,
     parameter        DC_STFILL = `OOO_DC_STFILL,
+    parameter        DC_PF = `OOO_DC_PF,
+    parameter        DC_PF_SHIFT = `OOO_DC_PF_SHIFT,
     parameter        IC_PIPE = `OOO_IC_PIPE,
     parameter        PAST_NT = `OOO_PAST_NT,
     parameter        GH = 64,
@@ -1604,6 +1615,8 @@ module rv32_core #(
     // What the cache is told of as a write (its w_en, below).
     wire          dcw_en;
     wire [29:0]   dcw_word;
+    wire [26:0]   pf_line;              // the line the prefetcher would fetch
+    wire          pf_here;              // ... of which the cache has words already
     reg  [29:0]   ld_pword;
     generate
         if (DCACHE != 0) begin : dcache
@@ -1621,6 +1634,8 @@ module rv32_core #(
                 .p_here  (dc_line_here),
                 .q_lword (r_pword[nx][29:3]),
                 .q_here  (dc_nx_here),
+                .r_lword (pf_line),
+                .r_here  (pf_here),
                 // (Also if the load it was read for has been dropped.)
                 .f_en    (dc_fill || rf_fill),
                 .f_word  (rf_fill ? {rf_line[rf_rsp_fb], rf_rsp_off} : ld_pword),
@@ -1639,10 +1654,11 @@ module rv32_core #(
             assign dc_hit  = 1'b0;
             assign dc_word = 32'd0;
             assign dc_lwv  = 8'd0;
+            assign pf_here = 1'b0;
             assign dc_line_here = 1'b0;
             assign dc_nx_here = 1'b0;
             /* verilator lint_off UNUSEDSIGNAL */
-            wire unused_dc = &{1'b0, dc_fill, rf_fill, dcw_en, dcw_word, ld_pword, 1'b0};
+            wire unused_dc = &{1'b0, dc_fill, rf_fill, dcw_en, dcw_word, ld_pword, pf_line, 1'b0};
             /* verilator lint_on UNUSEDSIGNAL */
         end
     endgenerate
@@ -1672,6 +1688,44 @@ module rv32_core #(
     wire          rf_ok    = (DC_REFILL != 0) && (DCACHE != 0) && rf_free && !rf_dhas;
     wire          rf_start_ld, rf_start_all, rf_start_st;
     wire          rf_start = rf_start_ld || rf_start_all || rf_start_st;
+    // The prefetcher (docs/OOO.md, "The prefetcher"). A table by the
+    // address of the instruction: where its last access was, the step
+    // from the one before, and how often that step has repeated. An
+    // access that makes the same step again, for the second time at
+    // least, has the line 2^DC_PF_SHIFT steps ahead fetched, if that
+    // line is in the same page (the address ahead is not translated:
+    // its place in the page is put behind this access's physical page),
+    // the cache has nothing of it, it is not on its way, and two fill
+    // buffers are free (one is left for a load that misses). Its reads
+    // are ordinary reads of a refill and come last on the bus.
+    localparam PFN = 16;
+    reg  [PFN-1:0] pf_v;
+    reg  [9:0]    pf_tag    [0:PFN-1];
+    reg  [31:0]   pf_last   [0:PFN-1];
+    reg  [12:0]   pf_stride [0:PFN-1];
+    reg  [1:0]    pf_conf   [0:PFN-1];
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [31:0]   pf_pc    = r_pc[m_rob];
+    /* verilator lint_on UNUSEDSIGNAL */
+    wire [3:0]    pf_i     = pf_pc[4:1];
+    wire          pf_hit   = pf_v[pf_i] && pf_tag[pf_i] == pf_pc[14:5];
+    wire [31:0]   pf_delta = m_addr - pf_last[pf_i];
+    wire          pf_small = pf_delta[31:12] == {20{pf_delta[12]}};
+    wire          pf_same  = pf_small && pf_delta[12:0] == pf_stride[pf_i];
+    // (An access that waits at the port is seen every cycle: only the
+    // first time is its address new.)
+    wire          pf_train = (DC_PF != 0) && m_turn && m_easy && (!pf_hit || pf_delta != 32'd0);
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [31:0]   pf_ahead = m_addr + ({{19{pf_stride[pf_i][12]}}, pf_stride[pf_i]} << DC_PF_SHIFT);
+    /* verilator lint_on UNUSEDSIGNAL */
+    assign        pf_line  = {d_pword[29:10], pf_ahead[11:5]};
+    wire [3:0]    rf_idle2 = rf_idle & (rf_idle - 4'd1);        // two free buffers at least
+    wire [7:0]    pf_mask  = (m_is_ld ? 8'hff : (8'd1 << pf_ahead[4:2])) &
+                             ~((dcw_en && dcw_word[29:3] == pf_line) ? (8'd1 << dcw_word[2:0]) : 8'd0);
+    wire          rf_start_pf = pf_train && pf_hit && pf_same && pf_conf[pf_i] != 2'd0 &&
+                                pf_ahead[31:12] == m_addr[31:12] && pf_line != d_pword[29:3] &&
+                                (DC_REFILL != 0) && (DCACHE != 0) && rf_idle2 != 4'd0 &&
+                                !rf_start && !pf_here && !`RF_HAS(pf_line);
     // Something of a refill arrives or is given up: the loads set aside
     // look again.
     wire          rf_wake  = rf_rsp || dcw_en || (hd_rsp && dl_rsp_err);
@@ -2040,6 +2094,7 @@ module rv32_core #(
                 rf_out[i]  <= 4'd0;
             end
             rf_fresh <= 4'd0;
+            pf_v     <= {PFN{1'b0}};
             sb_h     <= {SBB{1'b0}};
             sb_t     <= {SBB{1'b0}};
             sb_n     <= {(SBB+1){1'b0}};
@@ -2096,7 +2151,27 @@ module rv32_core #(
                     rf_keep[i]  <= rf_start_ld ? rf_want & ~(8'd1 << d_pword[2:0]) : rf_want;
                     rf_fresh[i] <= 1'b1;
                     rf_st[i]    <= rf_start_st;
+                end else if (rf_start_pf && rf_new == i[1:0]) begin
+                    // (Nobody waits for any of it. Ahead of a store, one
+                    // word is enough: it shows the line is memory, which
+                    // is all a store needs to go into the store buffer.)
+                    rf_line[i]  <= pf_line;
+                    rf_base[i]  <= pf_ahead[4:2];
+                    rf_todo[i]  <= pf_mask;
+                    rf_keep[i]  <= pf_mask;
+                    rf_fresh[i] <= 1'b0;
+                    rf_st[i]    <= 1'b1;
                 end else begin
+                    // (Somebody waits for it now: a load set aside for
+                    // one of its words, whose word is then asked for
+                    // next, or a store at the head.)
+                    if (m_park && rf_dm[i] && rf_st[i]) begin
+                        rf_st[i]    <= 1'b0;
+                        rf_base[i]  <= d_pword[2:0];
+                        rf_fresh[i] <= 1'b1;
+                    end
+                    if (h_rf_wait && rf_busy[i] && rf_line[i] == r_pword[head][29:3])
+                        rf_st[i]    <= 1'b0;
                     if (rf_offer && rf_sel == i[1:0]) begin
                         rf_todo[i][rf_next] <= 1'b0;
                         rf_fresh[i]         <= 1'b0;
@@ -2116,6 +2191,22 @@ module rv32_core #(
             if (dl_rsp_valid)
                 oq_h <= oq_h + 4'd1;
             oq_n <= oq_n + {4'd0, bus_fire} - {4'd0, dl_rsp_valid};
+            // ---------------- the prefetcher's table
+            if (pf_train) begin
+                pf_last[pf_i] <= m_addr;
+                if (!pf_hit) begin
+                    pf_v[pf_i]      <= 1'b1;
+                    pf_tag[pf_i]    <= pf_pc[14:5];
+                    pf_stride[pf_i] <= 13'd0;
+                    pf_conf[pf_i]   <= 2'd0;
+                end else if (pf_same) begin
+                    if (pf_conf[pf_i] != 2'd3)
+                        pf_conf[pf_i] <= pf_conf[pf_i] + 2'd1;
+                end else begin
+                    pf_stride[pf_i] <= pf_small ? pf_delta[12:0] : 13'd0;
+                    pf_conf[pf_i]   <= 2'd0;
+                end
+            end
             // ---------------- the store buffer
             if (sb_push) begin
                 sb_word[sb_t] <= r_pword[head];
