@@ -85,7 +85,7 @@ ooo      vvadd           1303   # measured 1277
 ooo      memcpy         10787   # measured 10575
 ooo      spmv          523981   # measured 513706
 ooo      calls         176647   # measured 173183
-ooo      returns       169140   # measured 165824
+ooo      returns       166653   # measured 165824; +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it
 
 ooo-fast dhrystone      88114   # measured 86386
 ooo-fast coremark    13677688   # measured 13409498
@@ -114,4 +114,4 @@ ooo-lat3 vvadd           3271   # measured 3206
 ooo-lat3 memcpy         22125   # measured 21691
 ooo-lat3 spmv          554112   # measured 543247
 ooo-lat3 calls         176909   # measured 173440
-ooo-lat3 returns       169311   # measured 165992
+ooo-lat3 returns       166821   # measured 165992; +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it
