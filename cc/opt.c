@@ -71,10 +71,28 @@ static char *regnames[32] = {"zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2", "
 
 static unsigned ret_regs = AT_RET;        /* read by ret: a1 only for an 8-byte result */
 
+/* a register's number from its ABI name, or -1 (called for every operand:
+ * read the name instead of comparing it with all 32) */
 static int reg(char *s) {
-    if (!strcmp(s, "s0")) return R_FP;
-    for (int k = 0; k < 32; k++)
-        if (!strcmp(s, regnames[k])) return k;
+    int c = s[0], d = s[1];
+    if (!c || !d) return -1;
+    if (d >= '0' && d <= '9') {
+        int n = d - '0';
+        if (s[2]) {
+            if (c != 's' || d != '1' || s[2] < '0' || s[2] > '1' || s[3]) return -1;
+            return 26 + (s[2] - '0');                 /* s10, s11 */
+        }
+        if (c == 'a') return n <= 7 ? 10 + n : -1;
+        if (c == 't') return n <= 2 ? 5 + n : n <= 6 ? 25 + n : -1;
+        if (c == 's') return n == 0 ? R_FP : n == 1 ? 9 : 16 + n;
+        return -1;
+    }
+    if (s[2]) return strcmp(s, "zero") ? -1 : 0;
+    if (c == 'r' && d == 'a') return 1;
+    if (c == 's' && d == 'p') return 2;
+    if (c == 'g' && d == 'p') return 3;
+    if (c == 't' && d == 'p') return 4;
+    if (c == 'f' && d == 'p') return R_FP;
     return -1;
 }
 
