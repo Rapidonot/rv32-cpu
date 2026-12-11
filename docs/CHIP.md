@@ -451,7 +451,7 @@ region's cells from that record at the end.
 | Electrical rules (`report_check_types`) | 141 pins over the maximum slew, 2,120 over the fan-out limit of 10, 9 over their load capacitance |
 | Antenna (OpenROAD's check after routing) | 266 nets over the ratios |
 | Design rules, LVS | running in the tenth backup run when this was written (PROGRESS.md has the outcome) |
-| Routed netlist | being simulated in the tenth backup run when this was written (PROGRESS.md) |
+| Routed netlist (Verilator, cell models checked against the PDK's) | `sw/tiny`: 327,270 cycles; **`sw/chip2gpu` (the new scene): the model's picture, 3,611,652 cycles**, as RTL and synthesized netlist |
 
 ### The second chip's timing
 
