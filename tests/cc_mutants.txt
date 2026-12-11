@@ -105,10 +105,10 @@
 +            for (; k < size - 1; k++) emit("sb zero, %d(t1)", k);
 
 == continue_skips_increment: continue in a for loop skips the increment
--        fprintf(out, ".L.%d:\n", n->cont);
+-        outf(".L.%d:\n", n->cont);
 -        if (n->inc) gen(n->inc);
 +        if (n->inc) gen(n->inc);
-+        fprintf(out, ".L.%d:\n", n->cont);
++        outf(".L.%d:\n", n->cont);
 
 == add64_no_carry: a 64-bit add loses the carry out of the low word
 -        emit("add a1, a1, t0");
@@ -356,3 +356,219 @@
 -                cur = cur->next = e;
 -                expect(")");
 +                expect(")");
+
+# ---------------------------------------------------------- the optimiser, cc/opt.c (X2b, 2026-12-10)
+
+== opt_call_reads_no_arguments: a call is taken not to read a0..a7
+@cc/opt.c
+-    case C_CALL: u = ARGS | (1u << R_SP); d = CALLER; break;
++    case C_CALL: u = 1u << R_SP; d = CALLER; break;
+
+== opt_ret_reads_nothing: nothing is live at a return (the result neither)
+@cc/opt.c
+-    case C_RET: u = ret_regs; break;
++    case C_RET: u = 0; break;
+
+== opt_wide_result_low_only: a function returning 8 bytes is taken to return only a0
+@cc/opt.c
+-    if (result_words < 2) ret_regs &= ~(1u << R_A1);
++    ret_regs &= ~(1u << R_A1);
+
+== opt_branch_target_ignored: liveness does not follow branches
+@cc/opt.c
+-    else if (tgt[i] >= 0) l |= live_in(tgt[i]);
++    else if (tgt[i] >= 0) l |= 0;
+
+== opt_pushpop_temp_clobbered: pushpop carries a value in a register the code between overwrites
+# (its sibling, a carrier still live after the pop, changes no instruction
+# rcc writes for tests/cc, os/bin or cc/ itself: gen.c keeps no temporary
+# live across a push; the check stays as a guard)
+@cc/opt.c
+-            if ((refs & b) || (taken & b) || (ins[pa].live & b)) continue;
++            if ((taken & b) || (ins[pa].live & b)) continue;
+
+== opt_pushpop_ignores_between: pushpop carries the value in the destination even if the code between uses it
+@cc/opt.c
+-        if (!(refs & (1u << dst[w])) && !(words == 2 && w == 0 && dst[0] == src[1])) t[w] = dst[w];
++        if (!(words == 2 && w == 0 && dst[0] == src[1])) t[w] = dst[w];
+
+== opt_copy_past_redefinition: copy propagation goes on after the source changes
+@cc/opt.c
+-        if (y->def & ((1u << r) | (x ? 1u << x : 0))) break;
+-        if (y->cls == C_UNKNOWN) break;
+-    }
+-    if (any) relive(i);
+-    return any;
+-}
+-
+-/* -- coalesce -- */
++        if (y->def & (1u << r)) break;
++        if (y->cls == C_UNKNOWN) break;
++    }
++    if (any) relive(i);
++    return any;
++}
++
++/* -- coalesce -- */
+
+== opt_coalesce_live_source: coalescing renames a result that is still read later
+@cc/opt.c
+-    if (m->live & (1u << x)) return 0;
++    if (0) return 0;
+
+== opt_dead_deletes_live: an instruction whose result is read is deleted
+@cc/opt.c
+-    if (d > 0 && (x->live & (1u << d)) && !(x->cls == C_M2
++    if (d > 0 && (x->live & (1u << d) & 0xffff) && !(x->cls == C_M2
+
+== opt_addr_same_register: an address folded into a base the addi itself changed
+@cc/opt.c
+-    if (x <= 0 || b < 0 || x == b || x == R_SP
++    if (x <= 0 || b < 0 || x == R_SP
+
+== opt_imm_sub_not_negated: x - K becomes x + K
+@cc/opt.c
+-                    iop = "addi";
+-                    imm = -k;
++                    iop = "addi";
++                    imm = k;
+
+== opt_imm_shift_wrong: a multiply by 2^n shifts by n + 1
+@cc/opt.c
+-                    iop = "slli";
+-                    imm = 0;
+-                    while ((1LL << imm) != k) imm++;
++                    iop = "slli";
++                    imm = 0;
++                    while ((1LL << imm) != k) imm++;
++                    imm++;
+
+== opt_forward_past_store: a load is forwarded from a store across another store
+@cc/opt.c
+-        if (y->cls == C_ST || y->cls == C_UNKNOWN) break;
++        if (y->cls == C_UNKNOWN) break;
+
+== opt_branch_unsigned_as_signed: an unsigned comparison branches as signed
+@cc/opt.c
+-        make(i, nz ? (u ? "bltu" : "blt") : (u ? "bgeu" : "bge"), x, y, lab);
++        make(i, nz ? "blt" : "bge", x, y, lab);
+
+== opt_branch_le_flipped: a branch on <= keeps the comparison the wrong way round
+@cc/opt.c
+-        make(i, nz ? "beqz" : "bnez", x, lab, 0);
+-    } else {
++        make(i, nz ? "bnez" : "beqz", x, lab, 0);
++    } else {
+
+== opt_far_not_negated: a branch over a jump keeps its condition when it takes the jump's place
+@cc/opt.c
+-        make(i, negate(b->op), a0, a1, lab);
++        make(i, b->op, a0, a1, lab);
+
+== opt_jump_to_any_label: a jump followed by a label is deleted whatever label it jumps to
+@cc/opt.c
+-            if (k == tgt[i]) {
++            if (1) {
+
+== opt_promote_address_taken: a local whose address is taken is kept in a register
+@cc/opt.c
+-                if (o >= k0 && o < k0 + 4) uses[c] = -1;          /* its address taken */
++                if (0) uses[c] = -1;          /* its address taken */
+
+== opt_promote_byte_access: a local also read a byte at a time is kept in a register
+@cc/opt.c
+-                if (o != k0 || sz != csz) uses[c] = -1;
++                if (o != k0) uses[c] = -1;
+
+== opt_promote_not_restored: the registers given to locals are not restored on return
+@cc/opt.c
+-            for (int n = 0; n < 11; n++)
+-                if (promoted & (1u << sreg[n]) && ins[i].kind == K_OTHER)
++            for (int n = 0; n < 11; n++)
++                if (promoted & (1u << sreg[n]) && !restore)
+
+== opt_narrow_short_cut_to_byte: a short kept in a register is cut to 8 bits when stored
+# (two guards of promote have no mutant: the store's own cut of an unsigned
+# char, and refusing a narrow local loaded with the other signedness; gen.c
+# converts every value to the variable's type before storing it and loads a
+# variable only as its type, so neither changes an instruction rcc writes)
+@cc/opt.c
+-                char *sh = csz == 1 ? "24" : "16";
++                char *sh = "24";
+
+== opt_narrow_signed_zero_extended: a signed char or short kept in a register is zero-extended
+@cc/opt.c
+-                make(i + 1, cuns[best] ? "srli" : "srai", s, s, sh);
++                make(i + 1, "srli", s, s, sh);
+
+== opt_fold_srai_logical: a constant shifted right arithmetically is folded as a logical shift
+@cc/opt.c
+-    else if (!strcmp(op, "srai")) *r = a < 0 ? (int)~(~u >> (ci & 31)) : (int)(u >> (ci & 31));
++    else if (!strcmp(op, "srai")) *r = (int)(u >> (ci & 31));
+
+== opt_fold_sltiu_signed: a constant compared unsigned is folded as a signed comparison
+@cc/opt.c
+-    else if (!strcmp(op, "sltiu")) *r = u < (unsigned)ci;
++    else if (!strcmp(op, "sltiu")) *r = a < ci;
+
+== opt_thread_opposite_taken: a branch to a branch on the opposite condition takes that one's target
+@cc/opt.c
+-    if (!strcmp(ins[k].op, b->op)) {
++    if (1) {
+
+== opt_bool_any_value: snez of any value is taken to be a copy
+@cc/opt.c
+-    if (!in(d->op, "snez seqz slt sltu slti sltiu")) return 0;
++    if (0) return 0;
+
+== opt_offset_base_live: an addi folded into the next access although its result is read later
+@cc/opt.c
+-    if (!(y->cls == C_LD && reg(y->a[0]) == x) && (y->live & (1u << x))) return 0;
++    if (0) return 0;
+
+== opt_leaf_register_in_use: a local of a function that calls nothing is given a temporary the function also uses
+@cc/opt.c
+-            if (!(refd & (1u << reg(leaf_regs[k])))) give[ngive++] = reg(leaf_regs[k]);
++            give[ngive++] = reg(leaf_regs[k]);
+
+# (the test that a function calls nothing before giving its locals
+# temporaries has no mutant: a call counts as writing every temporary, so
+# a function with calls has none left to give; the test stays as a guard)
+
+== opt_frameless_with_fp: the frame is dropped though the body still uses fp
+@cc/opt.c
+-        if ((x->use | x->def) & ((1u << R_SP) | (1u << R_FP))) return;
++        if ((x->use | x->def) & (1u << R_SP)) return;
+
+== opt_frameless_keeps_sregs: the frame is dropped though s registers were given out
+@cc/opt.c
+-        if (promoted & (1u << sreg[n])) return;
+-    int ms = -1, mr = -1;
++        if (promoted & (1u << sreg[n]) & 0) return;
++    int ms = -1, mr = -1;
+
+== opt_remu_mask_wrong: an unsigned remainder by 2^n keeps one bit too many
+@cc/opt.c
+-                    iop = "andi";                   /* unsigned x % 2^n */
+-                    imm = k - 1;
++                    iop = "andi";                   /* unsigned x % 2^n */
++                    imm = 2 * k - 1;
+
+== opt_divu_shift_short: an unsigned division by 2^n shifts by n - 1
+@cc/opt.c
+-                    iop = "srli";                   /* unsigned x / 2^n */
+-                    imm = 0;
+-                    while ((1LL << imm) != k) imm++;
++                    iop = "srli";                   /* unsigned x / 2^n */
++                    imm = -1;
++                    while ((1LL << (imm + 1)) != k) imm++;
+
+== opt_void_result_any: every function is taken to return nothing in a0
+@cc/opt.c
+-    if (result_words < 1) ret_regs &= ~(1u << R_A0);
++    ret_regs &= ~(1u << R_A0);
+
+== opt_fold_not_as_neg: ~K folded as -K
+@cc/opt.c
+-            c = !strcmp(y->op, "not") ? ~a : !strcmp(y->op, "neg")
++            c = !strcmp(y->op, "not") ? -a : !strcmp(y->op, "neg")

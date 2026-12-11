@@ -30,7 +30,7 @@ import run_os  # noqa: E402
 import os_session  # noqa: E402
 
 ROOT = isa.ROOT
-SRCS = ["lex.c", "parse.c", "gen.c", "main.c"]
+SRCS = ["lex.c", "parse.c", "gen.c", "opt.c", "main.c"]
 RAM = 64 << 20          # rcc never frees: compiling its parse.c takes about 8 MiB
 MAX = 4_000_000_000
 

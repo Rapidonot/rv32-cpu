@@ -16,7 +16,8 @@ About 3,700 lines in four files, and 330 lines of headers:
 | `cc/lex.c` | tokens, and the preprocessor: `#include`, `#define` with and without parameters, `#` and `##`, variadic macros, `#if`/`#ifdef`/`#elif`/`#else`/`#endif` with `defined` and full integer expressions, `#undef`, `#error`, `__FILE__`, `__LINE__`. A macro is not expanded inside its own expansion (each token carries the set of macros it came from) |
 | `cc/parse.c` | a recursive-descent parser building a typed syntax tree. Every implicit conversion of C (integer promotion, the usual arithmetic conversions, conversion on assignment, return and argument passing) is made an explicit cast node here, and pointer arithmetic is scaled here, so the code generator never decides a conversion |
 | `cc/gen.c` | the code generator: a stack machine whose top is `a0`; nothing is kept in registers between statements. Slow code, simple to check |
-| `cc/main.c` | the command line: `-I`, `-D`, `-o` |
+| `cc/opt.c` | the optimiser: a peephole pass over each function's assembly with a liveness analysis, then locals in registers (below, "Optimisation") |
+| `cc/main.c` | the command line: `-I`, `-D`, `-o`, `-O0` |
 
 `cc/include/` has the headers a freestanding program needs (`stdarg.h`,
 `stddef.h`, `stdint.h`, `stdbool.h`, `limits.h`).
@@ -67,10 +68,48 @@ A floating constant with an `f` suffix is read as a double and rounded to
 float, which for a few decimal constants differs in the last bit from
 rounding the decimal once (gcc does the latter).
 
-What it does not do: optimise. Every expression goes through the stack.
-On the test programs rcc's code runs from 1.1 times (`preproc.c`, mostly
-in the library's printf) to 12.6 times (`arith.c`) as many instructions
-as gcc `-O2`'s; `scripts/cc_test.py` prints both counts.
+## Optimisation (`cc/opt.c`, roadmap X2b)
+
+gen.c still writes a stack machine's code; `cc/opt.c` rewrites it, one
+function at a time, before it is written out. It reads the function's
+lines into instructions it understands (anything else is taken to read
+and write every register), works out which registers are live after
+each instruction (a backward data-flow over the function's jumps and
+branches; a call reads a0..a7 and writes every caller-saved register; a
+return reads a0, and a1 only for an 8-byte result), and applies rules
+until none applies, each inside a straight run of code:
+
+| rule | what |
+|---|---|
+| pushpop | a push of a0 and its pop, with only code between that neither touches sp nor jumps nor calls, become register moves (into the pop's register when the code between does not use it, else into a temporary it does not use and that is dead after) |
+| copy, coalesce | after `mv R, X` later reads of R read X; `op X, ...; mv R, X` with X dead becomes `op R, ...` |
+| dead | an instruction whose result is not live is deleted (never a load: it may read a device) |
+| addr, offset | `addi X, B, K` folds into the offset of loads and stores through X |
+| imm, fold, canon | `li X, K` then an operation reading X becomes its immediate form (`add` → `addi`, `mul` by 2ⁿ → `slli`, ...), or a constant when both operands are; `add X, Y, zero` becomes `mv` |
+| forward | a load of a word at K(fp) after a store or load of it there, with no store or call between, becomes a move |
+| branch, far, thread, bool | `slt a0, X, Y; bnez a0, L` becomes `blt X, Y, L` (and the like for every comparison); `bCC ...; j L` over one line becomes `b!CC ..., L` when L is surely within a branch's reach (counted as 8 bytes a line); a branch to a branch on the same register and condition goes to that one's target (the `&&` and `||` of gen.c); `snez` of a value already 0 or 1 is a copy |
+| jump | a jump to the next label, and code no jump reaches, are deleted |
+
+Then **promote**: gen.c names the locals that may live in a register
+(`opt_local`: 1, 2 or 4 bytes, not an aggregate, not on the caller's
+stack; none in a function that calls `setjmp`). One qualifies if every
+access to it is a whole access of its own size at its own offset from
+fp and no `addi R, fp, ...` computes an address inside it (its address
+is not taken, or every use of the address was folded into an access).
+The most used get a register each, the accesses become moves (a store
+into a `char` or `short` cuts and extends the value as memory would),
+and the rules run again. A function that calls nothing first uses
+temporaries it does not use otherwise; then s1..s11, saved and restored
+in a save area gen.c reserves in every frame. A function that calls
+nothing and then uses neither sp nor fp loses its frame altogether.
+
+`rcc -O0` turns all this off and writes gen.c's code as before.
+
+On the test programs rcc's code now runs from 1.02 times (`preproc.c`,
+mostly in the library's printf) to 5.68 times (`longlong.c`: 64-bit locals stay in
+memory, only locals of 1, 2 or 4 bytes get registers) as many instructions as gcc `-O2`'s, `arith.c` 3.91 times;
+before the optimiser it was 1.1 to 12.6 times (`arith.c`).
+`scripts/cc_test.py` prints both counts. On the benchmarks, below.
 
 ## How it is tested (`make cc-test`, in `make check`)
 
@@ -110,7 +149,9 @@ as gcc `-O2`'s; `scripts/cc_test.py` prints both counts.
    takes 1,090 million instructions with rcc's code; its limit is raised
    fourfold for these runs.
    `make cc-rtl` runs the seven shell sessions with rcc's programs on the
-   RTL as well (the pipeline with supervisor mode, in Verilator).
+   RTL as well (the pipeline with supervisor mode, in Verilator): 249,204,593
+   clock cycles with the optimiser (321,690,121 before it; gcc's programs
+   225,129,840).
 3. **rcc compiles itself** (`scripts/cc_self_test.py`). rcc compiles its
    own source against the OS's C library headers; the result is linked as
    `/bin/rcc`, the OS is booted on the reference model with it and the
@@ -119,9 +160,11 @@ as gcc `-O2`'s; `scripts/cc_test.py` prints both counts.
    writes for it (about 17,000 lines). **And the bootstrap's fixed
    point:** `/bin/rcc`, inside the OS, compiles rcc's own source (with the
    OS's headers, from the disk) and must write exactly the assembly that
-   `/bin/rcc` was itself assembled from: about 79,000 lines, equal. The
-   whole session is 1,217 million instructions (2026-12-10, after
-   `typeof` and the empty `asm` were added) on a 64 MiB machine (rcc never
+   `/bin/rcc` was itself assembled from: about 57,000 lines, equal. The
+   whole session is 3,659 million instructions of its limit of 4,000
+   (2026-12-11, with the optimiser; 1,217 million before it: rcc's
+   optimiser triples the time rcc takes, which matters inside the OS on
+   the reference model more than on the host) on a 64 MiB machine (rcc never
    frees memory, and compiling its `parse.c` needs about 8 MiB; on the
    16 MiB machine it ran out and died with a segmentation fault, because
    rcc did not check what `malloc` returns; it does now, and says "out of
@@ -130,11 +173,24 @@ as gcc `-O2`'s; `scripts/cc_test.py` prints both counts.
    compiled by rcc.
 
 **Proven able to fail** (`make cc-mutants`, not in the gate, a few
-minutes): 69 deliberate bugs in `tests/cc_mutants.txt` (in the code
+minutes): 103 deliberate bugs in `tests/cc_mutants.txt` (in the code
 generator, 32-bit, 64-bit and floating, the calling convention, `setjmp`, the parser's types and conversions, `typeof`
-and the empty `asm`, the lexer and the preprocessor), each put into a
-copy of `cc/`, must make `cc_test.py` fail: 69 of 69 are caught (run
-2026-12-10, after `typeof` and `asm` were added). One of the 64-bit ones
+and the empty `asm`, the lexer and the preprocessor, and 34 in the
+optimiser: its liveness, each rule, promotion of locals, frames dropped),
+each put into a copy of `cc/`, must make `cc_test.py` fail: 103 of 103
+are caught (run 2026-12-11, with the optimiser). Ten of the optimiser's
+mutants survived at first. Five were caught once `tests/cc/optim.c`
+gained a case for them (unsigned branches, a local read through a byte
+pointer with no conversion after the load, constants folded through
+`sltiu` and `~`, a frame dropped from a function using s registers,
+which needs three levels of calls to show). One (a call taken to
+clobber fewer registers) only made the analysis more cautious and was
+replaced by a real bug (a call taken not to read its arguments). Four
+guard against bugs no C program reaches through gen.c (a temporary live
+across a push, a narrow store not cut, a narrow local loaded with the
+other signedness, locals in temporaries in a function that calls):
+each was replaced by a reachable bug next to it or dropped, and
+`tests/cc_mutants.txt` notes where. One of the 64-bit ones
 (`long long` with `unsigned int` done in `unsigned long long`) survived
 until `longlong.c` mixed the two; five of the floating ones survived the
 first `float.c` (a `++` and a `--` that cancelled a wrong constant, no
@@ -166,28 +222,34 @@ flags (`sw/coremark/core_portme.h`); every other line, the CRCs
 included, must be as in `expected.txt`. About ten minutes, nearly all of
 it rcc's CoreMark.
 
-Run of 2026-12-10 (backup run, Opus, after `typeof` and the empty `asm`; pipeline core, memory answering in
-the next cycle, iterative multiplier; cycles as `make bench` counts
-them, bytes are the whole program):
+Run of 2026-12-11 (backup run, Opus, tenth, with the optimiser,
+`cc/opt.c`; pipeline core, memory answering in the next cycle, iterative
+multiplier; cycles as `make bench` counts them, bytes are the whole
+program). The column "before" is the run of 2026-12-10, without it:
 
-| benchmark | gcc -O2 | rcc | rcc / gcc | size, gcc / rcc |
-|---|---|---|---|---|
-| CoreMark (100 iterations) | 39,356,743 | 380,585,706 | 9.67 | 11,216 / 48,392 |
-| median | 4,729 | 71,709 | 15.16 | 5,232 / 12,164 |
-| multiply | 23,818 | 237,081 | 9.95 | 3,204 / 9,456 |
-| qsort | 138,644 | 1,714,795 | 12.37 | 18,660 / 30,224 |
-| rsort | 171,162 | 2,836,684 | 16.57 | 19,224 / 30,824 |
-| towers | 3,899 | 42,490 | 10.90 | 3,384 / 11,608 |
-| vvadd | 2,422 | 28,584 | 11.80 | 5,520 / 11,536 |
-| memcpy | 20,052 | 20,077 | 1.00 | 18,144 / 23,760 |
-| spmv | 1,036,919 | 1,457,789 | 1.41 | 45,568 / 53,312 |
+| benchmark | gcc -O2 | rcc | rcc / gcc | before | size, gcc / rcc |
+|---|---|---|---|---|---|
+| CoreMark (100 iterations) | 39,356,743 | 108,666,994 | 2.76 | 9.67 | 11,216 / 16,648 |
+| median | 4,729 | 9,349 | 1.98 | 15.16 | 5,232 / 7,216 |
+| multiply | 23,818 | 35,619 | 1.50 | 9.95 | 3,204 / 5,160 |
+| qsort | 138,644 | 277,457 | 2.00 | 12.37 | 18,660 / 21,020 |
+| rsort | 171,162 | 323,774 | 1.89 | 16.57 | 19,224 / 21,384 |
+| towers | 3,899 | 15,825 | 4.06 | 10.90 | 3,384 / 5,096 |
+| vvadd | 2,422 | 4,234 | 1.75 | 11.80 | 5,520 / 7,496 |
+| memcpy | 20,052 | 20,047 | 1.00 | 1.00 | 18,144 / 20,040 |
+| spmv | 1,036,919 | 1,176,084 | 1.13 | 1.41 | 45,568 / 47,904 |
 
-**Geometric mean over the nine: rcc's code takes 7.23 times gcc
--O2's cycles.** Leave out `memcpy` and `spmv`, whose time is mostly in
-code that stays gcc's (the library's `memcpy`; libgcc's soft-float
-double arithmetic), and it is 12.1 times: what a compiler that
-sends every expression through the stack costs against one that keeps
-values in registers. Not built by rcc, with rcc's reason: **Dhrystone**
+**Geometric mean over the nine: rcc's code takes 1.85 times gcc
+-O2's cycles** (7.23 before the optimiser). Leave out `memcpy` and
+`spmv`, whose time is mostly in code that stays gcc's (the library's
+`memcpy`; libgcc's soft-float double arithmetic), and it is 2.16 times
+(12.1 before). What is left: `towers` is calls of small list functions,
+which gcc inlines and rcc does not; CoreMark keeps more locals than
+there are registers in some functions, and its 64-bit and struct work
+goes through memory. rsort fell from 4.71 to 1.89 times when unsigned
+`% 256` became a mask instead of a division on the pipeline's iterative
+divider.
+Not built by rcc, with rcc's reason: **Dhrystone**
 (pre-ANSI C: function definitions without a return type and with
 old-style parameter lists, calls of undeclared functions, and its main
 file reads the cycle counter with inline assembly). qsort needed GNU
@@ -208,5 +270,9 @@ what `make cc-test`'s `arith.c` is for.
 ## Left to do
 
 - Structs passed and returned by value; `long double`.
-- Optimisation: keeping values in registers would be the first step.
+- Optimisation, further: values kept in registers across statements
+  other than locals (common subexpressions), inlining, a real register
+  allocator in place of the stack machine; the self-compile test now
+  takes about 3.6 of its 4 billion instructions, so the optimiser's own
+  speed matters too.
 

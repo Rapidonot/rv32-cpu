@@ -24,13 +24,33 @@ static int count;
 static Obj *fn;
 static int va;              /* 32 for a variadic function, else 0 */
 
+/* Every line goes to opt.c, which keeps a function's lines until its end,
+ * optimises them and writes them out (opt_flush). */
 static void emit(char *fmt, ...) {
+    char buf[512];
     va_list ap;
     va_start(ap, fmt);
-    fprintf(out, "\t");
-    vfprintf(out, fmt, ap);
-    fprintf(out, "\n");
+    buf[0] = '\t';
+    vsnprintf(buf + 1, sizeof buf - 1, fmt, ap);
     va_end(ap);
+    opt_line(strndup_(buf, strlen(buf)));
+}
+
+/* text of one or more whole lines, each ending in a newline */
+static void outf(char *fmt, ...) {
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    char *p = buf;
+    while (*p) {
+        char *e = strchr(p, '\n');
+        int len = e ? e - p : (int)strlen(p);
+        opt_line(strndup_(p, len));
+        p += len;
+        if (e) p++;
+    }
 }
 
 static void push(void) {
@@ -91,13 +111,13 @@ static void fp_addr(char *reg, int off) {
 static void jump_if_zero(char *l) {
     emit("bnez a0, 1f");
     emit("j %s", l);
-    fprintf(out, "1:\n");
+    outf("1:\n");
 }
 
 static void jump_if_nonzero(char *l) {
     emit("beqz a0, 1f");
     emit("j %s", l);
-    fprintf(out, "1:\n");
+    outf("1:\n");
 }
 
 static int is_aggregate(Type *t) {
@@ -332,9 +352,9 @@ static void less64(int u, int le) {
     emit("bne a1, a3, 1f");
     emit("sltu a0, a0, a2");
     emit("j 2f");
-    fprintf(out, "1:\n");
+    outf("1:\n");
     emit(u ? "sltu a0, a1, a3" : "slt a0, a1, a3");
-    fprintf(out, "2:\n");
+    outf("2:\n");
     if (le) emit("xori a0, a0, 1");
 }
 
@@ -528,7 +548,7 @@ static void gen(Node *n) {
         else jump_if_nonzero(l1);
         gen_cond(n->rhs);
         emit("snez a0, a0");
-        fprintf(out, "%s:\n", l1);
+        outf("%s:\n", l1);
         return;
     }
     case ND_COND: {
@@ -539,9 +559,9 @@ static void gen(Node *n) {
         jump_if_zero(l1);
         gen(n->then);
         emit("j %s", l2);
-        fprintf(out, "%s:\n", l1);
+        outf("%s:\n", l1);
         gen(n->els);
-        fprintf(out, "%s:\n", l2);
+        outf("%s:\n", l2);
         return;
     }
     case ND_COMMA:
@@ -768,45 +788,45 @@ static void gen_stmt(Node *n) {
         jump_if_zero(l1);
         gen_stmt(n->then);
         emit("j %s", l2);
-        fprintf(out, "%s:\n", l1);
+        outf("%s:\n", l1);
         if (n->els) gen_stmt(n->els);
-        fprintf(out, "%s:\n", l2);
+        outf("%s:\n", l2);
         return;
     case ND_WHILE:
         snprintf(l1, sizeof l1, ".L.%d", n->cont);
         snprintf(l2, sizeof l2, ".L.%d", n->brk);
-        fprintf(out, "%s:\n", l1);
+        outf("%s:\n", l1);
         gen_cond(n->cond);
         jump_if_zero(l2);
         gen_stmt(n->then);
         emit("j %s", l1);
-        fprintf(out, "%s:\n", l2);
+        outf("%s:\n", l2);
         return;
     case ND_DO:
         c = ++count;
         snprintf(l1, sizeof l1, ".L.do.%d", c);
-        fprintf(out, "%s:\n", l1);
+        outf("%s:\n", l1);
         gen_stmt(n->then);
-        fprintf(out, ".L.%d:\n", n->cont);
+        outf(".L.%d:\n", n->cont);
         gen_cond(n->cond);
         jump_if_nonzero(l1);
-        fprintf(out, ".L.%d:\n", n->brk);
+        outf(".L.%d:\n", n->brk);
         return;
     case ND_FOR:
         c = ++count;
         snprintf(l1, sizeof l1, ".L.for.%d", c);
         snprintf(l2, sizeof l2, ".L.%d", n->brk);
         for (Node *s = n->init; s; s = s->next) gen_stmt(s);
-        fprintf(out, "%s:\n", l1);
+        outf("%s:\n", l1);
         if (n->cond) {
             gen_cond(n->cond);
             jump_if_zero(l2);
         }
         gen_stmt(n->then);
-        fprintf(out, ".L.%d:\n", n->cont);
+        outf(".L.%d:\n", n->cont);
         if (n->inc) gen(n->inc);
         emit("j %s", l1);
-        fprintf(out, "%s:\n", l2);
+        outf("%s:\n", l2);
         return;
     case ND_SWITCH:
         gen(n->cond);
@@ -818,15 +838,15 @@ static void gen_stmt(Node *n) {
             emit("li a1, %d", (int)cs->val);
             emit("bne a0, a1, 1f");
             emit("j .L.case.%d", cs->label);
-            fprintf(out, "1:\n");
+            outf("1:\n");
         }
         if (n->has_default) emit("j .L.case.%d", n->default_label);
         emit("j .L.%d", n->brk);
         gen_stmt(n->then);
-        fprintf(out, ".L.%d:\n", n->brk);
+        outf(".L.%d:\n", n->brk);
         return;
     case ND_CASE:
-        fprintf(out, ".L.case.%d:\n", n->label);
+        outf(".L.case.%d:\n", n->label);
         gen_stmt(n->lhs);
         return;
     case ND_BREAK:
@@ -839,7 +859,7 @@ static void gen_stmt(Node *n) {
         emit("j .L.label.%s.%s", fn->name, n->name);
         return;
     case ND_LABEL:
-        fprintf(out, ".L.label.%s.%s:\n", fn->name, n->name);
+        outf(".L.label.%s.%s:\n", fn->name, n->name);
         gen_stmt(n->lhs);
         return;
     case ND_ZERO: {
@@ -848,7 +868,7 @@ static void gen_stmt(Node *n) {
         if (size > 64) {
             c = ++count;
             emit("li a1, %d", size / 4);
-            fprintf(out, ".L.zero.%d:\n", c);
+            outf(".L.zero.%d:\n", c);
             emit("sw zero, 0(t1)");
             emit("addi t1, t1, 4");
             emit("addi a1, a1, -1");
@@ -893,15 +913,21 @@ static void gen_function(Obj *f) {
         off = align_to(off + SETJMP_SAVE, 4);
         f->setjmp_save = -off;
     }
+    /* the optimiser may keep locals in s1..s11, saved here (opt.c) */
+    int promote = opt_level > 0 && !f->calls_setjmp;
+    if (promote) off = align_to(off + 44, 4);
+    opt_begin(promote ? -off : 0, f->ty->ret->kind == TY_VOID ? 0 : is8(f->ty->ret) ? 2 : 1);
     for (Obj *v = f->locals; v; v = v->next) {
         if (v->stack_param) continue;
         int al = v->ty->align < 4 ? 4 : v->ty->align;
         off = align_to(off + v->ty->size, al);
         v->offset = -off;
+        if (promote && (v->ty->size == 4 || v->ty->size == 2 || v->ty->size == 1) && !is_aggregate(v->ty))
+            opt_local(v->offset, v->ty->size, v->ty->is_unsigned || v->ty->kind == TY_BOOL);
     }
     int frame = align_to(off - 8 - va, 16);
-    if (!f->is_static) fprintf(out, "\t.globl %s\n", f->name);
-    fprintf(out, "\t.text\n\t.balign 4\n\t.type %s, @function\n%s:\n", f->name, f->name);
+    if (!f->is_static) outf("\t.globl %s\n", f->name);
+    outf("\t.text\n\t.balign 4\n\t.type %s, @function\n%s:\n", f->name, f->name);
     emit("addi sp, sp, -%d", 16 + va);
     emit("sw ra, 12(sp)");
     emit("sw fp, 8(sp)");
@@ -914,6 +940,7 @@ static void gen_function(Obj *f) {
             emit("sub sp, sp, t5");
         }
     }
+    if (promote) outf("#rcc-save\n");
     if (va)
         for (k = 0; k < 8; k++) emit("sw a%d, %d(fp)", k, -32 + 4 * k);
     k = 0;
@@ -941,39 +968,43 @@ static void gen_function(Obj *f) {
     if (depth != 0) error("internal: stack depth %d at the end of %s", depth, f->name);
     /* main without return returns 0 */
     if (!strcmp(f->name, "main")) emit("li a0, 0");
-    fprintf(out, ".L.return.%s:\n", f->name);
+    outf(".L.return.%s:\n", f->name);
+    if (promote) outf("#rcc-restore\n");
     emit("lw ra, %d(fp)", -va - 4);
     emit("mv t0, fp");
     emit("lw fp, %d(fp)", -va - 8);
     emit("mv sp, t0");
     emit("ret");
-    fprintf(out, "\t.size %s, .-%s\n", f->name, f->name);
+    outf("\t.size %s, .-%s\n", f->name, f->name);
+    opt_flush(out, 1);
 }
 
 static void gen_data(Obj *v) {
     char *name = sym(v);
     int size = v->ty->size;
     int al = v->ty->align > v->align ? v->ty->align : v->align;
-    if (!v->is_static) fprintf(out, "\t.globl %s\n", name);
+    if (!v->is_static) outf("\t.globl %s\n", name);
     if (v->init) {
-        fprintf(out, "\t.section %s\n", !strncmp(name, ".L.anon.", 8) ? ".rodata" : ".data");
-        fprintf(out, "\t.balign %d\n\t.type %s, @object\n\t.size %s, %d\n%s:\n", al, name, name, size, name);
+        outf("\t.section %s\n", !strncmp(name, ".L.anon.", 8) ? ".rodata" : ".data");
+        outf("\t.balign %d\n\t.type %s, @object\n\t.size %s, %d\n%s:\n", al, name, name, size, name);
         for (int k = 0; k < size;) {
             Reloc *r = 0;
             for (Reloc *x = v->relocs; x; x = x->next)
                 if (x->offset == k) r = x;
             if (r) {
-                fprintf(out, "\t.word %s%+d\n", r->label, (int)r->addend);
+                outf("\t.word %s%+d\n", r->label, (int)r->addend);
                 k += 4;
                 continue;
             }
-            fprintf(out, "\t.byte %d\n", v->init[k]);
+            outf("\t.byte %d\n", v->init[k]);
             k++;
         }
+        opt_flush(out, 0);
         return;
     }
-    fprintf(out, "\t.bss\n\t.balign %d\n\t.type %s, @object\n\t.size %s, %d\n%s:\n\t.zero %d\n", al, name, name,
+    outf("\t.bss\n\t.balign %d\n\t.type %s, @object\n\t.size %s, %d\n%s:\n\t.zero %d\n", al, name, name,
             size, name, size ? size : 1);
+    opt_flush(out, 0);
 }
 
 void codegen(Obj *prog, FILE *o) {
@@ -984,7 +1015,8 @@ void codegen(Obj *prog, FILE *o) {
     Obj **all = xmalloc(sizeof(Obj *) * (n + 1));
     int k = n;
     for (Obj *v = prog; v; v = v->next) all[--k] = v;
-    fprintf(out, "\t.option nopic\n");
+    outf("\t.option nopic\n");
+    opt_flush(out, 0);
     for (k = 0; k < n; k++) {
         Obj *v = all[k];
         if (v->is_func) {
