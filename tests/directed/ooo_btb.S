@@ -23,14 +23,21 @@
 // Case 3, a jump that goes elsewhere this time: one JALR with two targets
 // by a pattern.
 //
-// Case 4, the same with the two targets strictly in turn, in a loop with
-// exactly three jumps the buffer follows and nothing else: the buffer has
-// the target of the time before, the predictor has the right one, and
-// what the fetch unit says of where it went must be the first of the two
-// (a unit that reports the target of an older jump it followed, here the
-// one of two rounds ago, says the right one and brings the wrong code).
-// A division in each round, waiting for the last round's, holds the core
-// up so that the fetch unit is several jumps ahead of it.
+// Case 4, the fetch unit several jumps ahead of the core, and wrong at
+// the first of them. One JALR goes to d_b and d_a in turn; a branch
+// before it, taken every other round, lets the predictor tell the rounds
+// apart, so the core expects the right target and the buffer has the one
+// of the round before. In a round to d_a the fetch unit goes to d_b by
+// the buffer and from there, by the jump at d_b's end, to d_a after all,
+// where enough straight code follows to stop it. A division in every
+// round, waiting for the last round's, holds the core up meanwhile. When
+// the JALR is renamed, the unit has followed two jumps: to d_b, then to
+// d_a, where the JALR is expected to go. What it says of the first must
+// be d_b (a unit that reports the newest target for the oldest jump says
+// d_a, is believed, and d_b's code runs as if it were d_a's).
+//
+// (The jumps through a register use a6: through t0 or ra they would be
+// taken for returns and predicted by the return stack.)
 #include "directed.h"
 
 TEST_BEGIN
@@ -47,14 +54,14 @@ TEST_BEGIN
         addi s1, s1, -1
         bnez s1, 1b
         li s1, 3
-2:      la t0, a_mid
-        jalr ra, t0
+2:      la a6, a_mid
+        jalr ra, a6
         addi s1, s1, -1
         bnez s1, 2b
         // (and the branch again, and its second half again)
         jal ra, a_br
-        la t0, a_mid
-        jalr ra, t0
+        la a6, a_mid
+        jalr ra, a6
         // ---- case 2
         li s1, 6
 3:      jal ra, b_mid
@@ -69,32 +76,36 @@ TEST_BEGIN
         // ---- case 3
         li s1, 24
         li s5, 0x5a3c96
-5:      la t0, c_t0
+5:      la a6, c_t0
         andi t2, s5, 1
         beqz t2, 6f
-        la t0, c_t1
+        la a6, c_t1
 6:      jal ra, c_j
         srli s5, s5, 1
         addi s1, s1, -1
         bnez s1, 5b
 
         // ---- case 4
-        li s1, 48
+        li s1, 64
         li s6, 0
+        li s10, 0
         li s7, 0x12345
         li s8, 1
-        la t0, d_t0
-        la t2, d_t1
-        xor t2, t2, t0
-d_loop: div s7, s7, s8          // (slow, and each waits for the one before: the
-                                // buffer behind the fetch unit fills, with
-                                // several jumps it followed)
-        xor t0, t0, t2
-        jr t0
-d_mid:  addi s1, s1, -1
+        la a6, d_a
+        la t2, d_b
+        xor t2, t2, a6
+d_loop: div s7, s7, s8
+        andi t4, s1, 1
+        beqz t4, 1f
+        addi s10, s10, 3
+1:      xor a6, a6, t2
+        jr a6
+d_tail: addi s1, s1, -1
         bnez s1, d_loop
-        li t3, 24 * 1 + 24 * 64
+        li t3, 32 * 65 + 32 * 1
         bne s6, t3, bad
+        li t3, 64 * 20 + 32 * 3
+        bne s10, t3, bad
         li t3, 0x12345
         bne s7, t3, bad
 
@@ -142,7 +153,7 @@ b_tgt:  addi s2, s2, 1
         ret
 
         .balign 32
-c_j:    jr t0
+c_j:    jr a6
         .balign 32
 c_t0:   addi s4, s4, 1
         ret
@@ -150,9 +161,12 @@ c_t0:   addi s4, s4, 1
 c_t1:   addi s4, s4, 32
         ret
         .balign 32
-d_t0:   addi s6, s6, 1
-        j d_mid
+d_b:    addi s6, s6, 64
+        j d_a
         .balign 32
-d_t1:   addi s6, s6, 64
-        j d_mid
+d_a:    addi s6, s6, 1
+        .rept 20
+        addi s10, s10, 1
+        .endr
+        j d_tail
 TEST_DATA
