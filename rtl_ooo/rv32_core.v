@@ -118,8 +118,19 @@
 `ifndef OOO_MEM_LAT
 `define OOO_MEM_LAT 0
 `endif
+// Entries of the store buffer (docs/OOO.md, "The store buffer"), a power
+// of two; 0: none, every store is written to the bus before it retires.
+`ifndef OOO_SB
+`define OOO_SB 8
+`endif
 `ifndef OOO_EARLY
 `define OOO_EARLY 1
+`endif
+// 1: the group renamed in a cycle goes on behind a branch that is
+// predicted not taken (up to the next branch or jump: there is still one
+// prediction a cycle); 0: it ends behind every branch.
+`ifndef OOO_PAST_NT
+`define OOO_PAST_NT 1
 `endif
 
 module rv32_core #(
@@ -170,6 +181,10 @@ module rv32_core #(
     // memory that answers in the cycle after the request, as the SoC's
     // and the testbench's do.
     parameter        MEM_LAT = `OOO_MEM_LAT,
+    // The store buffer: stores that have retired and are not yet on the
+    // bus (a power of two; 0: none).
+    parameter        SB = `OOO_SB,
+    parameter        PAST_NT = `OOO_PAST_NT,
     parameter        GH = 64,
     // Where a load may be made before it is known to retire: physical
     // addresses a with (a & SPEC_MASK) == SPEC_BASE. That must be memory:
@@ -598,10 +613,16 @@ module rv32_core #(
             assign bp_ind_target = 32'd0;
         end
     endgenerate
-    // The one branch or jump of the group renamed in this cycle (c_v:
-    // there is one; it is in slot kc, the last of the group).
+    // The one branch or jump of the group renamed in this cycle: the
+    // first among the slots (kc: found from what the slots hold alone,
+    // before it is known how many of them the group takes); c_v: the
+    // group has taken it. It is the group's last instruction, unless it
+    // is a branch predicted not taken (c_stop, below): then the group
+    // goes on behind it, up to the next branch or jump, which waits for
+    // the next cycle's prediction.
     wire        c_v;
     wire [1:0]  kc;
+    wire [3:0]  s_isctl;                // the slot holds a branch or jump that could be taken into the group
     wire [31:0] c_pc     = f_pc[{kc, 5'd0} +: 32];
     wire [31:0] c_imm    = s_imm[{kc, 5'd0} +: 32];
     wire [4:0]  c_rd     = s_rd[{1'b0, kc, 2'd0} + {3'd0, kc} +: 5];
@@ -624,6 +645,9 @@ module rv32_core #(
     assign     id_pred    = (BPRED != 0) && c_v &&
                             (c_jal || (c_branch && id_dir) || id_ret_ok || id_ind_ok);
     assign     id_target  = id_ret_ok ? ras[ras_top] : id_ind_ok ? bp_ind_target : c_pc + c_imm;
+    // Nothing is renamed behind slot kc in this cycle: a jump, or a
+    // branch predicted taken. (Not from c_v, which depends on this.)
+    wire       c_stop     = (PAST_NT == 0) || (BPRED == 0) || c_jal || c_jalr || (c_branch && id_dir);
     wire [RAS_BITS-1:0] ras_sp_after = ras_sp + {{(RAS_BITS-1){1'b0}}, id_push && !id_pop} -
                                                 {{(RAS_BITS-1){1'b0}}, id_pop && !id_push};
     wire       id_fetch_pf = S && (id_fetch_err2 ? id_raw[16] : id_raw[0]);
@@ -770,13 +794,14 @@ module rv32_core #(
                 assign dst  = 3'd0;
                 assign iq   = 3'd0;
             end else begin : later
-                // (Behind a branch or jump: one prediction a cycle.)
-                assign open = grp[gk-1].take && !grp[gk-1].ctl && !s_athead[gk-1];
+                // (Not behind a jump or a branch predicted taken.)
+                assign open = grp[gk-1].take && !(grp[gk-1].ctl && c_stop) && !s_athead[gk-1];
                 assign n    = grp[gk-1].n   + {2'd0, grp[gk-1].take};
                 assign dst  = grp[gk-1].dst + {2'd0, grp[gk-1].take && s_dest[gk-1]};
                 assign iq   = grp[gk-1].iq  + {2'd0, grp[gk-1].take && !s_athead[gk-1]};
             end
-            assign take = open && gk < DISPATCH_W && f_valid[gk] && s_ok[gk] &&
+            // (A second branch or jump: one prediction a cycle.)
+            assign take = open && gk < DISPATCH_W && f_valid[gk] && s_ok[gk] && !(s_isctl[gk] && kc != gk) &&
                           count + {{(RB-2){1'b0}}, n} < NR[RB:0] &&
                           (!s_dest[gk] || {{(PB-2){1'b0}}, dst} < fl_free) &&
                           (s_athead[gk] || iq_n + {{(QB-2){1'b0}}, iq} < IQ_SIZE[QB:0]);
@@ -787,7 +812,8 @@ module rv32_core #(
     assign nd    = grp[3].n   + {2'd0, grp[3].take};
     assign g_dst = grp[3].dst + {2'd0, grp[3].take && s_dest[3]};
     assign c_v   = grp[0].ctl || grp[1].ctl || grp[2].ctl || grp[3].ctl;
-    assign kc    = grp[1].ctl ? 2'd1 : grp[2].ctl ? 2'd2 : grp[3].ctl ? 2'd3 : 2'd0;
+    assign s_isctl = f_valid & s_ok & (s_jal | s_jalr | s_branch);
+    assign kc    = s_isctl[0] ? 2'd0 : s_isctl[1] ? 2'd1 : s_isctl[2] ? 2'd2 : s_isctl[3] ? 2'd3 : 2'd0;
     assign dispatch = go[0];
 
     // Renaming: sources from the table, or from an instruction earlier
@@ -1056,35 +1082,72 @@ module rv32_core #(
     // =================================================================
     // The data bus: one request at a time, from three places.
     // =================================================================
-    localparam [1:0] B_HEAD = 2'd0, B_PTW = 2'd1, B_SPEC = 2'd2;
-    reg         bus_wait;               // a request was accepted and its answer is not there yet
+    localparam [1:0] B_HEAD = 2'd0, B_PTW = 2'd1, B_SPEC = 2'd2, B_SB = 2'd3;
+    reg         bus_wait;               // a request (not a store buffer's) was accepted and its answer is not there yet
     reg  [1:0]  bus_owner;              // whose
     reg         held;                   // a request was offered and not accepted
     reg  [1:0]  held_who;
     reg  [31:0] held_addr, held_wdata;
     reg  [3:0]  held_wstrb;
-    wire        bus_free = !bus_wait || dl_rsp_valid;
+    // The store buffer (docs/OOO.md, "The store buffer"): stores that
+    // have retired, oldest first, on their way to the bus. One is put on
+    // the bus whenever the bus takes a request, without waiting for the
+    // answers of those before it; while there is one here, nothing else
+    // of this core's is put on the data bus, so that every other access
+    // finds memory as the retired stores left it.
+    localparam SBN = (SB == 0) ? 1 : SB;
+    localparam SBB = (SBN <= 2) ? 1 : $clog2(SBN);
+    reg  [29:0] sb_word  [0:SBN-1];
+    reg  [3:0]  sb_strb  [0:SBN-1];
+    reg  [31:0] sb_data  [0:SBN-1];
+    reg  [SBB-1:0] sb_h, sb_t;
+    reg  [SBB:0]   sb_n;
+    wire        sb_push;                // the store at the head goes in
+    wire        sb_req   = (SB != 0) && sb_n != {(SBB+1){1'b0}};
+    // Nothing of the buffer's is left that the bus has not accepted.
+    wire        sb_quiet = !sb_req && !(held && held_who == B_SB);
+    // Requests whose answers are still to come, oldest first: is it a
+    // store buffer's write (whose answer nobody waits for)? The memory
+    // model answers late (MEM_LAT) and in order; the bus itself still has
+    // one request at a time (p_wait: bus rule 3).
+    localparam OQ = 16;
+    reg  [OQ-1:0] oq_sb;
+    reg  [3:0]  oq_h, oq_t;
+    reg  [4:0]  oq_n;
+    reg         p_wait;                 // the bus has accepted a request and not answered it
+    wire        p_free   = !p_wait || dbus_rsp_valid;
+    wire        oq_room  = oq_n < 5'd15;
+    wire        rsp_n    = dl_rsp_valid && !oq_sb[oq_h];     // an answer somebody waits for
+    wire        bus_free = !bus_wait || rsp_n;
     wire        hd_req;                 // the retiring instruction wants the bus
     wire [31:0] hd_req_addr, hd_req_wdata;
     wire [3:0]  hd_req_wstrb;
     wire        sp_req;                 // a speculative load does
     wire [31:0] sp_req_addr;
-    wire [1:0]  pick     = hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
+    wire [1:0]  pick     = sb_req ? B_SB : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
     wire        any_req  = hd_req || mmu_req_valid || sp_req;
     wire [1:0]  req_who  = held ? held_who : pick;
-    assign dbus_req_valid = held || (bus_free && any_req);
-    assign dbus_req_addr  = held ? held_addr  : hd_req ? hd_req_addr : mmu_req_valid ? mmu_req_addr : sp_req_addr;
-    assign dbus_req_wdata = held ? held_wdata : hd_req ? hd_req_wdata : 32'd0;
-    assign dbus_req_wstrb = held ? held_wstrb : hd_req ? hd_req_wstrb : 4'd0;
+    assign dbus_req_valid = held || (p_free && oq_room && (sb_req || (bus_free && any_req)));
+    assign dbus_req_addr  = held ? held_addr  : sb_req ? {sb_word[sb_h], 2'b00} :
+                            hd_req ? hd_req_addr : mmu_req_valid ? mmu_req_addr : sp_req_addr;
+    assign dbus_req_wdata = held ? held_wdata : sb_req ? sb_data[sb_h] : hd_req ? hd_req_wdata : 32'd0;
+    assign dbus_req_wstrb = held ? held_wstrb : sb_req ? sb_strb[sb_h] : hd_req ? hd_req_wstrb : 4'd0;
     assign dbus_req_ptw   = dbus_req_valid && req_who == B_PTW;
     wire        bus_fire  = dbus_req_valid && dbus_req_ready;
     wire        hd_fire   = bus_fire && req_who == B_HEAD;
     wire        ptw_fire  = bus_fire && req_who == B_PTW;
     wire        sp_offer  = dbus_req_valid && req_who == B_SPEC && !held;   // offered now for the first time
     wire        sp_fire   = bus_fire && req_who == B_SPEC;
-    wire        hd_rsp    = bus_wait && dl_rsp_valid && bus_owner == B_HEAD;
-    wire        ptw_rsp   = bus_wait && dl_rsp_valid && bus_owner == B_PTW;
-    wire        sp_rsp    = bus_wait && dl_rsp_valid && bus_owner == B_SPEC;
+    // (It leaves the buffer when it is first offered: from then on the
+    // request is the bus's, or kept in held_*.)
+    wire        sb_pop    = dbus_req_valid && req_who == B_SB && !held;
+    wire        hd_rsp    = bus_wait && rsp_n && bus_owner == B_HEAD;
+    wire        ptw_rsp   = bus_wait && rsp_n && bus_owner == B_PTW;
+    wire        sp_rsp    = bus_wait && rsp_n && bus_owner == B_SPEC;
+    // For testbenches: this request is the write of a store that retired
+    // before (dut.dbus_req_sb), and the store retiring now has gone into
+    // the store buffer (dut.wb_sb, below).
+    wire        dbus_req_sb = dbus_req_valid && req_who == B_SB;
     // For testbenches: this request is a speculative read.
     wire        dbus_req_spec = dbus_req_valid && req_who == B_SPEC;
 
@@ -1199,7 +1262,16 @@ module rv32_core #(
     // then, so it is not sent ahead while an interrupt is waiting.
     wire        c_ok;
     wire        a_req    = h_cand && !irq_now && !h_mem_exc && !h_miss && !mmu_busy;
-    wire        k_req    = h_memop && h_known && hs == HS_IDLE && !irq_now;
+    wire        dc_line_here;         // the cache has words of the line the head's store writes
+    wire        dc_nx_here;           // ... and of the line the store behind what retires now writes
+    // A known store whose line the data cache has words of goes into the
+    // store buffer and retires at once. (The line being there says that
+    // the address is memory that has answered before: a write to it will
+    // not be refused later, when there is no instruction left to trap.)
+    wire        h_sb_elig = (SB != 0) && h_memop && h_known && hs == HS_IDLE && !irq_now &&
+                            !(held && held_who == B_HEAD) && dc_line_here;
+    wire        h_sb_go  = h_sb_elig && sb_n != SBN[SBB:0];
+    wire        k_req    = h_memop && h_known && hs == HS_IDLE && !irq_now && !h_sb_elig;
     // (The entry that will be at the head: behind everything that
     // retires in this cycle, x_n of them besides the head itself.)
     reg  [3:0]  x_n;
@@ -1209,7 +1281,11 @@ module rv32_core #(
     wire [RB-1:0] nx     = head + {{(RB-1){1'b0}}, 1'b1} + x_n_w[RB-1:0];
     wire        n_known  = count > x_n_w[RB:0] + {{RB{1'b0}}, 1'b1} && !r_trap[nx] && r_store[nx] && !r_sc[nx] &&
                            r_cap[nx] && r_sknown[nx];
-    wire        p_req    = c_ok && !flush && n_known && !irq_pending;
+    // (Not past stores that are still in the store buffer, or go in now;
+    // and not a store that can go into the buffer itself in the next
+    // cycle and retire there and then.)
+    wire        p_req    = c_ok && !flush && n_known && !irq_pending && !sb_req && !h_sb_go &&
+                           !((SB != 0) && dc_nx_here);
     wire [3:0]  a_wstrb  = h_amo_write ? 4'b1111 :
                            !h_store    ? 4'b0000 :
                            h_second    ? h_lanes8[7:4] : h_lanes8[3:0];
@@ -1279,7 +1355,11 @@ module rv32_core #(
     wire c_trap   = c_irq || (h_v && hs == HS_IDLE && r_trap[head]) || (h_plain && r_exc[head]) ||
                     h_mem_exc || h_bus_err;
     // ... or as itself.
-    assign c_ok   = !c_trap && ((h_simple) || (h_plain && !r_exc[head]) || h_last_rsp || h_sc_skip);
+    // (FENCE.I waits for the store buffer: what is fetched after it must
+    // find every store before it in memory.)
+    wire h_simple_go = h_simple && !(r_fencei[head] && !sb_quiet);
+    assign c_ok   = !c_trap && (h_simple_go || (h_plain && !r_exc[head]) || h_last_rsp || h_sc_skip || h_sb_go);
+    assign sb_push = c_ok && h_sb_go;
     wire commit   = c_trap || c_ok;
 
     wire do_csr    = c_ok && r_csr[head];
@@ -1402,19 +1482,29 @@ module rv32_core #(
                 .l_word  (d_pword),
                 .l_hit   (dc_hit),
                 .l_data  (dc_word),
+                .p_lword (r_pword[head][29:3]),
+                .p_here  (dc_line_here),
+                .q_lword (r_pword[nx][29:3]),
+                .q_here  (dc_nx_here),
                 // (Also if the load it was read for has been dropped.)
                 .f_en    (dc_fill),
                 .f_word  (ld_pword),
                 .f_data  (dl_rsp_rdata),
-                .w_en    (bus_fire && dbus_req_wstrb != 4'b0000),
-                .w_alloc ((dbus_req_addr & SPEC_MASK) == SPEC_BASE),
-                .w_word  (dbus_req_addr[31:2]),
-                .w_strb  (dbus_req_wstrb),
-                .w_data  (dbus_req_wdata)
+                // A store's write: as it goes into the store buffer,
+                // or else as the bus accepts it (never both in a cycle:
+                // what goes into the buffer is the head, and no other
+                // write of the head's side is on its way then).
+                .w_en    (sb_push || (bus_fire && dbus_req_wstrb != 4'b0000 && req_who != B_SB)),
+                .w_alloc (sb_push || (dbus_req_addr & SPEC_MASK) == SPEC_BASE),
+                .w_word  (sb_push ? r_pword[head] : dbus_req_addr[31:2]),
+                .w_strb  (sb_push ? r_lanes[head] : dbus_req_wstrb),
+                .w_data  (sb_push ? r_mdata[head] : dbus_req_wdata)
             );
         end else begin : no_dcache
             assign dc_hit  = 1'b0;
             assign dc_word = 32'd0;
+            assign dc_line_here = 1'b0;
+            assign dc_nx_here = 1'b0;
             /* verilator lint_off UNUSEDSIGNAL */
             wire unused_dc = &{1'b0, dc_fill, ld_pword, 1'b0};
             /* verilator lint_on UNUSEDSIGNAL */
@@ -1429,6 +1519,7 @@ module rv32_core #(
     reg  [1:0]    ld_off;
     reg  [2:0]    ld_f3;
     reg  [31:0]   ld_addr;
+    reg           ld_stale;
 
     wire m_load   = m_turn && m_is_ld;
     wire m_slow   = m_load && !m_easy;                              // to be done at retirement
@@ -1460,7 +1551,9 @@ module rv32_core #(
     wire [31:0] fwd_raw = lanes_down(m_addr[1:0], m_cached ? dc_word : o_data);
     wire [31:0] ld_raw  = lanes_down(ld_off, dl_rsp_rdata);
     wire        ld_back = sp_rsp && !ld_kill && !flush;
-    assign      dc_fill = sp_rsp && !dl_rsp_err;
+    // (Not if a store to that word went into the store buffer after the
+    // read was sent: the answer is older than what the cache has.)
+    assign      dc_fill = sp_rsp && !dl_rsp_err && !ld_stale;
     // One result a cycle from this side: an answer from the bus comes
     // first, and a load that could be served from a store waits a cycle.
     wire        m_fwd_go = m_fwd && !ld_back;
@@ -1681,6 +1774,9 @@ module rv32_core #(
     // For testbenches: the load retiring now did not make a bus request of
     // its own at retirement (it was done speculatively).
     reg        wb_spec;
+    // ... and: the store retiring now is in the store buffer; its write
+    // comes later.
+    reg        wb_sb;
 
     assign rvfi_valid     = wb_valid;
     assign rvfi_trap      = wb_trap;
@@ -1763,6 +1859,14 @@ module rv32_core #(
             ras_v    <= {NRAS{1'b0}};
             md_busy  <= 1'b0;
             bus_wait <= 1'b0;
+            p_wait   <= 1'b0;
+            oq_h     <= 4'd0;
+            oq_t     <= 4'd0;
+            oq_n     <= 5'd0;
+            sb_h     <= {SBB{1'b0}};
+            sb_t     <= {SBB{1'b0}};
+            sb_n     <= {(SBB+1){1'b0}};
+            ld_stale <= 1'b0;
             held     <= 1'b0;
             hs       <= HS_IDLE;
             walk_pf  <= 1'b0;
@@ -1781,12 +1885,38 @@ module rv32_core #(
                 held_wdata <= dbus_req_wdata;
                 held_wstrb <= dbus_req_wstrb;
             end
-            if (bus_fire) begin
+            if (bus_fire && req_who != B_SB) begin
                 bus_wait  <= 1'b1;
                 bus_owner <= req_who;
-            end else if (dl_rsp_valid) begin
+            end else if (rsp_n) begin
                 bus_wait  <= 1'b0;
             end
+            if (bus_fire)
+                p_wait <= 1'b1;
+            else if (dbus_rsp_valid)
+                p_wait <= 1'b0;
+            if (bus_fire) begin
+                oq_sb[oq_t] <= req_who == B_SB;
+                oq_t        <= oq_t + 4'd1;
+            end
+            if (dl_rsp_valid)
+                oq_h <= oq_h + 4'd1;
+            oq_n <= oq_n + {4'd0, bus_fire} - {4'd0, dl_rsp_valid};
+            // ---------------- the store buffer
+            if (sb_push) begin
+                sb_word[sb_t] <= r_pword[head];
+                sb_strb[sb_t] <= r_lanes[head];
+                sb_data[sb_t] <= r_mdata[head];
+                sb_t          <= sb_t + {{(SBB-1){1'b0}}, 1'b1};
+            end
+            if (sb_pop)
+                sb_h <= sb_h + {{(SBB-1){1'b0}}, 1'b1};
+            sb_n <= sb_n + {{SBB{1'b0}}, sb_push} - {{SBB{1'b0}}, sb_pop};
+            // A read that is under way is older than a store to its
+            // word that goes into the buffer now.
+            if (sb_push && ((ld_state != LD_IDLE && ld_pword == r_pword[head]) ||
+                            (m_sent && d_pword == r_pword[head])))
+                ld_stale <= 1'b1;
 
             // ---------------- results
             if (w_alu) prf_rdy[w_alu_p] <= 1'b1;
@@ -1859,6 +1989,7 @@ module rv32_core #(
             if (m_sent) begin
                 ld_state <= sp_fire ? LD_WAIT : LD_REQ;
                 ld_kill  <= 1'b0;
+                ld_stale <= sb_push && d_pword == r_pword[head];
                 ld_rob   <= m_rob;
                 ld_off   <= m_addr[1:0];
                 ld_f3    <= m_f3;
@@ -1949,7 +2080,7 @@ module rv32_core #(
                     r_cause[dt]  <= (i == 0) ? id_cause : 4'd0;
                     r_rdw[dt]    <= s_dest[i];
                     r_done[dt]   <= 1'b0;
-                    // (The group's jump is its last instruction.)
+                    // (The group's one branch or jump, slot kc.)
                     r_pnpc[dt]   <= (c_v && kc == i[1:0] && id_pred) ? {id_target[31:1], 1'b0}
                                                                      : f_pc[32*i +: 32] + (s_c[i] ? 32'd2 : 32'd4);
                     r_ghr[dt]    <= ghr;
@@ -2047,6 +2178,7 @@ module rv32_core #(
                 wb_csr_wen <= csr_wen;
                 wb_csr_wdata <= csr_wdata;
                 wb_spec <= c_ok && h_spec_ld;
+                wb_sb   <= sb_push;
                 if (h_spec_ld) begin
                     wb_ld    <= c_ok;
                     wb_st    <= 1'b0;
@@ -2058,15 +2190,15 @@ module rv32_core #(
                     wb_pword2 <= r_pword[head];
                 end else begin
                     wb_ld    <= c_ok && h_last_rsp && (h_loadop || r_amo[head]);
-                    wb_st    <= c_ok && h_last_rsp && (h_store || r_amo[head]);
+                    wb_st    <= c_ok && (h_last_rsp || h_sb_go) && (h_store || r_amo[head]);
                     wb_addr  <= h_addr;
                     wb_mask  <= h_mask;
                     wb_rdata <= h_load_raw & h_bmask;
                     wb_wdata <= (r_amo[head] ? amo_wdata : h_b) & h_bmask;
                     // The physical words asked for: as the pipeline reports
                     // them, also for an access that trapped.
-                    wb_pword1 <= h_second ? first_pword : (hs == HS_W1 ? req_pword : d_pword);
-                    wb_pword2 <= (hs == HS_W1 || hs == HS_W2) ? req_pword : d_pword;
+                    wb_pword1 <= h_sb_go ? r_pword[head] : h_second ? first_pword : (hs == HS_W1 ? req_pword : d_pword);
+                    wb_pword2 <= h_sb_go ? r_pword[head] : (hs == HS_W1 || hs == HS_W2) ? req_pword : d_pword;
                 end
                 if (c_ok) begin
                     cghr    <= cghr_next;
@@ -2178,7 +2310,7 @@ module rv32_core #(
     // Nothing here reads these (they are for testbenches, or parts of
     // values that are only partly used).
     /* verilator lint_off UNUSEDSIGNAL */
-    wire unused = &{1'b0, irq_any, dbus_req_spec, wb_spec, x_go[0], sel_x[QB], sel_x[2*QB+1], sel_alu[QB], sel_md[QB], sel_mem[QB],
+    wire unused = &{1'b0, irq_any, dbus_req_spec, dbus_req_sb, wb_spec, wb_sb, x_go[0], sel_x[QB], sel_x[2*QB+1], sel_alu[QB], sel_md[QB], sel_mem[QB],
                     a_rs1_imm[0], ptw_fire, ptw_rsp,
                     dispatch, id_pc, if_valid, bp_u_valid, bp_u_taken, bp_u_ind, bp_u_pc, bp_u_target, bp_known, bp_taken, 1'b0};
     /* verilator lint_on UNUSEDSIGNAL */

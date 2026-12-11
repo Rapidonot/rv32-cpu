@@ -162,7 +162,7 @@
 # ---------------------------------------------------------------- the bus
 
 == o_bus_two_requests: a request is offered while an answer is outstanding
--    wire        bus_free = !bus_wait || dl_rsp_valid;
+-    wire        bus_free = !bus_wait || rsp_n;
 +    wire        bus_free = 1'b1;
 
 == o_bus_request_changes: a request that was not accepted is not held
@@ -316,7 +316,7 @@
 +                          1'b1 &&
 
 == o_group_past_jump: a group does not end at its branch or jump
--                assign open = grp[gk-1].take && !grp[gk-1].ctl && !s_athead[gk-1];
+-                assign open = grp[gk-1].take && !(grp[gk-1].ctl && c_stop) && !s_athead[gk-1];
 +                assign open = grp[gk-1].take && !s_athead[gk-1];
 
 == o_group_takes_special: an instruction that must be done at the head is renamed behind others of a group as an ordinary one
@@ -345,6 +345,34 @@
 -            assign w_x_v[32*ga +: 32]  = r_lui[rob] ? r_imm[rob] : r_auipc[rob] ? r_pc[rob] + r_imm[rob] : y;
 +            assign w_x_v[32*ga +: 32]  = (r_lui[rob] || r_auipc[rob]) ? r_imm[rob] : y;
 
+# ---- a group that goes on behind a branch predicted not taken (twentieth
+# run; docs/OOO.md, "Renaming several")
+
+== g_past_taken_branch: the group goes on behind a branch that is predicted taken
+-    wire       c_stop     = (PAST_NT == 0) || (BPRED == 0) || c_jal || c_jalr || (c_branch && id_dir);
++    wire       c_stop     = (PAST_NT == 0) || (BPRED == 0) || c_jal || c_jalr;
+
+== g_past_jump: the group goes on behind a JAL
+-    wire       c_stop     = (PAST_NT == 0) || (BPRED == 0) || c_jal || c_jalr || (c_branch && id_dir);
++    wire       c_stop     = (PAST_NT == 0) || (BPRED == 0) || c_jalr || (c_branch && id_dir);
+
+== g_past_indirect: the group goes on behind a JALR
+-    wire       c_stop     = (PAST_NT == 0) || (BPRED == 0) || c_jal || c_jalr || (c_branch && id_dir);
++    wire       c_stop     = (PAST_NT == 0) || (BPRED == 0) || c_jal || (c_branch && id_dir);
+
+== g_two_branches: a second branch or jump is renamed in the group of the first, without a prediction of its own
+-            assign take = open && gk < DISPATCH_W && f_valid[gk] && s_ok[gk] && !(s_isctl[gk] && kc != gk) &&
++            assign take = open && gk < DISPATCH_W && f_valid[gk] && s_ok[gk] &&
+
+== g_predicts_last_slot: the group's prediction is made for the last branch or jump among the slots, not the first
+-    assign kc    = s_isctl[0] ? 2'd0 : s_isctl[1] ? 2'd1 : s_isctl[2] ? 2'd2 : s_isctl[3] ? 2'd3 : 2'd0;
++    assign kc    = s_isctl[3] ? 2'd3 : s_isctl[2] ? 2'd2 : s_isctl[1] ? 2'd1 : 2'd0;
+
+# (It changes no result, only cycles: the budgets' to catch.)
+== g_never_past_branch: the group ends behind every branch, as it did before
+-    wire       c_stop     = (PAST_NT == 0) || (BPRED == 0) || c_jal || c_jalr || (c_branch && id_dir);
++    wire       c_stop     = 1'b1;
+
 # -------------------------------------------- the fetch unit and its cache
 
 == f_cache_any_mode: a word fetched in one privilege mode is handed out in another
@@ -354,8 +382,16 @@
 
 == f_cache_keeps_errors: a word that could not be fetched is kept in the cache as if it had been
 @rtl_ooo/ooo_fetch.v
--    assign wr      = arriving && !rsp_err && !restart && !ic_clear;
-+    assign wr      = arriving && !restart && !ic_clear;
+-    assign wr      = arriving && !rsp_err && !flush && !ic_clear;
++    assign wr      = arriving && !flush && !ic_clear;
+
+# (Twentieth run.) What the fetch unit did until then; it changes no
+# result, only cycles: the budgets are what catches it (Dhrystone took
+# 117,922 cycles with it and takes 93,406 without; tests/perf_budget.txt).
+== f_jump_word_not_kept: a word out of which a jump is taken in the cycle it arrives from the bus is not kept in the cache
+@rtl_ooo/ooo_fetch.v
+-    assign wr      = arriving && !rsp_err && !flush && !ic_clear;
++    assign wr      = arriving && !rsp_err && !restart && !ic_clear;
 
 == f_cache_never_cleared: FENCE.I and changes to translation and protection leave the cache as it is
 @rtl_ooo/ooo_fetch.v
@@ -434,8 +470,8 @@
 +                .clear   (1'b0),
 
 == d_fill_error: the answer to a read is kept even if it is an error
--    assign      dc_fill = sp_rsp && !dl_rsp_err;
-+    assign      dc_fill = sp_rsp;
+-    assign      dc_fill = sp_rsp && !dl_rsp_err && !ld_stale;
++    assign      dc_fill = sp_rsp && !ld_stale;
 
 == d_fill_wrong_word: a read's answer is kept under the address being looked up when it arrives
 -                .f_word  (ld_pword),
@@ -489,22 +525,22 @@
 
 == ml_a_cycle_early: every answer is handed on a cycle sooner than the latency says
 @rtl_ooo/ooo_memlat.v
--                    left  <= LAST;
-+                    left  <= LAST - 16'd1;
+-            assign out_valid = v[LAST];
++            assign out_valid = v[LAST == 0 ? 0 : LAST - 1] || (LAST == 0 && in_valid);
 
-== ml_shown_twice: an answer is shown for two cycles, the first a cycle early
+== ml_second_answer_lost: an answer right behind another is not handed on
 @rtl_ooo/ooo_memlat.v
--            assign out_valid = busy && left == 16'd0;
-+            assign out_valid = busy && left <= 16'd1;
+-                v[0] <= !rst && in_valid;
++                v[0] <= !rst && in_valid && !v[0];
 
 == ml_data_not_kept: the answer handed on is whatever was kept before
 @rtl_ooo/ooo_memlat.v
--                    rdata <= in_rdata;
-+                    rdata <= rdata;
+-                d[0] <= in_rdata;
++                d[0] <= d[0];
 
 == ml_error_lost: an answer that was an error is handed on as none
 @rtl_ooo/ooo_memlat.v
--            assign out_err   = err;
+-            assign out_err   = e[LAST];
 +            assign out_err   = 1'b0;
 
 == ml_data_bus_not_delayed: the data bus's answers do not go through the memory model
@@ -514,3 +550,65 @@
 == ml_fetch_not_delayed: the instruction bus's answers do not go through the memory model
 -    ooo_memlat #(.LAT(MEM_LAT)) ilat (
 +    ooo_memlat #(.LAT(0)) ilat (
+
+# ------------------------------------------------------------ the store buffer
+# (docs/OOO.md, "The store buffer": stores that retire before they are
+# written. Nineteenth run, by hand, not through the runner: each on a copy
+# of the core through the official and directed tests and all of them
+# with wait states, then the directed tests at latency 3 with and without
+# wait states. 11 failed something (sb_overflow, sb_cache_written_twice
+# and sb_fencei_does_not_wait only tests/directed/ooo_store_buffer.S, and
+# only with wait states); sb_sent_ahead_too and sb_never change no result
+# and are the budgets' to catch, which has not been tried.)
+
+== sb_any_address: a store goes into the store buffer whether or not the cache has its line
+-                            !(held && held_who == B_HEAD) && dc_line_here;
++                            !(held && held_who == B_HEAD);
+
+== sb_overflow: a store goes into the store buffer when it is full
+-    wire        h_sb_go  = h_sb_elig && sb_n != SBN[SBB:0];
++    wire        h_sb_go  = h_sb_elig;
+
+== sb_cache_not_written: a store that goes into the store buffer is not written to the data cache
+-                .w_en    (sb_push || (bus_fire && dbus_req_wstrb != 4'b0000 && req_who != B_SB)),
++                .w_en    (bus_fire && dbus_req_wstrb != 4'b0000 && req_who != B_SB),
+
+== sb_cache_written_twice: the store buffer's writes change the data cache again when the bus accepts them
+-                .w_en    (sb_push || (bus_fire && dbus_req_wstrb != 4'b0000 && req_who != B_SB)),
++                .w_en    (sb_push || (bus_fire && dbus_req_wstrb != 4'b0000)),
+
+== sb_read_overtakes: a speculative read goes to the bus before the stores in the buffer
+-    wire [1:0]  pick     = sb_req ? B_SB : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
++    wire [1:0]  pick     = (sb_req && !sp_req) ? B_SB : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
+
+== sb_head_overtakes: the instruction at the head goes to the bus before the stores in the buffer
+-    wire [1:0]  pick     = sb_req ? B_SB : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
++    wire [1:0]  pick     = hd_req ? B_HEAD : sb_req ? B_SB : mmu_req_valid ? B_PTW : B_SPEC;
+
+== sb_stale_fill: the answer to a read that a buffered store has overtaken is kept in the cache
+-    assign      dc_fill = sp_rsp && !dl_rsp_err && !ld_stale;
++    assign      dc_fill = sp_rsp && !dl_rsp_err;
+
+== sb_fencei_does_not_wait: FENCE.I retires while stores before it are still in the buffer
+-    wire h_simple_go = h_simple && !(r_fencei[head] && !sb_quiet);
++    wire h_simple_go = h_simple;
+
+== sb_answer_taken_for_another: the answer to a buffered store's write is taken for the answer somebody waits for
+-    wire        rsp_n    = dl_rsp_valid && !oq_sb[oq_h];     // an answer somebody waits for
++    wire        rsp_n    = dl_rsp_valid;
+
+== sb_wrong_order: the store buffer gives the bus its newest store first
+-    assign dbus_req_wdata = held ? held_wdata : sb_req ? sb_data[sb_h] : hd_req ? hd_req_wdata : 32'd0;
++    assign dbus_req_wdata = held ? held_wdata : sb_req ? sb_data[sb_t - {{(SBB-1){1'b0}}, 1'b1}] : hd_req ? hd_req_wdata : 32'd0;
+
+== sb_sent_ahead_too: a store that will go into the buffer is also sent to the bus a cycle ahead
+-                           !((SB != 0) && dc_nx_here);
++                           1'b1;
+
+== sb_never: no store ever goes into the store buffer
+-    wire        h_sb_elig = (SB != 0) && h_memop && h_known && hs == HS_IDLE && !irq_now &&
++    wire        h_sb_elig = 1'b0 && h_memop && h_known && hs == HS_IDLE && !irq_now &&
+
+== sb_bus_two_requests: the store buffer puts a write on the bus before the bus has answered the last request
+-    wire        p_free   = !p_wait || dbus_rsp_valid;
++    wire        p_free   = 1'b1;

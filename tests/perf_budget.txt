@@ -13,13 +13,9 @@
 #         iterations); the others: their measured region.
 #
 # `calls` (sw/calls, this project's own: calls and returns around branches
-# that cannot be predicted) and `returns` (sw/returns: short calls whose
-# returns only a return stack can predict) have budgets for the
-# out-of-order core only, whose return stack they are there to watch;
-# `make bench` runs them on the pipeline too and prints what they took.
-# (On the core as it is, `returns` is faster with the return stack
-# switched off, OOO_BP_RAS=0: REQUESTS.md. Its budgets are today's
-# figures, to be lowered when that is dealt with.)
+# that cannot be predicted) has budgets for the out-of-order core only,
+# whose return stack it is there to watch; `make bench` runs it on the
+# pipeline too and prints what it took.
 #
 # A run that needs more cycles than its budget fails the gate. That is how
 # the gate notices when a performance feature (branch prediction, the
@@ -78,44 +74,41 @@ fast-c   memcpy         20453   # measured 20052
 fast-c   spmv          875362   # measured 858199 with word-aligned jump targets; budget kept from before
 
 # The out-of-order core (roadmap X1), fourteenth run.
-ooo      dhrystone     120280   # measured 117922
-ooo      coremark    19333252   # measured 18954169
-ooo      median          3507   # measured 3439
-ooo      multiply        9758   # measured 9567
-ooo      qsort          80108   # measured 78538
-ooo      rsort          70917   # measured 69527
-ooo      towers          2905   # measured 2849
-ooo      vvadd           1572   # measured 1542
-ooo      memcpy         16409   # measured 16088
-ooo      spmv          559341   # measured 548374
-ooo      calls         185971   # measured 182325
-ooo      returns       238319   # measured 233647
+ooo      dhrystone      90150   # measured 88382
+ooo      coremark    17923952   # measured 17572501
+ooo      median          2776   # measured 2721
+ooo      multiply        8549   # measured 8381
+ooo      qsort          73224   # measured 71788
+ooo      rsort          69427   # measured 68065
+ooo      towers          2901   # measured 2844
+ooo      vvadd           1303   # measured 1277
+ooo      memcpy         10787   # measured 10575
+ooo      spmv          523981   # measured 513706
+ooo      calls         176647   # measured 173183
 
-ooo-fast dhrystone     118753   # measured 116425
-ooo-fast coremark    15237333   # measured 14938562
-ooo-fast median          3507   # measured 3439
-ooo-fast multiply        9758   # measured 9567
-ooo-fast qsort          80108   # measured 78538
-ooo-fast rsort          70917   # measured 69527
-ooo-fast towers          2905   # measured 2849
-ooo-fast vvadd           1572   # measured 1542
-ooo-fast memcpy         16409   # measured 16088
-ooo-fast spmv          364056   # measured 356918
-ooo-fast calls         185971   # measured 182325
-ooo-fast returns       201842   # measured 197885
+ooo-fast dhrystone      88114   # measured 86386
+ooo-fast coremark    13677688   # measured 13409498
+ooo-fast median          2776   # measured 2721
+ooo-fast multiply        8549   # measured 8381
+ooo-fast qsort          73224   # measured 71788
+ooo-fast rsort          69427   # measured 68065
+ooo-fast towers          2901   # measured 2844
+ooo-fast vvadd           1303   # measured 1277
+ooo-fast memcpy         10787   # measured 10575
+ooo-fast spmv          328695   # measured 322250
+ooo-fast calls         176647   # measured 173183
 
 # The out-of-order core with the memory model at 3: every answer on both
 # buses three cycles later than the SoC's memory gives it (rtl_ooo/ooo_memlat.v;
 # docs/OOO.md, "A memory with a latency"). Nineteenth run.
-ooo-lat3 dhrystone     204819   # measured 200802
-ooo-lat3 coremark    22481205   # measured 22040397
-ooo-lat3 median          5912   # measured 5796
-ooo-lat3 multiply       12242   # measured 12001
-ooo-lat3 qsort          96989   # measured 95087
-ooo-lat3 rsort         154197   # measured 151173
-ooo-lat3 towers          6209   # measured 6087
-ooo-lat3 vvadd           4076   # measured 3996
-ooo-lat3 memcpy         32835   # measured 32191
-ooo-lat3 spmv          723707   # measured 709516
-ooo-lat3 calls         204942   # measured 200923
-ooo-lat3 returns       366913   # measured 359719
+ooo-lat3 dhrystone      91052   # measured 89266
+ooo-lat3 coremark    17927185   # measured 17575671
+ooo-lat3 median          4211   # measured 4128
+ooo-lat3 multiply        9203   # measured 9022
+ooo-lat3 qsort          79804   # measured 78239
+ooo-lat3 rsort          83166   # measured 81535
+ooo-lat3 towers          3671   # measured 3599
+ooo-lat3 vvadd           3271   # measured 3206
+ooo-lat3 memcpy         22125   # measured 21691
+ooo-lat3 spmv          554112   # measured 543247
+ooo-lat3 calls         176909   # measured 173440

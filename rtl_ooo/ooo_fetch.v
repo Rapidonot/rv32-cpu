@@ -300,10 +300,16 @@ module ooo_fetch #(
     wire   req_fire  = req_valid && req_ready;
 
     // A word from the bus goes into the cache if it was fetched without
-    // an error.
+    // an error. Also when the core takes a jump out of it in the very
+    // cycle it arrives and sends the unit elsewhere (redirect): it is a
+    // word of this address in this mode all the same. (It used not to be
+    // kept then, and a jump that is the first word fetched at a jump's
+    // target was asked of the bus every time it ran; docs/OOO.md, "The
+    // front end".) Not on a flush: that may be a change of what can be
+    // fetched.
     wire [IC_BITS-1:0] p_line = pending_word[IC_BITS+2:3];
     wire [TW-1:0]      p_tag  = {pending_priv, pending_word[29:IC_BITS+3]};
-    assign wr      = arriving && !rsp_err && !restart && !ic_clear;
+    assign wr      = arriving && !rsp_err && !flush && !ic_clear;
     assign wr_line = p_line;
     assign wr_off  = pending_word[2:0];
     assign wr_data = rsp_rdata;
