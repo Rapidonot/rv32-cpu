@@ -8,6 +8,8 @@
                             design-rule check (chip_drc.py) and layout versus
                             schematic (chip_lvs.py)
     chip_layout.py check    only the steps after OpenROAD (GDS, DRC, LVS)
+    chip_layout.py sta --period NS
+                            the routed layout's timing at another clock
     chip_layout.py pictures the two pictures of docs/CHIP.md into docs/, from
                             the GDS that `run` left (make chip-pictures)
     chip_layout.py report   build/chip_layout/report.txt from what `run` and
@@ -77,6 +79,30 @@ def run(a):
         if line.startswith("chip-layout: =="):
             print("  " + line)
     check(a)
+
+
+def sta(a):
+    """Timing of the routed layout in OUT at the clock --period (ns), with
+    the wires extracted after routing (asic/sta.tcl): what a layout built
+    for one clock achieves at another. Writes OUT/sta_<period>.txt."""
+    if not (OUT / "chip.odb").exists() or not (OUT / "chip.spef").exists():
+        sys.exit(f"chip_layout: no {OUT / 'chip.odb'} and chip.spef: run the layout first")
+    env = dict(os.environ, PDK=str(PDK), OUT=str(OUT), PERIOD=f"{a.period:g}")
+    r = subprocess.run([str(OPENROAD), "-exit", "-no_init", str(ROOT / "asic/sta.tcl")],
+                       cwd=OUT, env=env, capture_output=True, text=True)
+    lines = [l for l in r.stdout.splitlines() if l.startswith("chip-sta:")]
+    if r.returncode != 0 or len(lines) != 6:
+        print(r.stdout[-3000:], r.stderr[-2000:])
+        sys.exit(f"chip_layout: the timing run failed (exit {r.returncode})")
+    out = [f"Timing of {OUT.name} (built for {PERIOD:g} ns) at {a.period:g} ns ({1000 / a.period:.2f} MHz), "
+           f"wires extracted after routing (asic/sta.tcl):"]
+    for c, what in (("tt", "typical (25 C, 5.0 V)"), ("ss", "slow (125 C, 4.5 V)"), ("ff", "fast (-40 C, 5.5 V)")):
+        wns = float(next(l for l in lines if l.startswith(f"chip-sta: wns {c} ")).split()[-1])
+        hold = next(l for l in lines if l.startswith(f"chip-sta: hold_wns {c} ")).split()[-1]
+        out.append(f"  {what}: worst setup slack {wns:.3f} ns (at most {1000 / (a.period - wns):.1f} MHz), "
+                   f"worst hold slack {hold} ns{'' if wns >= 0 and float(hold) >= 0 else '  VIOLATED'}")
+    (OUT / f"sta_{a.period:g}.txt").write_text("\n".join(out) + "\n")
+    print("\n".join(out))
 
 
 def check(a):
@@ -237,7 +263,8 @@ def report(a):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["run", "check", "pictures", "report"])
+    ap.add_argument("what", choices=["run", "check", "pictures", "report", "sta"])
+    ap.add_argument("--period", type=float, help="sta: the clock period in ns")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--chip", choices=["chip", "chip2"], default="chip")
     a = ap.parse_args()
@@ -254,7 +281,9 @@ def main():
             sys.exit(f"chip_layout: no {OUT / 'chip.gds'}: run make {CHIP}-layout first")
         pictures(ROOT / "docs")
         return
-    {"run": run, "check": check, "report": report}[a.what](a)
+    if a.what == "sta" and not a.period:
+        sys.exit("chip_layout: sta needs --period")
+    {"run": run, "check": check, "report": report, "sta": sta}[a.what](a)
 
 
 if __name__ == "__main__":
