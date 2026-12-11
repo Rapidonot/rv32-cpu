@@ -2,7 +2,7 @@
 # asic/chip2_top.v, make chip2; docs/CHIP.md). Small enough for its 1 KiB
 # of RAM, so no C and no stack.
 #
-# Sets the palette, writes a 4 x 4 texture and a 4 x 3 sprite into RAM,
+# Sets the palette, writes a 4 x 4 texture (also read as 8 x 2) and a 4 x 3 sprite into RAM,
 # has the GPU draw list.inc (a fill with depth, three triangles: shaded
 # and dithered, textured, flat with a depth test; a blit, a keyed copy, a
 # fill), waits for it, then reads the top-left 32 x 16 pixels back through
