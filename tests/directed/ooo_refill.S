@@ -197,6 +197,10 @@
         lw   t2, 20(t1)
         add  s2, s2, t2
         lw   t2, 0(t1)
+        add  s2, s2, t2
+        addi s0, s0, 32
+.endm
+
 // ---- H: s1 = the line \d bytes behind s0's.
 .macro SHARED k, j, d
         li   t1, \d
@@ -264,6 +268,9 @@ TEST_BEGIN
         .irp k, 0, 1, 2, 3
         .irp j, 0, 1, 2, 3, 4, 5, 6
         WRONG \j, \k
+        .endr
+        .endr
+
         la   s0, near
         .irp d, 16384, 8192
         .irp j, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28
@@ -318,6 +325,7 @@ lines:  .rept 8 * (8 * 7 * 2 + 9 * 6 * 2 + 4 * 2 + 4)
         .endr
 lines2: .rept 8 * (6 * 12 + 4 * 15 + 28)
         .word 0x22e50000 + (. - lines2)
+        .endr
         .balign 2048
 near:   .rept 8 * 2 * 15 * 2 + 4096 + 8
         .word 0x4e000000 + (. - near)
