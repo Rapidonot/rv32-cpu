@@ -633,13 +633,19 @@
 -                oq_sb[oq_t]  <= req_who == B_SB || req_who == B_RF;
 +                oq_sb[oq_t]  <= req_who == B_SB;
 
-== rf_start_misses_store: a refill that begins in the cycle a store to its line is written still keeps that word's answer
--                             ~((dcw_en && dcw_word[29:3] == d_pword[29:3]) ? (8'd1 << dcw_word[2:0]) : 8'd0);
-+                             8'hff;
+# (Two that were here in the twenty-second run's first list were not
+# bugs, and the runner took them through every check without a
+# failure. rf_start_misses_store, which left out the term of rf_want
+# for a store written in the cycle a refill begins: that store's write
+# is on the bus before any of the refill's reads but the load's own,
+# so the reads bring the new word and keeping them is right; the term
+# is caution, not need. rf_overtakes_buffer, as first written, changed
+# only when a request is valid and not which one is made: nothing
+# changed. It is written again here as what its name says.)
 
-== rf_overtakes_buffer: a refill's read goes to the bus before the stores in the buffer
--    assign dbus_req_valid = held || (p_free && oq_room && (sb_req || own_req || rf_req));
-+    assign dbus_req_valid = held || (p_free && oq_room && ((sb_req && !rf_req) || own_req || rf_req));
+== rf_overtakes_buffer: with a store in the buffer and a refill's read to ask for, the request is made as the refill's
+-    wire [2:0]  pick     = sb_req ? B_SB : !own_req ? B_RF : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
++    wire [2:0]  pick     = (sb_req && !rf_req) ? B_SB : !own_req ? B_RF : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
 
 == rf_never: no line is ever refilled
 -    wire        rf_req   = (DC_REFILL != 0) && rf_todo != 8'd0;
