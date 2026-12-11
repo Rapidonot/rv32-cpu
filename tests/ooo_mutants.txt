@@ -862,6 +862,16 @@
 -                    r_rsp[dt]    <= (c_v && kc <= i[1:0]) ? ras_sp_after : ras_sp;
 +                    r_rsp[dt]    <= (c_v && kc == i[1:0]) ? ras_sp_after : ras_sp;
 
+== bt_label_straight_on: the instruction behind a jump the fetch unit followed is handed over with the address behind the jump, not the target's
+@rtl_ooo/ooo_fetch.v
+-                    cpc = ctg;
++                    cpc = cpc + (o_two ? 31'd2 : 31'd1);
+
+== bt_queue_newest: of several jumps the fetch unit has followed and the core not yet taken, the newest one's target is reported for the oldest
+@rtl_ooo/ooo_fetch.v
+-            ctg   = (cj < tq_n) ? tq[tq_h + cj[1:0]] : btgt;
++            ctg   = bhit ? btgt : tq[tq_h + tq_n[1:0] - 2'd1];
+
 == bt_target_not_queued: the target of a jump the fetch unit followed is not kept for the instructions behind it
 @rtl_ooo/ooo_fetch.v
 -            tq_n <= tq_n + {2'd0, bhit} - jused;

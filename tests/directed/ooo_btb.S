@@ -21,7 +21,16 @@
 // an instruction that does not jump.
 //
 // Case 3, a jump that goes elsewhere this time: one JALR with two targets
-// in turn, and then with a pattern.
+// by a pattern.
+//
+// Case 4, the same with the two targets strictly in turn, in a loop with
+// exactly three jumps the buffer follows and nothing else: the buffer has
+// the target of the time before, the predictor has the right one, and
+// what the fetch unit says of where it went must be the first of the two
+// (a unit that reports the target of an older jump it followed, here the
+// one of two rounds ago, says the right one and brings the wrong code).
+// A division in each round, waiting for the last round's, holds the core
+// up so that the fetch unit is several jumps ahead of it.
 #include "directed.h"
 
 TEST_BEGIN
@@ -68,6 +77,26 @@ TEST_BEGIN
         srli s5, s5, 1
         addi s1, s1, -1
         bnez s1, 5b
+
+        // ---- case 4
+        li s1, 48
+        li s6, 0
+        li s7, 0x12345
+        li s8, 1
+        la t0, d_t0
+        la t2, d_t1
+        xor t2, t2, t0
+d_loop: div s7, s7, s8          // (slow, and each waits for the one before: the
+                                // buffer behind the fetch unit fills, with
+                                // several jumps it followed)
+        xor t0, t0, t2
+        jr t0
+d_mid:  addi s1, s1, -1
+        bnez s1, d_loop
+        li t3, 24 * 1 + 24 * 64
+        bne s6, t3, bad
+        li t3, 0x12345
+        bne s7, t3, bad
 
         li t3, 4
         bne a0, t3, bad
@@ -120,4 +149,10 @@ c_t0:   addi s4, s4, 1
         .balign 32
 c_t1:   addi s4, s4, 32
         ret
+        .balign 32
+d_t0:   addi s6, s6, 1
+        j d_mid
+        .balign 32
+d_t1:   addi s6, s6, 64
+        j d_mid
 TEST_DATA
