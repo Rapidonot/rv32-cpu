@@ -621,15 +621,19 @@ core's.
   reorder buffer of 64, with branches acted on at retirement, and with
   a latency of three. The README has the table of what each technique
   gained. It boots Linux to the shell and runs the backup builder's
-  session when typed at the board's rate (branch
-  `claude/wip-uart-pause`, not through the gate). Its injected bugs
-  (146): README, out-of-order row. **On a branch, measured, not
-  through the gate** (`claude/wip-ooo-fills`; `docs/OOO.md` there,
-  "Several refills at a time"): up to four lines fetched at a time, a
-  store's line fetched when its address is known, loads set aside
-  while their word is on its way, and a stride prefetcher (`memcpy`
-  after thirty cycles: 35,385 cycles to 21,383; on the SoC's memory
-  9,577 to 8,907). **Not begun:** a second level, several loads and
+  session when typed at the board's rate (`+uart_pause`, on
+  `claude/dev` since the twenty-fourth run; `scripts/linux_boot.py
+  --on ooo`, by hand, not in the gate). Its injected bugs (144):
+  README, out-of-order row. **On a branch, not through the gate**
+  (`claude/wip-ooo-l2`; `docs/OOO.md` there, "Several refills at a
+  time", "The prefetcher", "The second level"): up to four lines
+  fetched at a time, a store's line fetched when its address is
+  known, loads set aside while their word is on its way, a stride
+  prefetcher, now with tests (`memcpy` after thirty cycles: 35,385
+  cycles to 21,383; on the SoC's memory 9,577 to 8,907), and a
+  second-level cache, off by default (the operating system's kernel
+  tests after thirty cycles: 32,478,122 cycles to 25,288,451; the
+  small benchmarks almost nothing). **Not begun:** several loads and
   stores a cycle, a branch target buffer, loads past unresolved stores
   with a predictor, move elimination, loads over two words from the
   cache (tried on `claude/wip-ooo-ld2`, gained nothing on these
