@@ -162,10 +162,11 @@ by themselves and nothing looked at the two together for this case
 Now a write to a word whose line is going to another address in that
 cycle leaves the cache alone (`w_gone`); memory has the write, as
 always. It needs a load of one address and a store to its partner, to
-the same word of the line, meeting in one cycle; no test had it, the
-official tests, the random programs, both benchmarks and the operating
-system ran for four days without meeting it, and `rsort` met it at once
-on a branch where lines are fetched for stores ("Several refills at a
+the same word of the line, meeting in one cycle; no test had it, and
+the official tests, the random programs, the benchmarks and the
+operating system never showed it (whether they ever met it I do not
+know). `rsort` showed it at once on a branch where lines are fetched
+for stores ("Several refills at a
 time", on `claude/wip-ooo-fills`), as a store to an address that was
 not memory. `tests/directed/ooo_refill.S`, part H, makes it happen on
 the core as it is here (60 cases; without the fix the first fails
