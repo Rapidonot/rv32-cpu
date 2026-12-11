@@ -4,6 +4,102 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-11 - backup run (Opus), eleventh: the transistors of both chips counted (X3: 961,499 MOS and 1,212 diodes; X6: 2,957,709 and 2,338), two ways that agree; the chips' timing after routing corrected (X3 does not meet 25 MHz at the slow corner: 20.1 MHz; X6: 14.5 MHz)
+
+Took over at 05:44 UTC: no RUNLOCK, before 2026-12-11T08:00Z (the owner's
+window: the main builder's usage limit is full until 09:00Z), so the run
+had to end by 08:30Z. No `claude/wip-*` branch of the main builder's was
+touched. Fresh machine: `scripts/setup.sh`, then the PDK, OpenROAD (from
+conda, as approved, same packages and checksums as `docs/CHIP.md` lists)
+and both chips synthesized and laid out again from nothing.
+
+**Gate: not finished in this run.** `make check` was started at 05:48 on
+the arrival tree, detached and at lower priority beside the layouts; when
+the run ended (about 07:50) it had passed every target it had reached, from
+`lint` through `gpu-soc-test` and into `os-check` (its filesystem tests), and nothing had failed (log in the run's
+scratch space). It was left running and is stopped by the machine's end.
+This run changed only `scripts/` (two scripts the gate does not run:
+`chip_transistors.py`; `chip_layout.py`, which the gate does not call),
+`asic/layout.tcl` and `asic/sta.tcl` (`layout.tcl` is run by the gate's
+`chip-layout-selftest`: the change only renames two printed lines and adds
+a comment; the self-test does not read them), the Makefile (a new target,
+and a line at the end of `chip-layout` and `chip2-layout`), and docs. The
+last full pass of the gate is the tenth run's, on bf35ee0.
+
+**1. The owner's request: how many transistors (done).**
+`scripts/chip_transistors.py`, `make chip-transistors` (seconds, after the
+layouts; also the last step of `make chip-layout` and `make chip2-layout`).
+It counts (a) the devices in the transistor netlist the PDK's KLayout LVS
+deck extracted from the GDS, each cell's devices times its placed
+instances, and (b) the routed netlist's cell instances (plus the DEF's
+physical cells) times each cell's devices in the PDK's SPICE netlists (it
+checks that the PDK's CDL says the same of every cell). They agree only if
+the layout places exactly the netlist's cells, each kind as often, and any
+difference is a cell whose PDK netlist writes as parallel transistors what
+its layout draws as one gate (merged in parallel, the PDK's devices must
+then equal the layout's in kind, length and width). One such cell exists:
+`clkbuf_1`, whose input p-channel transistor (1.05 um) the PDK's netlists
+split in two; so the layout has 33 (X3) and 40 (X6) fewer transistors than
+the netlist count, and the figures are the chip as drawn:
+
+| | X3 | X6 |
+|---|---|---|
+| MOS transistors | **961,499** (479,901 n, 481,598 p) | **2,957,709** (1,476,685 n, 1,481,024 p) |
+| diodes (antenna) | **1,212** | **2,338** |
+| of the MOS, decoupling capacitors (`fillcap`) | 410,048 | 1,355,278 |
+| estimate with RAM (X6: and framebuffer, depth buffer) as 6T SRAM | about 886,000 | about 2,626,000 |
+
+The estimate takes off each memory's storage flip-flops (found by the
+register's name on their Q pins, checked to number exactly the memory's
+bits: 4,096; 8,192 + 2,048 + 8,192) and adds 6 per bit; the read
+multiplexers and write decoding stay, standing in for an SRAM's periphery.
+That the check can fail: a copy of X3's extraction with one transistor
+removed from the `nand2_1` cell, and one with a flip-flop removed from the
+top cell, are both refused (exit 1). docs/CHIP.md ("How many transistors")
+and the README (chip rows and a table) give these beside the 4004, 8086,
+386, 486 and Pentium with Intel's published counts and their sources (as
+published; not fetched again, the network policy allows only the approved
+package hosts).
+
+**2. The chips' timing after routing was wrong, now corrected.** The tenth
+run left open why a fresh OpenROAD session (`asic/sta.tcl`) timed the
+second chip differently from the flow. The first chip's layout, rebuilt
+(identical: same router result, same antenna count, same in-session
+figures), does the same: slow corner −9.67 ns fresh against +0.73 ns in
+the flow. Found: once `estimate_parasitics` has run, this OpenROAD's
+`read_spef -corner` changes only the last corner read. In a fresh session:
+the placement estimate gives tt +18.04 / ss −0.21 ns; reading the SPEF
+for the three corners after it leaves tt and ss exactly there and changes
+only ff. Without an estimate, reading the SPEF per corner annotates every
+driver (`report_parasitic_annotation`: 0 unannotated; reading it for one
+corner leaves 40,697 drivers of the others unannotated). So the flow's
+typical and slow figures were the router's estimates. **Corrected figures**
+(`scripts/chip_layout.py [--chip chip2] sta --period P`):
+X3 at 40 ns: tt +12.76 ns (36.7 MHz at most), **ss −9.67 ns (20.1 MHz:
+25 MHz not met)**, ff +22.67 (57.7 MHz), hold met; X6 at 50 ns: tt +11.58
+(26.0 MHz), **ss −19.07 (14.5 MHz)**, ff +25.17 (40.3 MHz), hold met.
+`chip_layout.py run` now takes its timing from the fresh session and
+refuses it unless 0 drivers are unannotated; `asic/layout.tcl`'s own
+numbers are printed under another name, for comparison only. README,
+ROADMAP (X3's entry) and docs/CHIP.md corrected; the README said X3 met
+25 MHz at every corner. X3 stays done (its "Done when" asks for the
+achieved clock, stated honestly: it now is).
+
+**3. LVS.** The first chip's full LVS ran again as part of the rebuild:
+**netlists match** (127 circuits, `asic/lvs_compare.py`, 06:36 to 07:46 UTC on one core shared with everything else). The second chip's comparison ran from 07:00 beside
+everything else and had not finished at 07:48 (48 minutes) when it was stopped to end the run; not established. A variant that sets the decoupling
+cells aside (checked by count and supply nets) instead of comparing them
+was tried on the first chip, did not finish faster within 20 minutes, and
+was not kept.
+
+**Not done:** the gate's full pass in this run; X6's LVS; X6's slow corner
+(the layout would need its repair steps to see real wires, or a clock of
+about 14 MHz); X7, L2.
+
+**Next for the backup builder:** X6's LVS in a run of its own (more than
+2 h 20 min of comparison on one core: start it first); then the second
+chip's clock (lay it out at about 70 ns, or repair after routing); X7, L2.
+
 ## 2026-12-11 - backup run (Opus), tenth: X2b done, rcc optimises (cc-bench 1.85 times gcc -O2's cycles, from 7.23); X6: the second chip built for 20 MHz and laid out again, its GPU test made to catch two more faults, its slow-corner timing found not established; the machine restarted twice under the run
 
 Took over at 22:44 UTC on 2026-12-10: no RUNLOCK, before 2026-12-11T08:00Z

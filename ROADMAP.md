@@ -799,6 +799,13 @@ what it needs changed there goes in `REQUESTS.md`.
   routed netlist all draw the model's picture. Design rules: 0 violations (the deck
   without its connectivity rules). LVS: the comparison had not finished
   after 2 h 20 min on one core when the run ended; not established.
+  *Eleventh backup run (2026-12-11):* the timing settled: the flow's own
+  figures were mostly the router's estimates (docs/CHIP.md); timed in a
+  fresh session with every wire annotated, **14.5 MHz at the slow corner**
+  (26.0 typical), so 20 MHz is not met; `chip_layout.py` now takes its
+  figures from that session. Transistors: 2,957,709 MOS and 2,338 diodes
+  as drawn (`make chip-transistors`). LVS: still not established (the comparison stopped after 48 minutes to
+  end the run; it needs a run of its own).
 - [ ] **X7 - A chip ready to be made.** Take the X6 chip (or X3's, if X6
   could not be finished) to what an open shuttle for GF180 would accept:
   an I/O ring with the PDK's pad cells, the antenna, fan-out and load

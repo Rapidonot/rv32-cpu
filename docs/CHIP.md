@@ -477,7 +477,7 @@ region's cells from that record at the end.
 | Electrical rules (`report_check_types`) | 141 pins over the maximum slew, 2,120 over the fan-out limit of 10, 9 over their load capacitance |
 | Antenna (OpenROAD's check after routing) | 266 nets over the ratios |
 | Design rules (KLayout, the GF180MCU deck, variant C, without its connectivity rules, as for the first chip) | **0 violations** in 53 rule tables (about 78 minutes on two threads) |
-| LVS | **not established**: the deck's extraction ran (about 20 minutes); the comparison with the netlist (`asic/lvs_compare.py`, bodies tied to the supplies, one core) had not finished after 2 h 20 min when the tenth backup run ended, and was stopped. For the first chip (a third of the area) the whole LVS took 46 minutes |
+| LVS | **not established**: the deck's extraction ran (about 20 minutes); the comparison with the netlist (`asic/lvs_compare.py`, bodies tied to the supplies, one core) had not finished after 2 h 20 min when the tenth backup run ended, and was stopped. Tried again in the eleventh run on the rebuilt (identical) layout: stopped after 48 minutes to end the run. (The first chip's LVS, rerun in the same run on its rebuilt layout: netlists match.) For the first chip (a third of the area) the whole LVS took 46 minutes |
 | Routed netlist (Verilator, cell models checked against the PDK's) | `sw/tiny`: 327,270 cycles; **`sw/chip2gpu` (the new scene): the model's picture, 3,611,652 cycles**, as RTL and synthesized netlist |
 
 ### The second chip's timing
