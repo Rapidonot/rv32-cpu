@@ -612,6 +612,59 @@ anything on a netlist, and the formal checks (riscv-formal runs on
 `rtl/rv32_core.v` only; one attempt on this core did not finish, see
 "Left open after X1").
 
+## Linux on this core
+
+*(Twenty-first run; `REQUESTS.md` 1 and 2 asked.)* The backup builder's
+Linux (`docs/LINUX.md`) booted on this core to BusyBox's shell and then
+lost typed bytes (13 on the core of 2026-12-09; on the merged core of
+this run the session stopped at its line 42, a line's newline lost), by
+the UART's overrun flag, first noticed in Linux's idle loop. The
+question was whether this core takes a pending machine interrupt
+promptly in supervisor mode. It does; the bytes are lost to arithmetic.
+Measured with counters in a copy of the core (not kept), over the whole
+boot and session each time:
+
+- **An interrupt that is pending and enabled is taken within 40
+  cycles, every time** (the longest wait was under 41 cycles; 383
+  receive interrupts).
+- The testbench's UART is ten times faster than the board's (4 clock
+  cycles a bit) and it types with 300 cycles between characters: **a
+  character every 341 cycles**. (The comment in
+  `linux/opensbi/platform.c` says 2,340, which is the board's rate.)
+- **OpenSBI's receive interrupt takes 293 cycles on this core from the
+  trap to the return (median of 383; 400 to 421 for the first character
+  of a line, when its code and stack are not in the caches), and reads
+  the byte 157 cycles after the trap** (198 cold). That leaves 48 cycles
+  in 341.
+- The loss, cycle by cycle: a receive interrupt returns; within 46
+  cycles Linux is in machine mode again for something else (an SBI call
+  or an emulated `rdtime`; the interrupt is masked there); the next
+  character arrives; 239 cycles later machine mode returns and the
+  interrupt is taken at once; its read comes 157 cycles after that, 55
+  cycles after the character behind it has arrived and been dropped.
+
+So nothing is wrong with interrupts, and nothing would be lost at the
+board's rate: **typed with 2,300 cycles between characters (a character
+every 2,340, as 115,200 baud on the 27 MHz board), the same core boots
+the same image, runs the whole session with the output the reference
+model gives, loses no byte and powers off after 142,676,690 clock
+cycles** (the pipeline: 177,474,670 at the faster typing). The pipeline
+gets through at 341 cycles because its handler happens to fit; that is
+luck of the same kind, not a property (`REQUESTS.md` 2 saw it lose
+bytes with another image).
+
+What is this core's to answer for: little that was measured. Warm, the
+handler retires something in 284 of its 293 cycles, so it is not
+waiting for memory; it is OpenSBI's path from the trap to the platform's
+handler and back that is that long (how many instructions was not
+counted). Cold it takes some 110 to 130 cycles more, a word a request
+for what is not in a cache, which the refill of lines (the plan below)
+would shorten.
+
+On the branch `claude/wip-uart-pause` (not through the gate): the
+testbench takes `+uart_pause=<n>`, and `scripts/linux_boot.py --on ooo`
+types with 2,300.
+
 ## Injected bugs
 
 `make ooo-mutants` (`tests/ooo_mutants.txt`, 97 deliberate bugs in
