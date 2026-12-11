@@ -161,7 +161,7 @@ before the optimiser it was 1.1 to 12.6 times (`arith.c`).
    point:** `/bin/rcc`, inside the OS, compiles rcc's own source (with the
    OS's headers, from the disk) and must write exactly the assembly that
    `/bin/rcc` was itself assembled from: about 57,000 lines, equal. The
-   whole session is 3,659 million instructions of its limit of 4,000
+   whole session is 3,418 million instructions of its limit of 4,000
    (2026-12-11, with the optimiser; 1,217 million before it: rcc's
    optimiser triples the time rcc takes, which matters inside the OS on
    the reference model more than on the host) on a 64 MiB machine (rcc never
@@ -273,6 +273,6 @@ what `make cc-test`'s `arith.c` is for.
 - Optimisation, further: values kept in registers across statements
   other than locals (common subexpressions), inlining, a real register
   allocator in place of the stack machine; the self-compile test now
-  takes about 3.6 of its 4 billion instructions, so the optimiser's own
+  takes about 3.4 of its 4 billion instructions, so the optimiser's own
   speed matters too.
 
