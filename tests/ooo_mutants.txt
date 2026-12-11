@@ -316,8 +316,8 @@
 +                          1'b1 &&
 
 == o_group_past_jump: a group does not end at its branch or jump
--                assign open = grp[gk-1].take && !(grp[gk-1].ctl && c_stop) && !s_athead[gk-1];
-+                assign open = grp[gk-1].take && !s_athead[gk-1];
+-                              (f_jmp[gk-1] ? !s_bad[gk-1] : !(grp[gk-1].ctl && c_stop));
++                              (f_jmp[gk-1] ? !s_bad[gk-1] : 1'b1);
 
 == o_group_takes_special: an instruction that must be done at the head is renamed behind others of a group as an ordinary one
 -            assign s_ok[gs]     = !(f_err[gs] || x_illegal || (x_c && x_c_illegal) || x_ecall || x_ebreak ||
@@ -405,7 +405,7 @@
 
 == f_skip_forgotten: after a jump to the upper half of a word the lower half is handed over too
 @rtl_ooo/ooo_fetch.v
--                f2_skip <= restart ? restart_odd : fskip;
+-                f2_skip <= restart ? restart_odd : bhit ? btgt[0] : fskip;
 +                f2_skip <= 1'b0;
 
 == f_killed_answer_used: the answer to a request made before a flush is taken as an instruction of the new path
@@ -835,3 +835,44 @@
 == l2_core_never_asks: the data side offers no read to the second level
 -                .d_look      (dq_valid && !held && (req_who == B_SPEC || req_who == B_RF) && d_plain),
 +                .d_look      (1'b0),
+
+# ------------------------------------------------- the branch target buffer
+# (rtl_ooo/ooo_fetch.v and the core's check of it; docs/OOO.md, "The
+# branch target buffer".)
+
+== bt_unchecked: the core does not check where the fetch unit went by its branch target buffer
+-            assign s_bad[ge] = f_jmp[ge] && f_tgt[32*ge +: 32] != s_exp[32*ge +: 32];
++            assign s_bad[ge] = 1'b0;
+
+== bt_jump_not_checked: ... not behind the group's branch or jump (behind other instructions it does)
+-            assign s_exp[32*ge +: 32] = (s_isctl[ge] && kc == ge && c_tk) ? {id_target[31:1], 1'b0} : seq;
++            assign s_exp[32*ge +: 32] = (s_isctl[ge] && kc == ge) ? f_tgt[32*ge +: 32] : seq;
+
+== bt_cut_in_two: an instruction behind whose first half the fetch unit went elsewhere is handed over, its second half from there
+@rtl_ooo/ooo_fetch.v
+-            if (o_open && o_two && p0[17] && {3'd0, pos} < total) begin
++            if (1'b0) begin
+
+== bt_recut_asks_again: the lookup that starts again at such an instruction follows the buffer again
+@rtl_ooo/ooo_fetch.v
+-                f2_nobtb <= recut;
++                f2_nobtb <= 1'b0;
+
+== bt_stack_behind_call: an instruction renamed in a call's group behind the call remembers the return stack's top before the call
+-                    r_rsp[dt]    <= (c_v && kc <= i[1:0]) ? ras_sp_after : ras_sp;
++                    r_rsp[dt]    <= (c_v && kc == i[1:0]) ? ras_sp_after : ras_sp;
+
+== bt_target_not_queued: the target of a jump the fetch unit followed is not kept for the instructions behind it
+@rtl_ooo/ooo_fetch.v
+-            tq_n <= tq_n + {2'd0, bhit} - jused;
++            tq_n <= tq_n - jused;
+
+== bt_never: the branch target buffer is never followed (costs only time)
+@rtl_ooo/ooo_fetch.v
+-                !(g == 0 && f2_skip && !be[31])) begin
++                !(g == 0 && f2_skip && !be[31]) && 1'b0) begin
+
+== bt_no_counter: an entry is followed until the core says once that the fetch should have gone straight on (costs only time)
+@rtl_ooo/ooo_fetch.v
+-                                                             : (bt_old == 2'd0 ? 2'd0 : bt_old - 2'd1);
++                                                             : 2'd0;
