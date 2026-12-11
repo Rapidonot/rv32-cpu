@@ -107,6 +107,12 @@ module ooo_dcache #(
     // tags: then the later statement below has the line, and the earlier
     // one's word is not marked.)
     wire               both   = f_keep && w_new && f_line == w_line;
+    // A word read from memory that takes the line from another address
+    // in the very cycle a write changes a word of that other address:
+    // the line is the new address's from now on, and the write's data
+    // must not land in it (it would be the new address's word at that
+    // place, with the old address's data). Memory has the write.
+    wire               w_gone = f_keep && f_line == w_line && f_tag != w_tag;
 
     always @(posedge clk) begin
         if (rst || clear) begin
@@ -118,7 +124,7 @@ module ooo_dcache #(
                 dc_wv[{f_line, 3'd0} +: 8] <= (dc_tag[f_line] == f_tag ? dc_wv[{f_line, 3'd0} +: 8] : 8'd0) |
                                               (8'd1 << f_word[2:0]);
             end
-            if (w_en && w_here)
+            if (w_en && w_here && !w_gone)
                 dc_data[w_word[DC_BITS+2:0]] <= (dc_data[w_word[DC_BITS+2:0]] & ~w_bits) | (w_data & w_bits);
             if (w_new) begin
                 dc_data[w_word[DC_BITS+2:0]] <= w_data;

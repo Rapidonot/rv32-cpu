@@ -427,7 +427,7 @@
 
 == d_write_not_seen: a store written to memory leaves the cache's copy of the word as it was
 @rtl_ooo/ooo_dcache.v
--            if (w_en && w_here)
+-            if (w_en && w_here && !w_gone)
 +            if (w_en && w_here && 1'b0)
 
 == d_write_whole_word: a store of some bytes of a cached word replaces all of it
@@ -734,3 +734,10 @@
 == fl_one: one line is refilled at a time
 -    localparam NF = (DC_FILLS < 1) ? 1 : (DC_FILLS > 4) ? 4 : DC_FILLS;
 +    localparam NF = 1;
+# (Twenty-second run.) A fault that was in the data cache since the
+# eighteenth run, found by `rsort` on a branch: tests/directed/ooo_refill.S,
+# part H, is the test for it.
+== d_evicted_write_lands: a write to a word whose line is taken by another address in that cycle is stored under the new address
+@rtl_ooo/ooo_dcache.v
+-            if (w_en && w_here && !w_gone)
++            if (w_en && w_here)
