@@ -4,6 +4,149 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-11 - twenty-third scheduled run: the twenty-second run's branch gated and merged (the data cache's fault is mended on `claude/dev` now; both caches fetch whole lines); the four surviving injected bugs of the fetch unit dealt with, on a branch, not gated; the gate no longer fits in one run
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
+done.** `REQUESTS.md` is empty (nothing was in it). **Nothing has been
+on a board or a monitor.**
+
+Read these first:
+
+**1. `claude/wip-ooo-icpipe` is merged into `claude/dev`.** With it:
+the fix of the data cache's fault (a store landing under another
+address that shares its line; the twenty-second run's entry, item 1),
+the refill of whole lines in both caches, `tests/directed/ooo_refill.S`,
+the budgets and the figures of that entry's table. No design change of
+my own in this run: `rtl_ooo/` on `claude/dev` is that branch's.
+
+**2. The gate: every target of `make check` passed on the merged tree
+(commit `f8a3371`), in three invocations, not one, and there was no
+gate on arrival.** The first invocation
+(`make check`, 15:16 UTC, alone on the machine but for single
+simulations of mine at low priority) passed `lint mutants-apply ooo`
+(all nine parts) `isa-ref isa isa-iverilog directed random coverage
+stall mulslow norvc smode soc-test video-test demo-quick bench
+board-test formal board-gate january-test gpu-test gpu-soc-test` and
+was in `os-check` when the tool stopped it at its limit of two hours
+(item 3); nothing had failed. The second (`make os-check web-test
+linux-boot ...`, 17:16) passed `os-check` and `web-test` and was
+stopped in `linux-boot` by a limit of 45 minutes that I had set
+myself, too short. The third (`make linux-boot board-demo chip
+chip-layout-selftest cc-test cc-rtl`, 18:01 to 18:22) passed all six.
+The tree was the same throughout and nothing else was changed in that
+working copy. I merged first and gated the merge instead of gating
+`claude/dev` as it arrived: there was no time for two gates, and
+`claude/dev` as it arrived had a known fault.
+
+**3. The gate does not fit in a run any more, and this run overran its
+budget to finish it.** On this machine (4 processors) `make check`
+takes about three hours (2h00 to the start of `os-check`, then about 35 minutes to the start of `linux-boot`, then 21 minutes), alone. The tool I start it with stops a
+background command after two hours at most. The run began 15:14 UTC and
+ended about 18:35; the lock was mine the whole time (a run starting at
+18:14 would have found it 3h00 old and stopped). **For the next run:
+start the gate as two or three background commands one after the
+other, each with the longest timeout (`make lint mutants-apply ooo`;
+then `isa-ref` to `gpu-soc-test`; then the rest), never as one.**
+Whether to make the gate shorter is the owner's to say; I have not
+touched what it runs. What takes the time: I have
+only the three figures above, not one per target; the twenty-second run
+measured 1h40 for the targets up to `board-test`.
+
+**4. The four injected bugs that survived the twenty-second run
+(`fp_flushed_word_kept`, `fp_no_room`, `fp_back_to_lookups_early`,
+`s_fp_pmp_newest_word`) are dealt with, on the branch
+`claude/wip-fetch-tests`, NOT gated and not on `claude/dev`.** (On
+`claude/dev` they are as the twenty-second run left them: four
+survivors.)
+
+- `fp_flushed_word_kept`: a hole in the tests. New directed test
+  `tests/directed/ooo_fetch_stale.S`: a store patches an instruction a
+  few words behind itself in the same line of code, FENCE.I, a jump to
+  it. The line is loaded as data first, so that the store goes through
+  the store buffer and FENCE.I retires the cycle after the store's
+  write; the old word, asked of memory just before that write, arrives
+  just after the cache was emptied. **With the bug the test fails**
+  with every answer three cycles late (plain and with wait states) and
+  on the ideal memory with wait states (`FAIL testnum=1`); without it,
+  it passes on both cores. Two layouts I tried first could not fail,
+  and I only saw why from the cycles: the fetch unit does not follow a
+  jump the core has not taken, and a store that waits for its own write
+  at the head lets FENCE.I retire only after every older fetch is
+  answered.
+- `s_fp_pmp_newest_word`: a hole in the gate, not in the tests. Several
+  fetches are under way together only when memory takes its time, and
+  the supervisor build was only ever run on the ideal memory. New
+  target `make ooo-smode-memlat` (in `make ooo`, and tried by the
+  runner for `s_*` bugs): the supervisor build with every answer three
+  cycles late, through the official tests, the directed tests, the
+  random paging programs and all of it with wait states; one minute.
+  **With the bug `pmp_exec`, `rvc_fetch_fault` and `smode_pmp_modes`
+  fail there**; the unchanged core passes all of it.
+- `fp_back_to_lookups_early`: changed nothing as written (a lookup also
+  waits for `pl == 0` by itself). Written again with both conditions;
+  that one fails a directed test at a latency.
+- `fp_no_room`: **not a bug, taken out**, the reason in
+  `tests/ooo_mutants.txt`. A lookup is only sent with 16 parcels or
+  fewer kept, and it and the fill behind it bring at most the rest of
+  one line (16 parcels), so the buffer of 32 cannot overflow whatever
+  the request's own check of room says. Checked: with the term removed
+  and a statement ending the simulation if parcels kept plus parcels on
+  their way exceed 32, the directed tests and 100 random programs pass,
+  with and without wait states, at latencies 3, 9 and 29. **I was wrong
+  twice on the way** (I first thought the term never decided anything:
+  it does, it holds requests back when there would be room, so the
+  fetch unit asks later than it could; and my first overflow check
+  counted the arriving word twice). Relaxing the term might gain a few
+  cycles at a latency; not tried.
+- Through the runner (`--ooo --first -j 1 --match ...`, the unchanged
+  core passing every check first; 36 minutes): **3 of 3 caught**
+  (`fp_flushed_word_kept` and `fp_back_to_lookups_early` by memlat,
+  `s_fp_pmp_newest_word` by smode-memlat). 144 injected bugs on that
+  branch (145 on `claude/dev`).
+- One thing about that runner's run: I merged the random generator's
+  change (item 5) into the same working copy while it was running, so
+  its random checks may have used either generator. The three results
+  above are from the official and directed tests and do not depend on
+  it.
+
+**5. Also on `claude/wip-fetch-tests`, merged there and not gated:**
+`claude/wip-random-alias` (random programs with a second data region 16
+KiB behind the first) and `claude/wip-uart-pause` (`+uart_pause` for
+`tb/tb_soc.v`). Tried by hand with the new generator: the 200 random
+programs and the coverage check pass on the pipeline and on the
+out-of-order core (Verilator, no wait states). Nothing else of the
+gate.
+
+**6. Not done:** the runner over the older injected bugs on the merged
+tree (still open from the twenty-first run), and over `rf_never`,
+`rf_asked_twice`, `rf_overtakes_buffer`; `claude/wip-ooo-fills`
+untouched; the shadow of memory as a check in the testbench not
+started.
+
+### What was done
+
+- `claude/dev`: the merge of `claude/wip-ooo-icpipe` (no other change
+  to the tree), this entry, README status.
+- `claude/wip-fetch-tests` (the merged tree plus):
+  `tests/directed/ooo_fetch_stale.S` (new), `Makefile`
+  (`ooo-smode-memlat`), `scripts/run_mutants.py`,
+  `tests/ooo_mutants.txt`, `docs/OOO.md` ("Injected bugs"), and the two
+  merged branches of item 5.
+- `claude/wip-ooo-gate3` is the merged tree as it was gated; it is
+  behind `claude/dev` now and can be ignored.
+
+### Next
+
+1. **Gate `claude/wip-fetch-tests` (in parts, item 3) and merge it.**
+   It needs the whole gate: the generator changes every random program
+   for every build, and `tb/tb_soc.v` is under every SoC run.
+2. `claude/wip-ooo-fills` through the gate (the twenty-second run's
+   Next, 1b), then the second-level cache.
+3. The shadow of memory as a check in the testbench.
+4. The runner over the injected bugs not run on this tree, alone on the
+   machine.
+5. A branch target buffer; a second load a cycle.
+
 ## 2026-12-11 - twenty-second scheduled run: NOTHING OF IT IS ON `claude/dev` (the gate did not finish; the work is on `claude/wip-ooo-icpipe`): both caches fetch whole lines (`memcpy` with memory at thirty cycles: 139,783 cycles to 35,385); a fault in the data cache that has been on `claude/dev` since the eighteenth run found, and mended on the branch; on branches, not gated: several refills at a time, a store's line fetched, a stride prefetcher, and random programs that would have found the fault
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
