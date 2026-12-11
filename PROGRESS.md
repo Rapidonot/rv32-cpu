@@ -4,13 +4,17 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
-## 2026-12-11 - twenty-fourth scheduled run: `claude/wip-fetch-tests` gated and merged (the fetch unit's four surviving injected bugs are dealt with on `claude/dev` now); on the branch `claude/wip-ooo-l2`, NOT on `claude/dev`: the twenty-second run's fills and prefetcher with tests, and a second-level cache (the kernel tests at thirty cycles of latency: 32,478,122 cycles to 25,288,451)
+## 2026-12-11 - twenty-fourth scheduled run: two branches gated and merged: `claude/wip-fetch-tests` (the fetch unit's four surviving injected bugs dealt with), then `claude/wip-ooo-l2`: the twenty-second run's fills and prefetcher with tests, and a second-level cache (the kernel tests at thirty cycles of latency: 32,478,122 cycles to 25,288,451); two injected bugs survive
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
 done.** `REQUESTS.md` is empty (nothing was in it). **Nothing has been
 on a board or a monitor.**
 
-**(Written at 21:15 UTC while the gate for `claude/wip-ooo-l2`, commit `fa0c94f`, was running in three checkouts; if this paragraph is still here, the run was cut off before it ended and that branch is NOT gated.)**
+**Both merges are on `claude/dev`, each after every target of `make
+check` had passed on the merged tree** (items 2 and 3a). **Two injected
+bugs of the fills survive, four of the newest have not been through the
+runner, and one figure with the second level is worse and unexplained**
+(item 3). The run took 3h20 (19:14 to 22:35 UTC).
 
 Read these first:
 
@@ -44,8 +48,17 @@ that nothing stay unpushed on `claude/dev`; the merge under test was
 therefore on `claude/wip-gate4` until the gate was through. That
 branch is behind `claude/dev` now and can be ignored.)
 
-**3. On the branch `claude/wip-ooo-l2` (which contains
-`claude/wip-ooo-fills`), not on `claude/dev`:**
+**3a. `claude/wip-ooo-l2` (which contains `claude/wip-ooo-fills`) is
+merged too.** Its gate: every target of `make check` passed on commit
+`fa0c94f` (the merge adds one commit that changes only `docs/OOO.md`),
+in three checkouts side by side with nothing else on the machine, 21:14
+to 22:32 UTC (`lint mutants-apply ooo` 78 minutes; `isa-ref` to
+`gpu-soc-test` 42; `os-check` to `cc-rtl` 63, with the Linux image the
+first gate had built in that checkout: `scripts/linux_boot.py` did not
+build it again). A first try at this gate stopped at once in `make
+directed` (the mistake at the end of item 3).
+
+**3. What that merge brought:**
 
 - **The twenty-second run's several refills, store's line and stride
   prefetcher, now with the prefetcher's tests and figures.**
@@ -74,9 +87,9 @@ branch is behind `claude/dev` now and can be ignored.)
   the core *faster* on the SoC's memory (`memcpy` 8,907 to 8,743,
   `vvadd` 1,065 to 996, `rsort` 66,497 to 66,198) and at thirty cycles
   mixed (`memcpy` 21,383 to 20,547; `rsort` 94,613 to 98,049, `median`
-  3,466 to 3,514). No budget on `claude/wip-ooo-fills` sees a loss. On
-  `claude/wip-ooo-l2` the benchmarks at thirty cycles are in the gate
-  with a budget for `rsort` of + 0.5% (`ooo-l2`), which that 3.6%
+  3,466 to 3,514). No budget without a latency sees a loss. The
+  benchmarks at thirty cycles behind the second level are in the gate
+  now with a budget for `rsort` of + 0.5% (`ooo-l2`), which that 3.6%
   would exceed: **not tried through the runner.** Whether
   `OOO_DC_STFILL` should stay on is open; I left it on.
 - **A second-level cache** (`rtl_ooo/ooo_l2.v`, `ooo_l2_side.v`;
@@ -105,7 +118,7 @@ branch is behind `claude/dev` now and can be ignored.)
   testbench so that it asked the cache to answer writes, and the cache
   did**: the cache now never answers a write whatever it is asked
   (`d_hit`), though the core never asks.
-- **A mistake of mine on that branch, found by the gate:** the two new
+- **A mistake of mine, found by the gate:** the two new
   directed tests were 87,449 and 67,142 instructions long, and every
   directed test must end within 100,000 cycles, also on the pipeline
   (`TIMEOUT` in `make directed`). I had only run them on the
@@ -116,10 +129,10 @@ branch is behind `claude/dev` now and can be ignored.)
 
 ### Next
 
-1. **Gate `claude/wip-ooo-l2` (three parts side by side, item 2) and
-   merge it**, then the runner over `fl_no_store_fill`,
-   `fl_store_does_not_wait`, `pf_loads_one_word`, `l2_core_never_asks`
-   and the ten `l2_*` on that tree.
+1. The runner over `fl_no_store_fill`, `fl_store_does_not_wait`,
+   `pf_loads_one_word`, `l2_core_never_asks` and the ten `l2_*`
+   (`--ooo --first --match`), alone on the machine. The first two are
+   survivors until it says otherwise.
 2. Why the smoke boot is slower with the second level; whether
    `OOO_DC_STFILL` stays.
 3. The shadow of memory as a check in the testbench; the runner over
