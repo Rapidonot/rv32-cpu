@@ -40,6 +40,7 @@ module ooo_dcache #(
     input  wire [29:0] l_word,
     output wire        l_hit,
     output wire [31:0] l_data,
+    output wire [7:0]  l_wv,            // the words of its line that are here
     // does the cache have any word of this line (a word address without
     // its last three bits)?
     input  wire [26:0] p_lword,
@@ -78,6 +79,7 @@ module ooo_dcache #(
     wire [DC_BITS-1:0] l_line = l_word[DC_BITS+2:3];
     assign l_hit  = dc_wv[l_word[DC_BITS+2:0]] && dc_tag[l_line] == l_word[29:DC_BITS+3];
     assign l_data = dc_data[l_word[DC_BITS+2:0]];
+    assign l_wv   = dc_tag[l_line] == l_word[29:DC_BITS+3] ? dc_wv[{l_line, 3'd0} +: 8] : 8'd0;
 
     wire [DC_BITS-1:0] p_line = p_lword[DC_BITS-1:0];
     assign p_here = dc_wv[{p_line, 3'd0} +: 8] != 8'd0 && dc_tag[p_line] == p_lword[26:DC_BITS];
