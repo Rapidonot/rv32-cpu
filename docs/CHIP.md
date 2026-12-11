@@ -450,8 +450,8 @@ region's cells from that record at the end.
 | Timing after routing at 50 ns (20 MHz), as the flow reports it | typical: slack +21.78 ns; fast: +28.85 ns; **slow (125 °C, 4.5 V): −1.61 ns, not met** (the worst path is inside the core, from one of its flip-flops through about 45 cells and the bus strip back into it); hold met at all three (+0.36, +1.14, +0.19 ns). But see "The second chip's timing" |
 | Electrical rules (`report_check_types`) | 141 pins over the maximum slew, 2,120 over the fan-out limit of 10, 9 over their load capacitance |
 | Antenna (OpenROAD's check after routing) | 266 nets over the ratios |
-| Design rules, LVS | DRC_LVS_PLACEHOLDER |
-| Routed netlist | ROUTED_PLACEHOLDER |
+| Design rules, LVS | running in the tenth backup run when this was written (PROGRESS.md has the outcome) |
+| Routed netlist | being simulated in the tenth backup run when this was written (PROGRESS.md) |
 
 ### The second chip's timing
 
