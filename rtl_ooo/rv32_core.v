@@ -175,6 +175,17 @@
 `ifndef OOO_PAST_NT
 `define OOO_PAST_NT 1
 `endif
+// 1: a branch target buffer in the fetch unit (rtl_ooo/ooo_fetch.v;
+// docs/OOO.md, "The branch target buffer"): its lookups go on at a jump's
+// target before the jump is decoded, and the group renamed in a cycle
+// goes on behind a jump that was followed to where it is predicted to
+// go. 0: none. OOO_BTB_BITS: 2^n entries.
+`ifndef OOO_BTB
+`define OOO_BTB 1
+`endif
+`ifndef OOO_BTB_BITS
+`define OOO_BTB_BITS 10
+`endif
 
 module rv32_core #(
     parameter [31:0] RESET_PC = 32'h8000_0000,
@@ -237,6 +248,8 @@ module rv32_core #(
     parameter        L2_BITS = `OOO_L2_BITS,
     parameter        L2_LAT = `OOO_L2_LAT,
     parameter        PAST_NT = `OOO_PAST_NT,
+    parameter        BTB = `OOO_BTB,
+    parameter        BTB_BITS = `OOO_BTB_BITS,
     parameter        GH = 64,
     // Where a load may be made before it is known to retire: physical
     // addresses a with (a & SPEC_MASK) == SPEC_BASE. That must be memory:
@@ -454,19 +467,32 @@ module rv32_core #(
     wire [3:0]   f_err2;                // (slot 0's is id_fetch_err2)
     /* verilator lint_on UNUSEDSIGNAL */
     wire [127:0] f_pc, f_raw;
+    // Behind the instruction in this slot the fetch unit went elsewhere
+    // by itself (its branch target buffer), to f_tgt.
+    wire [3:0]   f_jmp;
+    wire [127:0] f_tgt;
+    wire         f_redirect;            // the fetch unit is sent elsewhere behind the group
+    wire [31:0]  f_redirect_pc;
+    wire         bt_u, bt_set;          // what its branch target buffer is told
+    wire [31:0]  bt_key;
     wire [2:0]   nd;                    // how many of them are renamed in this cycle
     generate
         if (OWN_FETCH != 0) begin : own_fetch
             // Four are cut from the buffer; the core takes the first.
-            ooo_fetch #(.RESET_PC(RESET_PC), .RVC(RVC), .FW(4), .IC_BITS(IC_BITS), .PIPE(IC_PIPE)) fetch (
+            ooo_fetch #(.RESET_PC(RESET_PC), .RVC(RVC), .FW(4), .IC_BITS(IC_BITS), .PIPE(IC_PIPE),
+                        .BTB(BTB), .BTB_BITS(BTB_BITS)) fetch (
                 .clk         (clk),
                 .rst         (rst),
                 .flush       (f_flush),
                 .hold        (flush),
                 .flush_pc    (f_flush_pc),
-                .redirect    (id_pred),
-                .redirect_pc (id_target),
+                .redirect    (f_redirect),
+                .redirect_pc (f_redirect_pc),
                 .take        (nd),
+                .bt_u        (bt_u),
+                .bt_set      (bt_set),
+                .bt_key      (bt_key),
+                .bt_tgt      (id_target),
                 .ic_clear    (ic_clear),
                 .priv        (priv),
                 .req_valid   (fq_valid),
@@ -481,7 +507,9 @@ module rv32_core #(
                 .out_pc      (f_pc),
                 .out_insn    (f_raw),
                 .out_err     (f_err),
-                .out_err2    (f_err2)
+                .out_err2    (f_err2),
+                .out_jmp     (f_jmp),
+                .out_tgt     (f_tgt)
             );
             assign if_valid      = f_valid[0];
             assign id_pc         = f_pc[31:0];
@@ -495,6 +523,8 @@ module rv32_core #(
             assign f_raw   = {96'd0, id_raw};
             assign f_err   = {3'd0, id_fetch_err};
             assign f_err2  = {3'd0, id_fetch_err2};
+            assign f_jmp   = 4'd0;
+            assign f_tgt   = 128'd0;
         rv32_fetch #(.RESET_PC(RESET_PC), .RVC(RVC)) fetch (
             .clk       (clk),
             .rst       (rst),
@@ -517,7 +547,7 @@ module rv32_core #(
             .out_err2  (id_fetch_err2)
         );
             /* verilator lint_off UNUSEDSIGNAL */
-            wire unused_f = &{1'b0, ic_clear, 1'b0};
+            wire unused_f = &{1'b0, ic_clear, f_redirect, f_redirect_pc, bt_u, bt_set, bt_key, 1'b0};
             /* verilator lint_on UNUSEDSIGNAL */
         end
     endgenerate
@@ -727,12 +757,20 @@ module rv32_core #(
     wire [RAS_BITS-1:0] ras_top = ras_sp - {{(RAS_BITS-1){1'b0}}, 1'b1};
     wire       id_ret_ok  = id_pop && ras_v[ras_top];
     wire       id_ind_ok  = (BP_IND != 0) && c_v && c_jalr && !id_pop && bp_ind_hit;
+    // The same for slot kc whether or not the group takes it (c_v):
+    // what decides how far the group goes may not depend on c_v.
+    wire       c_pop      = (BPRED != 0) && (BP_RAS != 0) && c_jalr && id_rs1_link &&
+                            !(id_rd_link && c_rd == c_rs1);
+    wire       c_ret_ok   = c_pop && ras_v[ras_top];
+    wire       c_ind_ok   = (BP_IND != 0) && c_jalr && !c_pop && bp_ind_hit;
     // The direction of a branch: the tables', if they know it; else
     // backward taken, as in the pipeline.
     wire       id_dir     = ((BP_TAGE != 0) && bp_known) ? bp_taken : c_imm[31];
     assign     id_pred    = (BPRED != 0) && c_v &&
                             (c_jal || (c_branch && id_dir) || id_ret_ok || id_ind_ok);
-    assign     id_target  = id_ret_ok ? ras[ras_top] : id_ind_ok ? bp_ind_target : c_pc + c_imm;
+    assign     id_target  = c_ret_ok ? ras[ras_top] : c_ind_ok ? bp_ind_target : c_pc + c_imm;
+    // Slot kc is predicted to go to id_target (else: straight on).
+    wire       c_tk       = (BPRED != 0) && (c_jal || (c_branch && id_dir) || c_ret_ok || c_ind_ok);
     // Nothing is renamed behind slot kc in this cycle: a jump, or a
     // branch predicted taken. (Not from c_v, which depends on this.)
     wire       c_stop     = (PAST_NT == 0) || (BPRED == 0) || c_jal || c_jalr || (c_branch && id_dir);
@@ -865,6 +903,35 @@ module rv32_core #(
     // instruction that is done at the head (always slot 0, alone).
     wire [PB:0] fl_free = fl_tail - fl_head;
     wire [3:0]  go;
+    // ---- the fetch unit's own jumps (docs/OOO.md, "The branch target
+    // buffer"). s_exp: where the fetch should be behind the slot's
+    // instruction: where slot kc is predicted to go, straight on for all
+    // others. s_bad: the fetch unit went elsewhere behind it, and not
+    // there. Such a slot is the group's last, and the fetch unit is
+    // redirected to s_exp, as it is behind a jump predicted taken that it
+    // did not follow at all.
+    wire [127:0] s_exp;
+    wire [3:0]   s_bad;
+    genvar ge;
+    generate
+        for (ge = 0; ge < 4; ge = ge + 1) begin : exp
+            wire [31:0] seq = f_pc[32*ge +: 32] + (s_c[ge] ? 32'd2 : 32'd4);
+            assign s_exp[32*ge +: 32] = (s_isctl[ge] && kc == ge && c_tk) ? {id_target[31:1], 1'b0} : seq;
+            assign s_bad[ge] = f_jmp[ge] && f_tgt[32*ge +: 32] != s_exp[32*ge +: 32];
+        end
+    endgenerate
+    wire [3:0]  go_bad   = go & s_bad;
+    wire        any_bad  = |go_bad;
+    wire [1:0]  kb       = go_bad[0] ? 2'd0 : go_bad[1] ? 2'd1 : go_bad[2] ? 2'd2 : 2'd3;
+    wire        id_plain = id_pred && !f_jmp[kc];   // predicted taken, and the fetch unit went straight on
+    assign f_redirect    = any_bad || id_plain;
+    assign f_redirect_pc = any_bad ? s_exp[{kb, 5'd0} +: 32] : id_target;
+    // The buffer learns where the fetch should have gone: the target, or
+    // that there is none.
+    wire [1:0]  ku       = any_bad ? kb : kc;
+    assign bt_u   = any_bad || c_v;
+    assign bt_set = any_bad ? (s_isctl[kb] && kc == kb && c_tk) : c_tk;
+    assign bt_key = f_pc[{ku, 5'd0} +: 32] + (s_c[ku] ? 32'd0 : 32'd2);
     wire [2:0]  g_dst;                  // registers the group takes
     // (Slot after slot in continuous assignments, like the renaming
     // below and for the same reason.)
@@ -882,8 +949,12 @@ module rv32_core #(
                 assign dst  = 3'd0;
                 assign iq   = 3'd0;
             end else begin : later
-                // (Not behind a jump or a branch predicted taken.)
-                assign open = grp[gk-1].take && !(grp[gk-1].ctl && c_stop) && !s_athead[gk-1];
+                // (Not behind a jump or a branch predicted taken, unless
+                // the fetch unit went where it is predicted to go; and
+                // not behind anything after which the fetch unit went
+                // somewhere the instruction does not go.)
+                assign open = grp[gk-1].take && !s_athead[gk-1] &&
+                              (f_jmp[gk-1] ? !s_bad[gk-1] : !(grp[gk-1].ctl && c_stop));
                 assign n    = grp[gk-1].n   + {2'd0, grp[gk-1].take};
                 assign dst  = grp[gk-1].dst + {2'd0, grp[gk-1].take && s_dest[gk-1]};
                 assign iq   = grp[gk-1].iq  + {2'd0, grp[gk-1].take && !s_athead[gk-1]};
@@ -2484,7 +2555,8 @@ module rv32_core #(
                     r_pnpc[dt]   <= (c_v && kc == i[1:0] && id_pred) ? {id_target[31:1], 1'b0}
                                                                      : f_pc[32*i +: 32] + (s_c[i] ? 32'd2 : 32'd4);
                     r_ghr[dt]    <= ghr;
-                    r_rsp[dt]    <= (c_v && kc == i[1:0]) ? ras_sp_after : ras_sp;
+                    // (kc or, with the branch target buffer, behind it.)
+                    r_rsp[dt]    <= (c_v && kc <= i[1:0]) ? ras_sp_after : ras_sp;
                     r_ret[dt]    <= c_v && kc == i[1:0] && id_pop;
                     r_misp[dt]   <= 1'b0;
                     r_trap[dt]   <= (i == 0) && id_trap;
