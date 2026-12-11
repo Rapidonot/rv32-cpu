@@ -9,7 +9,9 @@
                             schematic (chip_lvs.py)
     chip_layout.py check    only the steps after OpenROAD (GDS, DRC, LVS)
     chip_layout.py sta --period NS
-                            the routed layout's timing at another clock
+                            the routed layout's timing (asic/sta.tcl, a
+                            fresh session; `run` does this at the layout's
+                            own clock for its figures)
     chip_layout.py pictures the two pictures of docs/CHIP.md into docs/, from
                             the GDS that `run` left (make chip-pictures)
     chip_layout.py report   build/chip_layout/report.txt from what `run` and
@@ -78,6 +80,9 @@ def run(a):
     for line in text.splitlines():
         if line.startswith("chip-layout: =="):
             print("  " + line)
+    # The timing figures come from a fresh session (asic/sta.tcl explains
+    # why the routing session's own are not used).
+    sta(argparse.Namespace(period=PERIOD))
     check(a)
 
 
@@ -91,7 +96,8 @@ def sta(a):
     r = subprocess.run([str(OPENROAD), "-exit", "-no_init", str(ROOT / "asic/sta.tcl")],
                        cwd=OUT, env=env, capture_output=True, text=True)
     lines = [l for l in r.stdout.splitlines() if l.startswith("chip-sta:")]
-    if r.returncode != 0 or len(lines) != 6:
+    unann = re.findall(r"Found (\d+) unannotated drivers", r.stdout)
+    if r.returncode != 0 or len(lines) != 6 or unann != ["0"]:
         print(r.stdout[-3000:], r.stderr[-2000:])
         sys.exit(f"chip_layout: the timing run failed (exit {r.returncode})")
     out = [f"Timing of {OUT.name} (built for {PERIOD:g} ns) at {a.period:g} ns ({1000 / a.period:.2f} MHz), "
@@ -222,13 +228,9 @@ def report(a):
     lines.append(f"Instances: {len(comps)}, of which {len(comps) - phys} logic cells "
                  f"(buffers and antenna diodes included) and {phys} taps, end caps and fillers")
     lines.append(f"Clock: designed for {PERIOD:.0f} ns ({1000 / PERIOD:.0f} MHz)")
-    for c, what in (("tt", "typical (25 C, 5.0 V)"), ("ss", "slow (125 C, 4.5 V)"),
-                    ("ff", "fast (-40 C, 5.5 V)")):
-        wns = float(grab(rf"^chip-layout: wns {c} (\S+)", text, "nan"))
-        fmax = 1000 / (PERIOD - wns) if wns == wns else float("nan")
-        hold = grab(rf"^chip-layout: hold_wns {c} (\S+)", text)
-        lines.append(f"Timing after routing, {what}: worst setup slack {wns:.2f} ns, "
-                     f"at most {fmax:.1f} MHz; worst hold slack {hold} ns")
+    stafile = OUT / f"sta_{PERIOD:g}.txt"
+    lines += ["Timing after routing (a fresh OpenROAD session on the routed design and its SPEF, asic/sta.tcl):"]
+    lines += stafile.read_text().splitlines()[1:] if stafile.exists() else ["  not run (chip_layout.py sta)"]
     drv, sec = {}, None
     for line in (OUT / "drv.rpt").read_text().splitlines():
         if line.startswith("max "):

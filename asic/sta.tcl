@@ -7,12 +7,15 @@
 #
 # Environment: PDK, OUT, PERIOD (ns).
 #
-# NOT YET TRUSTED (tenth backup run, docs/CHIP.md "The second chip's
-# timing"): on the second chip's layout at 50 ns it gives a slow-corner
-# slack of -19.07 ns where the flow's own report, made in the session that
-# routed it with the same SPEF read the same way, gave -1.61 ns (and an
-# extraction in memory instead of reading the SPEF, +6.65 ns). Until the
-# difference is explained no figure from here goes into the README.
+# These are the layout's timing figures (since the eleventh backup run,
+# docs/CHIP.md "Timing after routing: the flow's own figures were wrong").
+# In the session that routed the design, asic/layout.tcl's figures mixed in
+# the estimates from before routing: once estimate_parasitics has run, this
+# OpenROAD's read_spef -corner changes only the last corner read (shown on
+# the first chip: tt and ss stayed exactly at the estimate's values). In a
+# fresh session every driver is annotated from the SPEF at every corner
+# (report_parasitic_annotation: 0 unannotated), so scripts/chip_layout.py
+# takes its figures from here.
 
 set pdk  $::env(PDK)
 set out  $::env(OUT)
@@ -38,6 +41,7 @@ set_propagated_clock [all_clocks]
 foreach c {tt ss ff} {
     read_spef -corner $c $out/chip.spef
 }
+report_parasitic_annotation
 report_checks -path_delay max -corner ss -digits 3 > $out/sta_ss_$period.rpt
 foreach c {tt ss ff} {
     puts "chip-sta: wns $c [sta::format_time [sta::worst_slack_corner [sta::find_corner $c] max] 3]"

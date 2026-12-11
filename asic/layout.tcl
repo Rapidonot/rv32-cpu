@@ -167,9 +167,14 @@ report_checks -path_delay max -corner tt -format full_clock_expanded -digits 3 >
 report_checks -path_delay max -corner ss -digits 3 > $out/timing_ss.rpt
 report_checks -path_delay max -corner ff -digits 3 > $out/timing_ff.rpt
 report_checks -path_delay min -corner ff -digits 3 > $out/hold_ff.rpt
+# NOT the layout's timing figures: in this session the estimates made
+# before routing are still in force for all but the last corner whose SPEF
+# was read (asic/sta.tcl says how this was found), so these are kept only
+# for comparison, under another name; scripts/chip_layout.py times the
+# routed design again in a fresh session (asic/sta.tcl) for its figures.
 foreach c {tt ss ff} {
-    puts "chip-layout: wns $c [sta::format_time [sta::worst_slack_corner [sta::find_corner $c] max] 3]"
-    puts "chip-layout: hold_wns $c [sta::format_time [sta::worst_slack_corner [sta::find_corner $c] min] 3]"
+    puts "chip-layout: insession_wns $c [sta::format_time [sta::worst_slack_corner [sta::find_corner $c] max] 3]"
+    puts "chip-layout: insession_hold_wns $c [sta::format_time [sta::worst_slack_corner [sta::find_corner $c] min] 3]"
 }
 report_check_types -max_slew -max_capacitance -max_fanout -violators > $out/drv.rpt
 report_clock_skew > $out/skew.rpt
