@@ -536,6 +536,111 @@ halves to lines nothing has touched, behind a divide and not, and to a
 line where no memory is; a load on a mispredicted path whose line the
 right path stores into). Ten injected bugs (`fl_*`), **not yet run**.
 
+### The prefetcher
+
+*(Twenty-second run, on a branch and without tests; its tests, injected
+bugs and figures are the twenty-fourth run's. `OOO_DC_PF`, 1; 0: none.)*
+
+A stride prefetcher at the memory port. A table of sixteen entries, by
+the address of the instruction (bits 4:1, the next ten as a tag), holds
+where that instruction's last access was, the step from the one before
+and how often the step has repeated (counted to three). An access that
+makes the same step again, for the second time at least, has the line
+**sixteen steps ahead** (`OOO_DC_PF_SHIFT`, 4) fetched, if
+
+- the address ahead is in the same page as the access. It is a virtual
+  address that nothing has translated; the line fetched is the one at
+  its place in the *physical* page of the access. Nothing is ever
+  fetched from another page, so a prefetch cannot read where no memory
+  is or where a device is, if the access itself did not;
+- the cache has nothing of that line and it is not on its way;
+- two fill buffers are free: one is always left for a load that misses.
+
+What it starts is an ordinary refill ("Several refills at a time") that
+nobody waits for: its reads come last on the bus, behind the store
+buffer's writes, the reads somebody waits for and the lines begun for
+loads; a load that then wants a word of it is set aside as for any line
+on its way, and the buffer is moved up in the order. Stores train it as
+loads do (a walk of stores has one word of the line ahead fetched: that
+shows the line is memory, which is what lets the store go into the
+store buffer when it retires). Only accesses of one word to plain
+memory train it; an access that waits at the port is seen every cycle
+and counted once.
+
+How far ahead (twenty-fourth run; `-DOOO_DC_PF_SHIFT=3` to `6`, cycles;
+sixteen steps is what the twenty-second run chose and what is built):
+
+| steps ahead | `memcpy`, memory after 1 cycle | `vvadd` | `rsort` | `qsort` | `memcpy`, after 30 cycles | `vvadd` | `rsort` | `qsort` | `median` |
+|---|---|---|---|---|---|---|---|---|---|
+| 8 | 8,938 | 1,053 | 66,238 | 71,438 | 20,499 | 2,342 | 93,085 | 75,156 | 3,493 |
+| 16 | 8,907 | 1,065 | 66,497 | 71,460 | 21,383 | 2,327 | 94,613 | 73,940 | 3,466 |
+| 32 | 9,584 | 1,042 | 66,627 | 71,473 | 21,266 | 2,546 | 95,826 | 74,047 | 3,515 |
+| 64 | 10,039 | 1,046 | 66,662 | 71,537 | 21,993 | 2,532 | 96,474 | 74,673 | 3,666 |
+
+No distance is better everywhere: eight steps are a little better for
+`memcpy` and `rsort` at thirty cycles and worse for `qsort`; 32 and
+64 are worse on the ideal memory. Sixteen is kept. What the table does
+say is that the distance is not what holds `memcpy` at thirty cycles
+(21,383 cycles against 8,907 on the ideal memory): not looked into
+further. A table by more address bits, or more entries, was not tried.
+
+Figures (`make ooo-bench` for the first two columns of each kind, `make
+ooo-bench-lat LAT=9` and `LAT=29` for the others; simulation, cycles;
+the memory model as before, no second level). "Before" is the tree
+with one refill at a time and no prefetcher ("The refill of a line");
+"now" has several refills, a store's line fetched, and the prefetcher:
+
+| the memory answers after | Dhrystone, cycles a run | DMIPS/MHz | CoreMark, cycles an iteration | per MHz |
+|---|---|---|---|---|
+| 1 cycle (the SoC's memory) | 176.8 | 3.220 | 175,725 | 5.691 |
+| 4 cycles | 177.0 | 3.216 | 175,729 | 5.691 |
+| 10 cycles | 177.7 | 3.203 | 175,741 | 5.690 |
+| 30 cycles | 180.2 | 3.158 | 175,825 | 5.687 |
+
+| cycles, the memory answering after | 1 cycle, before | now | 4, before | now | 10, before | now | 30, before | now | 30, now without the prefetcher |
+|---|---|---|---|---|---|---|---|---|---|
+| `median` | 2,508 | 2,484 | 2,664 | 2,512 | 3,037 | 2,590 | 5,050 | 3,466 | 5,012 |
+| `multiply` | 8,223 | 8,204 | 8,271 | 8,225 | 8,386 | 8,259 | 9,235 | 8,478 | 9,207 |
+| `qsort` | 72,091 | 71,460 | 72,938 | 71,555 | 74,812 | 71,845 | 81,877 | 73,940 | 80,205 |
+| `rsort` | 66,281 | 66,497 | 69,152 | 67,715 | 76,755 | 71,685 | 109,090 | 94,613 | 97,479 |
+| `towers` | 2,844 | 2,844 | 2,946 | 2,946 | 3,257 | 3,257 | 4,593 | 4,594 | 4,594 |
+| `vvadd` | 1,049 | 1,065 | 1,249 | 1,097 | 1,979 | 1,189 | 5,019 | 2,327 | 2,770 |
+| `memcpy` | 9,577 | 8,907 | 10,604 | 8,939 | 15,165 | 9,703 | 35,385 | 21,383 | 25,602 |
+| `spmv` | 507,652 | 507,635 | 512,996 | 511,619 | 522,468 | 520,405 | 559,655 | 552,870 | 552,870 |
+| `calls` | 173,183 | 173,183 | 173,205 | 173,205 | 173,299 | 173,299 | 173,762 | 173,756 | 173,756 |
+| `returns` | 165,824 | 165,822 | 165,852 | 165,847 | 165,921 | 165,922 | 166,210 | 166,213 | 166,213 |
+
+The last column is this tree with `-DOOO_DC_PF=0`. **Two figures are
+worse than before on the ideal memory**: `vvadd` (1,049 to 1,065) and
+`rsort` (66,281 to 66,497); both stay inside their budgets, which were
+not raised. And without the prefetcher this tree is slower at `memcpy`
+on the ideal memory than the tree before it (12,068 cycles against
+9,577): the order in which the fill buffers ask was changed with the
+prefetcher (a buffer somebody waits for asks first), and that order
+without the prefetcher's lines is the slow one "Several refills at a
+time" describes. The budgets (`tests/perf_budget.txt`) are lowered to
+these figures + 2% where the core got faster.
+
+Tests: `tests/directed/ooo_prefetch.S` (walks of loads, of stores and
+of copies in steps of 1 to 1024 bytes, up and down; walks with a store
+in every round to the line 15, 16 or 17 steps ahead, in front of the
+load and behind it; down to the first word of memory; steps that
+change, and two instructions sharing an entry) and
+`tests/directed/smode_prefetch.S` (machine mode with MPRV over eight
+virtual pages that are eight physical pages in another order). Three
+injected bugs (`pf_never`, `pf_loads_one_word`, `s_pf_virtual_page`):
+PF_MUTANTS
+
+Two things that look like bugs and are not, so that nobody injects
+them: leaving out the test of the page while the line is still put
+together from the access's physical page fetches a line of that same
+page that nobody asked for (time, not correctness); and leaving the
+word a store writes in the cycle the prefetch begins in the list of
+words to fetch changes nothing, because a store that goes into the
+store buffer needs a word of its line in the cache or on its way, and
+the prefetcher starts on neither kind of line, while a store that goes
+to the bus is there before the refill's reads.
+
 ## Branch prediction
 
 Roadmap X4's first step (sixteenth run). Predictions are made where the
