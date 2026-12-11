@@ -165,7 +165,9 @@ def main():
             checks = CHECKS + [("mulslow", "mulslow"), ("norvc", "norvc"), ("smode", "smode-verilator"),
                                ("rob64", "ooo-rob64"), ("late", "ooo-late"), ("memlat", "ooo-memlat"), ("bench", "ooo-bench"), ("soc", "soc-test")]
             if m["name"].startswith("s_"):
-                checks = [("smode", "smode-verilator")]
+                # ... and with a memory that takes its time: only then are
+                # several fetches under way together (Makefile).
+                checks = [("smode", "smode-verilator"), ("smode-memlat", "ooo-smode-memlat")]
         if a.os:
             checks = [("os", "os-verilator")]
         if a.lua:

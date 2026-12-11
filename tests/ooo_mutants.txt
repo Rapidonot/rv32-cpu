@@ -669,13 +669,25 @@
 -            if (flush || ic_clear)
 +            if (1'b0)
 
-== fp_no_room: a request is made without room in the buffer for the answers of those before it
-@rtl_ooo/ooo_fetch.v
--    assign req_valid = !rst && filling && fill_more && !restart && idle && left + {2'd0, pl, 1'b0} <= 7'd28;
-+    assign req_valid = !rst && filling && fill_more && !restart && idle && left <= 7'd28;
+# (fp_no_room, "a request is made without room in the buffer for the
+# answers of those before it", is taken out: it was not a bug. It dropped
+# the `+ {2'd0, pl, 1'b0}` from req_valid in ooo_fetch.v. A lookup is only
+# sent with 16 parcels or fewer kept, and what it finds and the requests
+# that follow its miss bring at most the rest of one line, 16 parcels: the
+# buffer of 32 cannot overflow whatever req_valid says about room. That
+# term is caution, and it makes the unit ask later than it could. Checked
+# with it removed and a statement that ends the simulation if parcels
+# kept plus parcels on their way exceed 32: the directed tests and 100
+# random programs, with and without wait states, every answer 3, 9 and
+# 29 cycles late, all pass and it never fires.)
 
+# (As first written this changed only the second fragment and nothing
+# happened: a lookup also waits for `pl == 4'd0` by itself, so leaving the
+# state early sent none. Both together are what the name says.)
 == fp_back_to_lookups_early: the fetch unit returns to lookups at an answer while later ones of the line are still to come
 @rtl_ooo/ooo_fetch.v
+-    wire        lookups = !filling && !miss && pl == 4'd0;
++    wire        lookups = !filling && !miss;
 -                if (!pending_kill && !fill_more && pl == 4'd1)
 +                if (!pending_kill && !fill_more)
 
