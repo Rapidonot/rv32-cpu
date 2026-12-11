@@ -80,25 +80,25 @@ TEST_BEGIN
 
         li   s2, 0
         li   s0, VA
-        WALK lw, 32, 600                // over five page boundaries
-        WALK lw, -64, 250
-        WALK lw, 4, 1500
-        WALK lbu, 100, 150
-        WALK lw, -256, 60
+        WALK lw, 32, 150                // over a page boundary
+        WALK lw, -64, 60
+        WALK lw, 4, 200
+        WALK lbu, 100, 60               // and another
+        WALK lw, -256, 30
         li   s0, VA
-        FILL sw, 32, 400
-        FILL sb, 3, 1000
-        FILL sw, 64, 200
-        FILL sh, -34, 500
+        FILL sw, 32, 100
+        FILL sb, 3, 150
+        FILL sw, 64, 60                 // and a third
+        FILL sh, -34, 80
         li   s0, VA
-        WALK lw, 4, 7000
-        WALK lw, -32, 800
-        WALK lw, 96, 250
+        WALK lw, 32, 300
+        WALK lw, -32, 100
+        WALK lw, 96, 60
 
         csrc mstatus, s5
         // The same words under their physical addresses.
         la   s0, pages
-        WALK lw, 28, 1100
+        WALK lw, 28, 200
         PASS_END
 
 TEST_DATA

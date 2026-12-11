@@ -22,6 +22,8 @@
 //      instructions that share the table's entry.
 // Every load's value is in the retire trace, which is compared with the
 // reference model's. (For the pipeline these are more loads and stores.)
+// About 16,000 instructions: every directed test must end within
+// 100,000 cycles on the pipeline with wait states too.
 #include "directed.h"
 
 // \n accesses by one instruction, \step bytes apart, from s0.
@@ -55,10 +57,11 @@
         bnez s1, 1b
 .endm
 
-// ---- D: the store is to word \k of the line \d steps of 32 ahead.
+// ---- D: the store is to word \k of the line \d steps of 32 ahead;
+// the load reads that word of its own line, stored \d rounds before.
 .macro RACE_BEHIND d, k, st, n
         li   s1, \n
-1:      lw   t0, 0(s0)
+1:      lw   t0, 4*\k(s0)
         add  s2, s2, t0
         \st  s1, 32*\d+4*\k(s0)
         addi s0, s0, 32
@@ -79,7 +82,7 @@
         .endr
         addi t1, t1, -142
         add  t1, t1, s0
-        lw   t0, 0(t1)
+        lw   t0, 4*\k(t1)
         add  s2, s2, t0
         addi s0, s0, 32
         addi s1, s1, -1
@@ -92,83 +95,79 @@ TEST_BEGIN
 
         // ---- A
         la   s0, area
-        WALK lw, 4, 200
-        WALK lw, 12, 100
-        WALK lw, 32, 100
-        WALK lhu, 36, 60
-        WALK lw, 64, 80
-        WALK lbu, 100, 60
-        WALK lw, 256, 40
-        WALK lw, 1024, 12
-        WALK lw, -32, 100
-        WALK lw, -4, 100
-        WALK lb, -68, 60
-        WALK lw, -512, 20
+        WALK lw, 4, 40
+        WALK lw, 12, 30
+        WALK lw, 32, 40
+        WALK lhu, 36, 20
+        WALK lw, 64, 30
+        WALK lbu, 100, 20
+        WALK lw, 256, 20
+        WALK lw, 1024, 10
+        WALK lw, -32, 40
+        WALK lw, -4, 30
+        WALK lb, -68, 20
+        WALK lw, -512, 10
 
         // ---- B
         la   s0, area2
-        FILL sw, 4, 150
-        FILL sw, 32, 100
-        FILL sh, 6, 100
-        FILL sb, 1, 100
-        FILL sw, 96, 60
-        FILL sw, -32, 80
-        FILL sb, -9, 100
+        FILL sw, 4, 50
+        FILL sw, 32, 40
+        FILL sh, 6, 30
+        FILL sb, 1, 40
+        FILL sw, 96, 20
+        FILL sw, -32, 30
+        FILL sb, -9, 30
         la   s0, area2
-        WALK lw, 4, 2500
+        WALK lw, 4, 300
         la   s0, area2
-        WALK lw, 32, 320
+        WALK lw, 32, 100
 
         // ---- C
         la   s0, area
         la   s3, area3
-        COPY 4, 4, 300
-        COPY 32, 4, 100
-        COPY 4, 32, 100
-        COPY 64, 64, 60
-        COPY -32, 32, 100
-        COPY 32, -32, 100
+        COPY 4, 4, 60
+        COPY 32, 4, 30
+        COPY 4, 32, 30
+        COPY 64, 64, 20
+        COPY -32, 32, 30
+        COPY 32, -32, 30
         la   s0, area3
-        WALK lw, 4, 2000
+        WALK lw, 4, 250
         la   s0, area3
-        WALK lw, 28, 500
+        WALK lw, 28, 100
 
-        // ---- D
+        // ---- D (every round on lines nothing has touched but its own
+        // stores, 15 to 17 rounds before)
+        la   s0, area4
         .irp d, 15, 16, 17
-        la   s0, area                   // the cache's lines taken by others
-        WALK lw, 32, 512
-        la   s0, area4
         .irp k, 0, 3, 7
-        RACE_BEHIND \d, \k, sw, 40
+        RACE_BEHIND \d, \k, sw, 12
         .endr
-        RACE_BEHIND \d, 5, sb, 40
-        .irp j, 0, 1, 2, 3, 5, 8
-        RACE_AHEAD \d, 2, sw, \j, 24
-        RACE_AHEAD \d, 6, sh, \j, 24
+        RACE_BEHIND \d, 5, sb, 12
+        .irp j, 0, 2, 5
+        RACE_AHEAD \d, 2, sw, \j, 12
+        RACE_AHEAD \d, 6, sh, \j, 12
         .endr
         .endr
         la   s0, area4
-        WALK lw, 4, 3700
-        WALK lw, -32, 300
+        WALK lw, 4, 400
 
         // ---- E
-        li   s0, 0x80000000 + 64 * 60
-        WALK lw, -64, 61                // the last is the first word of memory
-        li   s0, 0x80000000 + 4 * 300
-        WALK lw, -4, 301
-        li   s0, 0x80000000 + 100 * 30
-        WALK lbu, -100, 31
-        li   s0, 0x80000000 + 32 * 80
-        WALK lw, -32, 81
-        // (Stores there would overwrite the program; a store's walk down
-        // to the first word of the data instead.)
+        li   s0, 0x80000000 + 64 * 39
+        WALK lw, -64, 40                // the last is the first word of memory
+        li   s0, 0x80000000 + 4 * 99
+        WALK lw, -4, 100
+        li   s0, 0x80000000 + 100 * 19
+        WALK lbu, -100, 20
+        li   s0, 0x80000000 + 32 * 39
+        WALK lw, -32, 40
         la   s0, area
         addi s0, s0, 1024
-        WALK lw, -32, 33
+        WALK lw, -32, 33                // and down to the first word of the data
 
         // ---- F
         la   s0, area
-        li   s3, 30
+        li   s3, 12
 2:      WALK lw, 32, 3
         WALK lw, -64, 1
         WALK lw, 96, 4
@@ -179,9 +178,8 @@ TEST_BEGIN
         // entries by the address's low bits, and these two share one.
         la   s0, area
         la   s3, area3
-        addi s3, s3, 2047
-        addi s3, s3, 1                  // 200 steps of 8 down from here
-        li   s1, 200
+        addi s3, s3, 1024               // 60 steps of 8 down from here
+        li   s1, 60
         .option push
         .option norvc
         .balign 4
