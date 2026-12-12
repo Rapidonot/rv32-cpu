@@ -4,6 +4,194 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-12 - thirtieth scheduled run: `make ooo-where` says where the out-of-order core's cycles go (counters in the testbench, on `claude/dev`); it named stores retiring one a cycle, and a second store a cycle was built: `rsort` 11.3% fewer cycles, Dhrystone 0.6% (3.627 DMIPS/MHz to 3.650), `memcpy` up to 1.0% worse with a memory that answers late; **on the branch `claude/wip-ooo-st2`, NOT merged: it has not been through the whole gate**; sixteen injected bugs tried by hand, all caught, five of them only after the new test was rewritten; the gate on arrival was run in five pieces beside all of that: every target passed
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
+done.** `REQUESTS.md` is empty (nothing was in it). **Nothing has been
+on a board or a monitor.** `claude/dev` is the tree the twenty-ninth
+run left plus `make ooo-where` (a tool: two files, a target, and an
+`ifdef` in `tb/tb_soc.v` that nothing in the gate defines), this entry
+and the README's status block: **no design change reached `claude/dev`
+in this run.**
+
+Read these first:
+
+**1. The gate on arrival.** **Every target of `make check` passed on
+`claude/dev` as it arrived** (commit `4097034`: the twenty-ninth run's
+tree with this run's lock on it), in five invocations side by side in
+five checkouts of that commit (`git worktree`), each with an empty
+build directory but for `build/formal` copied and `build/fpga-venv`
+linked in, as the last run did. All started at 15:16:48 UTC.
+- `make lint mutants-apply`, then `make ooo`'s `isa isa-iverilog
+  directed random coverage stall` and `mulslow norvc`: **passed**,
+  16:13.
+- `make ooo`'s `smode`: **passed**, 16:50.
+- The rest of `make ooo`, one target after the other (`ooo-rob64
+  ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-memlat ooo-smode-memlat
+  ooo-l2 soc-test ooo-bench ooo-os`): **passed**, 17:11.
+- `isa-ref isa isa-iverilog directed random coverage stall mulslow
+  norvc smode soc-test video-test demo-quick bench board-test formal
+  board-gate january-test gpu-test gpu-soc-test`: **passed**, 17:13.
+- `os-check web-test linux-boot board-demo chip chip-layout-selftest
+  cc-test cc-rtl`: **passed**, 17:39. Linux on the pipeline: booted to
+  the shell, 20 lines typed, powered off, 177,474,670 clock cycles
+  (the last runs' figure).
+
+**It was not alone on the machine**, against the last run's advice:
+everything else in this entry was built and run beside it, at the
+lowest priority (`nice -n 19`), from 15:20 on. Nothing timed out and
+nothing failed; it took 2 hours 23 minutes, which is what it took the
+last run with the machine nearly to itself. The tool of item 2 was
+not in that tree; item 2 says why it cannot matter to the gate.
+
+**2. `make ooo-where`: where the out-of-order core's cycles go** (on
+`claude/dev`). The counters of earlier runs were in copies of the core
+and lost each time. Now `tb/ooo_where.vh` reads the core by
+hierarchical reference from the testbench and drives nothing;
+`tb/tb_soc.v` includes it only under `-DOOO_WHERE`; `scripts/
+ooo_where.py` prints shares of the timed region (the counters are
+printed at every read of `mcycle`, and the two readings furthest apart
+are taken; for CoreMark and the small benchmarks the count is the
+program's own to the cycle, for Dhrystone 78,436 against 78,454).
+**That `tb/tb_soc.v` is the same without the switch:** `iverilog -E`
+of the file before and after differs in two comment lines and nothing
+else. It is not in `make check` and has no budgets: it prints.
+`docs/OOO.md`, "Where the cycles go, measured again", has the table
+and what it said:
+- a store retired only as the head of the reorder buffer, and a store
+  that had everything and was not the head was the oldest entry not
+  retiring in 43% of `rsort`'s cycles, 44% of `memcpy`'s, 40% of
+  `towers`', 21% of Dhrystone's;
+- when the oldest entry not retiring is ready, it is the one its unit
+  takes in that cycle: nobody old waits for an ALU, the multiplier or
+  the memory port (loads in `vvadd`, `memcpy` and `rsort` excepted:
+  14%, 6%, 1.7% of the cycles). CoreMark's oldest entry is an ALU
+  instruction executing in that cycle in half its cycles: it waits for
+  operands, not for units;
+- the fetch unit has no fourth instruction in a third of Dhrystone's
+  and CoreMark's cycles.
+**A mistake of mine on the way:** the first form counted over the
+whole program and classed stores by a bit stores never set (`r_done`);
+it said loads on the bus were Dhrystone's trouble (they are its
+start-up's) and that stores lacked their data. Both were wrong and
+neither is in what is committed.
+
+**3. A second store a cycle, on `claude/wip-ooo-st2`, NOT merged**
+(`OOO_ST2`, 1 by default; `docs/OOO.md`, "A second store a cycle").
+One store behind the head retires with it into the store buffer; the
+data cache has a second write port (`rtl_ooo/ooo_dcache.v`); the
+testbench reads such a store from the retire port's other slots
+(`tb/tb_top.v`: its trace line, its write owed to the bus after the
+head's, the end of the run if it is the store to `tohost`). Nothing
+under `rtl/` changed. The branch is `claude/dev` plus the change (dev
+merged in at the end of the run).
+- **Gained:** `rsort` 11.3% fewer cycles on the SoC's memory (56,216
+  to 49,890; 10.5% after four cycles, 10.2% after ten, 1.9% after
+  thirty, 2.6% behind the second level), Dhrystone 0.6% (3.627
+  DMIPS/MHz to 3.650; 1.8% after thirty cycles), `towers` 2.2%, `spmv`
+  0.5 to 1.4%, CoreMark 0.03% (7.816 to 7.818).
+- **Worse:** `memcpy` after four cycles by 0.2% (8,707 to 8,726) and
+  after ten by 1.0% (9,098 to 9,192); `qsort` by 6 cycles of 66,948;
+  `multiply` on the build with the single-cycle multiplier by 6 of
+  8,196. The first form (the store goes in whenever there is room) had
+  `memcpy` 4.5% worse after ten cycles: the store buffer's writes go
+  before every read on the bus, and two stores a cycle put the reads of
+  a refill behind writes nobody waits for. Eight rules were tried
+  (the section has the table); the one kept holds the second store
+  back while a refill has a read to ask for and the buffer holds a
+  store. It costs `rsort` 2.5% against the first form.
+- **What it has passed, by hand, on the final tree of the branch**
+  (commit `c09d958`; all at low priority beside the gate on
+  arrival): `make lint mutants-apply`; on
+  the out-of-order core (`OOO=1`): `isa isa-iverilog directed random
+  coverage stall` (both simulators), `mulslow norvc`, `smode` (the
+  whole of it), `ooo-rob64 ooo-late ooo-mulp ooo-nomdp ooo-noload2
+  ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2`, `soc-test`,
+  `ooo-bench` (with the lowered budgets) and `ooo-os` (the operating
+  system's kernel tests and sessions on the SoC built with it): that
+  is every line of `make ooo`. On the pipeline: `isa isa-iverilog
+  directed random stall`. **All passed.** `ooo_store2` takes 14,836
+  cycles there on either simulator (6,377 instructions; the pipeline
+  takes 16,100).
+- **Not passed, because not run:** the rest of `make check` on it,
+  which is the pipeline's side and the long sessions: the pipeline's
+  `coverage mulslow norvc smode soc-test video-test demo-quick bench
+  board-test formal board-gate january-test gpu-test gpu-soc-test`
+  and `os-check web-test linux-boot board-demo chip
+  chip-layout-selftest cc-test cc-rtl`. The change does not touch
+  `rtl/`, but it does touch `tb/tb_top.v`, which the pipeline's
+  tests use (the new lines are under `TB_OOO` or tied to nothing
+  without it). **That is why it is not merged**: `claude/dev` takes
+  nothing that has not been through all of `make check`, and there
+  was no second two hours and a half in this run.
+- **Budgets** (`tests/perf_budget.txt`, on the branch): 36 lowered to
+  the new figures + 2%; `memcpy` behind the second level + 0.5% (for
+  `st2_not_held`, which costs 0.7% there and nothing else). None
+  raised.
+- **Injected bugs: sixteen (`st2_*`), tried by hand, not by the
+  runner**: fourteen fail directed tests, two only the budgets
+  (`st2_never`, `st2_not_held`: judged by figures measured on those
+  builds, not by `make ooo-bench` on the bug). **Five survived the
+  test as first written, and the test was wrong each time, not the
+  bug**: its pairs never retired in one cycle (the divide in front is
+  the head and takes the first store with it); its "line in the cache
+  but not the word" was a whole line (a load, or a store's own fetch,
+  brings the line); nothing filled the buffer once the store was held
+  back behind refills; the reads meant to be on the bus at a certain
+  cycle were timed by multiplications taken to be three cycles each
+  in a chain (they are four), and one case stored a whole word where
+  only part of a word shows the bug and then took the line back with
+  a second store before anything read it. `tests/directed/
+  ooo_store2.S` is the fifth form; `docs/OOO.md`, "Injected bugs",
+  has the table. Four more bugs were written and taken out: no
+  program can tell them from the design (the same place says which).
+  Two older bugs whose fragment the change rewrote were rewritten to
+  mean the same and not tried again (`d_fill_over_write`,
+  `fl_write_does_not_wake`); `sb_never` has a second fragment.
+
+**4. A larger window, measured and not done** (the branch's core,
+`make ooo-where WHERE_V=...`, cycles of the timed region): an issue
+queue of 32 (`-DOOO_IQ_SIZE=32`): Dhrystone 77,940 to 76,966, `spmv`
+284,378 to 279,796, `towers` 1,903 to 1,921 (worse), CoreMark
+12,790,642 to 12,786,836; a reorder buffer of 64 with it
+(`-DOOO_ROB_BITS=6`, still 64 physical registers): Dhrystone 74,971
+(3.8% fewer than now), `spmv` 276,124, CoreMark 12,770,603, `rsort`
+49,686, `memcpy` 8,664, `towers` 1,922. So the window is short for
+Dhrystone now, which it was not when it was measured before the
+second load. More physical registers (`-DOOO_PREG_BITS=7`) do not
+build on Verilator (`BLKLOOPINIT` at two loops over them).
+
+**5. Not done:** the runner over anything (the machine had the gate
+the whole run); the twenty-ninth run's "Next" 1, 3 and 4.
+
+### Next
+
+1. **Gate `claude/wip-ooo-st2` and merge it** (it is `claude/dev` plus
+   the change: a green gate on it says both). Five checkouts,
+   `build/formal` copied, `build/fpga-venv` linked, nothing beside
+   them; `scratchpad` scripts are gone, the pieces are in the
+   twenty-ninth run's entry, with `ooo-nost2` now in `make ooo`.
+2. The runner, alone on the machine: `--ooo --first --match '^st2_'`
+   (sixteen; `st2_never` and `st2_not_held` want `make ooo-bench`),
+   then the twenty-ninth run's list (`'^ld2_(pref|shown)'`, `'^md_'`,
+   `'^mp_'`, `bt_*`, the fourteen of the twenty-fourth run). Whether
+   `ld2_prefetcher_not_shown` and `ld2_prefetch_not_kept` are still
+   over `memcpy`'s budget (now 8,909) is not known.
+3. The window: a reorder buffer of 64 and an issue queue of 32 gain
+   Dhrystone 3.8% (item 4). To make them the default needs more
+   physical registers, which needs the two loops Verilator refuses
+   written another way, and budgets for `ooo-rob64` thought again.
+4. `rsort` still has a store that is not the head as the oldest entry
+   not retiring in 15% of its cycles (one store behind the head, not
+   several), and `memcpy` in 42% (held back behind its refills): a
+   read of a line no buffered store writes could go before the
+   buffer's writes on the bus, if the testbench's rule is said more
+   exactly first.
+5. The front end: two predictions a cycle (a second branch ends the
+   group in 7% of CoreMark's cycles and 16% of `qsort`'s).
+6. The twenty-eighth run's items 4 and 5.
+
+
 ## 2026-12-12 - twenty-ninth scheduled run: the out-of-order core's second load a cycle went through the whole gate and is merged into `claude/dev` (every target of `make check` passed on the merge, in five pieces); its injected bugs went through the runner for the first time: 20 of 23 caught, 3 not reached (the runner was stopped at an hour); no design change of this run's own
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
