@@ -4,6 +4,238 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-12 - twenty-eighth scheduled run: the out-of-order core makes a second load a cycle, from the data cache or an older store (Dhrystone 9.2% fewer cycles: 3.294 DMIPS/MHz to 3.627; CoreMark 4.9%: 7.431 per MHz to 7.816; `towers` 32%, `rsort` 15.5%; nothing worse at any of the five memories, after three changes to the prefetcher); **on the branch `claude/wip-ooo-load2`, NOT merged: it has not been through the whole gate**; the gate on arrival was run in five pieces: four passed, one of them only at the second attempt (`soc-test` on the out-of-order core ran into a time limit under the load I put on the machine), and the fifth was stopped unfinished with nothing failed (`chip`, `chip-layout-selftest`, `cc-test`, `cc-rtl` not run); twenty-three injected bugs tried by hand, one survives
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
+done.** `REQUESTS.md` is empty (nothing was in it). **Nothing has been
+on a board or a monitor.** `claude/dev` is the tree the twenty-seventh
+run left, plus this entry and the README's status block: **no design
+change reached `claude/dev` in this run.**
+
+Read these first:
+
+**1. The work is on `claude/wip-ooo-load2`** (the design and its tests are commit `7a0e4c2`; on top of it only
+docs, and `claude/dev` merged in at the end of the run, so that the
+branch is a fast forward from `claude/dev`). It holds: the change in
+`rtl_ooo/rv32_core.v` and `rtl_ooo/ooo_dcache.v` (`OOO_LD2`, 1 by
+default), `tests/directed/ooo_load2.S` and `smode_load2.S`, `make
+ooo-noload2` (in `make ooo`), two more lint configurations, 23 injected
+bugs, 47 budgets lowered, `docs/OOO.md` ("A second load a cycle"), the
+README's figures and the roadmap's paragraph. Nothing under `rtl/`
+changed. **Why it is not merged:** `make check` takes about an hour and
+three quarters in five pieces on this machine with nothing beside it;
+the gate on arrival and the work shared the machine, and there was no
+second such slot inside the run. What the candidate did pass is in
+item 7.
+
+**For the next run, first thing:** gate `claude/wip-ooo-load2` instead
+of gating `claude/dev` and then the branch (the branch is `claude/dev`
+plus the change; a green gate on it says both), in five checkouts with
+`build/formal` copied and `build/fpga-venv` linked into each (the
+twenty-seventh run's note; I did that and neither stopped), **with
+nothing else running** (item 2 is what happens otherwise), and merge it
+if every target passes.
+
+**2. The gate on arrival.** `make check` on the tree
+of arrival (commit `7fe4f85`: the twenty-seventh run's, plus the lock),
+in five invocations side by side in five checkouts with empty build
+directories, all started at 08:17 UTC. **Four of the five pieces passed, one of them at the second attempt (the third below); the fifth was stopped by me at 11:00, unfinished, with nothing failed, to end the run in time.**
+
+- `make lint mutants-apply` and the first two parts of `make ooo`
+  (`isa isa-iverilog directed random coverage stall`, `mulslow norvc`):
+  **passed**, 09:18.
+- `make ooo`'s `smode`: **passed**, 10:20.
+- The rest of `make ooo` (`ooo-rob64 ooo-late ooo-mulp ooo-nomdp
+  ooo-memlat ooo-smode-memlat ooo-l2 soc-test ooo-bench ooo-os`):
+  **stopped at 09:46 in `soc-test`, and the cause was me.** `ooo-rob64`
+  to `ooo-l2` had passed. `scripts/run_soc.py strtest --sim iverilog`
+  (705,182 clock cycles of the out-of-order core's SoC under Icarus)
+  did not end within the 3,000 seconds of wall-clock time the script
+  allows: `subprocess.TimeoutExpired`, no RESULT line, nothing
+  compared and found wrong. The machine had a load of 15 to 18 on its
+  four processors at the time: beside the five pieces I was building
+  the new core in five configurations, measuring, and trying injected
+  bugs. **I started `soc-test ooo-bench ooo-os` again at 09:54 in the
+  same checkout** (after stopping two pieces of the candidate's gate
+  that I had begun), and all three **passed**, 10:34: `strtest` under
+  Icarus the same 705,182 cycles and the expected output; the kernel
+  tests on this core 14,905,799 clock cycles, the last run's figure.
+  What it was is a time limit met by a simulation given a fifth of a
+  processor, not a fault of the tree; but the gate's word for it at
+  09:46 was "failed", and that is what happened.
+- `isa-ref isa isa-iverilog directed random coverage stall mulslow
+  norvc smode soc-test video-test demo-quick bench board-test formal
+  board-gate january-test gpu-test gpu-soc-test` (the pipeline, the
+  board, the kit, the GPU): **passed**, 10:48 (two and a half hours;
+  an hour and twenty minutes in the last run). Neither `formal` nor
+  `board-gate` stopped for want of riscv-formal or the FPGA tools'
+  Python environment: both were put into each checkout beforehand, as
+  the last run advised.
+- `os-check web-test linux-boot board-demo chip chip-layout-selftest
+  cc-test cc-rtl`: **stopped by me at 11:00, unfinished, nothing failed.** `os-check`, `web-test` and `linux-boot` had passed (Linux on the pipeline booted to the shell, ran its session and powered off in 177,474,670 clock cycles, the last run's figure); `board-demo` was running (its last line: `python3 scripts/run_soc.py monitor --march rv32imac --sim iverilog --max-cycles 40000000`); **`chip`, `chip-layout-selftest`, `cc-test` and `cc-rtl` were not run in this run.** The tree is the one the twenty-seventh run gated at 08:09 (all five pieces, those four targets among them), plus the lock.
+
+**3. What it is** (`docs/OOO.md`, "A second load a cycle", on the
+branch). The memory port takes one load or one store's address a cycle.
+Now the oldest ready load it has not taken is answered beside it in the
+same cycle, if the data cache has its word (a second lookup) or an
+older store still in the reorder buffer writes all of its bytes (a
+second search). It never goes to the bus, starts no refill, is never
+set aside; a load it cannot answer comes to the memory port in its
+turn. There is still one TLB port (`rtl/rv32_mmu.v` cannot change): the
+second load is made only when that port is showing its page in that
+cycle, so under paging it helps two loads in one page and nothing
+else. PMP has a second checker, written to alongside the first. A
+store whose address the memory port takes in the very cycle is looked
+at by the second load itself (that store's own search for loads that
+went ahead cannot see it yet). `-DOOO_LD2=0` is the twenty-seventh
+run's core to the cycle (measured: its figures on every benchmark at
+all five memories).
+
+**It is the smallest form of the thing, and the docs say so:** not a
+second memory port (nothing of it reaches the bus), not a second TLB
+port, and nothing is known about what a second cache lookup and a
+second search of the reorder buffer in a cycle do to this core's
+clock.
+
+**4. What it gained** (cycles; before = `-DOOO_LD2=0`, measured in this
+run; `scripts/bench.py` on builds with `-DOOO_MEM_LAT=n` and
+`-DOOO_L2=1`, as `make ooo-bench-lat` makes them):
+
+| the memory answers after | Dhrystone, cycles a run (DMIPS/MHz) | CoreMark, cycles an iteration (per MHz) | `rsort` | `towers` | `memcpy` | `vvadd` |
+|---|---|---|---|---|---|---|
+| 1 cycle | 172.8 to 156.9 (3.294 to 3.627) | 134,567 to 127,945 (7.431 to 7.816) | 66,523 to 56,216 | 2,854 to 1,946 | 8,908 to 8,754 | 1,065 to 1,003 |
+| 4 cycles | 173.0 to 157.2 (3.290 to 3.622) | 134,571 to 127,960 (7.815) | 67,446 to 57,309 | 2,953 to 2,056 | 8,945 to 8,707 | 1,097 to 1,067 |
+| 10 cycles | 173.7 to 157.9 (3.277 to 3.605) | 134,583 to 127,993 (7.813) | 70,829 to 61,545 | 3,270 to 2,411 | 9,721 to 9,098 | 1,189 to 1,135 |
+| 30 cycles | 176.3 to 166.7 (3.229 to 3.415) | 134,673 to 128,190 (7.801) | 94,027 to 88,881 | 4,594 to 4,577 | 21,441 to 19,732 | 2,327 to 2,301 |
+| 30, behind the second level | 176.2 to 166.6 (3.230 to 3.416) | 134,667 to 128,184 (7.801) | 91,767 to 86,721 | 4,594 to 4,577 | 21,438 to 19,729 | 2,327 to 2,301 |
+
+`median` 9.8% fewer cycles on the SoC's memory, `qsort` 3.6%, `spmv`
+1.4%. `calls`, `returns` and `aliases` are unchanged to the cycle,
+`multiply` within one. **Nothing is worse anywhere.** 47 lines of
+`tests/perf_budget.txt` are lowered to the new figures + 2% (the one
+with + 0.5% keeps that); none is raised. (Their comments say "N
+before" with the figure the old comment had, and some of those were
+stale, as the last run noted: `towers` says 2,844 before, and the tree
+gave 2,854.)
+
+**5. The prefetcher took most of the run.** The first form (an hour
+in) had the Dhrystone and CoreMark figures above and lost 4.8% on
+`memcpy` (9,334 cycles against 8,908; over its budget). Eight forms
+were measured; `docs/OOO.md` has the table. What was wrong, found with
+counters in a copy of the core (not in the tree), in the order found:
+(a) the prefetcher's table is trained at the memory port, and a load
+that comes by the second way every other time looks like one whose
+step has doubled: the second load is now shown to it and may start a
+prefetch; (b) an access waiting at the memory port was shown again
+once a younger one had been (it looked like a step backwards and reset
+the entry): each queue entry has a bit, shown; (c) one prefetch can
+start a cycle and a copy loop's load and store now ask in the same
+cycle every turn, so one stream starved, missed, and its misses took
+the fill buffers from the other: one request that could not start is
+kept and tried again. **(a) and (c) are what mattered. (b) hardly
+does any more:** with it taken out (`ld2_shown_twice`) `memcpy` is
+1.6% worse after four cycles and `vvadd` 2% *better* behind the second
+level. It stays because the table is then told the truth; I would not
+defend it further than that.
+
+**I guessed wrong twice before I counted.** I first thought the loss
+was the store's prefetch going first and added a kept request with the
+wrong priority (no better); then that the data cache was thrashing
+between source and destination (it is not). The counters took ten
+minutes to add and showed (a) to (c) one after the other.
+
+**6. Tests and injected bugs** (`docs/OOO.md`, "Injected bugs", has
+the table). `ooo_load2.S` and `smode_load2.S`: what they cover is in
+their heads. Both pass on the out-of-order core with Verilator, the
+first with Icarus too, and on the pipeline. **23 bugs, all tried by
+hand, none by the runner:** 18 fail directed tests (3 of them only
+`ooo_load2`, 1 only on the supervisor build, where `smode_load2`
+fails); 4 change no result and exceed budgets (`ld2_never`: `towers`
+2,854 against 1,984; `ld2_table_ignored`: Dhrystone 85,876 against
+80,023; the two of the prefetcher: `memcpy` over by 0.7%, which is not
+much); **1 survives**, `ld2_shown_twice` (item 5). `ld2_device`
+survived the first form of its case in `ooo_load2.S` (the read of the
+device register was not the second load of its cycle); the case was
+rewritten. Three checks on the second load under paging have no
+injected bug because no program could tell (the docs say why: an older
+access to the same page that traps is always in front). Three older
+bugs were rewritten because their lines changed (`pf_never`,
+`pf_loads_one_word`, `s_pf_virtual_page`: the same bugs); `make
+mutants-apply`'s check passes (227 of 227 apply).
+
+**7. What the candidate passed.** On commit `7a0e4c2` (the design, its tests,
+the budgets; the commits on top change only `README.md`, `ROADMAP.md`
+and `docs/OOO.md`), in checkouts of their own with empty build
+directories, beside the gate on arrival:
+
+- `make lint mutants-apply` and `make ooo`'s `isa isa-iverilog directed
+  random coverage stall` and `mulslow norvc`: **passed** (09:34 to
+  10:10). That is the official tests with traces compared, the 80
+  directed tests, 200 random programs and the coverage of their
+  traces, all of it again with bus wait states, on both simulators,
+  and the two builds with the iterative multipliers.
+- `ooo-noload2`, `ooo-bench` (the five configurations against the
+  lowered budgets), `smode-verilator` (the supervisor build with both
+  sizes of TLB: 146 official tests, 82 directed, 200 random paging
+  programs with and without wait states, each), `ooo-os` (the kernel tests on this core: 14,692,070 clock cycles, against 14,905,799 on `claude/dev`; the seven sessions and the pictures as expected), `ooo-l2` and `ooo-memlat`: **passed** (from 10:28). `ooo-smode-memlat` after them was **stopped by me at 11:00, unfinished, nothing failed** (its last line: `python3 scripts/run_directed.py --sim verilator --stall 2`).
+- **Not run on the candidate at all:** `make ooo`'s `smode` under
+  Icarus, `ooo-rob64`, `ooo-late`, `ooo-mulp`, `ooo-nomdp`,
+  `soc-test`, and everything that is not the out-of-order
+  core (the pipeline's targets run the two new directed tests too;
+  `ooo_load2` was run on the pipeline by hand and passes, `smode_load2`
+  on the pipeline's supervisor build was not). Two of those were
+  started at 09:36 and stopped by me at 09:54 with nothing failed, to
+  give the machine back to the gate on arrival.
+- By hand, before any of that: the five configurations of `make
+  ooo-bench` measured (`--measure`) on the tree as it is but for the
+  search's results being assigned once (a change of form made after),
+  which is where the budgets come from; `make ooo-bench` itself then
+  passed on the commit (above).
+
+(The two pieces I stopped at the end leave lines in their logs that
+look like failures: a simulator killed under a script reads as
+`FAILED` and `Error 1`. Before the stop neither log had one.)
+
+**8. Mistakes.**
+(a) **I built and measured beside the gate again**, against the last
+two runs' advice, and this time it cost a failure (item 2). The
+machine's load was 15 on four processors for an hour.
+(b) My new bugs were first named `l2_*`, the prefix of the second
+level's; a run by hand over `^l2_` took those as well and wasted ten
+minutes. They are `ld2_*`.
+(c) Deleting three entries from the bugs' file with a script cut one
+in the middle of a line (the text `== ` occurs inside Verilog); the
+file was restored from git and the block written again. Nothing of
+that was committed.
+(d) An early draft of the bug "the second PMP checker is not written
+to" changed its privilege input instead, which is another bug; it is
+now what its name says.
+
+**9. Not done:** everything else under "Next" in the twenty-seventh
+run's entry (the runner over the older lists; "Where the cycles go
+now" measured again; `md_older_too`; `bt_stack_behind_call`).
+
+### Next
+
+1. Gate `claude/wip-ooo-load2` and merge it (item 1).
+2. The runner, alone on the machine: `--ooo --first --match
+   '^(s_)?ld2_'`, then `'^md_'`, `'^mp_'`, the nine `bt_*`, the
+   fourteen of the twenty-fourth run's list.
+3. Measure "Where the cycles go now" again, now that the first thing
+   on its list is done: is it stores (one address, one write a cycle),
+   a second load that could go to the bus, or the front end again?
+   The counters of this run (bus requests and refills by kind, what
+   the prefetcher saw) were in a copy and are gone; they are twenty
+   lines.
+4. Under paging: how often are two ready loads in one page (the kernel
+   tests, a session)? If seldom, a TLB of the core's own with two
+   ports.
+5. The prefetcher's budgets are thin (`memcpy` is over by 0.7% with
+   either of its two bugs): a benchmark with two streams, a load's and
+   a store's, longer than `memcpy`, would say more.
+6. The twenty-seventh run's items 4 to 6.
+
+
 ## 2026-12-12 - twenty-seventh scheduled run: the out-of-order core's loads go ahead of stores whose address is not known, and are made again if a store was theirs (Dhrystone 0.6% fewer cycles: 3.275 DMIPS/MHz to 3.294; `qsort` 2.2%; CoreMark unchanged); a table of loads that were wrong; a thirteenth benchmark, `sw/aliases`, because the twelve never make a load again; gated in five pieces and merged; the gate on arrival was stopped unfinished; the container restarted once; its twelve injected bugs were tried by hand only, one survives
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
