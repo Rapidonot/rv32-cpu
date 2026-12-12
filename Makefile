@@ -161,7 +161,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-mulp ooo-nomdp ooo-memlat ooo-smode-memlat ooo-l2 ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -184,6 +184,8 @@ lint: $(OOO_CSR)
 	verilator --lint-only -Wall -GRVC=0 -GBPRED=0 -GMUL_FAST=0 -DOOO_MULP=0 --top-module rv32_core $(OOO_RTL)
 	verilator --lint-only -Wall -DOOO_MULP=1 --top-module rv32_core $(OOO_RTL)
 	verilator --lint-only -Wall -DOOO_MDP=0 --top-module rv32_core $(OOO_RTL)
+	verilator --lint-only -Wall -DOOO_LD2=0 --top-module rv32_core $(OOO_RTL)
+	verilator --lint-only -Wall -DOOO_LD2=0 -DOOO_MDP=0 -GSUPERVISOR=1 --top-module rv32_core $(OOO_RTL)
 	@# The SoC, with the core in its default configuration. (The core is
 	@# not lint-clean yet with PMP_ENTRIES=0 or MUL_FAST=0: unused signals.)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module rv32_soc $(RTL) $(SOC)
@@ -570,6 +572,7 @@ ooo:
 	$(OOO_MAKE) ooo-late
 	$(OOO_MAKE) ooo-mulp
 	$(OOO_MAKE) ooo-nomdp
+	$(OOO_MAKE) ooo-noload2
 	$(OOO_MAKE) ooo-memlat
 	$(OOO_MAKE) ooo-smode-memlat
 	$(OOO_MAKE) ooo-l2
@@ -599,6 +602,13 @@ ooo-rob64:
 # (Called with OOO=1, by the above.)
 ooo-nomdp:
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/nomdp VEXTRA=-DOOO_MDP=0 IVTOP=-DOOO_MDP=0 isa directed-verilator random-verilator stall-verilator
+
+# The same core with one load or store address a cycle (OOO_LD2=0;
+# docs/OOO.md, "A second load a cycle"), as it was until the
+# twenty-eighth run: the switch stays in the gate.
+# (Called with OOO=1, by the above.)
+ooo-noload2:
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/noload2 VEXTRA=-DOOO_LD2=0 IVTOP=-DOOO_LD2=0 isa directed-verilator random-verilator stall-verilator
 
 # The same core acting on a mispredicted branch only when the branch
 # retires (EARLY=0), not when it executes: only then does an instruction
