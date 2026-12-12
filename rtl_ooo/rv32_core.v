@@ -97,7 +97,8 @@
 // many instructions as there are physical registers, and the free list
 // can run out before the buffer is full: `make ooo` has such a build, for
 // the checks that never bind with the default sizes.
-// Physical registers, as a power of two (64 at least), and issue queue
+// Physical registers, as a power of two (64 or 128: the reset loops are
+// written for Verilator up to 128), and issue queue
 // entries (a power of two).
 `ifndef OOO_PREG_BITS
 `define OOO_PREG_BITS 6
@@ -2607,8 +2608,14 @@ module rv32_core #(
                 rat[i]  <= i[PB-1:0];
                 crat[i] <= i[PB-1:0];
             end
-            for (i = 0; i < NP; i = i + 1)
-                fl[i] <= i[PB-1:0] + {{(PB-6){1'b0}}, 6'd32};     // the first NP - 32 slots are what is free
+            // (Two halves in one loop, here and for prf below: Verilator
+            // unrolls a loop of nonblocking array writes only up to 64
+            // turns and refuses it otherwise, which 128 registers met.)
+            for (i = 0; i < NP/2; i = i + 1) begin
+                // the first NP - 32 slots are what is free
+                fl[i]        <= i[PB-1:0] + {{(PB-6){1'b0}}, 6'd32};
+                fl[i + NP/2] <= i[PB-1:0] + {{(PB-6){1'b0}}, 6'd32} + {1'b1, {(PB-1){1'b0}}};
+            end
             fl_head  <= {(PB+1){1'b0}};
             fl_chead <= {(PB+1){1'b0}};
             fl_tail  <= NP[PB:0] - {{(PB-6){1'b0}}, 7'd32};
@@ -2617,8 +2624,10 @@ module rv32_core #(
             // register nothing has written yet, before the trap that would
             // have written it is taken, and what it then does must not
             // depend on what the simulator puts in an unwritten register.
-            for (i = 0; i < NP; i = i + 1)
-                prf[i] <= 32'd0;
+            for (i = 0; i < NP/2; i = i + 1) begin
+                prf[i]        <= 32'd0;
+                prf[i + NP/2] <= 32'd0;
+            end
             q_v      <= {IQ_SIZE{1'b0}};
             iq_n     <= {(QB+1){1'b0}};
             halt     <= 1'b0;
