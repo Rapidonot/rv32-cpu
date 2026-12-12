@@ -20,11 +20,12 @@
 //    registers must wait with them.
 //
 //  - a multiplication behind a load that traps (an access fault: nothing
-//    is at that address), its operand ready 0 to 9 additions after a
-//    division that stands before the load, so that in one of the cases
-//    it starts in the cycle before the trap is taken and in others it
-//    is in each stage. It must not deliver: by then its entry in the
-//    reorder buffer belongs to the handler's first instruction. (With
+//    is at that address), its operand ready a few additions after a
+//    division that stands before the load, the additions before the
+//    load or behind it, so that the multiplication starts before the
+//    trap is taken, in its cycle, or would start after it. It must not
+//    deliver: by then its entry in the
+//    reorder buffer belongs to one of the handler's first instructions. (With
 //    three cycles it would deliver before the handler is there, and
 //    nothing would notice; `make ooo-mulp` runs this with eight.)
 //
@@ -120,15 +121,23 @@
         bnez s6, 3b
 .endm
 
-// A multiplication behind a load that traps.
-.macro TRAPCASE n
+// A multiplication behind a load that traps. Its operand comes from a
+// division before the load through `before` additions that stand before
+// the load (the load cannot retire before them: the multiplication then
+// always starts a fixed time before the trap) and `behind` additions
+// that stand behind it (it then starts earlier or later than the trap
+// is taken, by that many cycles).
+.macro TRAPCASE before, behind
         li   a2, 1000
         div  t0, a2, a3                 // 142, and late
         mv   t1, t0
-        .rept \n
+        .rept \before
         addi t1, t1, 1
         .endr
         lw   t3, 4(s10)                 // nothing there: access fault
+        .rept \behind
+        addi t1, t1, 1
+        .endr
         mul  t2, t1, s8
         mulhu t4, t1, s9
         add  s2, s2, t2
@@ -141,6 +150,10 @@
         add  s4, s4, a5
         add  s4, s4, a6
         add  s4, s4, a7
+        add  s4, s4, s5
+        add  s4, s4, s7
+        add  s4, s4, tp
+        add  s4, s4, ra
 .endm
 
 .macro ALL body
@@ -184,19 +197,22 @@ TEST_BEGIN
         li   s10, 0x02000000            // the timer's registers; nothing at 4 behind msip
         li   s0, 0
         li   s6, 3
-7:      TRAPCASE 0
-        TRAPCASE 1
-        TRAPCASE 2
-        TRAPCASE 3
-        TRAPCASE 4
-        TRAPCASE 5
-        TRAPCASE 6
-        TRAPCASE 7
-        TRAPCASE 8
-        TRAPCASE 9
+7:      TRAPCASE 0, 0
+        TRAPCASE 1, 0
+        TRAPCASE 2, 0
+        TRAPCASE 5, 0
+        TRAPCASE 0, 1
+        TRAPCASE 0, 2
+        TRAPCASE 0, 3
+        TRAPCASE 0, 4
+        TRAPCASE 0, 5
+        TRAPCASE 0, 6
+        TRAPCASE 0, 7
+        TRAPCASE 2, 1
+        TRAPCASE 2, 3
         addi s6, s6, -1
         bnez s6, 7b
-        li   t0, 30
+        li   t0, 39
         bne  s0, t0, bad
         PASS_END
 bad:    FAIL_END
@@ -213,6 +229,10 @@ trap_handler:
         slli a5, s2, 3
         sub  a6, s4, s2
         ori  a7, s0, 0x700
+        add  s5, s2, s2
+        xori s7, s2, 0x155
+        sub  tp, s0, s4
+        slli ra, s0, 7
         // (Nothing that empties the core again for a while: a CSR
         // instruction does when it retires, and a product arriving in
         // that cycle is dropped by it whatever the pipeline does.)

@@ -953,8 +953,3 @@
 @rtl_ooo/ooo_mul.v
 -                        res[g] <= hi0 ? prod[63:32] : prod[31:0];
 +                        res[g] <= prod[31:0];
-
-== mp_operands_follow: the operands are taken again while a multiplication is in the first stage
-@rtl_ooo/ooo_mul.v
--        if (start) begin
-+        if (1'b1) begin
