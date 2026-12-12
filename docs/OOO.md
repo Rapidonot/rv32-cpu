@@ -1213,6 +1213,167 @@ compared. Nothing measures how often a load waits because of its bit
 when it need not. On the operating system and on Linux nothing was
 measured beyond the gate's own runs.
 
+## A second load a cycle
+
+*(Twenty-eighth run, 2026-12-12; `OOO_LD2`, on by default. On the branch
+`claude/wip-ooo-load2` until it has been through the whole gate.)*
+
+"Where the cycles go now" has had it first in its list since the
+eighteenth run: two instructions for the memory port were ready at once
+in a quarter of CoreMark's cycles, and the port takes one load or one
+store's address a cycle. The sketch of that run (a second port without
+translation or PMP) gained 2.7% on CoreMark. This is the real thing, in
+its smallest form:
+
+- **The second load is the oldest ready load the memory port has not
+  taken** (`sel_m2`; the memory port takes the oldest of everything it
+  could take, so the second is always younger).
+- **It is answered in that cycle or not at all**: from the data cache
+  (a second lookup, `m_word` of `ooo_dcache.v`), or from the youngest
+  older store in the reorder buffer that writes all its bytes (a second
+  search, `o2_*`, the memory port's search over again). **It never goes
+  to the bus**, starts no refill and is never set aside. A load it
+  cannot answer stays in the queue and comes to the memory port in its
+  turn, where everything is as it was.
+- **Translation: there is still one TLB port.** `rtl/rv32_mmu.v` has
+  one data port and cannot change. The second load is made only if the
+  port shows *its* page in this cycle: whoever is asking (the memory
+  port's access, or the retiring instruction's) asks about the same
+  virtual page, and the port has it. Its frame is then the load's
+  frame. The permission is worked out for a read (`m2_perm_ok`),
+  whatever the port's owner is doing. With paging off every address is
+  its own. So under paging the second load helps a pair in one page
+  (the stack, one structure, one array) and nothing else.
+- **PMP has a second checker** (`pmp2`, a second `rv32_pmp` written to
+  by the same CSR writes as the first), asked about the second load's
+  word.
+- **The store whose address the memory port takes in the same cycle.**
+  That store's search for younger loads that went ahead of it ("Loads
+  past stores") looks at what the reorder buffer holds, and the second
+  load is not in it as made until the next cycle. So the second load
+  looks at that store itself: it waits if the store is not one plain
+  word or writes bytes of the load's, and is otherwise not held by it.
+  Every other older store whose address is not known is as for the
+  memory port's load: the load goes ahead, marked (`r_lspec`, with its
+  word in `r_pword`), unless the table of loads that were wrong says
+  wait.
+- **A second result a cycle from the memory side** (`w_l2`): an eighth
+  write to the physical registers and an eighth thing that wakes the
+  queue.
+
+**The prefetcher had to change with it**, and that took most of the
+run. The first form gained 9% on Dhrystone and lost 5% on `memcpy`.
+Three things, found one after the other with counters in a copy of the
+core (bus requests by kind, refills by kind, what the prefetcher's
+table saw):
+
+1. *The table is trained at the memory port.* A load that comes by the
+   second way every other time looks to it like a load whose step has
+   doubled. So the second load is shown to the table as the memory
+   port's access is (`pf2_*`), and may start a prefetch.
+2. *An access that waits at the memory port was shown again.* "Only the
+   first time is its address new" was decided by comparing with the
+   table's last address, and that is no longer the waiting access's
+   once a younger one has been shown. It looked like a step backwards
+   and reset the entry (1,801 such resets in `memcpy` after four
+   cycles against 531 before). Each issue-queue entry now has a bit: shown (`q_ps`). (With
+   the third change in place this one is worth little, and on `vvadd`
+   less than nothing: "Injected bugs", `ld2_shown_twice`.)
+3. *One prefetch can start a cycle, and two were asking.* In a copy
+   loop the load comes by the second way in the very cycle the store
+   gives its address, every turn. Whichever went first, the other
+   stream fell behind, its loads missed, the misses took the fill
+   buffers, and then the first stream's prefetches found none free
+   (stores then fetch their whole line instead of one word: 56 such
+   lines in the first 3,500 cycles against 8). So one request that
+   could not start is kept (`pfq_*`) and tried again in every later
+   cycle until it starts or the line is there; who goes first is
+   decided by whether a line is to be fetched, not by who asks (the
+   memory port's access asks for the same line eight times over).
+
+With `OOO_LD2=0` none of the three is there and the core is the
+twenty-seventh run's, to the cycle (the "before" columns below are
+that run's figures on every benchmark at every memory).
+
+**What it gained** (cycles; `scripts/bench.py` on builds with
+`-DOOO_MEM_LAT=n`, as `make ooo-bench-lat` makes them; before: this
+tree with `-DOOO_LD2=0`, measured in this run):
+
+| the memory answers after | Dhrystone, a run (DMIPS/MHz) | CoreMark, an iteration (per MHz) | `rsort` | `towers` | `median` | `memcpy` | `qsort` | `vvadd` | `spmv` |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 cycle | 172.8 to **156.9** (3.294 to **3.627**) | 134,567 to **127,945** (7.431 to **7.816**) | 66,523 to 56,216 | 2,854 to 1,946 | 2,480 to 2,237 | 8,908 to 8,754 | 69,424 to 66,948 | 1,065 to 1,003 | 289,967 to 285,846 |
+| 4 cycles | 173.0 to **157.2** (3.290 to 3.622) | 134,571 to **127,960** (7.431 to 7.815) | 67,446 to 57,309 | 2,953 to 2,056 | 2,508 to 2,268 | 8,945 to 8,707 | 69,511 to 67,059 | 1,097 to 1,067 | 293,943 to 290,176 |
+| 10 cycles | 173.7 to **157.9** (3.277 to 3.605) | 134,583 to **127,993** (7.430 to 7.813) | 70,829 to 61,545 | 3,270 to 2,411 | 2,586 to 2,341 | 9,721 to 9,098 | 69,823 to 67,390 | 1,189 to 1,135 | 302,733 to 299,282 |
+| 30 cycles | 176.3 to **166.7** (3.229 to 3.415) | 134,673 to **128,190** (7.425 to 7.801) | 94,027 to 88,881 | 4,594 to 4,577 | 3,471 to 3,314 | 21,441 to 19,732 | 72,233 to 69,932 | 2,327 to 2,301 | 335,229 to 332,083 |
+| 30, behind the second level | 176.2 to **166.6** (3.230 to 3.416) | 134,667 to **128,184** (7.426 to 7.801) | 91,767 to 86,721 | 4,594 to 4,577 | 3,471 to 3,314 | 21,438 to 19,729 | 72,205 to 69,911 | 2,327 to 2,301 | 331,855 to 328,581 |
+
+On the SoC's memory: Dhrystone 9.2% fewer cycles, CoreMark 4.9%,
+`towers` 32%, `rsort` 15.5%, `median` 9.8%, `vvadd` 5.8%, `qsort` 3.6%,
+`memcpy` 1.7%, `spmv` 1.4%. **Nothing is worse at any of the five
+memories.** `calls`, `returns` and `aliases` take what they took, to
+the cycle, and `multiply` within a cycle. After thirty cycles the gain
+is smaller (Dhrystone 5.4%): a load that misses the cache is not what
+this helps.
+
+**Forms that were not kept** (all measured; `memcpy` on the SoC's
+memory, after four cycles, after thirty behind the second level;
+before: 8,908, 8,945, 21,438):
+
+| form | `memcpy` | what else |
+|---|---|---|
+| the prefetcher not shown the second load | 9,334 at one cycle | Dhrystone and CoreMark as in the final form |
+| a load whose table entry has seen two steps alike is left to the memory port (and the second load is not shown) | 8,977, 9,416 | |
+| the same, and the second load shown | 8,917, 8,994, 22,440 | `median` 2,482 (nothing gained), CoreMark 129,06x: too many loads held back |
+| shown, may start a prefetch, the memory port's request first whenever it asks | 8,969, 9,349 | |
+| ... and one request kept, tried when the memory port does not ask | 9,077, 9,332 | (the memory port asks nearly every cycle) |
+| ... who goes first decided by whether its line is to be fetched; the second load's request first if the memory port's access is a store | the whole program after four cycles: 20,666, against 20,525 without that rule (19,743 before the second load) | |
+| ... the kept request first, the second load's kept rather than the memory port's when both are left | 8,747, 8,767, 20,148 | `vvadd` behind the second level 2,398 (3% worse than before) |
+| **... the memory port's kept rather than the second load's (the final form)** | **8,754, 8,707, 19,729** | `vvadd` there 2,301 |
+
+**Tests.** `tests/directed/ooo_load2.S`: pairs of loads that become
+ready in the same cycle (both wait for one late register), the second
+of every width and sign at every place in a word and over two words;
+an older store still held, to all of the second load's bytes, some,
+others, and with its data later than the load; a store whose address
+is known in the very cycle (the load's word, a byte of it, other
+bytes, the word beside it, over two words); a store whose address
+comes long after both loads, once and thirty times round a loop; an
+AMO and an SC in front of the pair; a device register that does not
+keep what is written, read back as the second load; and a word in the
+cache that PMP then closes to machine mode. `tests/directed/smode_load2.S`
+(the supervisor build): pairs in one page and in two, in every order of
+four pages mapped out of order, and behind a store to a third page.
+`make ooo-noload2` (in `make ooo`): the official, directed and random
+tests with and without wait states on the core built with `OOO_LD2=0`.
+Twenty-three injected bugs (`ld2_*`, `s_ld2_other_page`): "Injected
+bugs".
+
+**Not done, and what this is not.**
+- It is not a second memory port: nothing of the second load ever goes
+  to the bus, and a second load that misses the cache waits for the
+  first port. Two refills started in a cycle, two loads set aside in a
+  cycle, are not there.
+- Under paging it is half a thing: one TLB port, so two loads in two
+  pages are still one a cycle. A second TLB port needs a TLB of this
+  core's own (`rtl/` cannot change). Nothing was measured under paging
+  beyond the gate's runs (the operating system's kernel tests, the
+  sessions); how often a pair is in one page there is not counted.
+- Three checks on the second load cannot be told apart from their
+  absence by any program, and have no injected bug for that reason:
+  that the TLB port has the page at all (without it the frame reads as
+  zero, which is not memory, and the load is not made anyway); that the
+  page may be read; and that the permission is worked out for a read
+  and not as for the port's owner. An older access to the same page
+  with the same or stricter needs is always in front (it is what makes
+  the port show the page), so a load that should not be made is behind
+  an instruction that traps, and is dropped. What such a load could
+  leave behind is nothing: it reads the cache and starts no refill.
+- A second lookup in the data cache, a second search of the reorder
+  buffer and a second PMP checker in one cycle: nothing is known about
+  what that does to this core's clock.
+- Stores still give one address a cycle, and one store is written a
+  cycle.
+
 ## Renaming several
 
 Roadmap X4 (sixteenth run). Up to `DISPATCH_W` (4) instructions are
@@ -1503,6 +1664,40 @@ testbench takes `+uart_pause=<n>`, and `scripts/linux_boot.py --on ooo`
 types with 2,300.
 
 ## Injected bugs
+
+**Twenty-eighth run (2026-12-12): twenty-three for the second load a
+cycle (`ld2_*`, `s_ld2_other_page`); 227 bugs in the file.** All tried
+by hand (the bug put into a copy of `rtl_ooo/`, `OOO_DIR=<copy>`; `make
+directed-verilator`, on the supervisor build for the one that needs
+paging; `make ooo-bench` for those that change no result). **None has
+been through the runner.** Three older ones were rewritten because
+their lines changed (`pf_never`, `pf_loads_one_word`,
+`s_pf_virtual_page`: the same bugs).
+
+| bug | what fails with it (by hand) |
+|---|---|
+| `ld2_together_not_seen` (the second load does not look at the store whose address the memory port takes in the same cycle) | `ooo_store_split`, `ooo_past_branch` and others (the trace differs) |
+| `ld2_together_bytes` (... looks, and goes although the store writes bytes of its) | `ooo_store_split`, `ooo_past_branch` |
+| `ld2_together_two_words` (... goes although the store is over two words) | `ooo_mdp`, `ooo_store_split` |
+| `ld2_older_store_missed` (an older store to its word in the reorder buffer is not found) | `ooo_store_buffer`, `ooo_store_split` |
+| `ld2_older_store_part` (an older store's data taken though it does not write all the bytes) | `ooo_store_buffer`, `ooo_store_split` |
+| `ld2_older_store_no_data` (... before the store has its data) | `ooo_load2`, `ooo_store_split` |
+| `ld2_past_amo` (ahead of an AMO or SC) | `ooo_load2`, `amo_pipeline` |
+| `ld2_not_marked` (went ahead of an unknown store and is not marked) | `ooo_mdp`, `ooo_past_branch` |
+| `ld2_word_not_kept` (its word is not left for a later store's search) | `ooo_store_split`, `ooo_past_branch` |
+| `ld2_two_words` (a load over two words made from its first word) | `ooo_load2`, `bus_request_stable` |
+| `ld2_device` (an older store's data taken for a word that is not plain memory) | `ooo_load2` only. It survived the first form of that case, in which the read of the device register was not the second load of its cycle |
+| `ld2_pmp_ignored` (not checked by PMP) | `ooo_load2` only (`FAIL testnum=1`: no trap) |
+| `ld2_pmp_not_written` (the second PMP checker is not written to) | `ooo_load2` only |
+| `ld2_lanes`, `ld2_extend` (the bytes not moved down; extended by the other load's width) | `ooo_refill`, `ooo_store_split` and five others |
+| `ld2_not_woken` (what waits for its result is not woken) | `ooo_store_buffer`, `ooo_store_split` (TIMEOUT) |
+| `ld2_stays_queued` (stays in the issue queue) | `bus_request_stable` (TIMEOUT) |
+| `s_ld2_other_page` (takes the frame the TLB port shows though its page is another) | `smode_load2`, `smode_prefetch` (the supervisor build) |
+| `ld2_table_ignored` (a second load the table says should wait goes ahead) | no test; **the budgets**: Dhrystone 85,876 cycles against 80,023 allowed, `towers` 2,205 against 1,984 |
+| `ld2_never` (no second load is made) | no test; the budgets: `towers` 2,854 against 1,984, `rsort` 66,503 against 57,340, `qsort` 69,424 against 68,286 |
+| `ld2_prefetcher_not_shown` (the prefetcher is not shown the second load) | no test; the budgets: `memcpy` 8,991 against 8,929 (by 0.7%) |
+| `ld2_prefetch_not_kept` (a prefetch that could not start is not kept) | no test; the budgets: `memcpy` 8,988 against 8,929 (by 0.7%) |
+| **`ld2_shown_twice`** (an access that waits at the memory port is shown to the prefetcher again) | **nothing: a survivor.** `make ooo-bench` passes with it in all five configurations: `memcpy` 8,775 cycles (8,754 without the bug), 8,845 after four cycles (8,707; the budget is 8,881), 19,747 behind the second level (19,729); and `vvadd` is *better* with the bug at two memories (1,054 against 1,067 after four cycles, 2,255 against 2,301 behind the second level; 1,010 against 1,003 on the SoC's memory). So the bit that says "shown" is worth 1.6% on one benchmark at one memory now that a request is kept, and costs 2% on another: it stays because the table is then told the truth, and that is all that can be said for it |
 
 **Twenty-seventh run (2026-12-12): twelve for loads past stores
 (`md_*`); 204 bugs in the file.** All twelve tried by hand (the bug put
@@ -2301,11 +2496,21 @@ cycle) because X4's own list asks for it and it is contained:
 | **+ loads go ahead of stores whose address is not known, and are made again if one was theirs; a table of loads that were wrong** | the default | **172.8** | **134,567** | **yes: Dhrystone 0.6% fewer cycles, `qsort` 2.2%, `rsort` up to 1.2% with a memory that is not ideal; `rsort` on the ideal memory 18 cycles more (66,505 to 66,523), nothing else worse** |
 | the same, only for loads that hit the cache | (a sketch, not in the tree) | 172.8 | 134,567 | no: the same within 18 cycles everywhere |
 
+**A second load a cycle** (twenty-eighth run; "A second load a
+cycle"). The first thing of "Where the cycles go now":
+
+| step | switches | Dhrystone | CoreMark | kept |
+|---|---|---|---|---|
+| the core of the twenty-seventh run | `-DOOO_LD2=0` | 172.8 | 134,567 | |
+| **+ the oldest ready load the memory port has not taken is answered beside it, from the cache or an older store; the prefetcher shown both, one request kept** | the default | **156.9** | **127,945** | **yes: Dhrystone 9.2% fewer cycles, CoreMark 4.9%, `towers` 32%, `rsort` 15.5%, `median` 9.8%; nothing worse at any of the five memories** |
+| seven other forms of how the prefetcher is told | (not in the tree; the section has the table) | 156.9 | 127,945 to 129,06x | no: `memcpy` or `vvadd` worse than before at some memory |
+
 What the wide core is: "The front end", "Renaming several" and
 "Retiring several" above. Loads, stores, divisions and the data bus
 are as in X1: one of each at a time (one load or store address a cycle
-through the memory port; that is what a second load a cycle would
-change).
+through the memory port; since the twenty-eighth run a second load
+beside it, if the cache or an older store has its value: "A second
+load a cycle").
 
 **Why retiring several was slower by itself on `towers` (4,103 to 4,189
 cycles),** found by comparing the two builds cycle by cycle: not a fault
@@ -2353,7 +2558,9 @@ side.
    region, nothing gained, not kept.
    And a cache hit that takes more than the cycle the address is formed
    in.
-3. A second load a cycle. Tried as a sketch in the eighteenth run, on
+3. A second load a cycle (**done in the twenty-eighth run**, "A second
+   load a cycle": from the cache or an older store only, one TLB port;
+   Dhrystone 9.2%, CoreMark 4.9%). Tried as a sketch in the eighteenth run, on
    top of the stores' change, without translation or PMP for the second
    one (so: machine mode only, and not kept anywhere): Dhrystone 235.8
    to 230.9, CoreMark 189,542 to 184,492 (2.7%), `towers` 13%, `median`
