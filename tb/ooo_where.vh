@@ -22,11 +22,13 @@
     reg [63:0] w_port [0:15];
     reg [63:0] w_fv [0:4];
     reg [63:0] w_sub [0:15];
+    reg [63:0] w_left [0:4];
     integer    wi;
     initial begin
         w_cyc = 0; w_occ = 0; w_iqocc = 0; w_flush = 0;
         for (wi = 0; wi < 5; wi = wi + 1) begin w_nd[wi] = 0; w_ret[wi] = 0; w_fv[wi] = 0; end
         for (wi = 0; wi < 10; wi = wi + 1) begin w_why[wi] = 0; w_stuck[wi] = 0; end
+        for (wi = 0; wi < 5; wi = wi + 1) w_left[wi] = 0;
         for (wi = 0; wi < 16; wi = wi + 1) begin w_port[wi] = 0; w_sub[wi] = 0; end
     end
 
@@ -90,13 +92,26 @@
     reg [1:0] wk;          // 0 operand, 1 ready, 2 set aside, 3 not in the queue
     reg       wk_md;       // a multiplication or division (known only in the queue)
     reg       wk_d;        // its second operand is there (a store's data)
+    reg       wk_sel;      // it is the one its unit takes in this cycle
+    reg [`W.QB:0] wk_i;
     integer   wj;
     always @* begin
-        wk = 2'd3; wk_md = 1'b0; wk_d = 1'b0;
+        wk = 2'd3; wk_md = 1'b0; wk_d = 1'b0; wk_sel = 1'b0; wk_i = 0;
         for (wj = 0; wj < `W.IQ_SIZE; wj = wj + 1)
             if (`W.q_v[wj] && `W.q_rob[wj] == we) begin
                 wk_md = `W.q_k[wj] == 2'd1;
                 wk_d  = `W.q_r2[wj];
+                wk_i  = wj[`W.QB:0];
+                // (Chosen by the selection; whether the unit then goes
+                // is the unit's business: a load chosen may still wait.)
+                wk_sel = (`W.q_k[wj] == 2'd0) ? ((`W.sel_alu_v && `W.sel_alu == wk_i) ||
+                                                 (`W.sel_x_v[0] && `W.sel_x[`W.QB:0] == wk_i) ||
+                                                 (`W.sel_x_v[1] && `W.sel_x[2*`W.QB+1:`W.QB+1] == wk_i)) :
+                         (`W.q_k[wj] == 2'd1) ? ((`W.sel_md_v && `W.sel_md == wk_i) || (`W.sel_mp_v && `W.sel_mp == wk_i)) :
+                         (`W.q_k[wj] == 2'd2) ? ((`W.go_mem && `W.sel_mem_v && `W.sel_mem == wk_i) ||
+                                                 (`W.go_m2 && `W.sel_m2 == wk_i)) :
+                                                ((`W.m_turn && `W.sel_mem_v && `W.sel_mem == wk_i) ||
+                                                 (`W.sel_sd_v && `W.sel_sd == wk_i));
                 wk    = `W.q_pk[wj] ? 2'd2 :
                         (`W.q_r1[wj] && (`W.q_r2[wj] || `W.q_k[wj] == 2'd3)) ? 2'd1 : 2'd0;
             end
@@ -124,6 +139,10 @@
         if (ws_n != 3'd4) w_why[ws_why] <= w_why[ws_why] + 64'd1;
         w_ret[wr_n] <= w_ret[wr_n] + 64'd1;
         if (wr_n != 3'd4) w_stuck[we_why] <= w_stuck[we_why] + 64'd1;
+        if (wr_n != 3'd4 && (we_why == 4'd2 || we_why == 4'd4 || we_why == 4'd5 || we_why == 4'd8) &&
+            wk == 2'd1 && !wk_sel)
+            w_left[we_why == 4'd2 ? 0 : we_why == 4'd4 ? 1 : we_why == 4'd5 ? 2 : wk_md ? 4 : 3] <=
+                w_left[we_why == 4'd2 ? 0 : we_why == 4'd4 ? 1 : we_why == 4'd5 ? 2 : wk_md ? 4 : 3] + 64'd1;
         if (wr_n != 3'd4 && we_why == 4'd2) w_sub[{2'd0, wk}] <= w_sub[{2'd0, wk}] + 64'd1;
         if (wr_n != 3'd4 && we_why == 4'd8) w_sub[{1'b1, wk_md, wk}] <= w_sub[{1'b1, wk_md, wk}] + 64'd1;
         if (wr_n != 3'd4 && we_why == 4'd4) w_sub[{2'd1, wk}] <= w_sub[{2'd1, wk}] + 64'd1;
@@ -170,6 +189,8 @@
         $display("WHERE sub sd_gone %0d sd_ready %0d sd_operand %0d", w_sub[6], w_sub[7], w_sub[10]);
         $display("WHERE sub alu_operand %0d alu_ready %0d underway %0d md_operand %0d md_ready %0d",
                  w_sub[8], w_sub[9], w_sub[11] + w_sub[15], w_sub[12], w_sub[13]);
+        $display("WHERE left load %0d store_addr %0d store_data %0d alu %0d md %0d",
+                 w_left[0], w_left[1], w_left[2], w_left[3], w_left[4]);
         $display("WHERE port any %0d head_has %0d ld2_ready %0d ld2_done %0d ld2_hard %0d ld2_store_wait %0d ld2_store_part %0d ld2_miss %0d",
                  w_port[0], w_port[1], w_port[2], w_port[3], w_port[4], w_port[5], w_port[6], w_port[7]);
         $display("WHERE port ld3 %0d sa %0d sa2 %0d sa_and_ld %0d left_waiting %0d sdata %0d",

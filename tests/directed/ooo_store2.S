@@ -31,9 +31,9 @@
 //      other way round (the one whose line is not there is written to
 //      the bus before it retires, as every store once was);
 //   D  a pair, and a load of another address that wants the second
-//      store's line in the cache, its address known zero to seven cycles
-//      after the divide: the answer takes the line around the cycle the
-//      pair retires, and the store's word must not be left there under
+//      store's line in the cache, its address out of a chain of
+//      multiplications and additions about as long as the divide: the
+//      answer takes the line around the cycle the pair retires, and the store's word must not be left there under
 //      the other address, nor the other address's word be the store's;
 //   E  a pair to one word, and a load of that word from the bus (the
 //      cache has the line, not the word) zero to seven cycles on: its
@@ -45,6 +45,11 @@
 //      it: the load's read is on the bus when the store goes into the
 //      buffer, its answer is older than the store, and the store's byte
 //      read later must be the store's;
+//   H  twenty-four stores one behind the other behind a divide, into
+//      three lines the cache has whole (no refill is under way): two a
+//      cycle go into the buffer and one a cycle leaves it, so it fills,
+//      and the stores must wait for room; read back from the cache and
+//      from memory;
 //   F  forty turns of a loop that stores bytes, halves and words through
 //      two lines that want the same place in the cache and folds what
 //      it reads back.
@@ -55,9 +60,9 @@
 #include "directed.h"
 #define FAR 0x4000                      /* same line of the data cache, another tag (512 lines of 32 bytes) */
 
-// A fresh line at a0: its last word written (the cache then has the
-// line, and of its words that one, or little more: a load would bring
-// the whole line behind it).
+// A fresh line at a0: its last word written (again: all were at the
+// start, see there). The cache has the line, and of its words that one
+// or all of them.
 #define FRESH(n)                                                        \
         la a0, lines + 32 * (BASE + (n));                               \
         sw t6, 28(a0);
@@ -98,29 +103,58 @@
 .endm
 
 // D: a pair behind a divide, and a load of the other address that wants
-// the line, \stages cycles after the divide.
-.macro TAKEN n, stages
+// the line, sent \muls multiplications by one and \adds additions of
+// nothing after the divide began.
+// (The divide takes 34 cycles on the out-of-order core and the stores
+// go into the buffer in the two cycles after it; a multiplication in a
+// chain takes four cycles there. Six to eight of them and up to three
+// additions put the load's read on the bus from seven cycles before
+// that to three after. On another core the numbers mean something
+// else, and the case is one more pair of stores and a load.)
+// \first: which of the two words the load reads first (0 or 4): its
+// answer is the one that takes the line. \op: the first store of the
+// pair, sw or sb (a store of part of a word does not hold the line
+// against the answer; a store of a whole word does). With sb there is
+// no second store: a whole word stored to the line afterwards takes the
+// line back, and whatever the first left under the other address is
+// gone before anything can read it.
+.macro TAKEN n, muls, adds, first, op
+        la a0, lines + 32 * (BASE + \n)
+        li t1, 0xd1000000 + (\n << 8) + (\muls << 2) + \adds + (\first << 12)
+        sw t1, 0(a0)                    // what the word is before
         FRESHW(\n)
         li t3, FAR
         add a2, a0, t3
-        li t1, 0xd1000000 + \stages
-        li t2, 0xd2000000 + \stages
-        divu a3, a2, t6
+        li t2, 0xd2a500ff ^ ((\n << 8) + (\muls << 2) + \adds + (\first << 12))
+        mv a3, a2
+        divu a1, a0, t6
         FRONT
-        sw t1, 0(a0)
+        \op t2, 0(a0)
+        .ifc \op, sw
         sw t2, 4(a0)
-        .rept \stages
+        .endif
+        .rept \muls
+        mul a3, a3, t6
+        .endr
+        .rept \adds
         addi a3, a3, 0
         .endr
-        lw t4, 4(a3)                    // the other address's word at the second store's place
+        lw t4, \first(a3)               // the other address's word at a store's place
         li t0, 0x6b6b6b6b
         bne t4, t0, bad
-        lw t4, 0(a3)
+        lw t4, 4 - \first(a3)
         bne t4, t0, bad
-        lw t5, 0(a0)
-        bne t5, t1, bad
+        lw t4, \first(a3)               // again, from the cache now: not what a store left there
+        bne t4, t0, bad
+        .ifc \op, sb
+        xori t1, t1, 0xff               // (the low bytes of the two differ in every bit)
+        .else
         lw t5, 4(a0)
         bne t5, t2, bad
+        mv t1, t2
+        .endif
+        lw t5, 0(a0)
+        bne t5, t1, bad
         lw t4, 4(a3)
         bne t4, t0, bad
 .endm
@@ -349,14 +383,31 @@
         EXPECT a4, 0, 0xcacacaca
 
         // ---- D
-        TAKEN 20, 0
-        TAKEN 21, 1
-        TAKEN 22, 2
-        TAKEN 23, 3
-        TAKEN 24, 4
-        TAKEN 25, 5
-        TAKEN 26, 6
-        TAKEN 27, 7
+        // (Eight lines, used again and again: what is stored says which turn it was.)
+        TAKEN 20, 6, 0, 0, sb
+        TAKEN 21, 6, 0, 4, sw
+        TAKEN 22, 6, 1, 0, sb
+        TAKEN 23, 6, 1, 4, sw
+        TAKEN 24, 6, 2, 0, sb
+        TAKEN 25, 6, 2, 4, sw
+        TAKEN 26, 6, 3, 0, sb
+        TAKEN 27, 6, 3, 4, sw
+        TAKEN 20, 7, 0, 0, sb
+        TAKEN 21, 7, 0, 4, sw
+        TAKEN 22, 7, 1, 0, sb
+        TAKEN 23, 7, 1, 4, sw
+        TAKEN 24, 7, 2, 0, sb
+        TAKEN 25, 7, 2, 4, sw
+        TAKEN 26, 7, 3, 0, sb
+        TAKEN 27, 7, 3, 4, sw
+        TAKEN 20, 8, 0, 0, sb
+        TAKEN 21, 8, 0, 4, sw
+        TAKEN 22, 8, 1, 0, sb
+        TAKEN 23, 8, 1, 4, sw
+        TAKEN 24, 8, 2, 0, sb
+        TAKEN 25, 8, 2, 4, sw
+        TAKEN 26, 8, 3, 0, sb
+        TAKEN 27, 8, 3, 4, sw
 
         // ---- E
         RACE 28, 0
@@ -370,30 +421,86 @@
 
 
         // ---- G
-        UNDERWAY 44, 0, 6
-        UNDERWAY 45, 8, 0
-        UNDERWAY 46, 9, 0
-        UNDERWAY 47, 9, 1
-        UNDERWAY 48, 9, 2
-        UNDERWAY 49, 10, 0
-        UNDERWAY 50, 10, 1
-        UNDERWAY 51, 10, 2
-        UNDERWAY 52, 11, 0
-        UNDERWAY 53, 11, 1
-        UNDERWAY 54, 11, 2
-        UNDERWAY 55, 12, 0
-        UNDERWAY 56, 12, 1
-        UNDERWAY 57, 12, 2
-        UNDERWAY 58, 13, 0
-        UNDERWAY 59, 13, 1
+        UNDERWAY 44, 5, 0
+        UNDERWAY 45, 5, 1
+        UNDERWAY 46, 5, 2
+        UNDERWAY 47, 5, 3
+        UNDERWAY 48, 6, 0
+        UNDERWAY 49, 6, 1
+        UNDERWAY 50, 6, 2
+        UNDERWAY 51, 6, 3
+        UNDERWAY 52, 7, 0
+        UNDERWAY 53, 7, 1
+        UNDERWAY 54, 7, 2
+        UNDERWAY 55, 7, 3
+        UNDERWAY 56, 8, 0
+        UNDERWAY 57, 8, 1
+        UNDERWAY 58, 8, 2
+        UNDERWAY 59, 8, 3
+
+        // ---- H
+        la a0, lines + 32 * (BASE + 60)
+        lw t0, 0(a0)
+        lw t0, 32(a0)
+        lw t0, 64(a0)
+        LATE                            // (the three lines have come when it is done)
+        li t1, 0x1b1b0000 + BASE
+        li t2, 0x2b2b0000 + BASE
+        li t3, 0x3b3b0000 + BASE
+        divu a1, a1, t6
+        FRONT
+        .set OFF, 0
+        .rept 8
+        sw t1, OFF(a0)
+        sw t2, OFF + 4(a0)
+        sw t3, OFF + 8(a0)
+        .set OFF, OFF + 12
+        .endr
+        .set OFF, 0
+        .rept 8
+        lw t5, OFF(a1)
+        bne t5, t1, bad
+        lw t5, OFF + 4(a1)
+        bne t5, t2, bad
+        lw t5, OFF + 8(a1)
+        bne t5, t3, bad
+        .set OFF, OFF + 12
+        .endr
+        li t4, FAR
+        add a2, a0, t4
+        lw t5, 0(a2)                    // the lines leave the cache
+        lw t5, 32(a2)
+        lw t5, 64(a2)
+        .set OFF, 0
+        .rept 8
+        lw t5, OFF(a0)
+        bne t5, t1, bad
+        lw t5, OFF + 4(a0)
+        bne t5, t2, bad
+        lw t5, OFF + 8(a0)
+        bne t5, t3, bad
+        .set OFF, OFF + 12
+        .endr
 .endm
 
 TEST_BEGIN
         li t6, 1
+        // Every line gets its last word written, one line behind the
+        // other. The first of them come into the cache whole (a store's
+        // line is fetched); once the prefetcher has seen the stride it
+        // fetches one word of the line ahead and no more, so most of
+        // the lines are then in the cache with a word or two: "the
+        // line, not the word" below.
+        la a0, lines
+        li t0, 128
+1:      sw t6, 28(a0)
+        addi a0, a0, 32
+        addi t0, t0, -1
+        bnez t0, 1b
         .set BASE, 0
         .set PASS2, 0
         CASES
-        .set BASE, 60
+        .set BASE, 64
         .set PASS2, 1
         CASES
 
@@ -434,9 +541,9 @@ bad:    FAIL_END
 
 TEST_DATA
         .balign 32
-lines:  .fill 8 * 120, 4, 0x5a5a5a5a
+lines:  .fill 8 * 128, 4, 0x5a5a5a5a
         // The other address that wants the first lines' places in the
         // cache (FAR above them), for D.
         .balign 32
-        .skip FAR - 32 * 120
-far:    .fill 8 * 120, 4, 0x6b6b6b6b
+        .skip FAR - 32 * 128
+far:    .fill 8 * 128, 4, 0x6b6b6b6b

@@ -58,6 +58,11 @@ SUB = [("load_operand", "a load waiting for its address register"),
        ("md_operand", "a multiplication or division waiting for an operand"),
        ("md_ready", "a multiplication or division ready (starting in this cycle, or left waiting)"),
        ("underway", "taken and not finished (its cycle of execution, the multiplier, the divider)")]
+LEFT = [("load", "a load (the port and the second load took others, or it could not be answered)"),
+        ("store_addr", "a store's address (the port took something older, or the head had the ports)"),
+        ("store_data", "a store's data (one store's data a cycle)"),
+        ("alu", "an ALU instruction or branch (three ALUs; branches and jumps on the first only)"),
+        ("md", "a multiplication or division")]
 PORT = [("any", "something was ready for the memory port"),
         ("head_has", "... and the head had the ports"),
         ("ld2_ready", "a second load was ready"),
@@ -132,6 +137,11 @@ def main():
         d = dict(zip(w["sub"][0::2], w["sub"][1::2]))
         print("   of those, by where the entry was:")
         for k, text in SUB:
+            if int(d[k]):
+                print(f"     {pc(d[k])}  {text}")
+        d = dict(zip(w["left"][0::2], w["left"][1::2]))
+        print("   ... and was ready but not the one its unit took in the cycle (left waiting):")
+        for k, text in LEFT:
             if int(d[k]):
                 print(f"     {pc(d[k])}  {text}")
         d = dict(zip(w["port"][0::2], w["port"][1::2]))
