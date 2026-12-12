@@ -92,7 +92,9 @@ module tb_gpu (
     end
 
     // ------------------------------------------------------ the processor
-    reg [1023:0] mem_file, steps_file, out_file;
+    // 1024 characters each: with 128 the gate failed from a deep directory
+    // (the thirty-first run), the names cut short and nothing saying so.
+    reg [8191:0] mem_file, steps_file, out_file;
     integer steps_fd, out_fd, step, i, x, y, got;
     integer list_addr, stop_at;
     reg [31:0] cycles, total;
@@ -122,6 +124,8 @@ module tb_gpu (
         out_fd   = $fopen(out_file, "w");
         if (steps_fd == 0 || out_fd == 0) begin
             $display("tb_gpu: cannot open the steps or the output file");
+            $display("  steps: %0s", steps_file);
+            $display("  out:   %0s", out_file);
             $finish;
         end
         step  = 0;
