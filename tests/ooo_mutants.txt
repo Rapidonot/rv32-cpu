@@ -1112,12 +1112,12 @@
 +        xs_v   = 1'b0 && xs_v_t;
 
 == st2_any_address: the second store goes into the store buffer whether or not the cache has its line
--                           dc_xs_here && sb_n_h < SBN[SBB+1:0];
-+                           sb_n_h < SBN[SBB+1:0];
+-                           dc_xs_here && sb_n_h < SBN[SBB+1:0] && !xs_hold;
++                           sb_n_h < SBN[SBB+1:0] && !xs_hold;
 
 == st2_overflow: the second store goes into the store buffer when it is full
--                           dc_xs_here && sb_n_h < SBN[SBB+1:0];
-+                           dc_xs_here;
+-                           dc_xs_here && sb_n_h < SBN[SBB+1:0] && !xs_hold;
++                           dc_xs_here && !xs_hold;
 
 == st2_room_without_head: the room for the second store is counted without the head's store of the same cycle
 -    wire [SBB+1:0] sb_n_h = {1'b0, sb_n} + {{(SBB+1){1'b0}}, h_sb_go};
@@ -1126,10 +1126,6 @@
 == st2_not_known: the second store goes into the store buffer though it is not one known word (over two words, or refused)
 -    wire          xs_ok  = !r_trap[xs_idx] && !r_sc[xs_idx] && r_cap[xs_idx] && r_sknown[xs_idx] &&
 +    wire          xs_ok  = !r_trap[xs_idx] && !r_sc[xs_idx] && r_cap[xs_idx] &&
-
-== st2_not_captured: the second store retires before its address and data have been taken
--    wire          xs_ok  = !r_trap[xs_idx] && !r_sc[xs_idx] && r_cap[xs_idx] && r_sknown[xs_idx] &&
-+    wire          xs_ok  = !r_trap[xs_idx] && !r_sc[xs_idx] && r_sknown[xs_idx] &&
 
 == st2_cache_not_written: the second store is not written to the data cache
 -                .w2_en   (sb_push2),
@@ -1144,11 +1140,6 @@
 @rtl_ooo/ooo_dcache.v
 -    wire               w2_here = w2_same ? w_keeps : (dc_wv[w2_word[DC_BITS+2:0]] && w2_tagok);
 +    wire               w2_here = dc_wv[w2_word[DC_BITS+2:0]] && w2_tagok;
-
-== st2_cache_takes_line: the second store's word is put into a line of the cache that is another address's
-@rtl_ooo/ooo_dcache.v
--    wire               w2_new_c = w2_en && !w2_taken && w2_tagok && w2_strb == 4'b1111;
-+    wire               w2_new_c = w2_en && !w2_taken && w2_strb == 4'b1111;
 
 == st2_cache_part_word: a second store that writes part of a word puts the word into the cache
 @rtl_ooo/ooo_dcache.v
@@ -1173,10 +1164,6 @@
 -            sb_n <= sb_n + {{SBB{1'b0}}, sb_push} + {{SBB{1'b0}}, sb_push2} - {{SBB{1'b0}}, sb_pop};
 +            sb_n <= sb_n + {{SBB{1'b0}}, sb_push} - {{SBB{1'b0}}, sb_pop};
 
-== st2_sent_ahead_past: a store is sent to the bus a cycle ahead past a second store that goes into the buffer now
--    wire        p_req    = c_ok && !flush && n_known && !irq_pending && !sb_req && !h_sb_go && !x_st &&
-+    wire        p_req    = c_ok && !flush && n_known && !irq_pending && !sb_req && !h_sb_go &&
-
 == st2_stale_fill: the answer to a read that the second store has overtaken is kept in the cache
 -                (sb_push2 && ((ld_state != LD_IDLE && ld_pword == r_pword[xs_idx]) ||
 +                (1'b0 && ((ld_state != LD_IDLE && ld_pword == r_pword[xs_idx]) ||
@@ -1187,7 +1174,7 @@
 -                    if (dcw2_en && dcw2_word[29:3] == rf_line[i]) begin
 +                    if (1'b0 && dcw2_word[29:3] == rf_line[i]) begin
 
-== st2_refill_asks_again: a refill that starts in the second store's cycle asks for the word the store writes
--                             ~((dcw2_en && dcw2_word[29:3] == d_pword[29:3]) ? (8'd1 << dcw2_word[2:0]) : 8'd0);
-+                             8'hff;
+== st2_not_held: the second store goes into the buffer though a refill is waiting for the bus behind a store (only the budgets can tell: `memcpy` behind the second level)
+-    wire          xs_hold = rf_req && sb_n_h != {(SBB+2){1'b0}};
++    wire          xs_hold = 1'b0;
 

@@ -1725,8 +1725,14 @@ module rv32_core #(
     // It is known (one word, translated, permitted), and the buffer has
     // room for it behind the head's own store, if the head is one.
     wire [SBB+1:0] sb_n_h = {1'b0, sb_n} + {{(SBB+1){1'b0}}, h_sb_go};
+    // Not while a refill has a read to put on the bus and the buffer
+    // holds a store already: the buffer's writes go first on the bus,
+    // and one more of them now is one more cycle before that read (with
+    // a memory that answers late, `memcpy` was up to 4.5% slower without
+    // this: docs/OOO.md).
+    wire          xs_hold = rf_req && sb_n_h != {(SBB+2){1'b0}};
     wire          xs_ok  = !r_trap[xs_idx] && !r_sc[xs_idx] && r_cap[xs_idx] && r_sknown[xs_idx] &&
-                           dc_xs_here && sb_n_h < SBN[SBB+1:0];
+                           dc_xs_here && sb_n_h < SBN[SBB+1:0] && !xs_hold;
     wire          sb_push2 = x_st;
     wire        p_req    = c_ok && !flush && n_known && !irq_pending && !sb_req && !h_sb_go && !x_st &&
                            !((SB != 0) && (dc_nx_here || `RF_HAS(r_pword[nx][29:3])));
