@@ -655,10 +655,26 @@ core's.
   design of one: nothing is known about this core's clock. Fifteen
   injected bugs; four of them can only be noticed with a longer
   multiplier and are caught on a build with eight cycles that `make
-  ooo` now has (`make ooo-mulp`), by hand so far. **Not begun:**
+  ooo` now has (`make ooo-mulp`), by hand so far. **Since the
+  twenty-seventh run (2026-12-12):** loads go ahead of older stores
+  whose address is not known (`OOO_MDP`; `docs/OOO.md`, "Loads past
+  stores"); a store whose address then turns out to be such a load's
+  word has the load made again when it retires and everything behind
+  it dropped, and a table of 64 bits makes the loads that were wrong
+  wait (no store sets; the restart is at retirement, not when the
+  store's address arrives). Dhrystone 3.275 DMIPS/MHz to 3.294 on the
+  SoC's memory (3.290 after four cycles, 3.277 after ten, 3.229 after
+  thirty, 3.230 after thirty behind the second level), `qsort` 2.2%
+  fewer cycles, `rsort` up to 1.2% with a memory that is not ideal and
+  18 cycles more with the ideal one; CoreMark unchanged (7.431). No
+  load is made again in the twelve benchmarks, so `sw/aliases` was
+  added, where they are (in `make ooo-bench`, with budgets). Twelve
+  injected bugs, tried by hand: eight fail directed tests, three the
+  budget of `aliases`, one survives (it only costs cycles, in a case
+  no program here has). **Not begun:**
   several loads and
-  stores a cycle, two predictions a cycle, loads past unresolved stores
-  with a predictor, move elimination, loads over two words from the
+  stores a cycle, two predictions a cycle, store sets (which store a
+  load depends on), move elimination, loads over two words from the
   cache (tried on `claude/wip-ooo-ld2`, gained nothing on these
   benchmarks, not kept), a larger window (measured twice: not what is
   short).

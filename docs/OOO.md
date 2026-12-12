@@ -1137,8 +1137,8 @@ of them, whatever its own address, and nearly always for nothing. Now:
   dropped and fetched again (`c_replay`, the mechanism of a CSR
   instruction: "Getting rid of what should not have run"). Its read, if
   still on the bus, is thrown away. Dropping only at retirement is
-  slow, a dozen cycles or more each time; it is also no new mechanism,
-  and the table below keeps it rare.
+  later than need be; it is also no new mechanism, and the table below
+  keeps it rare.
 - **A table of loads that were wrong** (`sw`, the Alpha 21264's
   "store wait" bits as I remember them; I did not look the paper up):
   `2^OOO_MDP_BITS` (64) bits by the load's address in the program, a
@@ -1155,8 +1155,9 @@ made before it can retire; and in the cycle it does, no younger load
 can retire (stores retire as the head only, and this store has not).
 
 **What it gained** (cycles; `make ooo-bench`, `make ooo-bench-lat`;
-before: the tree of the twenty-sixth run as the gate on arrival
-measured it in this run):
+before: this tree built with `-DOOO_MDP=0`, measured in this run, which
+gives the twenty-sixth run's figures to the cycle on all twelve
+benchmarks at all five memories):
 
 | the memory answers after | Dhrystone, a run | CoreMark, an iteration | `qsort` | `rsort` |
 |---|---|---|---|---|
@@ -1167,21 +1168,26 @@ measured it in this run):
 | 30, behind the second level | 177.2 to **176.2** | 134,668 to 134,667 | 73,733 to **72,205** | 92,595 to 91,767 |
 
 Dhrystone 0.6% fewer cycles, `qsort` 2.2%, `rsort` up to 1.2% fewer
-with a memory that is not ideal and 18 cycles more with the ideal one;
-CoreMark two cycles an iteration. `median` at thirty cycles behind the
-second level takes 5 cycles more (3,466 to 3,471); `memcpy`, `vvadd`,
-`towers`, `multiply`, `spmv`, `calls` and `returns` are unchanged on
-the SoC's memory. It is a small gain, and "Where the cycles go now"
-did not promise more: since the stores give their address first, few
-loads were waiting. **Not one load is made again in any of the twelve
-benchmarks**: a build in which a store never looks for such loads
-(which is wrong) gives the same cycle counts on all of them, to the
-cycle. So the table of loads that were wrong does nothing there, and
-the benchmarks could not say whether it works. `sw/aliases` was written
-for that (its source says what it does): 96,180 cycles; 128,146 if no
-load ever goes ahead (`md_never_guess`: a third more); 116,162 if the
-table is never written or never read (a fifth more: every load of its
-second loop is made again, 4,000 times).
+with a memory that is not ideal and 18 cycles more with the ideal one
+(the one figure that is worse); CoreMark two cycles an iteration;
+`spmv` 3 to 8 cycles fewer with a memory that is not ideal. `median`,
+`multiply`, `towers`, `vvadd`, `memcpy`, `calls` and `returns` take
+exactly what they took, at every memory. It is a small gain, and
+"Where the cycles go now" did not promise more: since the stores give
+their address first, few loads were waiting. **I take it that no load
+is made again in any of the twelve benchmarks**: a build in which
+stores do not look for such loads at all (which is wrong, and was the
+first sketch of this run) gave the same cycle counts on all twelve on
+the SoC's memory, to the cycle; nothing counted the loads. So the
+table of loads that were wrong does nothing there, and those
+benchmarks cannot say whether it works. `sw/aliases` was written for
+that (its source says what it does; in `make ooo-bench` with a budget
+in each configuration): 96,180 cycles; 128,146 if no load ever goes
+ahead (`OOO_MDP=0`, and the injected bug `md_never_guess`: a third
+more); 116,162 if the table is never written or never read (a fifth
+more: the load of its second loop is the store's in each of 4,000
+rounds, and five cycles a round is what making it again costs over
+waiting).
 
 **A variant not kept:** only loads that hit the cache go ahead, none is
 read from the bus past an unknown store. The same figures within 18
@@ -2291,7 +2297,7 @@ cycle) because X4's own list asks for it and it is contained:
 | step | switches | Dhrystone | CoreMark | kept |
 |---|---|---|---|---|
 | the core of the twenty-sixth run | `-DOOO_MDP=0` | 173.8 | 134,569 | |
-| **+ loads go ahead of stores whose address is not known, and are made again if one was theirs; a table of loads that were wrong** | the default | **172.8** | **134,567** | **yes: Dhrystone 0.6% fewer cycles, `qsort` 2.2%, `rsort` up to 1.2% with a memory that is not ideal; `rsort` on the ideal memory 18 cycles more, `median` behind the second level 5** |
+| **+ loads go ahead of stores whose address is not known, and are made again if one was theirs; a table of loads that were wrong** | the default | **172.8** | **134,567** | **yes: Dhrystone 0.6% fewer cycles, `qsort` 2.2%, `rsort` up to 1.2% with a memory that is not ideal; `rsort` on the ideal memory 18 cycles more (66,505 to 66,523), nothing else worse** |
 | the same, only for loads that hit the cache | (a sketch, not in the tree) | 172.8 | 134,567 | no: the same within 18 cycles everywhere |
 
 What the wide core is: "The front end", "Renaming several" and
