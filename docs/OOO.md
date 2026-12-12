@@ -965,7 +965,7 @@ iterations; `scripts/bench.py --measure` on builds with
 | 10 cycles | without | 88,847 | 17,574,061 | 71,845 | 520,405 | 165,922 | 3,257 | 9,703 |
 | | with | 88,849 | 17,521,325 | 71,433 | 516,143 | 162,327 | 3,270 | 9,721 |
 | 30 cycles | without | 90,115 | 17,582,503 | 73,940 | 552,870 | 166,213 | 4,594 | 21,383 |
-| | with | 90,634 | 17,527,617 | 73,643 | 548,283 | 162,603 | 4,594 | 21,441 |
+| | with (measured again in the twenty-sixth run; see below) | 90,137 | 17,530,111 | 73,758 | 548,643 | 162,659 | 4,594 | 21,441 |
 | 30 cycles, behind the second level | without | 90,085 | 17,581,876 | 73,917 | 549,291 | 166,213 | 4,594 | 21,383 |
 | | with | 90,107 | 17,529,494 | 73,733 | 545,154 | 162,659 | 4,594 | 21,438 |
 
@@ -973,8 +973,15 @@ So: CoreMark 0.3% fewer cycles at every latency, `spmv` 0.8%, `qsort`
 0.3 to 0.6%, `returns` 2.2%; `median`, `multiply`, `calls`, `vvadd` and
 `rsort` within a few cycles either way; **worse:** `towers` 0.2 to 0.4%
 at one to ten cycles, `memcpy` up to 0.3% with a latency, and Dhrystone
-0.6% at thirty cycles without the second level (90,115 to 90,634; with
-the second level 0.02%). I have not looked into the losses; the likely
+0.02% at thirty cycles (90,115 to 90,137 without the second level).
+**Corrected in the twenty-sixth run:** the row "30 cycles, with" stood
+here as 90,634, 17,527,617, 73,643, 548,283 and 162,603, and Dhrystone's
+loss as 0.6%; the tree that was merged does not give those figures
+(they must be an earlier form of the buffer's, measured before the
+last change to it). On `claude/dev` as the twenty-fifth run left it,
+`VEXTRA="-DOOO_MEM_LAT=29"`, `scripts/bench.py --measure` gives the row
+as it stands now; the row without the buffer was measured again too
+and is as it was. I have not looked into the losses; the likely
 cause of the ones with a latency is that the fetch unit, following
 jumps the core then does not take, asks memory for more code that is
 never run. It is a small gain, as "Where the cycles go now" said it
@@ -1002,6 +1009,96 @@ held up by a division so that the fetch unit is two jumps ahead when
 the JALR is renamed. Nine injected bugs (`bt_*`, under "Injected
 bugs"). The budget of `returns` is lowered to the new figure + 0.5%
 (163,023): without the buffer the benchmark takes 165,822 and fails it.
+
+## The multiplier
+
+Roadmap X4 (twenty-sixth run, 2026-12-12). Until then this core
+multiplied as X1 did: in `rtl/rv32_muldiv.v`, which does one
+multiplication or division at a time, and in the SoC's build with the
+iterative multiplier (four bits a cycle: four or eight cycles a
+multiplication, plus one to start and one to hand over). "Where the
+cycles go now" had it as the second thing to try: CoreMark multiplies
+all the time (its matrix part), and a second multiplication waited for
+the first.
+
+`rtl_ooo/ooo_mul.v` (`OOO_MULP`, 3 by default: the number of cycles; 0
+takes it out and the core is then cycle for cycle the core of the
+twenty-fifth run: the same counts on all twelve benchmarks, which are
+now the budgets `ooo-iter`) is a pipeline for MUL, MULH, MULHSU and
+MULHU that takes a new multiplication every cycle and delivers each
+`OOO_MULP` cycles after it left the issue queue. The issue queue picks
+the oldest ready multiplication and the oldest ready division
+separately; nothing holds a multiplication back, and a division under
+way no longer holds multiplications up. Divisions stay in
+`rv32_muldiv`, one at a time. A product is a seventh result that can be
+written to a physical register in a cycle (and wake what waits for it),
+so a multiplication and a division may finish in the same cycle.
+
+What is dropped: everything in the pipeline on a trap or an interrupt
+(`flush`); on a branch found wrong when it executes, every
+multiplication in it that is younger than the branch, and one that
+would start in that very cycle does not start. The one exception is a
+multiplication in its last cycle: it is delivered all the same, as a
+division is that finishes in the cycle it is cancelled; its register
+and its entry are free by then and are set up again when they are next
+given out (nothing is renamed in such a cycle).
+
+**It is a model of a multiplier, not a design of one.** The module
+registers the operands, forms the whole 64-bit product in one
+expression behind them and carries the result through the remaining
+registers: what a synthesis tool that moves registers into the logic
+(retiming) is usually given, and what a simulation per clock cycle
+needs. Nothing here has been synthesized, and nothing is known about
+whether a multiplier of 32 by 32 bits fits three of this core's cycles,
+because nothing is known about this core's clock at all ("Size"). Three
+is a usual figure for the integer multiplier of an out-of-order core
+(as I remember BOOM's default; not checked against a source in this
+run, and no figure of another core is quoted for it). It was chosen
+for that reason and not derived from anything measured here. The table
+says what another choice would cost.
+
+Cycles (Dhrystone a run, CoreMark an iteration; the SoC's memory;
+`VEXTRA=-DOOO_MULP=n`):
+
+| | Dhrystone | CoreMark | `spmv` | `returns` |
+|---|---|---|---|---|
+| `OOO_MULP=0`, the iterative multiplier (the core before) | 176.8 | 175,197 | 503,374 | 162,211 |
+| `OOO_MULP=0`, `rv32_muldiv`'s single-cycle one (`-GMUL_FAST=1`) | 172.8 | 133,589 | 311,918 | 113,948 |
+| 1 cycle | 172.8 | 133,585 | 284,796 | 113,948 |
+| 2 cycles | 172.8 | 133,589 | 285,599 | 117,922 |
+| **3 cycles (the default)** | **173.8** | **134,569** | **289,967** | **121,896** |
+| 4 cycles | 174.8 | 136,017 | 292,810 | 126,933 |
+| 5 cycles | 175.8 | 137,593 | 297,600 | 131,433 |
+
+CoreMark takes 23% fewer cycles than with the iterative multiplier
+(5.708 iterations/s per MHz to 7.431), `spmv` 42%, `returns` 25% (its
+loop multiplies), Dhrystone 1.7%. The other eight benchmarks do not
+multiply in hardware (`multiply` is the one that does it by shifting
+and adding, in C) and take exactly the cycles they took. A cycle more
+or less in the pipeline is worth about one percent of CoreMark: what
+counted was not how long a multiplication takes but that only one was
+under way (the single-cycle multiplier of `rv32_muldiv`, one at a time
+with a cycle to start, is no better than this pipeline at two cycles
+and worse on `spmv` than at five).
+
+At every latency of the memory model (the README's table has the
+rows): Dhrystone 173.8 cycles a run on the SoC's memory, 174.0 after
+four cycles, 174.7 after ten, 177.3 after thirty, 177.2 after thirty
+behind the second level; CoreMark 134,569, 134,573, 134,585, 134,674
+and 134,668.
+
+**The builds.** Every build of this core in `make ooo` has the pipeline
+except three: `mulslow` and `norvc` are built with `OOO_MULP=0` so that
+they go on running the core with `rv32_muldiv`'s iterative multipliers
+(four bits and one bit a cycle), and `ooo-late` with `OOO_MULP=0` and
+the testbench's `MUL_FAST=1`, the single-cycle one. `make ooo-bench`
+runs the benchmarks on the default, on `OOO_MULP=0` with the
+single-cycle multiplier (`ooo-fast`, budgets unchanged) and on
+`OOO_MULP=0` with the iterative one (`ooo-iter`: the budgets `ooo` had
+before).
+
+**Its test and its injected bugs:** `tests/directed/ooo_mul.S` and
+sixteen bugs `mp_*` ("Injected bugs").
 
 ## Renaming several
 
@@ -1958,13 +2055,22 @@ rows above): the back end is not short of room but of something that
 drains it. Two instructions for the memory port were ready at once in
 25% of the cycles; the multiplier does one multiplication at a time,
 over several cycles (with the single-cycle one CoreMark takes 22% fewer
-cycles). Mispredicted branches are few (675 an iteration). So, in the
+cycles; **done since, twenty-sixth run: "The multiplier"**).
+Mispredicted branches are few (675 an iteration). So, in the
 order I would try them: a second load a cycle (the port needs a second
 translation and PMP check); more than one multiplication under way; a
 group that does not end at a branch predicted not taken.
 
+**The multiplier** (twenty-sixth run; "The multiplier"). The second
+thing in that list, done before the first because it is contained:
+
+| step | switches | Dhrystone | CoreMark | kept |
+|---|---|---|---|---|
+| the core of the twenty-fifth run | `-DOOO_MULP=0` | 176.8 | 175,197 | |
+| **+ multiplications in a pipeline of three cycles, a new one every cycle** | the default | **173.8** | **134,569** | **yes: CoreMark 23% fewer cycles, `spmv` 42%, `returns` 25%, Dhrystone 1.7%; nothing worse** |
+
 What the wide core is: "The front end", "Renaming several" and
-"Retiring several" above. Loads, stores, the multiplier and the data bus
+"Retiring several" above. Loads, stores, divisions and the data bus
 are as in X1: one of each at a time.
 
 **Why retiring several was slower by itself on `towers` (4,103 to 4,189

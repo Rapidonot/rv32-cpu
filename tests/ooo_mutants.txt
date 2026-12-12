@@ -881,3 +881,80 @@
 @rtl_ooo/ooo_fetch.v
 -                !(g == 0 && f2_skip && !be[31])) begin
 +                !(g == 0 && f2_skip && !be[31]) && 1'b0) begin
+
+# ------------------------------------------------------------ the multiplier
+# (rtl_ooo/ooo_mul.v, twenty-sixth run; docs/OOO.md, "The multiplier")
+
+== mp_writes_x0: a multiplication whose destination is x0 writes a register all the same
+-    assign w_mp   = mp_done && !flush && r_rdw[mp_rob];
++    assign w_mp   = mp_done && !flush;
+
+== mp_starts_behind_wrong_branch: a multiplication that leaves the queue in the cycle a branch before it is found wrong goes into the pipeline
+-                .start     (go_mp && !(early && younger(mp_in_rob, head, a_age))),
++                .start     (go_mp),
+
+== mp_stays_in_queue: a multiplication that has gone into the pipeline stays in the issue queue
+-                keep = !(go_alu && sel_alu == i[QB:0]) && !(go_md && sel_md == i[QB:0]) && !(go_mp && sel_mp == i[QB:0]) &&
++                keep = !(go_alu && sel_alu == i[QB:0]) && !(go_md && sel_md == i[QB:0]) &&
+
+== mp_not_marked_done: a multiplication's entry in the reorder buffer is not marked as executed
+-            if (mp_done)
++            if (1'b0)
+
+== mp_wakes_nobody: a product written to its register does not wake what waits for it in the issue queue
+-        woken = (a && pa == p) || (b && pb == p) || (c && pc == p) || (d && pd == p) || (e && pe == p) ||
++        woken = (a && pa == p) || (b && pb == p) || (c && pc == p) || (d && pd == p) ||
+
+== mp_takes_divisions: the pipeline is given divisions too
+-                if (q_k[i] == K_MD && MULP != 0 && !r_f3[q_rob[i]][2])  begin sel_mp_v_t  = 1'b1; sel_mp_t  = i[QB:0]; end
++                if (q_k[i] == K_MD && MULP != 0)  begin sel_mp_v_t  = 1'b1; sel_mp_t  = i[QB:0]; end
+
+== mp_first_stage_survives: a multiplication in the pipeline's first stage behind a mispredicted branch goes on
+@rtl_ooo/ooo_mul.v
+-    wire          gone0 = kill && age0 > age;
++    wire          gone0 = 1'b0;
+
+== mp_later_stage_survives: a multiplication in a later stage behind a mispredicted branch goes on
+@rtl_ooo/ooo_mul.v
+-                assign gone[g] = kill && age_g > age;
++                assign gone[g] = 1'b0;
+
+== mp_older_dropped: a mispredicted branch drops the multiplications before it, not those behind it
+@rtl_ooo/ooo_mul.v
+-    wire          gone0 = kill && age0 > age;
++    wire          gone0 = kill && age0 < age;
+
+== mp_flush_first_stage: a multiplication in the first stage survives a trap
+@rtl_ooo/ooo_mul.v
+-                        v[g]   <= !rst && !flush && v0 && !gone0;
++                        v[g]   <= !rst && v0 && !gone0;
+
+== mp_flush_later_stage: a multiplication in a later stage survives a trap
+@rtl_ooo/ooo_mul.v
+-                        v[g]   <= !rst && !flush && v[g-1] && !gone[g-1];
++                        v[g]   <= !rst && v[g-1] && !gone[g-1];
+
+== mp_flush_start: a multiplication that starts in the cycle of a trap goes on
+@rtl_ooo/ooo_mul.v
+-        if (rst || flush)
++        if (rst)
+
+== mp_mulhsu_both_signed: MULHSU takes its second operand as signed too
+@rtl_ooo/ooo_mul.v
+-            bs0  <= funct3 == 2'd1 && b[31];
++            bs0  <= (funct3 == 2'd1 || funct3 == 2'd2) && b[31];
+
+== mp_mulh_first_unsigned: MULH takes its first operand as unsigned
+@rtl_ooo/ooo_mul.v
+-            as0  <= (funct3 == 2'd1 || funct3 == 2'd2) && a[31];
++            as0  <= funct3 == 2'd2 && a[31];
+
+== mp_low_half_always: the upper half is never delivered
+@rtl_ooo/ooo_mul.v
+-                        res[g] <= hi0 ? prod[63:32] : prod[31:0];
++                        res[g] <= prod[31:0];
+
+== mp_operands_follow: the operands are taken again while a multiplication is in the first stage
+@rtl_ooo/ooo_mul.v
+-        if (start) begin
++        if (1'b1) begin
