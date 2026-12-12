@@ -4,6 +4,173 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-12 - twenty-sixth scheduled run: the out-of-order core multiplies in a pipeline of three cycles, a new multiplication every cycle (CoreMark 23% fewer cycles: 5.708 per MHz to 7.431; `spmv` 42%, `returns` 25%, Dhrystone 1.7%); gated in five pieces and merged; four of its fifteen injected bugs can only be noticed with a longer multiplier, and the gate has such a build now; a row of the last run's table was wrong and is corrected
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
+done.** `REQUESTS.md` is empty (nothing was in it). **Nothing has been
+on a board or a monitor.**
+
+Read these first:
+
+**1. `claude/wip-ooo-mulp` is merged into `claude/dev`** (a fast
+forward): `rtl_ooo/ooo_mul.v`, its wiring in `rtl_ooo/rv32_core.v`
+(`OOO_MULP`, 3 by default), `tests/directed/ooo_mul.S`, `make ooo-mulp`
+(in `make ooo`), fifteen injected bugs, budgets, docs. It is the only
+design change of the run. Nothing under `rtl/` changed.
+
+**2. The gate.** **Every target of `make check` passed on commit `1f0a2c7`**
+(the tree that is merged, but for the commits on top of it, which
+change only `README.md`, `ROADMAP.md`, `PROGRESS.md` and `docs/OOO.md`;
+no script of the gate reads those), **in five invocations side by side
+in five checkouts of that commit, each with an empty build directory,
+all started at 03:41 UTC, nothing else running:** `make lint
+mutants-apply` and the first two parts of `make ooo` (`isa isa-iverilog
+directed random coverage stall`; `mulslow norvc`), to 04:11; `ooo`'s
+`smode`, to 04:32; the rest of `ooo` (`ooo-rob64 ooo-late ooo-mulp
+ooo-memlat ooo-smode-memlat ooo-l2 soc-test ooo-bench ooo-os`), to
+04:48; `isa-ref` ... `gpu-soc-test`, to 04:51; `os-check web-test
+linux-boot board-demo chip chip-layout-selftest cc-test cc-rtl`, to
+05:11 (Linux on the pipeline: 177,474,670 cycles). Ninety minutes for
+the whole gate on four processors. (The second and third pieces call
+the sub-makes of `make ooo` directly, `make OOO=1 BUILD=build/ooo
+<part>`, as the `ooo` target does.) A first start of the same five on
+the commit before (`c99f7f9`) was stopped by me after eighteen minutes,
+nothing failed, because I had changed the test meanwhile (item 7e).
+The machine is several times faster than the last runs found it: the
+whole of `make ooo` alone took 75 minutes on the tree as it arrived.
+The run took about 3h05 (02:14 to about 05:20 UTC).
+
+**3. What the multiplier is** (`docs/OOO.md`, "The multiplier").
+Until now this core multiplied as X1 did, in `rtl/rv32_muldiv.v`: one
+multiplication or division at a time, and in the SoC's build four bits
+a cycle. "Where the cycles go now" had "more than one multiplication
+under way" as the second thing to try; I took it before the first (a
+second load a cycle) because it is contained. `ooo_mul.v` takes a new
+multiplication every cycle and delivers each three cycles after it left
+the issue queue; the queue picks the oldest ready multiplication and
+the oldest ready division separately, and a product is a seventh result
+that can be written in a cycle. Divisions stay where they were. With
+`OOO_MULP=0` the core is cycle for cycle the core of the twenty-fifth
+run (the same counts on all twelve benchmarks, on the SoC's memory and
+at thirty cycles).
+
+**It is a model of a multiplier, not a design of one, and the README
+says so.** The module registers the operands, forms the product in one
+expression and carries it through registers (what a tool that retimes
+would be given). Nothing is synthesized and nothing is known about this
+core's clock, so nothing says a multiplier fits three of its cycles.
+Three is a usual figure for such cores (as I remember BOOM's default; I
+did not check a source and quote no figure of another core for it).
+What another depth would cost is measured: one cycle 7.486 CoreMark per
+MHz, two 7.486, **three 7.431**, four 7.352, five 7.268. So the gain
+does not rest on the three: what counted was that only one
+multiplication was under way at a time. If the owner would rather have
+the headline figures with the iterative multiplier, they are still
+measured and budgeted (`ooo-iter` in `make ooo-bench`; last row of the
+README's table).
+
+**4. What it gained** (cycles; the SoC's memory; `make ooo-bench`):
+
+| | before (`OOO_MULP=0`) | with it |
+|---|---|---|
+| Dhrystone (500 runs) | 88,381 (3.220 DMIPS/MHz) | 86,894 (3.275) |
+| CoreMark (100 iterations) | 17,519,745 (5.708 per MHz) | 13,456,903 (7.431) |
+| `spmv` | 503,374 | 289,967 |
+| `returns` | 162,211 | 121,896 |
+| the eight others | | unchanged to the cycle |
+
+With memory answering after 4, 10 and 30 cycles and after 30 behind the
+second level: Dhrystone 3.271, 3.258, 3.210, 3.212 DMIPS/MHz, CoreMark
+7.431, 7.430, 7.425, 7.426. The operating system's 21 kernel tests on
+this core: 15,012,194 clock cycles to 14,912,185. The budgets of the
+four benchmarks that gained are lowered to the new figures (twelve
+lines of `tests/perf_budget.txt`); none is raised; the old budgets of
+`ooo` stand unchanged as `ooo-iter`, a fifth configuration of `make
+ooo-bench` built with `OOO_MULP=0`.
+
+**5. Which builds have it.** All of `make ooo` but three: `mulslow`
+and `norvc` are built with `OOO_MULP=0` so that they go on testing
+this core with `rv32_muldiv`'s two iterative multipliers, and
+`ooo-late` with `OOO_MULP=0` and the testbench's single-cycle one. I
+did that so that no multiplier that was in the gate dropped out of it;
+it means `ooo-late` now differs from the default build in two things.
+
+**6. Its tests, and what they were shown to catch**
+(`docs/OOO.md`, "Injected bugs", has the table). Fifteen bugs `mp_*`
+(192 in `tests/ooo_mutants.txt`). Eight went through the runner
+(`--ooo --first --match '^mp_'`; the unchanged core passed every
+check first): six fail the official tests, two fail only the new
+`ooo_mul`. Three more by hand (a copy of `rtl_ooo/` with the bug,
+`OOO_DIR=`): official, directed and random tests fail. **Four survive
+every check on the default build, and must:** a multiplication that
+should have been dropped (behind a mispredicted branch in a later
+stage; at a trap) delivers a cycle or two later, before the front end
+has brought anything that could have taken its register or its entry.
+The dropping is needed all the same (the depth is a parameter), so
+**`make ooo-mulp`, new in `make ooo`, runs the official, directed and
+random tests with and without wait states on the core with a
+multiplier of eight cycles, and of one** (the module is written
+differently for one). With eight cycles each of the four fails
+`ooo_mul`, **by hand**; the runner has `ooo-mulp` in its list now but
+has not been run over them. I stopped the runner after about an
+hour (the unchanged core and ten bugs, two of them through every
+check) to have the machine for the gate.
+
+**7. Mistakes of mine on the way** (each found because a bug survived
+that should not have; `docs/OOO.md` has them at length). (a) The first
+trap cases delayed the multiplication by additions *before* the
+trapping load, which delay the trap by as much: nothing was swept.
+(b) The handler read a CSR as its third instruction; a CSR instruction
+empties the core when it retires, and at eight cycles the stale product
+arrived in exactly that cycle and was dropped by it. (c) The handler
+overwrote what its first instructions wrote before anything read it.
+(d) A sixteenth bug, `mp_operands_follow`, is not a bug; taken out
+before it reached `claude/dev`. (e) I changed the test after starting
+the candidate's gate, and started the gate again from the beginning on
+the final commit instead of patching its results together (eighteen
+minutes lost).
+
+**8. A correction to the last run's figures.** Its row "memory after
+thirty cycles, with the branch target buffer" (Dhrystone 90,634 cycles,
+"0.6% worse"; CoreMark 17,527,617; `qsort` 73,643) is not what the tree
+it merged gives. Measured in this run on `claude/dev` as it arrived
+(`VEXTRA=-DOOO_MEM_LAT=29`, `scripts/bench.py --measure`): 90,137,
+17,530,111 and 73,758; without the buffer (`-DOOO_BTB=0`) 90,115,
+17,582,503 and 73,940, as that run said. So the buffer costs Dhrystone
+0.02% there, not 0.6%. I take the old row to be an earlier form of the
+buffer's. `docs/OOO.md` ("The branch target buffer") and the README are
+corrected and say so. I found it because `OOO_MULP=0` did not reproduce
+that row.
+
+**9. The gate on arrival** was started as one `make check` at 02:15
+UTC and stopped by me at 03:30 when it had passed `lint`,
+`mutants-apply` and the whole of `make ooo`, in one piece on the
+tree as it arrived, and had begun the pipeline's tests (`isa-ref`
+passed, `isa` was under way); I stopped it to have the machine for the
+candidate's gate. Nothing had failed.
+
+**10. Not done:** everything under "Next" in the twenty-fifth run's
+entry except what item 8 answers of its third point (the loss on
+Dhrystone at thirty cycles was not real; `memcpy`'s and `towers`' are,
+and are not looked into).
+
+### Next
+
+1. The runner, alone on the machine, over the seven `mp_*` it did not
+   reach and the four survivors (`--ooo --first --match '^mp_'`: its
+   list has `ooo-mulp` now), then over the nine `bt_*` and the fourteen
+   of the twenty-fourth run's list.
+2. A second load a cycle (the first item of "Where the cycles go now";
+   a sketch in the eighteenth run gained 2.7% on CoreMark; it needs a
+   second translation and PMP check). Then two predictions a cycle,
+   loads past unknown stores.
+3. Measure "Where the cycles go now" again: with the multiplier no
+   longer in the way the list's order may have changed.
+4. A check for `bt_stack_behind_call`; why `memcpy` and `towers` lose
+   with the branch target buffer.
+5. The twenty-fourth run's open questions (its item 8).
+
+
 ## 2026-12-11/12 - twenty-fifth scheduled run: a branch target buffer in the out-of-order core's fetch unit, the group renamed in a cycle going on behind a jump it followed (CoreMark 0.3% fewer cycles, `returns` 2.2%; three figures slightly worse); gated in pieces and merged; the gate on arrival was stopped unfinished; one of its nine injected bugs survives
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
