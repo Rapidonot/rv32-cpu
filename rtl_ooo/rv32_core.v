@@ -2166,6 +2166,9 @@ module rv32_core #(
     reg           o2_unknown_t, o2_guess_t, o2_hit_t;
     reg [3:0]     o2_lanes_t;
     reg [31:0]    o2_data_t;
+    reg           o2_wait, o2_guess, o2_hit;    // (the block's results, assigned once)
+    reg [3:0]     o2_lanes;
+    reg [31:0]    o2_data;
     reg [RB-1:0]  o2_idx;
     wire [RB-1:0] m2_dist = m2_rob - head;
     integer       j2;
@@ -2191,14 +2194,19 @@ module rv32_core #(
                 end
             end
         end
+        o2_wait  = o2_unknown_t;
+        o2_guess = o2_guess_t;
+        o2_hit   = o2_hit_t;
+        o2_lanes = o2_lanes_t;
+        o2_data  = o2_data_t;
     end
-    wire          o2_unknown = o2_unknown_t || (o2_guess_t && (MDP == 0 || sw[sw2_pc[MDP_BITS:1]]));
-    wire          o2_covers = o2_hit_t && (o2_lanes_t & m2_lanes8[3:0]) == m2_lanes8[3:0];
+    wire          o2_unknown = o2_wait || (o2_guess && (MDP == 0 || sw[sw2_pc[MDP_BITS:1]]));
+    wire          o2_covers = o2_hit && (o2_lanes & m2_lanes8[3:0]) == m2_lanes8[3:0];
     wire          dc2_hit;
     wire [31:0]   dc2_word;
-    wire          m2_cached = sel_m2_v && m2_easy && !o2_unknown && !o2_hit_t && dc2_hit;
+    wire          m2_cached = sel_m2_v && m2_easy && !o2_unknown && !o2_hit && dc2_hit;
     wire          go_m2     = (sel_m2_v && m2_easy && !o2_unknown && o2_covers) || m2_cached;
-    wire [31:0]   m2_raw    = lanes_down(m2_addr[1:0], m2_cached ? dc2_word : o2_data_t);
+    wire [31:0]   m2_raw    = lanes_down(m2_addr[1:0], m2_cached ? dc2_word : o2_data);
     // The prefetcher is shown this load as it is shown the memory port's
     // (or it would never see two steps alike of a load that comes here
     // every other time), and this load may start a prefetch when the
@@ -2824,7 +2832,7 @@ module rv32_core #(
                 r_maddr[m2_rob] <= m2_addr;
                 r_pword[m2_rob] <= m2_pword;
                 r_mdata[m2_rob] <= m2_raw;
-                r_lspec[m2_rob] <= o2_guess_t;
+                r_lspec[m2_rob] <= o2_guess;
             end
             if (m_sent) begin
                 ld_state <= sp_fire ? LD_WAIT : LD_REQ;

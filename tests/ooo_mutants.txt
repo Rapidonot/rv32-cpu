@@ -1025,8 +1025,8 @@
 +                else if (1'b0) begin
 
 == ld2_older_store_part: the second load takes an older store's data though the store does not write all its bytes
--    wire          o2_covers = o2_hit_t && (o2_lanes_t & m2_lanes8[3:0]) == m2_lanes8[3:0];
-+    wire          o2_covers = o2_hit_t;
+-    wire          o2_covers = o2_hit && (o2_lanes & m2_lanes8[3:0]) == m2_lanes8[3:0];
++    wire          o2_covers = o2_hit;
 
 == ld2_older_store_no_data: the second load takes an older store's data before the store has it
 -                    o2_lanes_t = r_sknown[o2_idx] ? r_lanes[o2_idx] : 4'd0;
@@ -1037,7 +1037,7 @@
 +                else if (r_store[o2_idx] && !r_sc[o2_idx] && !r_amo[o2_idx] && !r_aok[o2_idx])
 
 == ld2_not_marked: a second load that went ahead of a store whose address was not known is not marked as such
--                r_lspec[m2_rob] <= o2_guess_t;
+-                r_lspec[m2_rob] <= o2_guess;
 +                r_lspec[m2_rob] <= 1'b0;
 
 == ld2_word_not_kept: the second load does not leave its word for a later store's search
@@ -1045,8 +1045,8 @@
 +                r_pword[m2_rob] <= r_pword[m2_rob];
 
 == ld2_table_ignored: a second load the table says should wait goes ahead
--    wire          o2_unknown = o2_unknown_t || (o2_guess_t && (MDP == 0 || sw[sw2_pc[MDP_BITS:1]]));
-+    wire          o2_unknown = o2_unknown_t || (o2_guess_t && MDP == 0);
+-    wire          o2_unknown = o2_wait || (o2_guess && (MDP == 0 || sw[sw2_pc[MDP_BITS:1]]));
++    wire          o2_unknown = o2_wait || (o2_guess && MDP == 0);
 
 == ld2_two_words: a load over two words is made as the second load, from its first word
 -    wire          m2_easy   = m2_one && m2_xok && !pmp2_deny && m2_inspec;
@@ -1065,8 +1065,8 @@
 +                .csr_wen   (1'b0),
 
 == ld2_lanes: the second load's bytes are not moved down
--    wire [31:0]   m2_raw    = lanes_down(m2_addr[1:0], m2_cached ? dc2_word : o2_data_t);
-+    wire [31:0]   m2_raw    = lanes_down(2'd0, m2_cached ? dc2_word : o2_data_t);
+-    wire [31:0]   m2_raw    = lanes_down(m2_addr[1:0], m2_cached ? dc2_word : o2_data);
++    wire [31:0]   m2_raw    = lanes_down(2'd0, m2_cached ? dc2_word : o2_data);
 
 == ld2_extend: the second load's value is not extended by its own width and sign
 -    assign w_l2_v = extend(m2_f3, m2_raw);
