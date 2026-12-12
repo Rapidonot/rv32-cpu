@@ -4,6 +4,88 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-12 - twenty-ninth scheduled run: the out-of-order core's second load a cycle went through the whole gate and is merged into `claude/dev` (every target of `make check` passed on the merge, in five pieces); its injected bugs went through the runner for the first time: 19 of 23 caught so far, 4 not yet through it; no design change of this run's own
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
+done.** `REQUESTS.md` is empty (nothing was in it). **Nothing has been
+on a board or a monitor.**
+
+Read these first:
+
+**1. `claude/wip-ooo-load2` is merged into `claude/dev`** (commit
+`e99731e`, a merge commit: `claude/dev` had this run's lock on top, so
+it was not a fast forward; the trees differ in `RUNLOCK` alone). What
+it is and what it gained is in the twenty-eighth run's entry below and
+in `docs/OOO.md`, "A second load a cycle"; nothing in it was changed
+in this run. Nothing under `rtl/` changed.
+
+**2. The gate. Every target of `make check` passed on commit
+`e99731e`**, in five invocations side by side in five checkouts of
+that commit (`git worktree`), each with an empty build directory but
+for `build/formal` copied and `build/fpga-venv` linked in. All
+started at 11:16:37 UTC. I did not gate `claude/dev` as it arrived
+separately: the merge is that tree plus the change, as the last run
+advised.
+
+- `make lint mutants-apply`, then `make ooo`'s `isa isa-iverilog
+  directed random coverage stall` and `mulslow norvc`: **passed**,
+  12:04.
+- `make ooo`'s `smode`: **passed**, 12:39.
+- The rest of `make ooo`, one target after the other (`ooo-rob64
+  ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-memlat ooo-smode-memlat
+  ooo-l2 soc-test ooo-bench ooo-os`): **passed**, 13:04. (`make ooo`
+  is one recipe; I ran its lines by hand as `make --no-print-directory
+  OOO=1 BUILD=build/ooo <target>`, which is what the recipe does.)
+- `isa-ref isa isa-iverilog directed random coverage stall mulslow
+  norvc smode soc-test video-test demo-quick bench board-test formal
+  board-gate january-test gpu-test gpu-soc-test`: **passed**, 13:06.
+- `os-check web-test linux-boot board-demo chip chip-layout-selftest
+  cc-test cc-rtl`: **passed**, 13:39. Linux on the pipeline: booted to
+  the shell, 20 lines typed, powered off, 177,474,670 clock cycles
+  (the last runs' figure).
+
+**Nothing else ran on the machine until 13:17**, when four pieces had
+ended and the fifth was in `board-demo`; from then the runner (item 3,
+one bug at a time) ran beside it for its last 22 minutes. Nothing
+timed out. The five pieces took 2 hours 23 minutes on four processors;
+the last run's "an hour and three quarters" was not met (the fifth
+piece alone is that long: its sessions on the pipeline's SoC).
+
+The merge was pushed to `claude/wip-ooo-load2` at once (so that it
+was not only in this container) and to `claude/dev` at 13:39, when
+the last piece had passed.
+
+**3. The runner over the second load's injected bugs**
+(`scripts/run_mutants.py --ooo --first -j 1 --match '^(s_)?ld2_'`, on
+the merged tree; the unchanged core passed every check of the runner
+first). **19 of the 23 are caught** (11 by the
+directed tests, 6 already by the official tests, which the runner
+tries first, `ld2_table_ignored` by the budgets, `s_ld2_other_page`
+by the supervisor build), as they were by hand. **Not through the
+runner when this was written:** `ld2_never` (in progress),
+`ld2_prefetcher_not_shown`, `ld2_prefetch_not_kept` (all three
+expected to fail only budgets) and `ld2_shown_twice` (the known
+survivor). RUNNER_END
+
+**4. Not done:** everything else under "Next" of the last entry. This
+run was the gate (two hours and a half of its three) and the runner.
+
+### Next
+
+1. The runner, alone on the machine, over whichever of `ld2_never`,
+   `ld2_prefetcher_not_shown`, `ld2_prefetch_not_kept`,
+   `ld2_shown_twice` item 3 does not call caught; then `'^md_'`,
+   `'^mp_'`, the nine `bt_*`, the fourteen of the twenty-fourth run's
+   list.
+2. Measure "Where the cycles go now" again (the last entry's item 3:
+   stores, a second load that could go to the bus, or the front end),
+   with counters in a copy of the core, **not beside a gate**.
+3. Then the first thing that measurement names, on a branch; gate it
+   as this run did (five worktrees, `build/formal` copied,
+   `build/fpga-venv` linked, nothing beside them: 2 h 25 min).
+4. The last entry's items 4 to 6.
+
+
 ## 2026-12-12 - twenty-eighth scheduled run: the out-of-order core makes a second load a cycle, from the data cache or an older store (Dhrystone 9.2% fewer cycles: 3.294 DMIPS/MHz to 3.627; CoreMark 4.9%: 7.431 per MHz to 7.816; `towers` 32%, `rsort` 15.5%; nothing worse at any of the five memories, after three changes to the prefetcher); **on the branch `claude/wip-ooo-load2`, NOT merged: it has not been through the whole gate**; the gate on arrival was run in five pieces: four passed, one of them only at the second attempt (`soc-test` on the out-of-order core ran into a time limit under the load I put on the machine), and the fifth was stopped unfinished with nothing failed (`chip`, `chip-layout-selftest`, `cc-test`, `cc-rtl` not run); twenty-three injected bugs tried by hand, one survives
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
