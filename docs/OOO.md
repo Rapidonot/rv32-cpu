@@ -52,8 +52,12 @@ pipeline's by construction, not by imitation.
 - **Loads are made**, if the address is in the TLB, the page and PMP allow
   it, it lies in one word, and the physical address is where reading has
   no side effect: `(address & SPEC_MASK) == SPEC_BASE`, by default
-  `0x8xxx_xxxx`, the RAM of every design here. Such a load never goes
-  past an older store whose address is not known. If the youngest older
+  `0x8xxx_xxxx`, the RAM of every design here. Until the twenty-seventh
+  run such a load never went past an older store whose address was not
+  known; now it may, and is made again if it was that store's ("Loads
+  past stores"; `-DOOO_MDP=0`: as before). It still never goes past an
+  AMO, an SC, or a store whose address is known and is not one plain
+  word. If the youngest older
   store to any of its bytes covers all of them, the load takes the
   store's data and makes no bus request; if it covers some, the load
   waits for that store to retire.
@@ -1102,6 +1106,107 @@ before).
 in `make ooo`) and fifteen bugs `mp_*`, four of which only the build
 with eight cycles can notice ("Injected bugs").
 
+## Loads past stores
+
+*(Twenty-seventh run, 2026-12-12; `OOO_MDP`, on by default.)*
+
+Since "Stores: the address first" a load waited only for older stores
+whose address register was not there yet. It still waited for every one
+of them, whatever its own address, and nearly always for nothing. Now:
+
+- **A load goes ahead of older stores whose address is not known**
+  (`o_guess`): it takes its value from the youngest older store that is
+  known to write its bytes, from the cache or from the bus, as if those
+  stores were not there, and its entry remembers that it guessed
+  (`r_lspec`). Nothing else about a load changes: it still waits behind
+  an AMO or an SC, behind a store whose address is known and is not one
+  translated, permitted word, and behind a known store to some of its
+  bytes whose data is not there.
+- **A store whose address arrives looks for the loads that went ahead
+  of it**: every younger entry that is a load, guessed, and read the
+  store's word (words are compared, not bytes; and if the store is not
+  one plain word, over two or not translated or not permitted, every
+  younger load that guessed, since nothing then says what the store
+  will write). Such a load has the wrong value and has handed it on.
+- **Recovery uses what was there.** The load is marked as one that must
+  be made at retirement (`r_slow`, as a load that could not be made
+  early is: a device, a TLB miss) and as one to restart behind
+  (`r_replay`). When it is the head it is read again by the head's
+  logic, which by then finds every older store in memory or in the
+  cache, retires with the right value, and everything behind it is
+  dropped and fetched again (`c_replay`, the mechanism of a CSR
+  instruction: "Getting rid of what should not have run"). Its read, if
+  still on the bus, is thrown away. Dropping only at retirement is
+  slow, a dozen cycles or more each time; it is also no new mechanism,
+  and the table below keeps it rare.
+- **A table of loads that were wrong** (`sw`, the Alpha 21264's
+  "store wait" bits as I remember them; I did not look the paper up):
+  `2^OOO_MDP_BITS` (64) bits by the load's address in the program, a
+  bit set when a load is made again, all cleared every
+  `2^OOO_MDP_CLEAR` (32,768) cycles. A load whose bit is set waits for
+  every older store's address, as all loads did before. There is no
+  prediction of *which* store a load depends on (store sets): one bit
+  says wait for all.
+
+Why every store is seen: a store's data is only taken with or after its
+address (`r_cap` follows `r_aknown`), and a store is only written with
+its data taken, so each store passes the one place where the search is
+made before it can retire; and in the cycle it does, no younger load
+can retire (stores retire as the head only, and this store has not).
+
+**What it gained** (cycles; `make ooo-bench`, `make ooo-bench-lat`;
+before: the tree of the twenty-sixth run as the gate on arrival
+measured it in this run):
+
+| the memory answers after | Dhrystone, a run | CoreMark, an iteration | `qsort` | `rsort` |
+|---|---|---|---|---|
+| 1 cycle | 173.8 to **172.8** | 134,569 to 134,567 | 71,031 to **69,424** | 66,505 to 66,523 |
+| 4 cycles | 174.0 to **173.0** | 134,573 to 134,571 | 71,131 to **69,511** | 67,725 to 67,446 |
+| 10 cycles | 174.7 to **173.7** | 134,585 to 134,583 | 71,433 to **69,823** | 71,705 to 70,829 |
+| 30 cycles | 177.3 to **176.3** | 134,674 to 134,673 | 73,758 to **72,233** | 94,674 to 94,027 |
+| 30, behind the second level | 177.2 to **176.2** | 134,668 to 134,667 | 73,733 to **72,205** | 92,595 to 91,767 |
+
+Dhrystone 0.6% fewer cycles, `qsort` 2.2%, `rsort` up to 1.2% fewer
+with a memory that is not ideal and 18 cycles more with the ideal one;
+CoreMark two cycles an iteration. `median` at thirty cycles behind the
+second level takes 5 cycles more (3,466 to 3,471); `memcpy`, `vvadd`,
+`towers`, `multiply`, `spmv`, `calls` and `returns` are unchanged on
+the SoC's memory. It is a small gain, and "Where the cycles go now"
+did not promise more: since the stores give their address first, few
+loads were waiting. **Not one load is made again in any of the twelve
+benchmarks**: a build in which a store never looks for such loads
+(which is wrong) gives the same cycle counts on all of them, to the
+cycle. So the table of loads that were wrong does nothing there, and
+the benchmarks could not say whether it works. `sw/aliases` was written
+for that (its source says what it does): 96,180 cycles; 128,146 if no
+load ever goes ahead (`md_never_guess`: a third more); 116,162 if the
+table is never written or never read (a fifth more: every load of its
+second loop is made again, 4,000 times).
+
+**A variant not kept:** only loads that hit the cache go ahead, none is
+read from the bus past an unknown store. The same figures within 18
+cycles on every benchmark (`rsort` 66,505, `qsort` 69,429), so the
+simpler rule stays.
+
+**Tests.** `tests/directed/ooo_mdp.S`: thirteen pairs of a store with a
+late address and a load behind it, each with the line in the cache and
+not; the wrong value sent on into arithmetic, another load's address, a
+branch and a store; an older known store to the same word in front of
+the late one; two late stores; a loop of thirty rounds of the same
+load behind the same late store. `ooo_store_split.S` already had loads
+behind stores with a late address and fails with most of the bugs
+below too. `make ooo-nomdp` (in `make ooo`): the official, directed and
+random tests with and without wait states on the core built with
+`OOO_MDP=0`, so that the old behaviour stays in the gate. Twelve
+injected bugs (`md_*`): "Injected bugs".
+
+**Not done, and what this is not.** No store sets: a load that was
+wrong once waits for every store for up to 32,768 cycles. The restart
+is at retirement, not when the store's address arrives. Bytes are not
+compared. Nothing measures how often a load waits because of its bit
+when it need not. On the operating system and on Linux nothing was
+measured beyond the gate's own runs.
+
 ## Renaming several
 
 Roadmap X4 (sixteenth run). Up to `DISPATCH_W` (4) instructions are
@@ -1392,6 +1497,35 @@ testbench takes `+uart_pause=<n>`, and `scripts/linux_boot.py --on ooo`
 types with 2,300.
 
 ## Injected bugs
+
+**Twenty-seventh run (2026-12-12): twelve for loads past stores
+(`md_*`); 204 bugs in the file.** All twelve tried by hand (the bug put
+into a copy of `rtl_ooo/`, `OOO_DIR=<copy>`; `make directed-verilator`,
+then `isa`, `random-verilator` and `stall-verilator` if it passed; the
+unchanged core passes all four); RUNNER_NOTE
+
+| bug | what fails with it |
+|---|---|
+| `md_no_check` (a store whose address arrives does not look for loads that went ahead) | `ooo_mdp` and `ooo_store_split`, nothing else among the directed tests |
+| `md_replay_keeps_younger` (a load made again does not drop what is behind it) | `ooo_mdp`, `ooo_store_split` |
+| `md_not_made_again` (the load is not made again; what is behind it is dropped all the same) | `ooo_mdp`, `ooo_store_split` |
+| `md_plain_store_unchecked` (only a store that is not one plain word has loads made again) | `ooo_mdp`, `ooo_store_split` |
+| `md_odd_store_by_first_word` (a store over two words is compared by its first word like any other) | `ooo_mdp`, `ooo_store_split` |
+| `md_cached_not_marked` (a load served from the cache or a store is not remembered as having guessed) | `ooo_mdp`, `ooo_store_split` |
+| `md_bus_not_marked` (a load read from the bus is not remembered as having guessed) | **`ooo_mdp` alone** (its cases whose line is not in the cache) |
+| `md_guess_past_sc` (a load goes ahead of an SC) | `amo_pipeline` |
+| `md_never_guess` (every load waits, as before) | no test; **the budgets**: `aliases` 128,146 cycles against 98,103 allowed, `qsort` 71,031 against 70,812 |
+| `md_table_not_set`, `md_table_ignored` (the table of loads that were wrong is never written; never read) | no test; **the budget of `aliases`**: 116,162 cycles against 98,103. Nothing else: no other benchmark has a load made again |
+| **`md_older_too`** (a store has older loads made again as well) | **nothing.** It costs cycles only when a load that guessed is still waiting to retire as a younger store to its word gets its address. A third loop of `sw/aliases` was written to make that happen (a longer chain of multiplications in front of such a load) and did not: with the bug it took the same cycles to the cycle; taken out again. Open |
+
+The budgets' figures for the three were measured on builds with the bug
+by hand (`scripts/run_soc.py aliases`); `make ooo-bench` was not run on
+them as a whole.
+
+**Two older bugs were rewritten for the changed lines, the same bugs:**
+`o_trap_keeps_younger` (the line that says what drops everything has a
+term more) and `st_aok_ignored` (the stores a load may not pass are
+told apart in two lines now; the bug removes the same term).
 
 **Twenty-sixth run (2026-12-12): fifteen for the multiplier (`mp_*`);
 192 bugs in the file.** Eight went through the runner
@@ -2150,9 +2284,21 @@ thing in that list, done before the first because it is contained:
 | the core of the twenty-fifth run | `-DOOO_MULP=0` | 176.8 | 175,197 | |
 | **+ multiplications in a pipeline of three cycles, a new one every cycle** | the default | **173.8** | **134,569** | **yes: CoreMark 23% fewer cycles, `spmv` 42%, `returns` 25%, Dhrystone 1.7%; nothing worse** |
 
+**Loads past stores** (twenty-seventh run; "Loads past stores"). The
+fifth thing of the list below, taken before the third (a second load a
+cycle) because X4's own list asks for it and it is contained:
+
+| step | switches | Dhrystone | CoreMark | kept |
+|---|---|---|---|---|
+| the core of the twenty-sixth run | `-DOOO_MDP=0` | 173.8 | 134,569 | |
+| **+ loads go ahead of stores whose address is not known, and are made again if one was theirs; a table of loads that were wrong** | the default | **172.8** | **134,567** | **yes: Dhrystone 0.6% fewer cycles, `qsort` 2.2%, `rsort` up to 1.2% with a memory that is not ideal; `rsort` on the ideal memory 18 cycles more, `median` behind the second level 5** |
+| the same, only for loads that hit the cache | (a sketch, not in the tree) | 172.8 | 134,567 | no: the same within 18 cycles everywhere |
+
 What the wide core is: "The front end", "Renaming several" and
 "Retiring several" above. Loads, stores, divisions and the data bus
-are as in X1: one of each at a time.
+are as in X1: one of each at a time (one load or store address a cycle
+through the memory port; that is what a second load a cycle would
+change).
 
 **Why retiring several was slower by itself on `towers` (4,103 to 4,189
 cycles),** found by comparing the two builds cycle by cycle: not a fault
@@ -2214,7 +2360,9 @@ side.
    branch predicted not taken (12% of CoreMark's cycles end a group
    there, 14% behind a jump predicted taken).
 5. Loads past stores whose address is not known, with a predictor of
-   which may not; move elimination. A larger window only if something
+   which may not (**done in the twenty-seventh run**, "Loads past
+   stores": a table of loads that were wrong, no store sets; Dhrystone
+   0.6%, `qsort` 2.2%); move elimination (not done). A larger window only if something
    then says it is short (the table above: it is not now).
 
 Things learnt in the sixteenth run that bind all of this:
