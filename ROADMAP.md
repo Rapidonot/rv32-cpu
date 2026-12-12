@@ -642,7 +642,21 @@ core's.
   to 5.705 behind the second level at thirty cycles), `returns` 2.2%
   fewer cycles; Dhrystone unchanged but for thirty cycles without the
   second level, where it is 0.6% worse. One of its nine injected bugs
-  survives. **Not begun:** several loads and
+  survives. **Since the twenty-sixth run (2026-12-12):**
+  multiplications in a pipeline of three cycles that takes a new one
+  every cycle (`rtl_ooo/ooo_mul.v`, `OOO_MULP`; `docs/OOO.md`, "The
+  multiplier"), where one multiplication or division at a time went
+  through the SoC's iterative multiplier. CoreMark 5.708 per MHz to
+  7.431 on the SoC's memory (7.431 after four cycles, 7.430 after ten,
+  7.425 after thirty, 7.426 after thirty behind the second level),
+  Dhrystone 3.220 DMIPS/MHz to 3.275 (3.271, 3.258, 3.210, 3.212),
+  `spmv` 42% fewer cycles, `returns` 25%; the benchmarks that do not
+  multiply are unchanged. It is a model of such a multiplier, not a
+  design of one: nothing is known about this core's clock. Fifteen
+  injected bugs; four of them can only be noticed with a longer
+  multiplier and are caught on a build with eight cycles that `make
+  ooo` now has (`make ooo-mulp`), by hand so far. **Not begun:**
+  several loads and
   stores a cycle, two predictions a cycle, loads past unresolved stores
   with a predictor, move elimination, loads over two words from the
   cache (tried on `claude/wip-ooo-ld2`, gained nothing on these

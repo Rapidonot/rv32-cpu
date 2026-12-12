@@ -1097,8 +1097,10 @@ single-cycle multiplier (`ooo-fast`, budgets unchanged) and on
 `OOO_MULP=0` with the iterative one (`ooo-iter`: the budgets `ooo` had
 before).
 
-**Its test and its injected bugs:** `tests/directed/ooo_mul.S` and
-sixteen bugs `mp_*` ("Injected bugs").
+**Its test and its injected bugs:** `tests/directed/ooo_mul.S`,
+`make ooo-mulp` (the core with a multiplier of eight cycles and of one,
+in `make ooo`) and fifteen bugs `mp_*`, four of which only the build
+with eight cycles can notice ("Injected bugs").
 
 ## Renaming several
 
@@ -1322,6 +1324,14 @@ core's. Interrupts are timed in clock cycles there, so a core that is
 further along when one arrives runs a different number of instructions;
 I take that to be all of it and did not look further.)
 
+**Twenty-sixth run:** the parts are the same with the multiplier's
+pipeline in every build but three ("The multiplier", "The builds"),
+78 directed tests on the default build (`ooo_mul` is new), and one new
+part, `ooo-mulp`: the official, directed and random tests with and
+without wait states on Verilator, on the core with a multiplier of
+eight cycles and of one. `ooo-bench` has a fifth configuration,
+`ooo-iter`.
+
 Not run on this core: Lua's test suite and the Lua session, the
 filesystem's stress test as a separate run, the sessions on Icarus,
 anything on a netlist, and the formal checks (riscv-formal runs on
@@ -1383,6 +1393,77 @@ types with 2,300.
 
 ## Injected bugs
 
+**Twenty-sixth run (2026-12-12): fifteen for the multiplier (`mp_*`);
+192 bugs in the file.** Eight went through the runner
+(`scripts/run_mutants.py --ooo --first --match '^mp_'`, the unchanged
+core first, which passed everything) before I stopped it for the gate;
+the others were tried by hand: the bug put into a copy of `rtl_ooo/`
+(`OOO_DIR=<copy>`), the checks named run on a build from it.
+
+| bug | what fails with it |
+|---|---|
+| `mp_writes_x0` (a multiplication into x0 writes a register) | runner: the official tests (4 of 78: `rv32um`'s) |
+| `mp_stays_in_queue` (it stays in the issue queue after it has started) | runner: the official tests (4) |
+| `mp_not_marked_done` (its entry is never marked as executed) | runner: the official tests (4) |
+| `mp_wakes_nobody` (the product does not wake what waits for it) | runner: the official tests (4) |
+| `mp_takes_divisions` (the pipeline is given divisions too) | runner: the official tests (4) |
+| `mp_older_dropped` (a mispredicted branch drops the multiplications before it) | runner: the official tests (4) |
+| `mp_starts_behind_wrong_branch` (one that leaves the queue in the cycle a branch before it is found wrong starts all the same) | runner: `ooo_mul` (the trace differs at instruction 279), nothing else among the directed tests; the official tests pass |
+| `mp_first_stage_survives` (one in the first stage behind a mispredicted branch goes on) | runner: `ooo_mul` (instruction 458), nothing else; the official tests pass |
+| `mp_mulhsu_both_signed`, `mp_mulh_first_unsigned` (the signs of the operands) | by hand: one official test each, two directed tests, 151 and 153 of the 200 random programs |
+| `mp_low_half_always` (the upper half is never delivered) | by hand: three official tests, three directed tests, every random program |
+| **`mp_later_stage_survives`** (one in a later stage behind a mispredicted branch goes on) | **nothing on the default build** (the runner took it through every check it had: official, directed, random, wait states, `mulslow`, `norvc`, the supervisor build, `ooo-rob64`, `ooo-late`, `ooo-memlat`, the benchmarks, the SoC's programs). By hand, with eight cycles (`make ooo-mulp`'s first build): `ooo_mul` fails |
+| **`mp_flush_first_stage`** (one in the first stage survives a trap) | **nothing on the default build** (the runner, through every check, as above). By hand, with eight cycles: `ooo_mul` fails |
+| **`mp_flush_later_stage`** (one in a later stage survives a trap) | **nothing on the default build** (by hand: official, directed, random, with and without wait states). By hand, with eight cycles: `ooo_mul` fails, and 37 of the 200 random programs |
+| **`mp_flush_start`** (one that starts in the cycle of a trap goes on) | **nothing on the default build** (by hand, as above). By hand, with eight cycles: `ooo_mul` fails |
+
+**Why four survive the default build, and what was done about it.** A
+multiplication that should have been dropped and is not delivers its
+product a cycle or two later, to the physical register and the
+reorder-buffer entry it had. With three cycles that is before the
+front end has brought the first instruction from the branch's target
+or the trap's handler, so register and entry are still nobody's and
+both are set up afresh when they are next given out: nothing can
+notice, on any program. (The one case that is noticed at three cycles
+is the first stage behind a branch: its product arrives two cycles
+after the branch, when the target's instructions are being renamed.)
+The dropping is still needed, because the depth is a parameter and
+because the front end may get faster; so the gate has a build where it
+matters: `make ooo-mulp` (in `make ooo`) runs the official, directed
+and random tests with and without wait states on the core with a
+multiplier of eight cycles, and again with one cycle (for which the
+module is written differently). `tests/directed/ooo_mul.S` has the
+cases: multiplications behind a branch found wrong 0 to 5 additions or
+a division late, and behind a load that traps, the multiplication
+starting before, in and after the trap's cycle; the handler's first
+ten instructions write registers that are read only after the return.
+
+**Mistakes of mine on the way, each found because a bug survived that
+should not have.** (a) The first trap cases put the additions that
+delay the multiplication before the trapping load: the load cannot
+retire before them, so the multiplication started a fixed two cycles
+before every trap and the "sweep" swept nothing. (b) The handler's
+third instruction read a CSR; a CSR instruction empties the core when
+it retires, the stale product arrived in exactly that cycle (at eight
+cycles), and a product is not written in a cycle that empties the core:
+the bug was masked by the test's own layout. Twelve additions stand
+before the handler's first CSR instruction now. (c) The handler
+overwrote the registers its first instructions had written before
+anything read them, so a product landing on one of them was dead.
+(d) A sixteenth bug, `mp_operands_follow` (the operand registers
+taken again every cycle), is not a bug: the product is taken into the
+second stage in the cycle after the start, and nothing reads the
+operand registers after that. It was taken out before it was ever on
+`claude/dev`.
+
+**Not done:** the runner over the seven it did not reach, and over
+the four survivors with its new check (`mulp`, `make ooo-mulp`, which
+`scripts/run_mutants.py` has in its list since this run): what is
+written above for them is by hand. The older bugs
+`o_muldiv_writes_x0` and `o_early_muldiv_survives` now concern
+divisions only on the default build (and multiplications on `mulslow`,
+`norvc` and `ooo-late`); they have not been run again.
+
 **Twenty-fifth run (2026-12-12): nine for the branch target buffer
 (`bt_*`); 177 bugs in the file.** None of them has been through the
 runner; each was tried by hand, the bug put into the tree, the check
@@ -1406,7 +1487,7 @@ was taken out again before it was ever on `claude/dev`: it is the
 design that was tried and not kept, not a bug; its figures are under
 "The branch target buffer".)
 
-`make ooo-mutants` (`tests/ooo_mutants.txt`, 177 deliberate bugs in
+`make ooo-mutants` (`tests/ooo_mutants.txt`, 192 deliberate bugs in
 `rtl_ooo/`; `scripts/run_mutants.py --ooo --first` builds the core with
 each and requires one of its checks to fail). `make check` itself only
 checks that all of them still apply.
