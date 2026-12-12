@@ -19,10 +19,20 @@
 //    instructions that wait for a division there, and what reads those
 //    registers must wait with them.
 //
+//  - a multiplication behind a load that traps (an access fault: nothing
+//    is at that address), its operand ready 0 to 9 additions after a
+//    division that stands before the load, so that in one of the cases
+//    it starts in the cycle before the trap is taken and in others it
+//    is in each stage. It must not deliver: by then its entry in the
+//    reorder buffer belongs to the handler's first instruction. (With
+//    three cycles it would deliver before the handler is there, and
+//    nothing would notice; `make ooo-mulp` runs this with eight.)
+//
 // The retire trace is compared with the reference model's, so a wrong
 // product, a product delivered to a register that has passed to another
 // instruction, or one that never arrives all fail. (For the pipeline it
 // is one more test of multiplying around branches.)
+#define CUSTOM_HANDLER
 #include "directed.h"
 
 // A 16-bit shift register with feedback, in s1.
@@ -110,6 +120,29 @@
         bnez s6, 3b
 .endm
 
+// A multiplication behind a load that traps.
+.macro TRAPCASE n
+        li   a2, 1000
+        div  t0, a2, a3                 // 142, and late
+        mv   t1, t0
+        .rept \n
+        addi t1, t1, 1
+        .endr
+        lw   t3, 4(s10)                 // nothing there: access fault
+        mul  t2, t1, s8
+        mulhu t4, t1, s9
+        add  s2, s2, t2
+        xor  s2, s2, t4
+        // What the handler's first instructions wrote, read only here:
+        // long after a product that should have been dropped would
+        // have landed on one of them.
+        add  s4, s4, s11
+        add  s4, s4, a4
+        add  s4, s4, a5
+        add  s4, s4, a6
+        add  s4, s4, a7
+.endm
+
 .macro ALL body
         CASE 0, \body
         CASE 1, \body
@@ -148,5 +181,49 @@ TEST_BEGIN
         bnez s6, 6b
         add  s4, s4, s2
         add  s4, s4, s3
+        li   s10, 0x02000000            // the timer's registers; nothing at 4 behind msip
+        li   s0, 0
+        li   s6, 3
+7:      TRAPCASE 0
+        TRAPCASE 1
+        TRAPCASE 2
+        TRAPCASE 3
+        TRAPCASE 4
+        TRAPCASE 5
+        TRAPCASE 6
+        TRAPCASE 7
+        TRAPCASE 8
+        TRAPCASE 9
+        addi s6, s6, -1
+        bnez s6, 7b
+        li   t0, 30
+        bne  s0, t0, bad
         PASS_END
+bad:    FAIL_END
+
+// Every trap here is that load's. The first instructions take the
+// entries and registers of what stood behind the load; each writes a
+// register of its own that nothing writes again before the case reads
+// it.
+        .balign 4
+trap_handler:
+        addi s0, s0, 1
+        add  s11, s0, s2
+        xor  a4, s0, s4
+        slli a5, s2, 3
+        sub  a6, s4, s2
+        ori  a7, s0, 0x700
+        // (Nothing that empties the core again for a while: a CSR
+        // instruction does when it retires, and a product arriving in
+        // that cycle is dropped by it whatever the pipeline does.)
+        .rept 12
+        addi t6, t6, 1
+        .endr
+        csrr t5, mcause
+        li   t6, 5
+        bne  t5, t6, bad
+        csrr t5, mepc
+        addi t5, t5, 4
+        csrw mepc, t5
+        mret
 TEST_DATA

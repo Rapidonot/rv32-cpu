@@ -161,7 +161,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-memlat ooo-smode-memlat ooo-l2 ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-mulp ooo-memlat ooo-smode-memlat ooo-l2 ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -567,6 +567,7 @@ ooo:
 	$(OOO_MAKE) smode
 	$(OOO_MAKE) ooo-rob64
 	$(OOO_MAKE) ooo-late
+	$(OOO_MAKE) ooo-mulp
 	$(OOO_MAKE) ooo-memlat
 	$(OOO_MAKE) ooo-smode-memlat
 	$(OOO_MAKE) ooo-l2
@@ -603,6 +604,22 @@ ooo-rob64:
 # (Called with OOO=1, by the above and by scripts/run_mutants.py.)
 ooo-late:
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/late VEXTRA="-DOOO_EARLY=0 -DOOO_MULP=0" IVTOP="-DOOO_EARLY=0 -DOOO_MULP=0" isa isa-iverilog directed-verilator random-verilator stall-verilator
+
+# The multiplier's pipeline (rtl_ooo/ooo_mul.v; docs/OOO.md, "The
+# multiplier") at two other depths than the default three. Eight cycles:
+# only when the pipeline is longer than the front end takes to bring the
+# first instructions from a mispredicted branch's target (or a trap's
+# handler) does a multiplication that should have been dropped deliver to
+# a register or an entry that has been given out again; at three it
+# delivers before that and nothing notices (three of the injected bugs
+# mp_* survive every check on the default build; docs/OOO.md, "Injected
+# bugs"). One cycle: the module is written
+# differently for it (no stages behind the first), and no other build
+# simulates that.
+# (Called with OOO=1, by the above and by scripts/run_mutants.py.)
+ooo-mulp:
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/mulp8 VEXTRA=-DOOO_MULP=8 isa directed-verilator random-verilator stall-verilator
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/mulp1 VEXTRA=-DOOO_MULP=1 isa directed-verilator random-verilator stall-verilator
 
 # The memory model (rtl_ooo/ooo_memlat.v; docs/OOO.md, "A memory with a
 # latency"). First the model by itself, on both simulators: that it hands

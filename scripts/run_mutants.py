@@ -163,7 +163,7 @@ def main():
             # programs on the SoC: a bug that only costs time is caught
             # there in a minute, and the SoC's programs take ten on Icarus.
             checks = CHECKS + [("mulslow", "mulslow"), ("norvc", "norvc"), ("smode", "smode-verilator"),
-                               ("rob64", "ooo-rob64"), ("late", "ooo-late"), ("memlat", "ooo-memlat"), ("bench", "ooo-bench"), ("soc", "soc-test")]
+                               ("rob64", "ooo-rob64"), ("late", "ooo-late"), ("mulp", "ooo-mulp"), ("memlat", "ooo-memlat"), ("bench", "ooo-bench"), ("soc", "soc-test")]
             if m["name"].startswith("l2_"):
                 # The second-level cache: only builds with OOO_L2=1 have it
                 # (the cache by itself and the core with it; then the
