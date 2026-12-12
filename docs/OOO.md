@@ -1215,8 +1215,8 @@ measured beyond the gate's own runs.
 
 ## A second load a cycle
 
-*(Twenty-eighth run, 2026-12-12; `OOO_LD2`, on by default. On the branch
-`claude/wip-ooo-load2` until it has been through the whole gate.)*
+*(Twenty-eighth run, 2026-12-12; `OOO_LD2`, on by default. Merged into
+`claude/dev` in the twenty-ninth run, after the whole gate passed on it.)*
 
 "Where the cycles go now" has had it first in its list since the
 eighteenth run: two instructions for the memory port were ready at once
