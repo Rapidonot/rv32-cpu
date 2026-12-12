@@ -93,21 +93,24 @@
 `ifndef OOO_DCACHE
 `define OOO_DCACHE 1
 `endif
-// Reorder buffer entries, as a power of two. With 6 the buffer holds as
-// many instructions as there are physical registers, and the free list
-// can run out before the buffer is full: `make ooo` has such a build, for
-// the checks that never bind with the default sizes.
+// Reorder buffer entries, as a power of two (64 since the thirty-first
+// run: docs/OOO.md, "A larger window").
 // Physical registers, as a power of two (64 or 128: the reset loops are
-// written for Verilator up to 128), and issue queue
-// entries (a power of two).
+// written for Verilator up to 128), and issue queue entries (a power of
+// two). With 64 registers and a buffer of 64 the buffer holds as many
+// instructions as there are registers, and the free list can run out
+// before the buffer is full: `make ooo` has such a build (ooo-rob64), for
+// the checks that never bind with the default sizes, and one with the
+// sizes of before (ooo-small: 32, 64, 16), where the buffer and the queue
+// are full far more often.
 `ifndef OOO_PREG_BITS
-`define OOO_PREG_BITS 6
+`define OOO_PREG_BITS 7
 `endif
 `ifndef OOO_IQ_SIZE
-`define OOO_IQ_SIZE 16
+`define OOO_IQ_SIZE 32
 `endif
 `ifndef OOO_ROB_BITS
-`define OOO_ROB_BITS 5
+`define OOO_ROB_BITS 6
 `endif
 // 1: a mispredicted branch or jump is acted on when it executes; 0: only
 // when it retires (the mechanism that traps and the instructions done at

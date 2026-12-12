@@ -161,7 +161,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-bench-lat ooo-where ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-bench-lat ooo-where ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -571,6 +571,7 @@ ooo:
 	$(OOO_MAKE) mulslow norvc
 	$(OOO_MAKE) smode
 	$(OOO_MAKE) ooo-rob64
+	$(OOO_MAKE) ooo-small
 	$(OOO_MAKE) ooo-late
 	$(OOO_MAKE) ooo-mulp
 	$(OOO_MAKE) ooo-nomdp
@@ -590,14 +591,24 @@ ooo-synth-stat: $(OOO_CSR)
 	python3 scripts/synth_lut6.py "pipeline" $(BUILD)/synth6 $(wildcard $(RTL_DIR)/*.v)
 	python3 scripts/synth_lut6.py "out-of-order core" $(BUILD)/ooo/synth6 $(OOO_RTL)
 
-# The same core with a reorder buffer of 64 entries, as many as there are
-# physical registers: only then can the free list run out before the
-# buffer is full, and the check that a group finds its registers there
-# decide anything (the injected bug o_group_no_free_check survives every
-# check on the default sizes; docs/OOO.md, "Injected bugs").
+# The same core with 64 physical registers, as many as the reorder buffer
+# has entries (128 is the default since the thirty-first run): only then
+# can the free list run out before the buffer is full, and the check that
+# a group finds its registers there decide anything (the injected bug
+# o_group_no_free_check survives every check on the default sizes;
+# docs/OOO.md, "Injected bugs"). The name is from when the buffer of 64
+# was what made this build different.
 # (Called with OOO=1, by the above and by scripts/run_mutants.py.)
 ooo-rob64:
-	$(MAKE) --no-print-directory BUILD=$(BUILD)/rob64 VEXTRA=-DOOO_ROB_BITS=6 IVTOP=-DOOO_ROB_BITS=6 isa isa-iverilog directed-verilator random-verilator stall-verilator
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/rob64 VEXTRA="-DOOO_ROB_BITS=6 -DOOO_PREG_BITS=6" IVTOP="-DOOO_ROB_BITS=6 -DOOO_PREG_BITS=6" isa isa-iverilog directed-verilator random-verilator stall-verilator
+
+# The same core with the sizes it had until the thirty-first run: a
+# reorder buffer of 32, 64 physical registers, an issue queue of 16. The
+# buffer and the queue are full there far more often than with the
+# default sizes, and what the core does when they are stays in the gate.
+# (Called with OOO=1, by the above.)
+ooo-small:
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/small VEXTRA="-DOOO_ROB_BITS=5 -DOOO_PREG_BITS=6 -DOOO_IQ_SIZE=16" IVTOP="-DOOO_ROB_BITS=5 -DOOO_PREG_BITS=6 -DOOO_IQ_SIZE=16" isa isa-iverilog directed-verilator random-verilator stall-verilator
 
 # The same core with every load waiting for the address of every store
 # before it (OOO_MDP=0; docs/OOO.md, "Loads past stores"), as it was
