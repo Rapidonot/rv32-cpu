@@ -202,6 +202,14 @@
 `ifndef OOO_MDP
 `define OOO_MDP 1
 `endif
+// A second load a cycle (docs/OOO.md, "A second load a cycle"): 1: the
+// oldest ready load that the memory port has not taken is answered in
+// the same cycle if the data cache has its word or an older store in
+// the reorder buffer covers it; it never goes to the bus. 0: one load
+// or store address a cycle, as until the twenty-eighth run.
+`ifndef OOO_LD2
+`define OOO_LD2 1
+`endif
 // The table has 2^OOO_MDP_BITS bits and is emptied every
 // 2^OOO_MDP_CLEAR cycles.
 `ifndef OOO_MDP_BITS
@@ -276,6 +284,7 @@ module rv32_core #(
     parameter        BTB_BITS = `OOO_BTB_BITS,
     parameter        MULP = `OOO_MULP,
     parameter        MDP = `OOO_MDP,
+    parameter        LD2 = `OOO_LD2,
     parameter        MDP_BITS = `OOO_MDP_BITS,
     parameter        MDP_CLEAR = `OOO_MDP_CLEAR,
     parameter        GH = 64,
@@ -1063,29 +1072,30 @@ module rv32_core #(
     reg [IQ_SIZE-1:0] q_v, q_r1, q_r2;
     reg [IQ_SIZE-1:0] q_ad;             // a store whose address has been taken; it waits for its data
     reg [IQ_SIZE-1:0] q_pk;             // a load set aside: its word is on its way with a refill
+    reg [IQ_SIZE-1:0] q_ps;             // the prefetcher has been shown this access
     reg [RB-1:0]      q_rob [0:IQ_SIZE-1];
     reg [PB-1:0]      q_p1  [0:IQ_SIZE-1];
     reg [PB-1:0]      q_p2  [0:IQ_SIZE-1];
     reg [1:0]         q_k   [0:IQ_SIZE-1];
 
-    // Results written to physical registers in this cycle (up to seven),
+    // Results written to physical registers in this cycle (up to eight),
     // which is also what wakes waiting entries up.
-    wire          w_alu, w_md, w_ld, w_hd, w_mp;
-    wire [PB-1:0] w_alu_p, w_md_p, w_ld_p, w_hd_p, w_mp_p;
-    wire [31:0]   w_alu_v, w_md_v, w_ld_v, w_hd_v, w_mp_v;
+    wire          w_alu, w_md, w_ld, w_hd, w_mp, w_l2;
+    wire [PB-1:0] w_alu_p, w_md_p, w_ld_p, w_hd_p, w_mp_p, w_l2_p;
+    wire [31:0]   w_alu_v, w_md_v, w_ld_v, w_hd_v, w_mp_v, w_l2_v;
     wire [1:0]      w_x;                // the other ALUs'
     wire [2*PB-1:0] w_x_p;
     wire [63:0]     w_x_v;
     function woken;
         input [PB-1:0] p;
-        input          a, b, c, d, e;
-        input [PB-1:0] pa, pb, pc, pd, pe;
+        input          a, b, c, d, e, f;
+        input [PB-1:0] pa, pb, pc, pd, pe, pf;
         input [1:0]      x;
         input [2*PB-1:0] px;
-        woken = (a && pa == p) || (b && pb == p) || (c && pc == p) || (d && pd == p) || (e && pe == p) ||
+        woken = (a && pa == p) || (b && pb == p) || (c && pc == p) || (d && pd == p) || (e && pe == p) || (f && pf == p) ||
                 (x[0] && px[PB-1:0] == p) || (x[1] && px[2*PB-1:PB] == p);
     endfunction
-    `define WOKEN(p) woken(p, w_alu, w_md, w_ld, w_hd, w_mp, w_alu_p, w_md_p, w_ld_p, w_hd_p, w_mp_p, w_x, w_x_p)
+    `define WOKEN(p) woken(p, w_alu, w_md, w_ld, w_hd, w_mp, w_l2, w_alu_p, w_md_p, w_ld_p, w_hd_p, w_mp_p, w_l2_p, w_x, w_x_p)
 
     // Selection: the oldest ready entry of each kind. Of the ALU's kind,
     // the first ALU takes the oldest branch or jump that is ready (the
@@ -1116,6 +1126,11 @@ module rv32_core #(
     reg sel_mp_v_t;
     reg [QB:0] sel_mp_t;
     reg [QB:0] sel_mem_t;
+    // The oldest ready load that the memory port does not take (LD2 != 0).
+    reg               sel_m2_v;
+    reg [QB:0]        sel_m2;
+    reg sel_m2_v_t;
+    reg [QB:0] sel_m2_t;
     reg [1:0] sel_x_v_t;
     reg [2*QB+1:0] sel_x_t;
     always @* begin
@@ -1153,6 +1168,17 @@ module rv32_core #(
                 end
             end
         end
+        // (sel_mem is the oldest of all that the memory port could take,
+        // so whatever is found here is younger than it.)
+        sel_m2_v_t = 1'b0; sel_m2_t = {(QB+1){1'b0}};
+        for (i = IQ_SIZE - 1; i >= 0; i = i - 1) begin
+            if (LD2 != 0 && q_v[i] && q_r1[i] && q_r2[i] && q_k[i] == K_LOAD && !q_pk[i] && i[QB:0] != sel_mem_t) begin
+                sel_m2_v_t = 1'b1;
+                sel_m2_t   = i[QB:0];
+            end
+        end
+        sel_m2_v = sel_m2_v_t;
+        sel_m2 = sel_m2_t;
         sel_alu_v = sel_alu_v_t;
         sel_md_v = sel_md_v_t;
         sel_mem_v = sel_mem_v_t;
@@ -1881,7 +1907,10 @@ module rv32_core #(
     wire          dcw_en;
     wire [29:0]   dcw_word;
     wire [26:0]   pf_line;              // the line the prefetcher would fetch
-    wire          pf_here;              // ... of which the cache has words already
+    wire [26:0]   pf1_line, pf2_line;   // ... for the memory port's access, and for the second load
+    wire          pf_here;              // the cache has words of the line ahead of the memory port's access
+    wire          pf2_here;             // ... and of the second load's
+    wire          pfq_here;             // ... and of a prefetch that is waiting to start
     reg  [29:0]   ld_pword;
     generate
         if (DCACHE != 0) begin : dcache
@@ -1895,12 +1924,19 @@ module rv32_core #(
                 .l_hit   (dc_hit),
                 .l_data  (dc_word),
                 .l_wv    (dc_lwv),
+                .m_word  (m2_pword),
+                .m_hit   (dc2_hit),
+                .m_data  (dc2_word),
                 .p_lword (r_pword[head][29:3]),
                 .p_here  (dc_line_here),
                 .q_lword (r_pword[nx][29:3]),
                 .q_here  (dc_nx_here),
-                .r_lword (pf_line),
+                .r_lword (pf1_line),
                 .r_here  (pf_here),
+                .s_lword (pf2_line),
+                .s_here  (pf2_here),
+                .t_lword (pfq_line),
+                .t_here  (pfq_here),
                 // (Also if the load it was read for has been dropped.)
                 .f_en    (dc_fill || rf_fill),
                 .f_word  (rf_fill ? {rf_line[rf_rsp_fb], rf_rsp_off} : ld_pword),
@@ -1919,11 +1955,15 @@ module rv32_core #(
             assign dc_hit  = 1'b0;
             assign dc_word = 32'd0;
             assign dc_lwv  = 8'd0;
+            assign dc2_hit  = 1'b0;
+            assign dc2_word = 32'd0;
             assign pf_here = 1'b0;
+            assign pf2_here = 1'b0;
+            assign pfq_here = 1'b0;
             assign dc_line_here = 1'b0;
             assign dc_nx_here = 1'b0;
             /* verilator lint_off UNUSEDSIGNAL */
-            wire unused_dc = &{1'b0, dc_fill, rf_fill, dcw_en, dcw_word, ld_pword, pf_line, 1'b0};
+            wire unused_dc = &{1'b0, dc_fill, rf_fill, dcw_en, dcw_word, ld_pword, pf_line, pf1_line, pf2_line, 1'b0};
             /* verilator lint_on UNUSEDSIGNAL */
         end
     endgenerate
@@ -1978,19 +2018,51 @@ module rv32_core #(
     wire          pf_small = pf_delta[31:12] == {20{pf_delta[12]}};
     wire          pf_same  = pf_small && pf_delta[12:0] == pf_stride[pf_i];
     // (An access that waits at the port is seen every cycle: only the
-    // first time is its address new.)
-    wire          pf_train = (DC_PF != 0) && m_turn && m_easy && (!pf_hit || pf_delta != 32'd0);
+    // first time is its address new. And an access that has been shown
+    // once is not shown again, q_ps: younger ones may have been shown
+    // since, by the second load's port or while this one was set aside,
+    // and it would look like a step backwards.)
+    wire          pf_train = (DC_PF != 0) && m_turn && m_easy && (!pf_hit || pf_delta != 32'd0) &&
+                             !(LD2 != 0 && q_ps[sel_mem[QB-1:0]]);
     /* verilator lint_off UNUSEDSIGNAL */
     wire [31:0]   pf_ahead = m_addr + ({{19{pf_stride[pf_i][12]}}, pf_stride[pf_i]} << DC_PF_SHIFT);
     /* verilator lint_on UNUSEDSIGNAL */
-    assign        pf_line  = {d_pword[29:10], pf_ahead[11:5]};
+    // One prefetch a cycle. Who would start one: the memory port's
+    // access (pf_ok1), the second load of the cycle (pf_ok2; pf2_*,
+    // below), and one that was wanted in an earlier cycle and could not
+    // start then (pfq_*: no two buffers free, a refill starting, or the
+    // other of the two went first). The kept one goes first, then the
+    // memory port's. One that cannot start now is kept if nothing is
+    // being kept (the memory port's rather than the second load's, if
+    // both are left over): a load and a store that come by together
+    // every turn of a loop would otherwise take turns at losing, and
+    // with the buffers busy both streams would fall behind. Nothing is
+    // kept without the second load (LD2 == 0): the prefetcher is then
+    // what it was.
+    reg           pfq_v, pfq_all;
+    reg  [26:0]   pfq_line;
+    reg  [2:0]    pfq_base;
+    assign        pf1_line = {d_pword[29:10], pf_ahead[11:5]};
+    wire          pf_ok1   = pf_train && pf_hit && pf_same && pf_conf[pf_i] != 2'd0 &&
+                             pf_ahead[31:12] == m_addr[31:12] && pf1_line != d_pword[29:3] &&
+                             !pf_here && !`RF_HAS(pf1_line);
+    wire          pf_ok2;
+    wire [2:0]    pf2_base;
+    wire          pf_ok3   = pfq_v && !pfq_here && !`RF_HAS(pfq_line);
+    wire          pf_use2  = !pf_ok3 && !pf_ok1 && pf_ok2;
+    assign        pf_line  = pf_ok3 ? pfq_line : pf_use2 ? pf2_line : pf1_line;
+    wire [2:0]    pf_base  = pf_ok3 ? pfq_base : pf_use2 ? pf2_base : pf_ahead[4:2];
+    // (Ahead of a load the whole line; ahead of a store one word.)
+    wire          pf_all   = pf_ok3 ? pfq_all : (pf_use2 || m_is_ld);
     wire [3:0]    rf_idle2 = rf_idle & (rf_idle - 4'd1);        // two free buffers at least
-    wire [7:0]    pf_mask  = (m_is_ld ? 8'hff : (8'd1 << pf_ahead[4:2])) &
+    wire [7:0]    pf_mask  = (pf_all ? 8'hff : (8'd1 << pf_base)) &
                              ~((dcw_en && dcw_word[29:3] == pf_line) ? (8'd1 << dcw_word[2:0]) : 8'd0);
-    wire          rf_start_pf = pf_train && pf_hit && pf_same && pf_conf[pf_i] != 2'd0 &&
-                                pf_ahead[31:12] == m_addr[31:12] && pf_line != d_pword[29:3] &&
-                                (DC_REFILL != 0) && (DCACHE != 0) && rf_idle2 != 4'd0 &&
-                                !rf_start && !pf_here && !`RF_HAS(pf_line);
+    wire          rf_start_pf = (pf_ok1 || pf_ok2 || pf_ok3) &&
+                                (DC_REFILL != 0) && (DCACHE != 0) && rf_idle2 != 4'd0 && !rf_start;
+    // What is left over of this cycle's two, and whether it can be kept.
+    wire          pf_left1 = pf_ok1 && !(rf_start_pf && !pf_ok3);
+    wire          pf_left2 = pf_ok2 && !(rf_start_pf && pf_use2);
+    wire          pfq_free = !(pf_ok3 && !rf_start_pf);
     // Something of a refill arrives or is given up: the loads set aside
     // look again.
     wire          rf_wake  = rf_rsp || dcw_en || (hd_rsp && da_rsp_err);
@@ -2050,6 +2122,142 @@ module rv32_core #(
     assign w_ld   = (ld_back && !da_rsp_err && r_rdw[ld_rob]) || (m_fwd_go && r_rdw[m_rob]);
     assign w_ld_p = ld_back ? r_preg[ld_rob] : r_preg[m_rob];
     assign w_ld_v = ld_back ? extend(ld_f3, ld_raw) : extend(m_f3, fwd_raw);
+
+    // =================================================================
+    // Execute: a second load a cycle (LD2 != 0; docs/OOO.md, "A second
+    // load a cycle")
+    // =================================================================
+    // The oldest ready load the memory port has not taken, answered in
+    // this cycle or not at all: from the data cache, or from an older
+    // store in the reorder buffer that covers it. It never goes to the
+    // bus, starts no refill and is never set aside; a load it cannot
+    // answer stays in the queue and comes to the memory port in its turn.
+    //
+    // Its address is translated by the one TLB port there is: it goes
+    // only if that port is showing its page in this cycle (whoever is
+    // asking, the memory port's access or the retiring instruction's,
+    // asks about the same page; with paging off every address is its
+    // own). The permission is worked out for a read, whatever the port's
+    // owner is doing. PMP has a second checker, written to alongside the
+    // first.
+    wire [RB-1:0] m2_rob    = q_rob[sel_m2[QB-1:0]];
+    wire [31:0]   m2_addr   = prf[q_p1[sel_m2[QB-1:0]]] + r_imm[m2_rob];
+    wire [2:0]    m2_f3     = r_f3[m2_rob];
+    wire [3:0]    m2_mask   = (m2_f3[1:0] == 2'b00) ? 4'b0001 : (m2_f3[1:0] == 2'b01) ? 4'b0011 : 4'b1111;
+    wire [7:0]    m2_lanes8 = {4'b0000, m2_mask} << m2_addr[1:0];
+    wire          m2_one    = m2_lanes8[7:4] == 4'b0000;
+    wire          m2_perm_ok = (d_pte[1] || (st_mxr && d_pte[3])) &&
+                               (d_pte[4] ? (dpriv == PRV_U || st_sum) : dpriv == PRV_S) && d_pte[6];
+    wire          m2_xok    = !d_xlate || (m2_addr[31:12] == d_vpn && d_hit && m2_perm_ok && d_ppn[21:20] == 2'b00);
+    wire [29:0]   m2_pword  = d_xlate ? {d_ppn[19:0], m2_addr[11:2]} : m2_addr[31:2];
+    wire          m2_inspec = ({m2_pword, 2'b00} & SPEC_MASK) == SPEC_BASE;
+    wire          pmp2_deny;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [31:0]   sw2_pc    = r_pc[m2_rob];
+    /* verilator lint_on UNUSEDSIGNAL */
+    wire          m2_easy   = m2_one && m2_xok && !pmp2_deny && m2_inspec;
+
+    // Older stores still in the buffer, against this load: as for the
+    // memory port's load (o_*, above), but for the store whose address
+    // the memory port takes in this very cycle. That store's search for
+    // younger loads that went ahead of it cannot see this load yet, so
+    // this load looks at it: it waits if the store is not one plain word
+    // or writes bytes of the load's, and is not held by it otherwise.
+    reg           o2_unknown_t, o2_guess_t, o2_hit_t;
+    reg [3:0]     o2_lanes_t;
+    reg [31:0]    o2_data_t;
+    reg           o2_wait, o2_guess, o2_hit;    // (the block's results, assigned once)
+    reg [3:0]     o2_lanes;
+    reg [31:0]    o2_data;
+    reg [RB-1:0]  o2_idx;
+    wire [RB-1:0] m2_dist = m2_rob - head;
+    integer       j2;
+    always @* begin
+        o2_unknown_t = 1'b0; o2_hit_t = 1'b0; o2_lanes_t = 4'd0; o2_data_t = 32'd0; o2_idx = {RB{1'b0}};
+        o2_guess_t = 1'b0;
+        if (sel_m2_v)
+        for (j2 = 0; j2 < NR; j2 = j2 + 1) begin
+            if (j2[RB-1:0] < m2_dist) begin
+                o2_idx = head + j2[RB-1:0];
+                if (m_store && o2_idx == m_rob) begin
+                    if (!(m_one && d_good && !pmp_d_deny) ||
+                        (d_pword == m2_pword && (m_lanes8[3:0] & m2_lanes8[3:0]) != 4'd0))
+                        o2_unknown_t = 1'b1;
+                end else if (r_store[o2_idx] && !r_sc[o2_idx] && !r_aknown[o2_idx])
+                    o2_guess_t = 1'b1;
+                else if (r_amo[o2_idx] || r_sc[o2_idx] || (r_store[o2_idx] && !r_aok[o2_idx]))
+                    o2_unknown_t = 1'b1;
+                else if (r_store[o2_idx] && r_pword[o2_idx] == m2_pword && (r_lanes[o2_idx] & m2_lanes8[3:0]) != 4'd0) begin
+                    o2_hit_t   = 1'b1;
+                    o2_lanes_t = r_sknown[o2_idx] ? r_lanes[o2_idx] : 4'd0;
+                    o2_data_t  = r_mdata[o2_idx];
+                end
+            end
+        end
+        o2_wait  = o2_unknown_t;
+        o2_guess = o2_guess_t;
+        o2_hit   = o2_hit_t;
+        o2_lanes = o2_lanes_t;
+        o2_data  = o2_data_t;
+    end
+    wire          o2_unknown = o2_wait || (o2_guess && (MDP == 0 || sw[sw2_pc[MDP_BITS:1]]));
+    wire          o2_covers = o2_hit && (o2_lanes & m2_lanes8[3:0]) == m2_lanes8[3:0];
+    wire          dc2_hit;
+    wire [31:0]   dc2_word;
+    wire          m2_cached = sel_m2_v && m2_easy && !o2_unknown && !o2_hit && dc2_hit;
+    wire          go_m2     = (sel_m2_v && m2_easy && !o2_unknown && o2_covers) || m2_cached;
+    wire [31:0]   m2_raw    = lanes_down(m2_addr[1:0], m2_cached ? dc2_word : o2_data);
+    // The prefetcher is shown this load as it is shown the memory port's
+    // (or it would never see two steps alike of a load that comes here
+    // every other time), and this load may start a prefetch when the
+    // memory port's access starts none. If the memory port shows the
+    // table the same entry in this cycle (two turns of a loop), that
+    // access, the older, is judged, and this one is only where the
+    // instruction was last.
+    wire [3:0]    pf2_i     = sw2_pc[4:1];
+    wire          pf2_hit   = pf_v[pf2_i] && pf_tag[pf2_i] == sw2_pc[14:5];
+    wire [31:0]   pf2_delta = m2_addr - pf_last[pf2_i];
+    wire          pf2_small = pf2_delta[31:12] == {20{pf2_delta[12]}};
+    wire          pf2_same  = pf2_small && pf2_delta[12:0] == pf_stride[pf2_i];
+    wire          pf2_both  = pf_train && pf_i == pf2_i;
+    wire          pf2_train = (DC_PF != 0) && go_m2;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [31:0]   pf2_ahead = m2_addr + ({{19{pf_stride[pf2_i][12]}}, pf_stride[pf2_i]} << DC_PF_SHIFT);
+    /* verilator lint_on UNUSEDSIGNAL */
+    assign        pf2_line  = {m2_pword[29:10], pf2_ahead[11:5]};
+    assign        pf2_base  = pf2_ahead[4:2];
+    assign        pf_ok2    = pf2_train && !pf2_both && pf2_hit && pf2_same && pf_conf[pf2_i] != 2'd0 &&
+                              pf2_ahead[31:12] == m2_addr[31:12] && pf2_line != m2_pword[29:3] &&
+                              !pf2_here && !`RF_HAS(pf2_line);
+    assign w_l2   = go_m2 && r_rdw[m2_rob];
+    assign w_l2_p = r_preg[m2_rob];
+    assign w_l2_v = extend(m2_f3, m2_raw);
+
+    generate
+        if (LD2 != 0) begin : ld2_pmp
+            /* verilator lint_off PINCONNECTEMPTY */
+            rv32_pmp #(.ENTRIES(PMP_ENTRIES)) pmp2 (
+                .clk       (clk),
+                .rst       (rst),
+                .csr_addr  (h_insn[31:20]),
+                .csr_rdata (),
+                .csr_wen   (csr_wen),
+                .csr_wdata (csr_wdata),
+                .f_word    (30'd0),
+                .f_mmode   (1'b1),
+                .f_deny    (),
+                .d_word    (m2_pword),
+                .d_write   (1'b0),
+                .d_mmode   (dpriv == PRV_M),
+                .d_deny    (pmp2_deny),
+                .w_word    (30'd0),
+                .w_deny    ()
+            );
+            /* verilator lint_on PINCONNECTEMPTY */
+        end else begin : no_ld2_pmp
+            assign pmp2_deny = 1'b1;
+        end
+    endgenerate
 
     // =================================================================
     // CSRs, PMP, MMU
@@ -2318,6 +2526,7 @@ module rv32_core #(
         if (w_md)  prf[w_md_p]  <= w_md_v;
         if (w_mp)  prf[w_mp_p]  <= w_mp_v;
         if (w_ld)  prf[w_ld_p]  <= w_ld_v;
+        if (w_l2)  prf[w_l2_p]  <= w_l2_v;
         if (w_hd)  prf[w_hd_p]  <= w_hd_v;
 
         if (rst) begin
@@ -2363,6 +2572,7 @@ module rv32_core #(
             end
             rf_fresh <= 4'd0;
             pf_v     <= {PFN{1'b0}};
+            pfq_v    <= 1'b0;
             sb_h     <= {SBB{1'b0}};
             sb_t     <= {SBB{1'b0}};
             sb_n     <= {(SBB+1){1'b0}};
@@ -2424,7 +2634,7 @@ module rv32_core #(
                     // word is enough: it shows the line is memory, which
                     // is all a store needs to go into the store buffer.)
                     rf_line[i]  <= pf_line;
-                    rf_base[i]  <= pf_ahead[4:2];
+                    rf_base[i]  <= pf_base;
                     rf_todo[i]  <= pf_mask;
                     rf_keep[i]  <= pf_mask;
                     rf_fresh[i] <= 1'b0;
@@ -2475,6 +2685,33 @@ module rv32_core #(
                     pf_conf[pf_i]   <= 2'd0;
                 end
             end
+            if (pfq_free) begin
+                pfq_v    <= (LD2 != 0) && (pf_left1 || pf_left2);
+                pfq_line <= !pf_left1 ? pf2_line : pf1_line;
+                pfq_base <= !pf_left1 ? pf2_base : pf_ahead[4:2];
+                pfq_all  <= !pf_left1 || m_is_ld;
+            end
+            // The second load of the cycle (pf2_*, above).
+            if (pf2_train) begin
+                if (pf2_both) begin
+                    if (pf_pc[14:5] == sw2_pc[14:5])
+                        pf_last[pf2_i] <= m2_addr;
+                end else begin
+                    pf_last[pf2_i] <= m2_addr;
+                    if (!pf2_hit) begin
+                        pf_v[pf2_i]      <= 1'b1;
+                        pf_tag[pf2_i]    <= sw2_pc[14:5];
+                        pf_stride[pf2_i] <= 13'd0;
+                        pf_conf[pf2_i]   <= 2'd0;
+                    end else if (pf2_same) begin
+                        if (pf_conf[pf2_i] != 2'd3)
+                            pf_conf[pf2_i] <= pf_conf[pf2_i] + 2'd1;
+                    end else begin
+                        pf_stride[pf2_i] <= pf2_small ? pf2_delta[12:0] : 13'd0;
+                        pf_conf[pf2_i]   <= 2'd0;
+                    end
+                end
+            end
             // ---------------- the store buffer
             if (sb_push) begin
                 sb_word[sb_t] <= r_pword[head];
@@ -2504,6 +2741,7 @@ module rv32_core #(
             if (w_md)  prf_rdy[w_md_p]  <= 1'b1;
             if (w_mp)  prf_rdy[w_mp_p]  <= 1'b1;
             if (w_ld)  prf_rdy[w_ld_p]  <= 1'b1;
+            if (w_l2)  prf_rdy[w_l2_p]  <= 1'b1;
             if (w_hd)  prf_rdy[w_hd_p]  <= 1'b1;
 
             if (go_alu) begin
@@ -2589,6 +2827,13 @@ module rv32_core #(
                 r_mdata[m_rob] <= fwd_raw;
                 r_lspec[m_rob] <= o_guess;      // (from a store or the cache)
             end
+            if (go_m2) begin
+                r_done[m2_rob]  <= 1'b1;
+                r_maddr[m2_rob] <= m2_addr;
+                r_pword[m2_rob] <= m2_pword;
+                r_mdata[m2_rob] <= m2_raw;
+                r_lspec[m2_rob] <= o2_guess;
+            end
             if (m_sent) begin
                 ld_state <= sp_fire ? LD_WAIT : LD_REQ;
                 ld_kill  <= 1'b0;
@@ -2629,6 +2874,7 @@ module rv32_core #(
                 keep = !(go_alu && sel_alu == i[QB:0]) && !(go_md && sel_md == i[QB:0]) && !(go_mp && sel_mp == i[QB:0]) &&
                        !(sel_x_v[0] && sel_x[QB:0] == i[QB:0]) && !(sel_x_v[1] && sel_x[2*QB+1:QB+1] == i[QB:0]) &&
                        !(go_mem && !(m_fwd && !m_fwd_go) && sel_mem == i[QB:0]) &&
+                       !(go_m2 && sel_m2 == i[QB:0]) &&
                        !(sel_sd_v && sel_sd == i[QB:0]) &&
                        !(early && younger(q_rob[i], head, a_age));
                 if (keep) begin
@@ -2641,6 +2887,7 @@ module rv32_core #(
                     q_v[n[QB-1:0]]   <= 1'b1;
                     q_ad[n[QB-1:0]]  <= q_ad[i] || (m_store && sel_mem == i[QB:0]);
                     q_pk[n[QB-1:0]]  <= (q_pk[i] || (m_park && sel_mem == i[QB:0])) && !rf_wake;
+                    q_ps[n[QB-1:0]]  <= q_ps[i] || (pf_train && sel_mem == i[QB:0]);
                     n = n + {{QB{1'b0}}, 1'b1};
                 end
             end
@@ -2655,6 +2902,7 @@ module rv32_core #(
                     q_v[n[QB-1:0]]   <= 1'b1;
                     q_ad[n[QB-1:0]]  <= 1'b0;
                     q_pk[n[QB-1:0]]  <= 1'b0;
+                    q_ps[n[QB-1:0]]  <= 1'b0;
                     n = n + {{QB{1'b0}}, 1'b1};
                 end
             end
@@ -2919,7 +3167,7 @@ module rv32_core #(
     // Nothing here reads these (they are for testbenches, or parts of
     // values that are only partly used).
     /* verilator lint_off UNUSEDSIGNAL */
-    wire unused = &{1'b0, irq_any, dbus_req_spec, dbus_req_sb, wb_spec, wb_sb, x_go[0], sel_x[QB], sel_x[2*QB+1], sel_alu[QB], sel_md[QB], sel_mp[QB], mp_in_rob, sel_mem[QB],
+    wire unused = &{1'b0, irq_any, dbus_req_spec, dbus_req_sb, wb_spec, wb_sb, x_go[0], sel_x[QB], sel_x[2*QB+1], sel_alu[QB], sel_md[QB], sel_mp[QB], mp_in_rob, sel_mem[QB], sel_m2[QB],
                     a_rs1_imm[0], ptw_fire, ptw_rsp,
                     dispatch, id_pc, if_valid, bp_u_valid, bp_u_taken, bp_u_ind, bp_u_pc, bp_u_target, bp_known, bp_taken, 1'b0};
     /* verilator lint_on UNUSEDSIGNAL */

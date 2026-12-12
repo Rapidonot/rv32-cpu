@@ -671,8 +671,22 @@ core's.
   added, where they are (in `make ooo-bench`, with budgets). Twelve
   injected bugs, tried by hand: eight fail directed tests, three the
   budget of `aliases`, one survives (it only costs cycles, in a case
-  no program here has). **Not begun:**
-  several loads and
+  no program here has). **Since the twenty-eighth run (2026-12-12):**
+  a second load a cycle (`OOO_LD2`; `docs/OOO.md`, "A second load a
+  cycle"): the oldest ready load the memory port has not taken is
+  answered beside it, from the data cache or from an older store in
+  the reorder buffer, never from the bus; one TLB port still (under
+  paging: two loads in one page), a second PMP checker; the prefetcher
+  is shown both loads and keeps one request that could not start.
+  Dhrystone 3.294 DMIPS/MHz to 3.627 on the SoC's memory (3.622 after
+  four cycles, 3.605 after ten, 3.415 after thirty, 3.416 after thirty
+  behind the second level), CoreMark 7.431 per MHz to 7.816 (7.815,
+  7.813, 7.801, 7.801), `towers` 32% fewer cycles, `rsort` 15.5%,
+  `median` 9.8%; nothing worse at any of the five memories.
+  Twenty-three injected bugs, tried by hand: eighteen fail directed
+  tests, four the budgets, one survives (it only moves cycles between
+  two benchmarks). **Not begun:**
+  a second load that can go to the bus, a second TLB port, several
   stores a cycle, two predictions a cycle, store sets (which store a
   load depends on), move elimination, loads over two words from the
   cache (tried on `claude/wip-ooo-ld2`, gained nothing on these

@@ -41,6 +41,10 @@ module ooo_dcache #(
     output wire        l_hit,
     output wire [31:0] l_data,
     output wire [7:0]  l_wv,            // the words of its line that are here
+    // a second lookup (the core's second load a cycle)
+    input  wire [29:0] m_word,
+    output wire        m_hit,
+    output wire [31:0] m_data,
     // does the cache have any word of this line (a word address without
     // its last three bits)?
     input  wire [26:0] p_lword,
@@ -51,6 +55,12 @@ module ooo_dcache #(
     // ... and of this one (the prefetcher's)?
     input  wire [26:0] r_lword,
     output wire        r_here,
+    // ... and of this one (the prefetcher's, for the second load)?
+    input  wire [26:0] s_lword,
+    output wire        s_here,
+    // ... and of this one (a prefetch that is waiting to start)?
+    input  wire [26:0] t_lword,
+    output wire        t_here,
     // a word read from memory
     input  wire        f_en,
     input  wire [29:0] f_word,
@@ -84,6 +94,9 @@ module ooo_dcache #(
     assign l_data = dc_data[l_word[DC_BITS+2:0]];
     assign l_wv   = dc_tag[l_line] == l_word[29:DC_BITS+3] ? dc_wv[{l_line, 3'd0} +: 8] : 8'd0;
 
+    assign m_hit  = dc_wv[m_word[DC_BITS+2:0]] && dc_tag[m_word[DC_BITS+2:3]] == m_word[29:DC_BITS+3];
+    assign m_data = dc_data[m_word[DC_BITS+2:0]];
+
     wire [DC_BITS-1:0] p_line = p_lword[DC_BITS-1:0];
     assign p_here = dc_wv[{p_line, 3'd0} +: 8] != 8'd0 && dc_tag[p_line] == p_lword[26:DC_BITS];
 
@@ -92,6 +105,12 @@ module ooo_dcache #(
 
     wire [DC_BITS-1:0] r_line = r_lword[DC_BITS-1:0];
     assign r_here = dc_wv[{r_line, 3'd0} +: 8] != 8'd0 && dc_tag[r_line] == r_lword[26:DC_BITS];
+
+    wire [DC_BITS-1:0] s_line = s_lword[DC_BITS-1:0];
+    assign s_here = dc_wv[{s_line, 3'd0} +: 8] != 8'd0 && dc_tag[s_line] == s_lword[26:DC_BITS];
+
+    wire [DC_BITS-1:0] t_line = t_lword[DC_BITS-1:0];
+    assign t_here = dc_wv[{t_line, 3'd0} +: 8] != 8'd0 && dc_tag[t_line] == t_lword[26:DC_BITS];
 
     wire [DC_BITS-1:0] f_line = f_word[DC_BITS+2:3];
     wire [TW-1:0]      f_tag  = f_word[29:DC_BITS+3];

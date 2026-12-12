@@ -765,16 +765,16 @@
 # buffer, whose injected bugs are the fl_* above; these are its own.)
 
 == pf_never: the prefetcher never asks for a line
--    wire          rf_start_pf = pf_train && pf_hit && pf_same && pf_conf[pf_i] != 2'd0 &&
-+    wire          rf_start_pf = 1'b0 && pf_train && pf_hit && pf_same && pf_conf[pf_i] != 2'd0 &&
+-    wire          rf_start_pf = (pf_ok1 || pf_ok2 || pf_ok3) &&
++    wire          rf_start_pf = 1'b0 && (pf_ok1 || pf_ok2 || pf_ok3) &&
 
 == pf_loads_one_word: ahead of a load one word of the line is fetched, as ahead of a store, not the line
--    wire [7:0]    pf_mask  = (m_is_ld ? 8'hff : (8'd1 << pf_ahead[4:2])) &
-+    wire [7:0]    pf_mask  = (8'd1 << pf_ahead[4:2]) &
+-    wire [7:0]    pf_mask  = (pf_all ? 8'hff : (8'd1 << pf_base)) &
++    wire [7:0]    pf_mask  = (8'd1 << pf_base) &
 
 == s_pf_virtual_page: the address ahead, which nothing has translated, is taken for a physical one
--    assign        pf_line  = {d_pword[29:10], pf_ahead[11:5]};
-+    assign        pf_line  = pf_ahead[31:5];
+-    assign        pf1_line = {d_pword[29:10], pf_ahead[11:5]};
++    assign        pf1_line = pf_ahead[31:5];
 
 # ------------------------------------------------------- the second level
 # (docs/OOO.md, "The second level"; rtl_ooo/ooo_l2.v and ooo_l2_side.v.
@@ -1004,3 +1004,98 @@
 == md_guess_past_sc: a load goes ahead of an SC as it does of a store whose address is not known
 -                if (r_store[o_idx] && !r_sc[o_idx] && !r_aknown[o_idx])
 +                if ((r_store[o_idx] || r_sc[o_idx]) && !r_aknown[o_idx])
+
+# ------------------------------------------------- a second load a cycle
+# (docs/OOO.md, "A second load a cycle"; twenty-eighth run)
+
+== ld2_together_not_seen: the second load does not look at the store whose address the memory port takes in the same cycle (it goes ahead of it as of one not known, and that store's search does not see it)
+-                if (m_store && o2_idx == m_rob) begin
++                if (1'b0) begin
+
+== ld2_together_bytes: ... looks at it and goes although the store writes bytes of the load's
+-                        (d_pword == m2_pword && (m_lanes8[3:0] & m2_lanes8[3:0]) != 4'd0))
++                        1'b0)
+
+== ld2_together_two_words: ... looks at it and goes although the store is over two words
+-                    if (!(m_one && d_good && !pmp_d_deny) ||
++                    if (1'b0 ||
+
+== ld2_older_store_missed: the second load does not find an older store to its word in the reorder buffer
+-                else if (r_store[o2_idx] && r_pword[o2_idx] == m2_pword && (r_lanes[o2_idx] & m2_lanes8[3:0]) != 4'd0) begin
++                else if (1'b0) begin
+
+== ld2_older_store_part: the second load takes an older store's data though the store does not write all its bytes
+-    wire          o2_covers = o2_hit && (o2_lanes & m2_lanes8[3:0]) == m2_lanes8[3:0];
++    wire          o2_covers = o2_hit;
+
+== ld2_older_store_no_data: the second load takes an older store's data before the store has it
+-                    o2_lanes_t = r_sknown[o2_idx] ? r_lanes[o2_idx] : 4'd0;
++                    o2_lanes_t = r_lanes[o2_idx];
+
+== ld2_past_amo: the second load goes ahead of an AMO or SC
+-                else if (r_amo[o2_idx] || r_sc[o2_idx] || (r_store[o2_idx] && !r_aok[o2_idx]))
++                else if (r_store[o2_idx] && !r_sc[o2_idx] && !r_amo[o2_idx] && !r_aok[o2_idx])
+
+== ld2_not_marked: a second load that went ahead of a store whose address was not known is not marked as such
+-                r_lspec[m2_rob] <= o2_guess;
++                r_lspec[m2_rob] <= 1'b0;
+
+== ld2_word_not_kept: the second load does not leave its word for a later store's search
+-                r_pword[m2_rob] <= m2_pword;
++                r_pword[m2_rob] <= r_pword[m2_rob];
+
+== ld2_table_ignored: a second load the table says should wait goes ahead
+-    wire          o2_unknown = o2_wait || (o2_guess && (MDP == 0 || sw[sw2_pc[MDP_BITS:1]]));
++    wire          o2_unknown = o2_wait || (o2_guess && MDP == 0);
+
+== ld2_two_words: a load over two words is made as the second load, from its first word
+-    wire          m2_easy   = m2_one && m2_xok && !pmp2_deny && m2_inspec;
++    wire          m2_easy   = m2_xok && !pmp2_deny && m2_inspec;
+
+== ld2_device: the second load takes an older store's data for a word that is not plain memory
+-    wire          m2_easy   = m2_one && m2_xok && !pmp2_deny && m2_inspec;
++    wire          m2_easy   = m2_one && m2_xok && !pmp2_deny;
+
+== ld2_pmp_ignored: the second load is not checked by PMP
+-    wire          m2_easy   = m2_one && m2_xok && !pmp2_deny && m2_inspec;
++    wire          m2_easy   = m2_one && m2_xok && m2_inspec;
+
+== ld2_pmp_not_written: the second PMP checker is not written to with the first
+-                .csr_wen   (csr_wen),
++                .csr_wen   (1'b0),
+
+== ld2_lanes: the second load's bytes are not moved down
+-    wire [31:0]   m2_raw    = lanes_down(m2_addr[1:0], m2_cached ? dc2_word : o2_data);
++    wire [31:0]   m2_raw    = lanes_down(2'd0, m2_cached ? dc2_word : o2_data);
+
+== ld2_extend: the second load's value is not extended by its own width and sign
+-    assign w_l2_v = extend(m2_f3, m2_raw);
++    assign w_l2_v = extend(m_f3, m2_raw);
+
+== ld2_not_woken: what waits for the second load's result is not woken
+-    `define WOKEN(p) woken(p, w_alu, w_md, w_ld, w_hd, w_mp, w_l2, w_alu_p, w_md_p, w_ld_p, w_hd_p, w_mp_p, w_l2_p, w_x, w_x_p)
++    `define WOKEN(p) woken(p, w_alu, w_md, w_ld, w_hd, w_mp, 1'b0, w_alu_p, w_md_p, w_ld_p, w_hd_p, w_mp_p, w_l2_p, w_x, w_x_p)
+
+== ld2_stays_queued: a second load that was made stays in the issue queue
+-                       !(go_m2 && sel_m2 == i[QB:0]) &&
++                       !(1'b0 && sel_m2 == i[QB:0]) &&
+
+== s_ld2_other_page: with paging on, the second load takes the frame the TLB port shows though its own page is another
+-    wire          m2_xok    = !d_xlate || (m2_addr[31:12] == d_vpn && d_hit && m2_perm_ok && d_ppn[21:20] == 2'b00);
++    wire          m2_xok    = !d_xlate || (d_hit && m2_perm_ok && d_ppn[21:20] == 2'b00);
+
+== ld2_never: no second load is ever made (as before; only the budgets can tell)
+-            if (LD2 != 0 && q_v[i] && q_r1[i] && q_r2[i] && q_k[i] == K_LOAD && !q_pk[i] && i[QB:0] != sel_mem_t) begin
++            if (1'b0 && q_v[i] && q_r1[i] && q_r2[i] && q_k[i] == K_LOAD && !q_pk[i] && i[QB:0] != sel_mem_t) begin
+
+== ld2_prefetcher_not_shown: the prefetcher is not shown the second load (only the budgets can tell)
+-    wire          pf2_train = (DC_PF != 0) && go_m2;
++    wire          pf2_train = 1'b0;
+
+== ld2_prefetch_not_kept: a prefetch that could not start is not kept for later (only the budgets can tell)
+-                pfq_v    <= (LD2 != 0) && (pf_left1 || pf_left2);
++                pfq_v    <= 1'b0;
+
+== ld2_shown_twice: an access that waits at the memory port is shown to the prefetcher again when a younger one has been (only the budgets can tell)
+-                             !(LD2 != 0 && q_ps[sel_mem[QB-1:0]]);
++                             1'b1;
