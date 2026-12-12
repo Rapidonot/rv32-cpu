@@ -140,14 +140,17 @@
 `ifndef OOO_DC_REFILL
 `define OOO_DC_REFILL 1
 `endif
-// How many lines may be on their way at a time (1 to 4), and 1: a store
-// whose address is known and whose line the cache has nothing of has
-// the line fetched (docs/OOO.md, "Several refills at a time").
+// How many lines may be on their way at a time (1 to 4), and whether a
+// store whose address is known and whose line the cache has nothing of
+// has it fetched (docs/OOO.md, "Several refills at a time"): 0 no, 1 the
+// whole line, 2 the store's own word only (the default since the
+// thirty-first run: one word shows the line is memory, which is all the
+// store needs to go into the store buffer; "A larger window").
 `ifndef OOO_DC_FILLS
 `define OOO_DC_FILLS 4
 `endif
 `ifndef OOO_DC_STFILL
-`define OOO_DC_STFILL 1
+`define OOO_DC_STFILL 2
 `endif
 // 1: a stride prefetcher starts refills ahead of loads and stores that
 // walk through memory in equal steps (docs/OOO.md, "The prefetcher");
@@ -2046,8 +2049,9 @@ module rv32_core #(
     //  - for a load that misses while another load's read is on the bus:
     //    the whole line, its own word first, and the load is set aside;
     //  - for a store whose address is taken and whose line the cache has
-    //    nothing of: the whole line, so that the store finds it there
-    //    when it retires and can go into the store buffer.
+    //    nothing of: its own word (the whole line with DC_STFILL == 1),
+    //    so that the store finds the line there when it retires and can
+    //    go into the store buffer.
     wire          rf_ok    = (DC_REFILL != 0) && (DCACHE != 0) && rf_free && !rf_dhas;
     wire          rf_start_ld, rf_start_all, rf_start_st;
     wire          rf_start = rf_start_ld || rf_start_all || rf_start_st;
@@ -2149,6 +2153,10 @@ module rv32_core #(
     assign rf_start_all = rf_ok && m_miss && !rf_coming && ld_state != LD_IDLE;
     assign rf_start_st  = rf_ok && (DC_STFILL != 0) && (SB != 0) && m_store && m_easy && dc_lwv == 8'd0;
     // Set aside: its word is on its way, or has just been asked for.
+    // For a store, its own word only (DC_STFILL == 2), unless that word
+    // is being written in this very cycle and is not wanted: then what
+    // is wanted of the line, as with 1.
+    wire rf_st_one = (DC_STFILL == 2) && rf_start_st && rf_want[d_pword[2:0]];
     wire m_park   = m_miss && (rf_coming || rf_start_all) && !rf_wake;
     wire m_store  = m_turn && !m_is_ld;                             // its address is taken
     wire m_store_d = m_store && q_r2[sel_mem[QB-1:0]];              // ... and its data with it
@@ -2705,8 +2713,8 @@ module rv32_core #(
                 if (rf_start && rf_new == i[1:0]) begin
                     rf_line[i]  <= d_pword[29:3];
                     rf_base[i]  <= d_pword[2:0];
-                    rf_todo[i]  <= rf_start_ld ? rf_want & ~(8'd1 << d_pword[2:0]) : rf_want;
-                    rf_keep[i]  <= rf_start_ld ? rf_want & ~(8'd1 << d_pword[2:0]) : rf_want;
+                    rf_todo[i]  <= rf_start_ld ? rf_want & ~(8'd1 << d_pword[2:0]) : rf_st_one ? (8'd1 << d_pword[2:0]) : rf_want;
+                    rf_keep[i]  <= rf_start_ld ? rf_want & ~(8'd1 << d_pword[2:0]) : rf_st_one ? (8'd1 << d_pword[2:0]) : rf_want;
                     rf_fresh[i] <= 1'b1;
                     rf_st[i]    <= rf_start_st;
                 end else if (rf_start_pf && rf_new == i[1:0]) begin

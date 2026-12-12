@@ -602,13 +602,16 @@ ooo-synth-stat: $(OOO_CSR)
 ooo-rob64:
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/rob64 VEXTRA="-DOOO_ROB_BITS=6 -DOOO_PREG_BITS=6" IVTOP="-DOOO_ROB_BITS=6 -DOOO_PREG_BITS=6" isa isa-iverilog directed-verilator random-verilator stall-verilator
 
-# The same core with the sizes it had until the thirty-first run: a
-# reorder buffer of 32, 64 physical registers, an issue queue of 16. The
-# buffer and the queue are full there far more often than with the
-# default sizes, and what the core does when they are stays in the gate.
+# The same core as it was until the thirty-first run: a reorder buffer
+# of 32, 64 physical registers, an issue queue of 16, and a store's whole
+# line fetched, not its one word (OOO_DC_STFILL=1). The buffer and the
+# queue are full there far more often than with the default sizes, and
+# what the core does when they are stays in the gate, as does the other
+# value of the switch.
 # (Called with OOO=1, by the above.)
+SMALL_V = -DOOO_ROB_BITS=5 -DOOO_PREG_BITS=6 -DOOO_IQ_SIZE=16 -DOOO_DC_STFILL=1
 ooo-small:
-	$(MAKE) --no-print-directory BUILD=$(BUILD)/small VEXTRA="-DOOO_ROB_BITS=5 -DOOO_PREG_BITS=6 -DOOO_IQ_SIZE=16" IVTOP="-DOOO_ROB_BITS=5 -DOOO_PREG_BITS=6 -DOOO_IQ_SIZE=16" isa isa-iverilog directed-verilator random-verilator stall-verilator
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/small VEXTRA="$(SMALL_V)" IVTOP="$(SMALL_V)" isa isa-iverilog directed-verilator random-verilator stall-verilator
 
 # The same core with every load waiting for the address of every store
 # before it (OOO_MDP=0; docs/OOO.md, "Loads past stores"), as it was

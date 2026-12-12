@@ -1178,3 +1178,13 @@
 -    wire          xs_hold = rf_req && sb_n_h != {(SBB+2){1'b0}};
 +    wire          xs_hold = 1'b0;
 
+
+# ------------------------------------------- a store's one word (thirty-first run)
+# (docs/OOO.md, "A larger window": with a reorder buffer of 64 a store's
+# whole line fetched costs `memcpy` 5% when memory answers after four
+# cycles. Only the budgets can tell: the core is right either way, and
+# `make ooo-small` has the whole line by its switch.)
+
+== stf_whole_line: a store whose line the cache has nothing of has the whole line fetched, not its one word (only the budgets can tell: `memcpy` with every answer three cycles later)
+-    wire rf_st_one = (DC_STFILL == 2) && rf_start_st && rf_want[d_pword[2:0]];
++    wire rf_st_one = 1'b0 && rf_start_st && rf_want[d_pword[2:0]];
