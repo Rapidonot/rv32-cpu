@@ -724,6 +724,8 @@ ooo-bench: sim-soc
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/soc_lat3 VEXTRA=-DOOO_MEM_LAT=3 sim-soc
 	python3 scripts/bench.py --config ooo-lat3 --sim-dir $(BUILD)/soc_lat3/sim_soc --label "out-of-order core, multiplier of three cycles, every memory answer 3 cycles later"
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/soc_l2 VEXTRA="-DOOO_MEM_LAT=29 -DOOO_L2=1" sim-soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/soc_lat9 VEXTRA=-DOOO_MEM_LAT=9 sim-soc
+	python3 scripts/bench.py --config ooo-lat9 --sim-dir $(BUILD)/soc_lat9/sim_soc --label "out-of-order core, multiplier of three cycles, every memory answer 9 cycles later"
 	python3 scripts/bench.py --config ooo-l2 --sim-dir $(BUILD)/soc_l2/sim_soc --label "out-of-order core, multiplier of three cycles, memory answers after 30 cycles, the second level after 4"
 
 # Not in check (minutes of simulation): the benchmarks with the memory

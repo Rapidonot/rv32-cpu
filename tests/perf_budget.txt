@@ -121,6 +121,15 @@ ooo-lat3 calls         169052   # measured 165738 with the larger window and a s
 ooo-lat3 returns        122530   # measured 121920 with the multiplier of three cycles (twenty-sixth run); +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it
 ooo-lat3 aliases        98134   # measured 96210 with the larger window and a store's one word fetched (thirty-first run); 96218 before
 
+# The out-of-order core with the memory model at 9 (every answer nine
+# cycles later). Thirty-second run. One budget only: it is here for the
+# injected bug st2_not_held (the second store not held back while a
+# refill waits for the bus behind a store), which since the larger
+# window costs `memcpy` 3.0% here (9,389), gains 0.9 to 1.7% on the
+# SoC's memory and after four cycles, costs 0.2% behind the second
+# level, and so survived every other budget (the runner, in that run).
+ooo-lat9 memcpy          9296   # measured 9114 with the larger window and a store's one word fetched (thirty-second run)
+
 # The out-of-order core behind its second-level cache (OOO_L2=1), memory
 # answering after thirty cycles (OOO_MEM_LAT=29); twenty-fourth run.
 ooo-l2   dhrystone      78564   # measured 77024 with the larger window and a store's one word fetched (thirty-first run); 81805 before
