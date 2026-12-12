@@ -1377,7 +1377,9 @@ bugs".
 ## A second store a cycle
 
 *(Thirtieth run, 2026-12-12; `OOO_ST2`, on by default. On the branch
-`claude/wip-ooo-st2` at the end of that run: @MERGESTATE@)*
+`claude/wip-ooo-st2` at the end of that run, not merged: it has not
+been through the whole gate. PROGRESS.md, that run's entry, says what
+it has passed.)*
 
 "Where the cycles go, measured again" (in "X4: the plan and what each
 step gained") found it: a store retired only as the head of the reorder
@@ -1503,12 +1505,22 @@ four in a row, one of the two lines not in the cache; a pair while a
 load of another address takes the second store's line in the cache; a
 pair to one word and a load of it from the bus; a store of a byte and
 a load of the byte beside it whose read is on the bus when the store
-goes in (the load's address comes out of a chain of multiplications as
-long as the divide, a cycle more or less); forty turns of a loop. The
+goes in; twenty-four stores in a row; forty turns of a loop. The
 first form of the test had no case in which the two stores of a pair
 retired in the same cycle (the divide is the head, and takes the first
 store with it): the injected bug `st2_cache_word_not_new` survived it
-and showed that. `ooo_store_buffer.S` (its bursts of twenty-four
+and showed that. Three more forms followed, each because a bug
+survived: lines that are in the cache with a word or two and not whole
+(every line's last word is written at the start, one line behind the
+other, so that the prefetcher fetches a word of each and no more: a
+load, or a store's own fetch, brings the whole line); a burst of
+twenty-four stores into lines that are whole, which fills the buffer;
+and the reads that must be on the bus at a certain moment timed by a
+chain of multiplications beside the divide, six to eight of them and
+up to three additions (a multiplication in a chain takes four cycles
+on this core, the divide thirty-four), with a store of a byte and
+nothing behind it where the answer is to take the store's line.
+`ooo_store_buffer.S` (its bursts of twenty-four
 stores, its two stores to the same bytes) and the random programs with
 wait states exercise it too. Injected bugs (`st2_*`): "Injected bugs".
 
@@ -1526,15 +1538,17 @@ wait states exercise it too. Injected bugs (`st2_*`): "Injected bugs".
   the read is for. A read of a line no store in the buffer writes
   could go first; the testbench's rule would have to be said again for
   that, more exactly, and it was not touched.
-- Two checks in it cannot be told from their absence and have no
+- Three checks in it cannot be told from their absence and have no
   injected bug: that the second port marks a word only in a line that
-  is its address's (the core lets the store in only if it is), and
-  that no store is sent to the bus a cycle ahead past a second store
-  (the two write different words, or the one sent ahead would have
-  gone into the buffer as well; memory ends the same). A third bug
-  written for it, a second store let in before its address and data
-  were taken, was the same as the design: a store is marked known only
-  when both have been.
+  is its address's (the core lets the store in only if it is); that no
+  store is sent to the bus a cycle ahead past a second store (the two
+  write different words, or the one sent ahead would have gone into
+  the buffer as well; memory ends the same); and that a refill which
+  starts in the second store's cycle does not ask for the word the
+  store writes (its read goes on the bus behind the buffer's write and
+  brings what the store wrote). A fourth bug written for it, a second
+  store let in before its address and data were taken, was the same as
+  the design: a store is marked known only when both have been.
 - A second write port on the data cache and a second place in the
   store buffer in one cycle: nothing is known about what that does to
   this core's clock.
@@ -1830,6 +1844,44 @@ testbench takes `+uart_pause=<n>`, and `scripts/linux_boot.py --on ooo`
 types with 2,300.
 
 ## Injected bugs
+
+**Thirtieth run (2026-12-12): sixteen for the second store a cycle
+(`st2_*`); 243 bugs in the file.** All tried by hand, on the branch
+`claude/wip-ooo-st2`: each put into a copy of `rtl_ooo/`, then the
+directed tests, the same with wait states, both again on the build with
+a latency of three, and the random programs, until one failed. **Not
+through the runner** (`scripts/run_mutants.py --ooo --first --match
+'^st2_'` is owed; the machine was running the gate), and the two that
+only the budgets can tell were judged by figures measured in this run,
+not by a run of `make ooo-bench` on the bug.
+
+| the bug | caught by |
+|---|---|
+| `st2_any_address` (it goes into the buffer whether or not the cache has its line) | `amo_irq`, `dev_registers`, `irq_masked` and others: the testbench (a store to a device went into the buffer) |
+| `st2_overflow` (... when the buffer is full) | `ooo_store2` with wait states (its burst of twenty-four stores), the testbench: a write from the buffer is not the next retired store's. Before the store was held back behind a refill, `ooo_predict` and `ooo_store_buffer` caught it too; with that they no longer fill the buffer, and it survived until the burst was written |
+| `st2_room_without_head` (the room is counted without the head's store of the same cycle) | the same |
+| `st2_not_known` (... though it is not one known word) | `misaligned`, `pmp_tor` |
+| `st2_cache_not_written` (not written to the data cache) | `ooo_dcache`, `ooo_dcache_race` |
+| `st2_cache_older_lost` (two stores to one word in a cycle: the younger's bytes over the word as it was) | `ooo_store2`, `ooo_store_buffer` |
+| `st2_cache_word_not_new` (... the younger does not see that the older has just put the word into the cache) | `ooo_store2` only, and only since its lines have a word or two in the cache and its pairs retire together: it survived the first two forms of the test |
+| `st2_cache_part_word` (a second store of part of a word puts the word into the cache) | `ooo_prefetch`, `ooo_refill` |
+| `st2_cache_gone_ignored` (it changes a word of a line an answer from memory takes for another address in that cycle) | `ooo_store2` only (case D with a store of a byte and nothing behind it). It survived five forms of that case: the load's read was timed by a chain of multiplications taken to be three cycles each (they are four in a chain), then the store wrote a whole word (which holds the line against the answer), then the pair's second store took the line back before the word was read |
+| `st2_fill_over_write` (a read's answer kept although the second store wrote the same word in its cycle) | `ooo_store2`; `ooo_refill` with wait states |
+| `st2_buffer_same_place` (put where the head's store of the same cycle goes) | `fencei_next_insn`, `ooo_refill`, `ooo_store2`: the testbench |
+| `st2_buffer_not_counted` (not counted among the buffer's) | `amo_pipeline`, `bus_request_stable`: the testbench (a request made while a retired store has not been written) |
+| `st2_stale_fill` (the answer to a read the second store has overtaken is kept) | `ooo_store2` only (case G) |
+| `st2_refill_not_told` (a refill still brings a word the second store has written) | `ooo_prefetch`; `ooo_refill` with wait states |
+| `st2_never` (no second store) | no test; **the budgets**: `rsort` 56,216 cycles against 50,887 allowed (the build with `OOO_ST2=0`, which is this bug) |
+| `st2_not_held` (not held back behind a refill) | no test; the budgets: `memcpy` behind the second level 19,874 cycles against 19,825 allowed (+0.5% there, not 2, for this bug; the figure is the build's before the rule was written) |
+| `sb_never` (no store ever goes into the store buffer; of the nineteenth run) | given a second fragment, so that it still means what it says: the second store does not go either. Not tried again. |
+
+Two of the nineteenth and twenty-fourth runs' bugs had a fragment this
+change rewrote, and were rewritten to mean the same
+(`d_fill_over_write`: the first write no longer stops the answer;
+`fl_write_does_not_wake`: neither write wakes). Not tried again.
+Four more were written for the second store and taken out, because no
+program can tell them from the design ("A second store a cycle", "Not
+done").
 
 **Twenty-eighth run (2026-12-12): twenty-three for the second load a
 cycle (`ld2_*`, `s_ld2_other_page`); 227 bugs in the file.** All tried
