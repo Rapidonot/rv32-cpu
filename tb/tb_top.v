@@ -480,6 +480,12 @@ module tb_top (
     // ------------------------------------ stores written after they retire
     // (The out-of-order core's store buffer, above.) What such a store
     // owes the bus: its word, its lanes, its data in those lanes.
+    //
+    // Since the second store a cycle (docs/OOO.md) one more such store
+    // may retire in the same cycle, behind the first instruction, on
+    // dut.wbx_* (xs_ret; xs_owed: what it owes, after the first one's).
+    wire        xs_ret, xs_bad;
+    wire [67:0] xs_owed;
     reg  [67:0] sq [0:31];
     reg  [4:0]  sq_wr, sq_rd;
     wire        sq_empty = sq_wr == sq_rd;
@@ -487,14 +493,15 @@ module tb_top (
     wire [67:0] sb_owed  = {ret_lanes[3:0], ret_word, (rvfi_mem_wdata << {rvfi_mem_addr[1:0], 3'b000}) & sb_lane_bits};
     // (A write may be on the bus in the very cycle its store shows at
     // the retire port, which is a cycle after it retired.)
-    wire [67:0] sq_front = sq_empty ? sb_owed : sq[sq_rd];
-    wire        sq_any   = !sq_empty || sb_ret;
+    wire [67:0] sq_front = !sq_empty ? sq[sq_rd] : sb_ret ? sb_owed : xs_owed;
+    wire        sq_any   = !sq_empty || sb_ret || xs_ret;
     wire [31:0] sb_bus_bits = {{8{dbus_req_wstrb[3]}}, {8{dbus_req_wstrb[2]}}, {8{dbus_req_wstrb[1]}}, {8{dbus_req_wstrb[0]}}};
     wire        sb_fire  = d_fire && sb_req;
     // Its write is not the one that is owed next, or none is owed; or it
     // is not a plain store of one word of memory.
     wire        sb_bad   = (sb_fire && (!sq_any || sq_front != {dbus_req_wstrb, dbus_req_addr, dbus_req_wdata & sb_bus_bits})) ||
-                           (sb_ret && (rvfi_trap || !ret_wr || rvfi_mem_rmask != 4'd0 || ret_split || is_dev_word(ret_word)));
+                           (sb_ret && (rvfi_trap || !ret_wr || rvfi_mem_rmask != 4'd0 || ret_split || is_dev_word(ret_word))) ||
+                           xs_bad;
     // Something else is put on the bus while a write is owed. (Not: is
     // accepted. A request that was offered before the store retired, and
     // has not been accepted since, must stay as it is.)
@@ -506,10 +513,13 @@ module tb_top (
             sq_wr <= 5'd0;
             sq_rd <= 5'd0;
         end else begin
-            if (sb_ret) begin
+            // (In the order they retired: the first instruction's, then
+            // the one behind it.)
+            if (sb_ret)
                 sq[sq_wr] <= sb_owed;
-                sq_wr     <= sq_wr + 5'd1;
-            end
+            if (xs_ret)
+                sq[sq_wr + {4'd0, sb_ret}] <= xs_owed;
+            sq_wr <= sq_wr + {4'd0, sb_ret} + {4'd0, xs_ret};
             if (sb_fire)
                 sq_rd <= sq_rd + 5'd1;
         end
@@ -600,9 +610,44 @@ module tb_top (
     wire [5*XW-1:0]  x_rs1    = dut.wbx_rs1;
     wire [5*XW-1:0]  x_rs2    = dut.wbx_rs2;
     wire [4*XW-1:0]  x_mask   = dut.wbx_mask;
+    // The store among them, if there is one: its slot, and what the
+    // retire port would say of it.
+    wire [XW-1:0]    x_st     = dut.wbx_st & x_valid;
+    reg  [3:0]       xs_slot;
+    reg  [3:0]       xs_count;
+    integer          xj;
+    always @* begin
+        xs_slot = 4'd0; xs_count = 4'd0;
+        for (xj = XW - 1; xj >= 1; xj = xj - 1)
+            if (x_st[xj]) begin
+                xs_slot  = xj[3:0];
+                xs_count = xs_count + 4'd1;
+            end
+    end
+    wire [31:0] xs_addr  = x_addr[{xs_slot, 5'd0} +: 32];
+    wire [3:0]  xs_mask  = x_mask[{xs_slot, 2'd0} +: 4];
+    wire [31:0] xs_wdata = x_rs2v[{xs_slot, 5'd0} +: 32] &
+                           {{8{xs_mask[3]}}, {8{xs_mask[2]}}, {8{xs_mask[1]}}, {8{xs_mask[0]}}};
+    wire [7:0]  xs_lanes = {4'd0, xs_mask} << xs_addr[1:0];
+    wire [31:0] xs_word  = (SUPERVISOR != 0) ? {dut.wbx_st_pword, 2'b00} : {xs_addr[31:2], 2'b00};
+    wire [31:0] xs_lane_bits = {{8{xs_lanes[3]}}, {8{xs_lanes[2]}}, {8{xs_lanes[1]}}, {8{xs_lanes[0]}}};
+    assign xs_ret   = xs_count != 4'd0;
+    assign xs_owed  = {xs_lanes[3:0], xs_word, (xs_wdata << {xs_addr[1:0], 3'b000}) & xs_lane_bits};
+    // More than one of them in a cycle, or one that is not a plain
+    // store of one word of memory.
+    assign xs_bad   = xs_count > 4'd1 || (xs_ret && (xs_lanes[7:4] != 4'd0 || is_dev_word(xs_word)));
+    // It is the store that ends the run: nothing behind it is counted
+    // or written to the trace (the reference model stops there).
+    wire        xs_tohost = xs_ret && xs_addr == tohost_addr && xs_wdata != 32'd0;
 `else
     localparam XW = 1;
     wire [XW-1:0]    x_valid  = 1'b0;
+    assign xs_ret   = 1'b0;
+    assign xs_bad   = 1'b0;
+    assign xs_owed  = 68'd0;
+    wire        xs_tohost = 1'b0;
+    wire [3:0]  xs_slot   = 4'd0;
+    wire [31:0] xs_wdata  = 32'd0;
 `endif
     // How many of them in this cycle. (Nothing after the store that ends
     // the run: the reference model stops there.)
@@ -611,7 +656,7 @@ module tb_top (
     always @* begin
         xn = 4'd0;
         for (xk = 1; xk < XW; xk = xk + 1)
-            if (x_valid[xk] && !tohost_w)
+            if (x_valid[xk] && !tohost_w && !(xs_tohost && xk > {28'd0, xs_slot}))
                 xn = xn + 4'd1;
     end
 `ifdef TB_OOO
@@ -697,13 +742,14 @@ module tb_top (
             x_bad    = 1'b0;
             x_bad_pc = 32'd0;
             for (xk = 1; xk < XW; xk = xk + 1) begin
-                if (x_valid[xk] && !tohost_w) begin
+                if (x_valid[xk] && !tohost_w && !(xs_tohost && xk > {28'd0, xs_slot})) begin
                     if (trace_fd != 0)
                         $fwrite(trace_fd, "%08x %08x %02x %08x %08x %x %x %08x %08x %08x %x %08x %08x %x %03x %08x\n",
                                 x_pc[32*xk +: 32], x_insn[32*xk +: 32],
                                 x_wen[xk] ? x_rd[5*xk +: 5] : 5'd0, x_wen[xk] ? x_result[32*xk +: 32] : 32'd0,
-                                x_ld[xk] ? x_addr[32*xk +: 32] : 32'd0, x_ld[xk] ? x_mask[4*xk +: 4] : 4'd0, 4'd0,
-                                x_ld[xk] ? x_rdata[32*xk +: 32] : 32'd0, 32'd0, x_npc[32*xk +: 32],
+                                (x_ld[xk] || x_st[xk]) ? x_addr[32*xk +: 32] : 32'd0, x_ld[xk] ? x_mask[4*xk +: 4] : 4'd0,
+                                x_st[xk] ? x_mask[4*xk +: 4] : 4'd0,
+                                x_ld[xk] ? x_rdata[32*xk +: 32] : 32'd0, x_st[xk] ? xs_wdata : 32'd0, x_npc[32*xk +: 32],
                                 1'b0, 32'd0, 32'd0, 1'b0, 12'd0, 32'd0);
                     for (xo = 0; xo < 2; xo = xo + 1) begin
                         x_r = (xo == 0) ? x_rs1[5*xk +: 5] : x_rs2[5*xk +: 5];
@@ -791,6 +837,15 @@ module tb_top (
                     $display("RESULT PASS cycles=%0d insns=%0d", cycles, insns + 1);
                 else
                     $display("RESULT FAIL testnum=%0d cycles=%0d insns=%0d", rvfi_mem_wdata >> 1, cycles, insns + 1);
+                $finish;
+            end else if (xs_tohost) begin
+                // (The store that ends the run retired behind the first
+                // instruction of its cycle.)
+                done <= 1;
+                if (xs_wdata == 32'd1)
+                    $display("RESULT PASS cycles=%0d insns=%0d", cycles, insns + 1 + {60'd0, xs_slot});
+                else
+                    $display("RESULT FAIL testnum=%0d cycles=%0d insns=%0d", xs_wdata >> 1, cycles, insns + 1 + {60'd0, xs_slot});
                 $finish;
             end else if (cycles >= max_cycles) begin
                 done <= 1;

@@ -124,6 +124,12 @@
 `ifndef OOO_SB
 `define OOO_SB 8
 `endif
+// 1: a second store may retire in a cycle, from behind the head of the
+// reorder buffer into the store buffer (docs/OOO.md, "A second store a
+// cycle"); 0: stores retire as the head only, one a cycle, as before.
+`ifndef OOO_ST2
+`define OOO_ST2 1
+`endif
 // 1: a load that misses the data cache brings the rest of its line of
 // eight words behind it (docs/OOO.md, "The refill of a line"); 0: only
 // its own word, as before.
@@ -270,6 +276,8 @@ module rv32_core #(
     // The store buffer: stores that have retired and are not yet on the
     // bus (a power of two; 0: none).
     parameter        SB = `OOO_SB,
+    // A second store a cycle into it, from behind the head (needs SB).
+    parameter        ST2 = `OOO_ST2,
     parameter        DC_REFILL = `OOO_DC_REFILL,
     parameter        DC_FILLS = `OOO_DC_FILLS,
     parameter        DC_STFILL = `OOO_DC_STFILL,
@@ -1371,6 +1379,7 @@ module rv32_core #(
     reg  [SBB-1:0] sb_h, sb_t;
     reg  [SBB:0]   sb_n;
     wire        sb_push;                // the store at the head goes in
+    wire [SBB-1:0] sb_t2 = sb_t + {{(SBB-1){1'b0}}, sb_push};   // where a second store of the cycle goes
     wire        sb_req   = (SB != 0) && sb_n != {(SBB+1){1'b0}};
     // Nothing of the buffer's is left that the bus has not accepted.
     wire        sb_quiet = !sb_req && !(held && held_who == B_SB);
@@ -1693,7 +1702,39 @@ module rv32_core #(
     // (Not past stores that are still in the store buffer, or go in now;
     // and not a store that can go into the buffer itself in the next
     // cycle and retire there and then.)
-    wire        p_req    = c_ok && !flush && n_known && !irq_pending && !sb_req && !h_sb_go &&
+    reg         x_st;                 // a store behind the head retires into the store buffer now
+    // ---- a second store a cycle (docs/OOO.md, "A second store a cycle")
+    // The first store behind the head among the entries that could
+    // retire with it, found from what the entries are alone (before it
+    // is known how far the group goes): the one store besides the head
+    // that may go into the store buffer in this cycle.
+    reg           xs_v, xs_v_t;
+    reg  [RB-1:0] xs_idx, xs_idx_t;
+    integer       xs;
+    always @* begin
+        xs_v_t = 1'b0; xs_idx_t = head;
+        for (xs = RW - 1; xs >= 1; xs = xs - 1)
+            if (r_store[head + xs[RB-1:0]]) begin
+                xs_v_t   = 1'b1;
+                xs_idx_t = head + xs[RB-1:0];
+            end
+        xs_v   = (ST2 != 0) && (SB != 0) && xs_v_t;
+        xs_idx = xs_idx_t;
+    end
+    wire          dc_xs_here;           // the cache has words of that store's line
+    // It is known (one word, translated, permitted), and the buffer has
+    // room for it behind the head's own store, if the head is one.
+    wire [SBB+1:0] sb_n_h = {1'b0, sb_n} + {{(SBB+1){1'b0}}, h_sb_go};
+    // Not while a refill has a read to put on the bus and the buffer
+    // holds a store already: the buffer's writes go first on the bus,
+    // and one more of them now is one more cycle before that read (with
+    // a memory that answers late, `memcpy` was up to 4.5% slower without
+    // this: docs/OOO.md).
+    wire          xs_hold = rf_req && sb_n_h != {(SBB+2){1'b0}};
+    wire          xs_ok  = !r_trap[xs_idx] && !r_sc[xs_idx] && r_cap[xs_idx] && r_sknown[xs_idx] &&
+                           dc_xs_here && sb_n_h < SBN[SBB+1:0] && !xs_hold;
+    wire          sb_push2 = x_st;
+    wire        p_req    = c_ok && !flush && n_known && !irq_pending && !sb_req && !h_sb_go && !x_st &&
                            !((SB != 0) && (dc_nx_here || `RF_HAS(r_pword[nx][29:3])));
     wire [3:0]  a_wstrb  = h_amo_write ? 4'b1111 :
                            !h_store    ? 4'b0000 :
@@ -1937,6 +1978,8 @@ module rv32_core #(
                 .s_here  (pf2_here),
                 .t_lword (pfq_line),
                 .t_here  (pfq_here),
+                .u_lword (r_pword[xs_idx][29:3]),
+                .u_here  (dc_xs_here),
                 // (Also if the load it was read for has been dropped.)
                 .f_en    (dc_fill || rf_fill),
                 .f_word  (rf_fill ? {rf_line[rf_rsp_fb], rf_rsp_off} : ld_pword),
@@ -1949,7 +1992,13 @@ module rv32_core #(
                 .w_alloc (sb_push || (dbus_req_addr & SPEC_MASK) == SPEC_BASE),
                 .w_word  (dcw_word),
                 .w_strb  (sb_push ? r_lanes[head] : dbus_req_wstrb),
-                .w_data  (sb_push ? r_mdata[head] : dbus_req_wdata)
+                .w_data  (sb_push ? r_mdata[head] : dbus_req_wdata),
+                // The second store of the cycle, behind the head: the
+                // younger of the two.
+                .w2_en   (sb_push2),
+                .w2_word (r_pword[xs_idx]),
+                .w2_strb (r_lanes[xs_idx]),
+                .w2_data (r_mdata[xs_idx])
             );
         end else begin : no_dcache
             assign dc_hit  = 1'b0;
@@ -1962,6 +2011,7 @@ module rv32_core #(
             assign pfq_here = 1'b0;
             assign dc_line_here = 1'b0;
             assign dc_nx_here = 1'b0;
+            assign dc_xs_here = 1'b0;
             /* verilator lint_off UNUSEDSIGNAL */
             wire unused_dc = &{1'b0, dc_fill, rf_fill, dcw_en, dcw_word, ld_pword, pf_line, pf1_line, pf2_line, 1'b0};
             /* verilator lint_on UNUSEDSIGNAL */
@@ -1970,6 +2020,9 @@ module rv32_core #(
 
     assign dcw_en   = sb_push || (bus_fire && dbus_req_wstrb != 4'b0000 && req_who != B_SB);
     assign dcw_word = sb_push ? r_pword[head] : dbus_req_addr[31:2];
+    // ... and of as a second write: the second store of the cycle.
+    wire          dcw2_en   = sb_push2;
+    wire [29:0]   dcw2_word = r_pword[xs_idx];
     // The load's (or the store's) line at the memory port: is it being
     // fetched, and is the word on its way? A load whose word is on its
     // way does not ask for it a second time: it is set aside in the
@@ -1981,7 +2034,8 @@ module rv32_core #(
                               (rf_dm[2] && rf_keep[2][d_pword[2:0]]) || (rf_dm[3] && rf_keep[3][d_pword[2:0]]);
     // The words of that line the cache has not, less one written now.
     wire [7:0]    rf_want  = ~dc_lwv &
-                             ~((dcw_en && dcw_word[29:3] == d_pword[29:3]) ? (8'd1 << dcw_word[2:0]) : 8'd0);
+                             ~((dcw_en && dcw_word[29:3] == d_pword[29:3]) ? (8'd1 << dcw_word[2:0]) : 8'd0) &
+                             ~((dcw2_en && dcw2_word[29:3] == d_pword[29:3]) ? (8'd1 << dcw2_word[2:0]) : 8'd0);
     // A refill begins (if a buffer is free and the line is not being
     // fetched already):
     //  - behind a load's own read, for the rest of its line;
@@ -2056,7 +2110,8 @@ module rv32_core #(
     wire          pf_all   = pf_ok3 ? pfq_all : (pf_use2 || m_is_ld);
     wire [3:0]    rf_idle2 = rf_idle & (rf_idle - 4'd1);        // two free buffers at least
     wire [7:0]    pf_mask  = (pf_all ? 8'hff : (8'd1 << pf_base)) &
-                             ~((dcw_en && dcw_word[29:3] == pf_line) ? (8'd1 << dcw_word[2:0]) : 8'd0);
+                             ~((dcw_en && dcw_word[29:3] == pf_line) ? (8'd1 << dcw_word[2:0]) : 8'd0) &
+                             ~((dcw2_en && dcw2_word[29:3] == pf_line) ? (8'd1 << dcw2_word[2:0]) : 8'd0);
     wire          rf_start_pf = (pf_ok1 || pf_ok2 || pf_ok3) &&
                                 (DC_REFILL != 0) && (DCACHE != 0) && rf_idle2 != 4'd0 && !rf_start;
     // What is left over of this cycle's two, and whether it can be kept.
@@ -2065,7 +2120,7 @@ module rv32_core #(
     wire          pfq_free = !(pf_ok3 && !rf_start_pf);
     // Something of a refill arrives or is given up: the loads set aside
     // look again.
-    wire          rf_wake  = rf_rsp || dcw_en || (hd_rsp && da_rsp_err);
+    wire          rf_wake  = rf_rsp || dcw_en || dcw2_en || (hd_rsp && da_rsp_err);
 
     // One speculative read on the bus at a time.
     localparam [1:0] LD_IDLE = 2'd0, LD_REQ = 2'd1, LD_WAIT = 2'd2;
@@ -2399,6 +2454,7 @@ module rv32_core #(
         input [RB-1:0] x;
         trains = r_branch[x] || (r_jalr[x] && !r_ret[x]);
     endfunction
+    reg           x_st_t;
     reg  [RW-1:0] x_go;                 // bit s: the entry s behind the head retires too (bit 0 is not used)
     reg           x_open, x_fit;
     reg  [RB-1:0] x_idx;
@@ -2418,11 +2474,20 @@ module rv32_core #(
         tr_used_t = h_plain && trains(head);
         tr_idx_t  = head;
         x_idx   = head;
+        x_st_t = 1'b0;
         for (s = 1; s < RW; s = s + 1) begin
             x_idx = head + s[RB-1:0];
             x_fit = 1'b0;
             if (x_open && x_cnt < count)
                 x_fit = plain_at(x_idx) && !(trains(x_idx) && tr_used_t);
+            // One store among them, the first there is (xs_idx), if it
+            // can go into the store buffer as a store at the head could
+            // (known, its line in the cache) and the buffer has room
+            // for it behind the head's.
+            if (x_open && x_cnt < count && xs_v && x_idx == xs_idx && xs_ok) begin
+                x_fit  = 1'b1;
+                x_st_t = 1'b1;
+            end
             if (x_fit) begin
                 x_go_t[s] = 1'b1;
                 x_n_t     = x_n_t + 4'd1;
@@ -2436,6 +2501,7 @@ module rv32_core #(
             end
         end
         x_go = x_go_t;
+        x_st = x_st_t;
         x_n = x_n_t;
         tr_used = tr_used_t;
         tr_idx = tr_idx_t;
@@ -2454,6 +2520,8 @@ module rv32_core #(
     // of what Icarus Verilog did on this core.)
     /* verilator lint_off UNUSEDSIGNAL */
     reg [RW-1:0]    wbx_valid, wbx_wen, wbx_ld;
+    reg [RW-1:0]    wbx_st;             // a store, gone into the store buffer (its data: wbx_rs2v, by wbx_mask)
+    reg [29:0]      wbx_st_pword;       // ... and its physical word (one such store a cycle)
     reg [32*RW-1:0] wbx_pc, wbx_insn, wbx_npc, wbx_result, wbx_rs1v, wbx_rs2v, wbx_addr, wbx_rdata;
     reg [5*RW-1:0]  wbx_rd, wbx_rs1, wbx_rs2;
     reg [4*RW-1:0]  wbx_mask;
@@ -2660,6 +2728,10 @@ module rv32_core #(
                         rf_todo[i][dcw_word[2:0]] <= 1'b0;
                         rf_keep[i][dcw_word[2:0]] <= 1'b0;
                     end
+                    if (dcw2_en && dcw2_word[29:3] == rf_line[i]) begin
+                        rf_todo[i][dcw2_word[2:0]] <= 1'b0;
+                        rf_keep[i][dcw2_word[2:0]] <= 1'b0;
+                    end
                     if (hd_rsp && da_rsp_err) begin
                         rf_todo[i] <= 8'd0;
                         rf_keep[i] <= 8'd0;
@@ -2717,15 +2789,23 @@ module rv32_core #(
                 sb_word[sb_t] <= r_pword[head];
                 sb_strb[sb_t] <= r_lanes[head];
                 sb_data[sb_t] <= r_mdata[head];
-                sb_t          <= sb_t + {{(SBB-1){1'b0}}, 1'b1};
             end
+            // (The second store of the cycle: behind the head's.)
+            if (sb_push2) begin
+                sb_word[sb_t2] <= r_pword[xs_idx];
+                sb_strb[sb_t2] <= r_lanes[xs_idx];
+                sb_data[sb_t2] <= r_mdata[xs_idx];
+            end
+            sb_t <= sb_t + {{(SBB-1){1'b0}}, sb_push} + {{(SBB-1){1'b0}}, sb_push2};
             if (sb_pop)
                 sb_h <= sb_h + {{(SBB-1){1'b0}}, 1'b1};
-            sb_n <= sb_n + {{SBB{1'b0}}, sb_push} - {{SBB{1'b0}}, sb_pop};
+            sb_n <= sb_n + {{SBB{1'b0}}, sb_push} + {{SBB{1'b0}}, sb_push2} - {{SBB{1'b0}}, sb_pop};
             // A read that is under way is older than a store to its
             // word that goes into the buffer now.
-            if (sb_push && ((ld_state != LD_IDLE && ld_pword == r_pword[head]) ||
-                            (m_sent && d_pword == r_pword[head])))
+            if ((sb_push && ((ld_state != LD_IDLE && ld_pword == r_pword[head]) ||
+                             (m_sent && d_pword == r_pword[head]))) ||
+                (sb_push2 && ((ld_state != LD_IDLE && ld_pword == r_pword[xs_idx]) ||
+                              (m_sent && d_pword == r_pword[xs_idx]))))
                 ld_stale <= 1'b1;
 
             // ---------------- results
@@ -2837,7 +2917,7 @@ module rv32_core #(
             if (m_sent) begin
                 ld_state <= sp_fire ? LD_WAIT : LD_REQ;
                 ld_kill  <= 1'b0;
-                ld_stale <= sb_push && d_pword == r_pword[head];
+                ld_stale <= (sb_push && d_pword == r_pword[head]) || (sb_push2 && d_pword == r_pword[xs_idx]);
                 ld_rob   <= m_rob;
                 ld_off   <= m_addr[1:0];
                 ld_f3    <= m_f3;
@@ -3090,6 +3170,7 @@ module rv32_core #(
                 end
             end
             wbx_valid <= x_go;
+            wbx_st_pword <= r_pword[xs_idx];
             for (i = 1; i < RW; i = i + 1) begin
                 if (x_go[i]) begin
                     wbx_pc[32*i +: 32]     <= r_pc[head + i[RB-1:0]];
@@ -3104,6 +3185,7 @@ module rv32_core #(
                     wbx_result[32*i +: 32] <= prf[r_preg[head + i[RB-1:0]]];
                     // (A load among them was made before, and kept.)
                     wbx_ld[i]              <= r_load[head + i[RB-1:0]];
+                    wbx_st[i]              <= r_store[head + i[RB-1:0]];
                     wbx_addr[32*i +: 32]   <= r_maddr[head + i[RB-1:0]];
                     wbx_mask[4*i +: 4]     <= lanes_of(r_f3[head + i[RB-1:0]][1:0]);
                     wbx_rdata[32*i +: 32]  <= r_mdata[head + i[RB-1:0]] & bytes_of(lanes_of(r_f3[head + i[RB-1:0]][1:0]));

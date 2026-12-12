@@ -685,13 +685,31 @@ core's.
   `median` 9.8%; nothing worse at any of the five memories.
   Twenty-three injected bugs, tried by hand: eighteen fail directed
   tests, four the budgets, one survives (it only moves cycles between
-  two benchmarks). **Not begun:**
-  a second load that can go to the bus, a second TLB port, several
-  stores a cycle, two predictions a cycle, store sets (which store a
-  load depends on), move elimination, loads over two words from the
-  cache (tried on `claude/wip-ooo-ld2`, gained nothing on these
-  benchmarks, not kept), a larger window (measured twice: not what is
-  short).
+  two benchmarks). **Since the thirtieth run (2026-12-12), on the
+  branch `claude/wip-ooo-st2` until it has been through the gate:** a
+  second store a cycle (`OOO_ST2`; `docs/OOO.md`, "A second store a
+  cycle"): one store behind the head of the reorder buffer retires
+  with it into the store buffer, the data cache has a second write
+  port, and the store is held back while a refill waits for the bus
+  behind a store. Found by `make ooo-where` (counters in the
+  testbench that read the core; "Where the cycles go, measured
+  again"): a store with everything that was not the head was the
+  oldest entry not retiring in four cycles of ten in `rsort`, `memcpy`
+  and `towers`. `rsort` 11.3% fewer cycles on the SoC's memory (10.5%
+  after four cycles, 10.2% after ten, 1.9% after thirty, 2.6% behind
+  the second level), Dhrystone 3.627 DMIPS/MHz to 3.650 (3.645 after
+  four cycles, 3.628 after ten, 3.477 after thirty, 3.479 behind the
+  second level), CoreMark 7.816 per MHz to 7.818 (7.817, 7.815, 7.803,
+  7.804), `towers` 2.2%; **`memcpy` 0.2% worse after four cycles and
+  1.0% after ten, `qsort` 6 cycles on the SoC's memory**. Sixteen
+  injected bugs, tried by hand: fourteen fail directed tests, two only
+  the budgets. **Not begun:**
+  a second load that can go to the bus, a second TLB port, a second
+  address for stores a cycle and more than one store behind the head,
+  two predictions a cycle, store sets (which store a load depends
+  on), move elimination, loads over two words from the cache (tried
+  on `claude/wip-ooo-ld2`, gained nothing on these benchmarks, not
+  kept), a larger window (measured twice: not what is short).
 
 - [ ] **X5 - Multi-core.** Several cores (a parameter; test with 2 and 4)
   sharing memory: an interrupt controller with inter-processor interrupts,

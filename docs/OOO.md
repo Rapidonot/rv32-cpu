@@ -1374,6 +1374,185 @@ bugs".
 - Stores still give one address a cycle, and one store is written a
   cycle.
 
+## A second store a cycle
+
+*(Thirtieth run, 2026-12-12; `OOO_ST2`, on by default. On the branch
+`claude/wip-ooo-st2` at the end of that run, not merged: it has not
+been through the whole gate. PROGRESS.md, that run's entry, says what
+it has passed.)*
+
+"Where the cycles go, measured again" (in "X4: the plan and what each
+step gained") found it: a store retired only as the head of the reorder
+buffer, so one a cycle, and in `rsort`, `memcpy` and `towers` a store
+that had its address and its data and was not the head was the oldest
+entry not retiring in four cycles of ten. Retiring several ("Retiring
+several") had always stopped at a store.
+
+What there is now:
+
+- **One store among the entries that retire behind the head may retire
+  with them**, into the store buffer, on the terms on which a store at
+  the head goes there: it is one known word (translated, permitted),
+  the data cache has words of its line, and the buffer has room for it
+  behind the head's own store if the head is one. It is the first
+  store behind the head (`xs_idx`, found from what the entries are
+  before it is known how far the group goes; one more lookup of a line
+  in the cache, `u_here`). The group goes on behind it with entries of
+  the simplest kind, as before, and stops at the next store. So at
+  most two stores retire in a cycle: the head and one behind it, or
+  one behind a head that is not a store.
+- **The store buffer takes two in a cycle** (the head's first), and
+  still gives the bus one at a time, oldest first.
+- **The data cache has a second write port** (`w2_*` of
+  `ooo_dcache.v`) for the store behind the head, the younger of the
+  two. Where both write one word, the younger's bytes go over what the
+  older leaves, and if the older has just put the word into the cache
+  the younger finds it there. The second port never gives a line to
+  another address: it marks a word only in a line that is its
+  address's already (the store was only let in because the line was
+  there). An answer from memory for another address that wants the
+  line gives way to a whole word written by either port, and takes the
+  line from a part of a word written by either, as it did with one.
+- **Everything a store going into the buffer told the rest of the core
+  is told for the second too**: a refill does not bring a word either
+  has written (`rf_todo`, `rf_keep`, and the words asked for by a
+  refill that starts in that cycle), a read under way to either's word
+  is marked older than the store and its answer not kept (`ld_stale`),
+  loads set aside look again, and no store is sent to the bus a cycle
+  ahead past either.
+- **It is held back while a refill has a read to put on the bus and
+  the buffer holds a store already** (`xs_hold`). The buffer's writes
+  go before everything else on the bus; a second store a cycle fills
+  the buffer in bursts, and the reads of a refill, which loads are
+  waiting for, then wait behind writes nobody is waiting for. Without
+  this `memcpy` was slower than before with a memory that answers
+  late: the table below.
+- **The retire port**: the store shows in the slot it retired in
+  (`wbx_st`, its physical word in `wbx_st_pword`; address, lanes and
+  data are the slot's `wbx_addr`, `wbx_mask`, `wbx_rs2v`).
+  `tb/tb_top.v` writes its line of the trace with address, lanes and
+  data like any store's, owes the bus its write after the head's
+  (`xs_owed`: the rule "exactly its write, in order, before anything
+  else" holds for both), refuses more than one such store in a cycle
+  or one that is not a plain store of one word of memory (`xs_bad`),
+  and ends the run at it if it is the store to `tohost` (nothing
+  behind it in the same cycle is counted or traced).
+
+`-DOOO_ST2=0` gives the core as it was (`make ooo-nost2`, in `make
+ooo`: the official, directed and random tests with and without wait
+states on that build). `rtl/` did not change.
+
+**What it gained** (cycles of the measured region; `make ooo-bench`,
+`make ooo-bench-lat`):
+
+| the memory answers after | Dhrystone, cycles a run | CoreMark, cycles an iteration | `rsort` | `memcpy` | `towers` | `spmv` | `qsort` |
+|---|---|---|---|---|---|---|---|
+| 1 cycle (the SoC's memory as it is) | 156.9 to **155.9** | 127,945 to **127,906** | 56,216 to **49,890** | 8,754 to **8,735** | 1,946 to **1,903** | 285,846 to **284,378** | 66,948 to **66,954** |
+| 4 cycles | 157.2 to **156.2** | 127,960 to **127,921** | 57,309 to **51,281** | 8,707 to **8,726** | 2,056 to **2,008** | 290,176 to **286,303** | 67,059 to **67,055** |
+| 10 cycles | 157.9 to **156.9** | 127,993 to **127,955** | 61,545 to **55,237** | 9,098 to **9,192** | 2,411 to **2,363** | 299,282 to **294,750** | 67,390 to **67,385** |
+| 30 cycles | 166.7 to **163.7** | 128,190 to **128,152** | 88,881 to **87,230** | 19,732 to **19,730** | (not measured before) **4,573** | (not measured before) **327,586** | 69,932 to **69,916** |
+| 30 cycles, behind the second level | 166.6 to **163.6** | 128,184 to **128,146** | 86,721 to **84,458** | 19,729 to **19,727** | 4,577 to **4,573** | 328,581 to **323,914** | 69,911 to **69,887** |
+
+`rsort` takes 11.3% fewer cycles on the SoC's memory (10.5% after four
+cycles, 10.2% after ten, 1.9% after thirty, 2.6% behind the second
+level); Dhrystone 0.6% (3.627 DMIPS/MHz to 3.650) and 1.8% after thirty
+cycles (3.415 to 3.477; behind the second level 3.416 to 3.479);
+`towers` 2.2%, `spmv` 0.5% to 1.4%, `calls` 0.5% (173,161 to
+172,349); CoreMark 0.03% (7.816 per MHz to 7.818). **Worse:** `memcpy`
+after four cycles by 0.2% (19 cycles) and after ten by 1.0% (94
+cycles); `qsort` on the SoC's memory by 6 cycles of 66,948; and
+`multiply` on the build with the single-cycle multiplier by 6 of 8,196
+(`make ooo-bench`, the second of its five builds). The others are as
+they were to the cycle (`median`, `vvadd`, `returns`, `aliases`).
+The "before" figures are the twenty-eighth run's, in the README until
+this run and in `tests/perf_budget.txt`'s comments; those of `towers`
+and `spmv` after ten cycles are this run's, from `make ooo-where
+WHERE_V="-DOOO_MEM_LAT=9 -DOOO_ST2=0"`.
+
+**How it was arrived at.** Each row is a build of this run, the
+benchmarks through `make ooo-where` (cycles of the timed region):
+
+| the second store goes in ... | `memcpy` at 1, 4, 10 cycles and at 30 behind the second level | `rsort` at the same four |
+|---|---|---|
+| never (the core of the twenty-ninth run, `OOO_ST2=0`) | 8,754, 8,707, 9,098, 19,729 | 56,216, 57,309, 61,545, 86,721 |
+| whenever there is room | 8,626, 8,759, 9,509, 19,874 | 48,673, 50,696, 54,988, 84,430 |
+| only into an empty buffer | 8,754, 8,707, -, 19,729 | 54,309, 55,695, -, 86,227 |
+| only if the buffer then holds two at most | 8,626, 8,759, -, 20,075 | 50,192, 52,092, -, 84,602 |
+| only if it then holds four at most | 8,626, 8,759, -, 19,871 | 48,673, 50,696, -, 84,444 |
+| not while a refill has a read to ask for | 8,735, 8,726, 9,192, 19,727 | 50,387, 51,469, 55,300, 84,484 |
+| **not while a refill has a read to ask for and the buffer holds a store (the final form)** | **8,735, 8,726, 9,192, 19,727** | **49,890, 51,281, 55,237, 84,458** |
+| not while any refill is under way | 8,743, 8,734, 9,116, 19,729 | 50,611, 51,951, 56,077, 85,003 |
+| not while a refill has a read to ask for and the buffer holds two | 8,626, 8,759, 9,509, 20,075 | 49,091, 51,080, 55,066, 84,512 |
+
+"Whenever there is room" is the most for `rsort` and 4.5% worse than
+before for `memcpy` at ten cycles. `memcpy` keeps the bus busy (a write
+and a read for every word copied, and the bus takes one request a
+cycle), so what goes first on it matters there and nowhere else. The
+final form costs `rsort` 2.5% on the SoC's memory against that (49,890
+cycles against 48,673) and leaves `memcpy` 0.2% slower than before at four cycles and 1.0% at ten
+(19 and 94 cycles), and as fast or faster elsewhere. It is not "nothing
+worse": two figures of `memcpy` are, by that much.
+
+**Tests.** `tests/directed/ooo_store2.S`: two stores behind a long
+divide, read back at once, late and from memory, every case twice: as
+it stands (the first store retires beside the divide and the second
+with what follows) and with one more store in front (which retires
+beside the divide and leaves the case's two to retire together). Two
+stores to one word (word and word, word and byte, byte and word, two
+bytes, half and byte; the word in the cache and not), to two words of
+a line and to two lines, with instructions between them, three and
+four in a row, one of the two lines not in the cache; a pair while a
+load of another address takes the second store's line in the cache; a
+pair to one word and a load of it from the bus; a store of a byte and
+a load of the byte beside it whose read is on the bus when the store
+goes in; twenty-four stores in a row; forty turns of a loop. The
+first form of the test had no case in which the two stores of a pair
+retired in the same cycle (the divide is the head, and takes the first
+store with it): the injected bug `st2_cache_word_not_new` survived it
+and showed that. Three more forms followed, each because a bug
+survived: lines that are in the cache with a word or two and not whole
+(every line's last word is written at the start, one line behind the
+other, so that the prefetcher fetches a word of each and no more: a
+load, or a store's own fetch, brings the whole line); a burst of
+twenty-four stores into lines that are whole, which fills the buffer;
+and the reads that must be on the bus at a certain moment timed by a
+chain of multiplications beside the divide, six to eight of them and
+up to three additions (a multiplication in a chain takes four cycles
+on this core, the divide thirty-four), with a store of a byte and
+nothing behind it where the answer is to take the store's line.
+`ooo_store_buffer.S` (its bursts of twenty-four
+stores, its two stores to the same bytes) and the random programs with
+wait states exercise it too. Injected bugs (`st2_*`): "Injected bugs".
+
+**Not done, and what this is not.**
+- One store behind the head, not several: three stores in a row still
+  take two cycles. In `rsort` a store with everything that is not the
+  head is still the oldest entry not retiring in 15% of the cycles.
+- A store still gives its address through the one memory port, one a
+  cycle, in turn with the loads. With the second store, the oldest
+  entry not retiring in `towers` is a store whose address is being
+  taken in that cycle in half the cycles: it got its register late.
+  Nothing says a second address port would help that (the oldest is
+  not waiting for the port; "Where the cycles go, measured again").
+- The buffer's writes still go before every read on the bus, whatever
+  the read is for. A read of a line no store in the buffer writes
+  could go first; the testbench's rule would have to be said again for
+  that, more exactly, and it was not touched.
+- Three checks in it cannot be told from their absence and have no
+  injected bug: that the second port marks a word only in a line that
+  is its address's (the core lets the store in only if it is); that no
+  store is sent to the bus a cycle ahead past a second store (the two
+  write different words, or the one sent ahead would have gone into
+  the buffer as well; memory ends the same); and that a refill which
+  starts in the second store's cycle does not ask for the word the
+  store writes (its read goes on the bus behind the buffer's write and
+  brings what the store wrote). A fourth bug written for it, a second
+  store let in before its address and data were taken, was the same as
+  the design: a store is marked known only when both have been.
+- A second write port on the data cache and a second place in the
+  store buffer in one cycle: nothing is known about what that does to
+  this core's clock.
+
 ## Renaming several
 
 Roadmap X4 (sixteenth run). Up to `DISPATCH_W` (4) instructions are
@@ -1417,8 +1596,9 @@ it always did, whatever it is. Behind it, in the same cycle, retire as
 many of the next entries as are of the simplest kind: executed, with
 nothing left to do and nothing to report (so: no store, no load still to
 be made, no LR, SC or AMO, no CSR instruction or return, no trap, no
-misprediction left for retirement). The group ends at the first entry
-that is not, or
+misprediction left for retirement). (Since the thirtieth run one store
+among them may retire too, into the store buffer: "A second store a
+cycle".) The group ends at the first entry that is not, or
 
 - behind a head that drops what follows it, or traps;
 - while an interrupt is waiting (it is taken on a head, alone);
@@ -1664,6 +1844,44 @@ testbench takes `+uart_pause=<n>`, and `scripts/linux_boot.py --on ooo`
 types with 2,300.
 
 ## Injected bugs
+
+**Thirtieth run (2026-12-12): sixteen for the second store a cycle
+(`st2_*`); 243 bugs in the file.** All tried by hand, on the branch
+`claude/wip-ooo-st2`: each put into a copy of `rtl_ooo/`, then the
+directed tests, the same with wait states, both again on the build with
+a latency of three, and the random programs, until one failed. **Not
+through the runner** (`scripts/run_mutants.py --ooo --first --match
+'^st2_'` is owed; the machine was running the gate), and the two that
+only the budgets can tell were judged by figures measured in this run,
+not by a run of `make ooo-bench` on the bug.
+
+| the bug | caught by |
+|---|---|
+| `st2_any_address` (it goes into the buffer whether or not the cache has its line) | `amo_irq`, `dev_registers`, `irq_masked` and others: the testbench (a store to a device went into the buffer) |
+| `st2_overflow` (... when the buffer is full) | `ooo_store2` with wait states (its burst of twenty-four stores), the testbench: a write from the buffer is not the next retired store's. Before the store was held back behind a refill, `ooo_predict` and `ooo_store_buffer` caught it too; with that they no longer fill the buffer, and it survived until the burst was written |
+| `st2_room_without_head` (the room is counted without the head's store of the same cycle) | the same |
+| `st2_not_known` (... though it is not one known word) | `misaligned`, `pmp_tor` |
+| `st2_cache_not_written` (not written to the data cache) | `ooo_dcache`, `ooo_dcache_race` |
+| `st2_cache_older_lost` (two stores to one word in a cycle: the younger's bytes over the word as it was) | `ooo_store2`, `ooo_store_buffer` |
+| `st2_cache_word_not_new` (... the younger does not see that the older has just put the word into the cache) | `ooo_store2` only, and only since its lines have a word or two in the cache and its pairs retire together: it survived the first two forms of the test |
+| `st2_cache_part_word` (a second store of part of a word puts the word into the cache) | `ooo_prefetch`, `ooo_refill` |
+| `st2_cache_gone_ignored` (it changes a word of a line an answer from memory takes for another address in that cycle) | `ooo_store2` only (case D with a store of a byte and nothing behind it). It survived five forms of that case: the load's read was timed by a chain of multiplications taken to be three cycles each (they are four in a chain), then the store wrote a whole word (which holds the line against the answer), then the pair's second store took the line back before the word was read |
+| `st2_fill_over_write` (a read's answer kept although the second store wrote the same word in its cycle) | `ooo_store2`; `ooo_refill` with wait states |
+| `st2_buffer_same_place` (put where the head's store of the same cycle goes) | `fencei_next_insn`, `ooo_refill`, `ooo_store2`: the testbench |
+| `st2_buffer_not_counted` (not counted among the buffer's) | `amo_pipeline`, `bus_request_stable`: the testbench (a request made while a retired store has not been written) |
+| `st2_stale_fill` (the answer to a read the second store has overtaken is kept) | `ooo_store2` only (case G) |
+| `st2_refill_not_told` (a refill still brings a word the second store has written) | `ooo_prefetch`; `ooo_refill` with wait states |
+| `st2_never` (no second store) | no test; **the budgets**: `rsort` 56,216 cycles against 50,887 allowed (the build with `OOO_ST2=0`, which is this bug) |
+| `st2_not_held` (not held back behind a refill) | no test; the budgets: `memcpy` behind the second level 19,874 cycles against 19,825 allowed (+0.5% there, not 2, for this bug; the figure is the build's before the rule was written) |
+| `sb_never` (no store ever goes into the store buffer; of the nineteenth run) | given a second fragment, so that it still means what it says: the second store does not go either. Not tried again. |
+
+Two of the nineteenth and twenty-fourth runs' bugs had a fragment this
+change rewrote, and were rewritten to mean the same
+(`d_fill_over_write`: the first write no longer stops the answer;
+`fl_write_does_not_wake`: neither write wakes). Not tried again.
+Four more were written for the second store and taken out, because no
+program can tell them from the design ("A second store a cycle", "Not
+done").
 
 **Twenty-eighth run (2026-12-12): twenty-three for the second load a
 cycle (`ld2_*`, `s_ld2_other_page`); 227 bugs in the file.** All tried
@@ -2505,12 +2723,98 @@ cycle"). The first thing of "Where the cycles go now":
 | **+ the oldest ready load the memory port has not taken is answered beside it, from the cache or an older store; the prefetcher shown both, one request kept** | the default | **156.9** | **127,945** | **yes: Dhrystone 9.2% fewer cycles, CoreMark 4.9%, `towers` 32%, `rsort` 15.5%, `median` 9.8%; nothing worse at any of the five memories** |
 | seven other forms of how the prefetcher is told | (not in the tree; the section has the table) | 156.9 | 127,945 to 129,06x | no: `memcpy` or `vvadd` worse than before at some memory |
 
+**Where the cycles go, measured again** (thirtieth run, on the core of
+the twenty-ninth, before the second store; `make ooo-where`). The
+counters of the earlier runs were in copies of the core and were lost
+each time. They are now in the testbench: `tb/ooo_where.vh` reads the
+core by hierarchical reference and drives nothing, `tb/tb_soc.v`
+includes it only with `-DOOO_WHERE` (which nothing in the gate
+defines), and `scripts/ooo_where.py` prints the shares. The counters
+are printed each time a read of `mcycle` retires, and the script takes
+the two successive readings furthest apart: the benchmarks read
+`mcycle` at both ends of what they time, so the shares are of the timed
+region (for CoreMark and the small benchmarks its count is the
+program's own to the cycle; for Dhrystone 78,436 against the program's
+78,454). `make ooo-where PROG="dhrystone coremark rvbench:rsort"
+WHERE_V=-DOOO_MEM_LAT=3` for other programs and builds.
+
+What it counts, each as a share of the cycles: how many instructions
+were renamed, offered by the fetch unit and retired; why the group
+renamed was short of four (the first slot not taken: the fetch unit had
+no more, a second branch, behind a jump, the reorder buffer or the
+issue queue full, no register); **what the oldest entry that did not
+retire was** (a load not answered, a store without its address or its
+data, a store that has both but is not at the head, something not
+executed), and for those where in the issue queue it was (waiting for
+an operand, ready, set aside, gone) and whether, being ready, it was
+the one its unit took in that cycle; and what was ready for the memory
+port.
+
+On the SoC's memory, in the timed regions:
+
+| | renamed a cycle | retired a cycle | the group was short: fetch had no more / reorder buffer full / issue queue full / second branch | the oldest not retiring: a store with address and data that is not at the head / a store whose address has not been taken / an instruction that is not a load or store and has not executed / a load not answered |
+|---|---|---|---|---|
+| Dhrystone | 2.76 | 2.75 | 36% / 8% / 10% / 0 | 21% / 11% / 9% / 0.1% |
+| CoreMark | 2.47 | 2.45 | 29% / 4% / 26% / 8% | 3% / 5% / 55% / 1% |
+| `rsort` | 3.05 | 3.04 | 2% / 42% / 5% / 1% | **43%** / 0.1% / 1% / 3% |
+| `memcpy` | 2.29 | 2.29 | 1% / 55% / 0 / 0 | **44%** / 1% / 0.4% / 9% |
+| `towers` | 2.12 | 1.93 | 33% / 18% / 19% / 0 | **40%** / 18% / 6% / 7% |
+| `qsort` | 2.11 | 1.84 | 60% / 0 / 0 / 16% | 17% / 3% / 35% / 16% |
+| `spmv` | 2.91 | 2.81 | 18% / 4% / 27% / 7% | 11% / 2% / 31% / 2% |
+
+What that said, and what was done about it:
+
+- **Stores retired one a cycle, as the head of the reorder buffer and
+  no other way**, and in `rsort`, `memcpy` and `towers` a store that had
+  everything was the oldest entry not retiring in four cycles of ten;
+  in Dhrystone in two of ten. That is the second store a cycle ("A
+  second store a cycle", this run).
+- **Nobody among the oldest is left waiting for a unit, but loads in
+  three benchmarks** (counted on the core with the second store, all
+  thirteen benchmarks). When the oldest entry that does not retire is
+  ready, it is nearly always the one its unit takes in that very
+  cycle: no ALU instruction, branch, multiplication, division or
+  store was ever the oldest, ready and not taken; a load was in 14% of
+  `vvadd`'s cycles, 6% of `memcpy`'s, 1.7% of `rsort`'s and under
+  0.5% elsewhere (a load the port and the second load could not
+  answer in that cycle). So the three ALUs, the memory
+  port and the multiplier are not what the oldest instruction waits
+  for: it waits for its operands, and retires the cycle after it
+  executes. In CoreMark half the cycles are that. More units would not
+  help it; a shorter path from a result to its reader's retirement
+  might (an instruction retires no sooner than the cycle after it
+  executes), and so might anything that makes the chain shorter (move
+  elimination, the load's value forwarded a cycle sooner).
+- **The memory port is busy but not what is short for the oldest.**
+  Something was ready for it in 70% of Dhrystone's cycles and two or
+  more stores' addresses in 32%, and something ready was left waiting
+  in 45%: but those are younger instructions. After the second store
+  the oldest entry not retiring in `towers` is a store whose address
+  has not been taken in half the cycles, and it is never one that was
+  ready and passed over: it got its register late.
+- **The front end**: the fetch unit had no fourth instruction in a
+  third of Dhrystone's and CoreMark's cycles and in 60% of `qsort`'s,
+  and a second branch ended the group in 8% of CoreMark's and 16% of
+  `qsort`'s. Two predictions a cycle and a fetch unit that follows
+  more than one jump are the candidates there.
+
+**A second store a cycle** (thirtieth run; "A second store a cycle").
+What the measurement above named first:
+
+| step | switches | Dhrystone | CoreMark | kept |
+|---|---|---|---|---|
+| the core of the twenty-ninth run | `-DOOO_ST2=0` | 156.9 | 127,945 | |
+| **+ one store behind the head retires with it into the store buffer, held back while a refill waits for the bus behind a store** | the default | **155.9** | **127,906** | **yes: `rsort` 11.3% fewer cycles, `towers` 2.2%, Dhrystone 0.6% (1.8% after thirty cycles); `memcpy` 0.2% worse after four cycles and 1.0% after ten, `qsort` 6 cycles** |
+| the same, not held back | (a line of `xs_ok`; the section has the table) | 155.9 | 127,906 | no: `memcpy` 4.5% worse after ten cycles |
+| six other rules for when it goes in | (the section has the table) | | | no |
+
 What the wide core is: "The front end", "Renaming several" and
 "Retiring several" above. Loads, stores, divisions and the data bus
 are as in X1: one of each at a time (one load or store address a cycle
 through the memory port; since the twenty-eighth run a second load
 beside it, if the cache or an older store has its value: "A second
-load a cycle").
+load a cycle"; since the thirtieth one store behind the head retires
+with it: "A second store a cycle").
 
 **Why retiring several was slower by itself on `towers` (4,103 to 4,189
 cycles),** found by comparing the two builds cycle by cycle: not a fault
