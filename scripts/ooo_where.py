@@ -144,6 +144,8 @@ def main():
         for k, text in LEFT:
             if int(d[k]):
                 print(f"     {pc(d[k])}  {text}")
+        if not any(int(d[k]) for k, _ in LEFT):
+            print("     never")
         d = dict(zip(w["port"][0::2], w["port"][1::2]))
         print("   the memory port:")
         for k, text in PORT:
