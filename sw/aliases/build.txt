@@ -1,0 +1,2 @@
+# apart() and same() must stay loops of their own (aliases.c says why).
+cflags -O2 -Wall -Wextra -Werror

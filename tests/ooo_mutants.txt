@@ -180,8 +180,8 @@
 +    wire        irq_now  = h_v && irq_pending && hs == HS_IDLE;
 
 == o_trap_keeps_younger: a trap does not drop the instructions behind it
--    assign flush   = c_trap || do_csr || do_mret || do_sret || do_sfence || do_fencei || c_misp;
-+    assign flush   = do_csr || do_mret || do_sret || do_sfence || do_fencei || c_misp;
+-    assign flush   = c_trap || do_csr || do_mret || do_sret || do_sfence || do_fencei || c_misp || c_replay;
++    assign flush   = do_csr || do_mret || do_sret || do_sfence || do_fencei || c_misp || c_replay;
 
 == o_sc_always_stores: SC.W stores without a reservation
 -    wire        h_sc_fail = r_sc[head] && !(resv_valid && resv_word == h_addr[31:2]);
@@ -495,8 +495,8 @@
 # the address first")
 
 == st_aok_ignored: a store whose address is not one translated, permitted word counts as known by that word
--                if (r_amo[o_idx] || r_sc[o_idx] || (r_store[o_idx] && !(r_aknown[o_idx] && r_aok[o_idx])))
-+                if (r_amo[o_idx] || r_sc[o_idx] || (r_store[o_idx] && !r_aknown[o_idx]))
+-                else if (r_amo[o_idx] || r_sc[o_idx] || (r_store[o_idx] && !r_aok[o_idx]))
++                else if (r_amo[o_idx] || r_sc[o_idx])
 
 == st_dataless_forwarded: a store whose data has not arrived is forwarded to a load
 -                    o_lanes_t = r_sknown[o_idx] ? r_lanes[o_idx] : 4'd0;
@@ -953,3 +953,54 @@
 @rtl_ooo/ooo_mul.v
 -                        res[g] <= hi0 ? prod[63:32] : prod[31:0];
 +                        res[g] <= prod[31:0];
+
+# ------------------------------------------- loads past stores (OOO_MDP)
+# (twenty-seventh run; docs/OOO.md, "Loads past stores")
+
+== md_no_check: a store whose address arrives does not look for loads that went ahead of it
+-            if (m_store && MDP != 0) begin
++            if (m_store && MDP > 1) begin
+
+== md_replay_keeps_younger: a load made again at the head does not drop what is behind it
+-    wire c_replay  = c_ok && r_replay[head];
++    wire c_replay  = 1'b0 && c_ok && r_replay[head];
+
+== md_not_made_again: a load that went ahead wrongly is not made again; what is behind it is dropped all the same
+-                        r_slow[i]   <= 1'b1;
++                        r_slow[i]   <= r_slow[i];
+
+== md_plain_store_unchecked: only a store that is not one plain word has the loads that went ahead of it made again
+-                        (!(m_one && d_good && !pmp_d_deny) || r_pword[i] == d_pword)) begin
++                        (!(m_one && d_good && !pmp_d_deny))) begin
+
+== md_odd_store_by_first_word: a store over two words (or untranslated) is compared by its first word like any other
+-                        (!(m_one && d_good && !pmp_d_deny) || r_pword[i] == d_pword)) begin
++                        (r_pword[i] == d_pword)) begin
+
+== md_cached_not_marked: a load served from the cache or a store past an unknown store is not remembered as such
+-                r_lspec[m_rob] <= o_guess;      // (from a store or the cache)
++                r_lspec[m_rob] <= 1'b0;
+
+== md_bus_not_marked: a load read from the bus past an unknown store is not remembered as such
+-                r_lspec[m_rob] <= o_guess;      // (from the bus)
++                r_lspec[m_rob] <= 1'b0;
+
+== md_older_too: a store has older loads made again as well
+-                    if ({1'b0, i[RB-1:0] - head} < count && younger(i[RB-1:0], head, m_dist) &&
++                    if ({1'b0, i[RB-1:0] - head} < count &&
+
+== md_table_not_set: the table of loads that were wrong is never written (every such load guesses again)
+-                        sw[mdp_idx(r_pc[i])] <= 1'b1;
++                        sw[mdp_idx(r_pc[i])] <= 1'b0;
+
+== md_table_ignored: a load the table says should wait goes ahead
+-        o_unknown = o_unknown_t || (o_guess_t && (MDP == 0 || sw_wait));
++        o_unknown = o_unknown_t || (o_guess_t && MDP == 0);
+
+== md_never_guess: every load waits for every older store's address (as before)
+-        o_unknown = o_unknown_t || (o_guess_t && (MDP == 0 || sw_wait));
++        o_unknown = o_unknown_t || o_guess_t;
+
+== md_guess_past_sc: a load goes ahead of an SC as it does of a store whose address is not known
+-                if (r_store[o_idx] && !r_sc[o_idx] && !r_aknown[o_idx])
++                if ((r_store[o_idx] || r_sc[o_idx]) && !r_aknown[o_idx])

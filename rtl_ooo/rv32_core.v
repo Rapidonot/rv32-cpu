@@ -194,6 +194,22 @@
 `ifndef OOO_MULP
 `define OOO_MULP 3
 `endif
+// Loads past stores whose address is not known yet (docs/OOO.md, "Loads
+// past stores"): 1: a load goes ahead of them unless the table of loads
+// that were wrong before says wait; a store whose address then turns out
+// to be the load's has the load made again when it retires, and what is
+// behind it dropped. 0: every load waits for every older store's address.
+`ifndef OOO_MDP
+`define OOO_MDP 1
+`endif
+// The table has 2^OOO_MDP_BITS bits and is emptied every
+// 2^OOO_MDP_CLEAR cycles.
+`ifndef OOO_MDP_BITS
+`define OOO_MDP_BITS 6
+`endif
+`ifndef OOO_MDP_CLEAR
+`define OOO_MDP_CLEAR 15
+`endif
 
 module rv32_core #(
     parameter [31:0] RESET_PC = 32'h8000_0000,
@@ -259,6 +275,9 @@ module rv32_core #(
     parameter        BTB = `OOO_BTB,
     parameter        BTB_BITS = `OOO_BTB_BITS,
     parameter        MULP = `OOO_MULP,
+    parameter        MDP = `OOO_MDP,
+    parameter        MDP_BITS = `OOO_MDP_BITS,
+    parameter        MDP_CLEAR = `OOO_MDP_CLEAR,
     parameter        GH = 64,
     // Where a load may be made before it is known to retire: physical
     // addresses a with (a & SPEC_MASK) == SPEC_BASE. That must be memory:
@@ -410,6 +429,8 @@ module rv32_core #(
     // A store's address is taken from the issue queue as soon as its
     // register is there, before its data if need be:
     reg [NR-1:0] r_aknown;              // the address has been looked at
+    reg [NR-1:0] r_lspec;               // a load made past a store whose address was not known
+    reg [NR-1:0] r_replay;              // ... which was that store's: made again at the head, the rest dropped
     reg [NR-1:0] r_aok;                 // ... and is one word, translated and permitted
 
     // =================================================================
@@ -1221,6 +1242,12 @@ module rv32_core #(
     wire        a_wrong   = a_npc != r_pnpc[a_rob];     // the fetch went elsewhere
     wire        early     = (EARLY != 0) && go_alu && !flush && a_wrong && !a_jump_mis;
     // Entry x of the buffer is younger than that branch.
+    function [MDP_BITS-1:0] mdp_idx;
+        /* verilator lint_off UNUSEDSIGNAL */
+        input [31:0] pc;
+        /* verilator lint_on UNUSEDSIGNAL */
+        mdp_idx = pc[MDP_BITS:1];
+    endfunction
     function younger;
         input [RB-1:0] x;
         input [RB-1:0] hd;
@@ -1725,7 +1752,10 @@ module rv32_core #(
     wire do_fencei = c_ok && r_fencei[head];
     wire csr_wen   = do_csr && r_csrw[head];
     wire c_misp    = c_ok && h_plain && r_misp[head];
-    assign flush   = c_trap || do_csr || do_mret || do_sret || do_sfence || do_fencei || c_misp;
+    // A load that was made too early and has been made again now: what
+    // is behind it may have used the wrong value.
+    wire c_replay  = c_ok && r_replay[head];
+    assign flush   = c_trap || do_csr || do_mret || do_sret || do_sfence || do_fencei || c_misp || c_replay;
     assign f_flush    = flush || early;
     assign f_flush_pc = flush ? flush_pc : a_npc;
 
@@ -1786,6 +1816,7 @@ module rv32_core #(
     // Older stores still in the buffer, against this load. An AMO or SC
     // counts as a store nobody knows the address of.
     reg           o_unknown, o_hit;
+    reg           o_guess, o_guess_t;   // an older store's address is not known: the load may guess
     reg [3:0]     o_lanes;
     reg [31:0]    o_data;
     reg [RB-1:0]  o_idx;
@@ -1796,12 +1827,15 @@ module rv32_core #(
     reg [31:0] o_data_t;
     always @* begin
         o_unknown_t = 1'b0; o_hit_t = 1'b0; o_lanes_t = 4'd0; o_data_t = 32'd0; o_idx = {RB{1'b0}};
+        o_guess_t = 1'b0;
         // (Only a load asks: m_load, below, is all that uses the answer.)
         if (sel_mem_v && m_is_ld)
         for (j = 0; j < NR; j = j + 1) begin
             if (j[RB-1:0] < m_dist) begin
             o_idx = head + j[RB-1:0];
-                if (r_amo[o_idx] || r_sc[o_idx] || (r_store[o_idx] && !(r_aknown[o_idx] && r_aok[o_idx])))
+                if (r_store[o_idx] && !r_sc[o_idx] && !r_aknown[o_idx])
+                    o_guess_t = 1'b1;
+                else if (r_amo[o_idx] || r_sc[o_idx] || (r_store[o_idx] && !r_aok[o_idx]))
                     o_unknown_t = 1'b1;
                 else if (r_store[o_idx] && r_pword[o_idx] == d_pword && (r_lanes[o_idx] & m_lanes8[3:0]) != 4'd0) begin
                     // The youngest such store is what the load would see.
@@ -1813,11 +1847,24 @@ module rv32_core #(
                 end
             end
         end
-        o_unknown = o_unknown_t;
+        // Past a store whose address is not known only if that is
+        // switched on and this load was not wrong lately.
+        o_unknown = o_unknown_t || (o_guess_t && (MDP == 0 || sw_wait));
+        o_guess = o_guess_t;
         o_hit = o_hit_t;
         o_lanes = o_lanes_t;
         o_data = o_data_t;
     end
+    // Loads that guessed wrong: a bit for each of 2^MDP_BITS places, by
+    // the load's address in the program, set when a store turns out to
+    // have been the load's, and all cleared every 2^MDP_CLEAR cycles
+    // (a load that depended on a store once need not always).
+    reg  [(1 << MDP_BITS)-1:0] sw;
+    reg  [MDP_CLEAR-1:0]       sw_age;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [31:0]   sw_pc   = r_pc[m_rob];
+    /* verilator lint_on UNUSEDSIGNAL */
+    wire          sw_wait = sw[sw_pc[MDP_BITS:1]];
     wire          o_covers = o_hit && (o_lanes & m_lanes8[3:0]) == m_lanes8[3:0];
 
     // The data cache: the word, if it is there. Asked only when no older
@@ -2275,6 +2322,8 @@ module rv32_core #(
 
         if (rst) begin
             head <= {RB{1'b0}};
+            sw     <= {(1 << MDP_BITS){1'b0}};
+            sw_age <= {MDP_CLEAR{1'b0}};
             tail <= {RB{1'b0}};
             count <= {(RB+1){1'b0}};
             for (i = 0; i < 32; i = i + 1) begin
@@ -2488,6 +2537,32 @@ module rv32_core #(
                 r_done[mp_rob] <= 1'b1;
 
             // ---------------- loads and stores out of the issue queue
+            sw_age <= sw_age + 1'b1;
+            if (sw_age == {MDP_CLEAR{1'b1}})
+                sw <= {(1 << MDP_BITS){1'b0}};
+            // A store's address is known now. A younger load that was
+            // made past it and read its word (or any, if the store is
+            // not one plain word: then nothing says which words it
+            // writes) has the wrong value and has given it to others:
+            // it is made again when it is the head (as a load that
+            // could not be made early is), and everything behind it is
+            // dropped then (c_replay). Words are compared, not bytes.
+            // (Every store comes by here before it is written: its data
+            // is only taken, r_cap, with or after its address.)
+            if (m_store && MDP != 0) begin
+                for (i = 0; i < NR; i = i + 1) begin
+                    if ({1'b0, i[RB-1:0] - head} < count && younger(i[RB-1:0], head, m_dist) &&
+                        r_load[i] && r_lspec[i] &&
+                        (!(m_one && d_good && !pmp_d_deny) || r_pword[i] == d_pword)) begin
+                        r_slow[i]   <= 1'b1;
+                        r_replay[i] <= 1'b1;
+                        sw[mdp_idx(r_pc[i])] <= 1'b1;
+                        // (Its read, if it is still on the bus, is not wanted.)
+                        if (ld_state != LD_IDLE && !sp_rsp && ld_rob == i[RB-1:0])
+                            ld_kill <= 1'b1;
+                    end
+                end
+            end
             if (m_store) begin
                 r_aknown[m_rob] <= 1'b1;
                 r_aok[m_rob]    <= m_one && d_good && !pmp_d_deny;
@@ -2512,6 +2587,7 @@ module rv32_core #(
                 r_maddr[m_rob] <= m_addr;
                 r_pword[m_rob] <= d_pword;
                 r_mdata[m_rob] <= fwd_raw;
+                r_lspec[m_rob] <= o_guess;      // (from a store or the cache)
             end
             if (m_sent) begin
                 ld_state <= sp_fire ? LD_WAIT : LD_REQ;
@@ -2524,6 +2600,7 @@ module rv32_core #(
                 ld_pword <= d_pword;
                 r_maddr[m_rob] <= m_addr;
                 r_pword[m_rob] <= d_pword;
+                r_lspec[m_rob] <= o_guess;      // (from the bus)
             end
             if (ld_state == LD_REQ && sp_fire)
                 ld_state <= LD_WAIT;
@@ -2644,6 +2721,8 @@ module rv32_core #(
                     r_cap[dt]    <= 1'b0;
                     r_sknown[dt] <= 1'b0;
                     r_aknown[dt] <= 1'b0;
+                    r_lspec[dt]  <= 1'b0;
+                    r_replay[dt] <= 1'b0;
                     r_aok[dt]    <= 1'b0;
                     // (In order: of two that write the same register, the
                     // later one's mapping stays.)
