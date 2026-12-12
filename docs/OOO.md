@@ -1508,7 +1508,8 @@ types with 2,300.
 (`md_*`); 204 bugs in the file.** All twelve tried by hand (the bug put
 into a copy of `rtl_ooo/`, `OOO_DIR=<copy>`; `make directed-verilator`,
 then `isa`, `random-verilator` and `stall-verilator` if it passed; the
-unchanged core passes all four); RUNNER_NOTE
+unchanged core passes all four). **None has been through the runner:**
+the gate took the run (the container restarted under it once).
 
 | bug | what fails with it |
 |---|---|

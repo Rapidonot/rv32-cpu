@@ -4,6 +4,193 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-12 - twenty-seventh scheduled run: the out-of-order core's loads go ahead of stores whose address is not known, and are made again if a store was theirs (Dhrystone 0.6% fewer cycles: 3.275 DMIPS/MHz to 3.294; `qsort` 2.2%; CoreMark unchanged); a table of loads that were wrong; a thirteenth benchmark, `sw/aliases`, because the twelve never make a load again; gated in five pieces and merged; the gate on arrival was stopped unfinished; the container restarted once; its twelve injected bugs were tried by hand only, one survives
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
+done.** `REQUESTS.md` is empty (nothing was in it). **Nothing has been
+on a board or a monitor.**
+
+Read these first:
+
+**1. `claude/wip-ooo-mdp` is merged into `claude/dev`** (a fast
+forward): the change in `rtl_ooo/rv32_core.v` (`OOO_MDP`, 1 by
+default), `tests/directed/ooo_mdp.S`, `sw/aliases` (in
+`scripts/bench.py`, so in `make bench` and `make ooo-bench`), `make
+ooo-nomdp` (in `make ooo`), twelve injected bugs, budgets, docs. It is
+the only design change of the run. Nothing under `rtl/` changed.
+
+**2. The gate.** **Every target of `make check` passed on commit `8d67b42`**
+(the tree that is merged, but for the commits on top of it, which
+change only `README.md`, `ROADMAP.md`, `PROGRESS.md` and `docs/OOO.md`),
+**in five invocations side by side in five checkouts of that commit,
+each with an empty build directory, all started at 06:25 UTC, nothing
+else running, and one of them in three goes:** `make lint
+mutants-apply` and the first two parts of `make ooo`, to 07:02; `ooo`'s
+`smode`, to 07:28; the rest of `ooo` (`ooo-rob64 ooo-late ooo-mulp
+ooo-nomdp ooo-memlat ooo-smode-memlat ooo-l2 soc-test ooo-bench
+ooo-os`), to 07:44 (the kernel tests on this core: 14,905,799 clock
+cycles; 14,912,185 before); `os-check web-test linux-boot board-demo
+chip chip-layout-selftest cc-test cc-rtl`, to 08:09 (Linux on the
+pipeline: 177,474,670 cycles). **The fourth, `isa-ref` ... `gpu-soc-test`,
+stopped twice for a reason that is the checkout's, not the tree's:**
+`make formal` (07:13) did not find riscv-formal, and then `make
+board-gate` (07:31) did not find the FPGA tools' Python environment;
+`scripts/setup.sh` puts both under `build/` of the checkout it is run
+in, and a new checkout has neither. I copied the first and linked the
+second from the main checkout and went on from the target that had
+stopped each time: `formal` passed (67 of 67 checks), then `board-gate
+january-test gpu-test gpu-soc-test`, to 07:47. Nothing before `formal`
+was run again. (The twenty-sixth run's five checkouts must have had
+them; I did not look how. **For the next run:** link `build/formal`
+and `build/fpga-venv` into each checkout before starting.)
+**The container restarted at about 06:25 by its own clock** while a
+first start of the same five (06:14) was running; files were kept,
+every running command was lost, and I started the five again from
+empty build directories. **The clock of this machine cannot be
+trusted across that restart** (it showed 06:25 after what the
+session's own notices add up to more than that since 06:14), so the
+times here are the machine's and the run's length is not known to me
+better than "about three hours" (05:15 to about 08:15 by its clock).
+
+**3. What it is** (`docs/OOO.md`, "Loads past stores"). X4's list in
+the roadmap asks for "speculative loads past unresolved stores with a
+memory dependence predictor and recovery", and it was the one thing in
+that list not begun; I took it before a second load a cycle (the first
+item of the last run's "Next") for that reason and because it is
+contained. Until now a load waited at the memory port for the address
+of every store before it. Now it goes ahead; a store whose address
+arrives looks for younger loads that went ahead and read its word, and
+such a load is marked to be made at retirement (the path a load to a
+device takes) with everything behind it dropped when it has retired
+(the path of a CSR instruction). A table of 64 bits by the load's
+address, set when a load is made again and cleared every 32,768
+cycles, makes those loads wait as all did before. `-DOOO_MDP=0` is
+the core of the twenty-sixth run cycle for cycle (measured: all twelve
+benchmarks at all five memories give that run's figures).
+
+**It is the simplest form of the thing, and the docs say so:** one bit
+that says "wait for every store", not a prediction of which store
+(store sets); the restart happens when the load retires, not when the
+store's address arrives; words are compared, not bytes.
+
+**4. What it gained** (cycles; `make ooo-bench`, `make ooo-bench-lat`;
+before = `-DOOO_MDP=0`, measured in this run; after: measured before
+the gate, and `make ooo-bench` in the gate passed its budgets):
+
+| the memory answers after | Dhrystone, cycles a run (DMIPS/MHz) | CoreMark, cycles an iteration | `qsort` | `rsort` |
+|---|---|---|---|---|
+| 1 cycle | 173.8 to 172.8 (3.275 to 3.294) | 134,569 to 134,567 (7.431) | 71,031 to 69,424 | 66,505 to 66,523 |
+| 4 cycles | 174.0 to 173.0 (3.271 to 3.290) | 134,573 to 134,571 | 71,131 to 69,511 | 67,725 to 67,446 |
+| 10 cycles | 174.7 to 173.7 (3.258 to 3.277) | 134,585 to 134,583 | 71,433 to 69,823 | 71,705 to 70,829 |
+| 30 cycles | 177.3 to 176.3 (3.210 to 3.229) | 134,674 to 134,673 | 73,758 to 72,233 | 94,674 to 94,027 |
+| 30, behind the second level | 177.2 to 176.2 (3.212 to 3.230) | 134,668 to 134,667 (7.426) | 73,733 to 72,205 | 92,595 to 91,767 |
+
+`rsort` on the SoC's memory is 18 cycles worse; nothing else is worse
+anywhere; `median`, `multiply`, `towers`, `vvadd`, `memcpy`, `calls`
+and `returns` are unchanged to the cycle. **It is a small gain** (the
+stores have given their address before their data since the nineteenth
+run, so few loads were still waiting), and I kept it because every
+figure but one is the same or better and the roadmap's rule is "keep a
+change only if the benchmarks improve". The budgets of Dhrystone and
+`qsort` are lowered in the configurations where they gained (nine
+lines of `tests/perf_budget.txt`); none is raised.
+
+**5. The twelve benchmarks never make a load again** (I take it: the
+run's first sketch, which never checked, gave the same counts on all
+twelve; nothing counted the loads). So they could not say whether the
+recovery or the table work. Hence:
+
+- `tests/directed/ooo_mdp.S` for the recovery (what it covers is in
+  its head and in `docs/OOO.md`); `ooo_store_split.S` already had
+  loads behind stores with a late address.
+- **`sw/aliases`**, a thirteenth benchmark, for the timing: a loop in
+  which the load is never the store's (128,146 cycles if no load goes
+  ahead, 96,180 now) and one in which it always is (116,162 if the
+  table is never written or never read). Budgets for it in the five
+  configurations of `make ooo-bench`; `make bench` runs it on the
+  pipeline and prints what it took.
+- `make ooo-nomdp`: official, directed and random tests with and
+  without wait states on a build with `OOO_MDP=0`, so that the switch
+  stays in the gate.
+
+**6. Injected bugs** (`docs/OOO.md`, "Injected bugs", has the table):
+twelve `md_*`, 204 in `tests/ooo_mutants.txt`. **All tried by hand, none by
+the runner** (no time left after the gate): eight fail directed tests
+(six fail `ooo_mdp` and `ooo_store_split`, `md_bus_not_marked` fails
+`ooo_mdp` alone, `md_guess_past_sc` fails `amo_pipeline`); three
+change no result and are the budgets' to catch (`md_never_guess`,
+`md_table_not_set`, `md_table_ignored`: `aliases` takes 128,146,
+116,162 and 116,162 cycles against 98,103 allowed, measured on builds
+with the bug by `scripts/run_soc.py aliases`; `make ooo-bench` as a
+whole was not run on them); **one survives**, `md_older_too` (a store
+has older loads made again too): it passes the official, directed and
+random tests with and without wait states, and costs cycles only in a
+case no program here has.
+
+**7. Two older injected bugs were rewritten** because the lines they
+change were changed: `o_trap_keeps_younger` and `st_aok_ignored`. The
+same bugs; `make mutants-apply` passes.
+
+**8. The gate on arrival** was started at 05:17 UTC as five pieces
+side by side and **stopped by me at 06:14, unfinished, with nothing
+failed**: I had built and measured beside it (against the last run's
+advice) and it would not have ended in time to gate the candidate
+after it. It had passed
+`lint`, `mutants-apply` and the first two parts of `make ooo`
+(the whole first piece, 05:17 to 06:03); most of `smode` on the
+out-of-order core (official and directed tests on both simulators, the
+random programs on Verilator; the random paging programs on Icarus
+were running); `ooo-rob64` to `ooo-l2` and most of `soc-test`;
+`isa-ref` to `bench` on the pipeline (`board-test` was building); and
+`os-check` as far as the filesystem tests. The tree it ran on is the
+one the twenty-sixth run gated at 05:11.
+
+**9. Mistakes and things that were not what I thought.**
+(a) I compared the first measurements with the "measured" comments in
+`tests/perf_budget.txt` and concluded that `vvadd`, `towers` and
+`rsort` had become 0.4 to 1.5% slower. Those comments are older than
+the branch target buffer; against the tree itself (`OOO_MDP=0`) the
+three are unchanged but for `rsort`'s 18 cycles. I tried a variant
+before I noticed (only loads that hit the cache go ahead): the same
+figures, not kept. The stale comments are still there (a budget is
+not wrong for being generous, but its comment misleads).
+(b) `sw/aliases` took three attempts: in the first the loop without
+dependence gained nothing from going ahead (the store's address was
+known long before the load could go, since nothing in the loop
+waited for it); a third loop meant to make `md_older_too` cost cycles
+did not, and is taken out.
+(c) The clock (item 2): early on I believed an hour had passed when
+the machine said ten minutes, and I still do not know which was
+right.
+
+**10. Not done:** everything under "Next" in the twenty-sixth run's
+entry (the runner over the older lists; a second load a cycle;
+measuring "Where the cycles go now" again; `bt_stack_behind_call`;
+`memcpy` and `towers` with the branch target buffer).
+
+### Next
+
+1. A second load a cycle (it needs a second translation and PMP
+   check): still the first item of "Where the cycles go now", and with
+   loads no longer waiting for stores the memory port is what they
+   wait for.
+2. The runner, alone on the machine, over what has not been through
+   it: the twelve `md_*` first (`--ooo --first --match '^md_'`), then the seven `mp_*` and the four survivors of the
+   twenty-sixth run (`--ooo --first --match '^mp_'`), the nine `bt_*`,
+   the fourteen of the twenty-fourth run's list.
+3. Measure "Where the cycles go now" again (the counters are in no
+   tree; the eighteenth run made them in a copy).
+4. For loads past stores: a check that catches `md_older_too`; the
+   restart when the store's address arrives instead of at retirement
+   (five cycles a time in `sw/aliases`); store sets, if a program
+   turns up in which the one bit makes loads wait for nothing.
+5. The stale "measured" comments in `tests/perf_budget.txt` (and
+   budgets that are more than 2% above what is measured now could be
+   lowered: `vvadd`, `towers`, `rsort`, `median` behind the second
+   level).
+6. The twenty-fourth run's open questions (its item 8).
+
+
 ## 2026-12-12 - twenty-sixth scheduled run: the out-of-order core multiplies in a pipeline of three cycles, a new multiplication every cycle (CoreMark 23% fewer cycles: 5.708 per MHz to 7.431; `spmv` 42%, `returns` 25%, Dhrystone 1.7%); gated in five pieces and merged; four of its fifteen injected bugs can only be noticed with a longer multiplier, and the gate has such a build now; a row of the last run's table was wrong and is corrected
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
