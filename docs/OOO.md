@@ -1678,6 +1678,31 @@ address taken, and a fill buffer free then that was not free when the
 first store's address was taken; I could not write a program that
 meets it).
 
+**Thirty-second run: the holding back of the second store, measured
+again on this window.** The runner (`--ooo --first --match
+'^(st2|stf)_'`) caught sixteen of seventeen; `st2_not_held` survived
+(the second store goes into the buffer though a refill waits for the
+bus behind a store: the rule of "A second store a cycle" taken out).
+By hand, the rule taken out against the rule in (cycles):
+
+| the memory answers after | `rsort` | `memcpy` |
+|---|---|---|
+| 1 cycle | 48,183 to 47,385 (1.7% fewer without the rule) | 8,648 to 8,571 (0.9% fewer) |
+| 4 cycles | 48,844 to 48,303 (1.1% fewer) | 8,735 to 8,638 (1.1% fewer) |
+| 10 cycles | 51,284 to 50,982 (0.6% fewer) | 9,114 to 9,389 (**3.0% more**) |
+| 30 cycles | 81,940 to 82,113 (0.2% more) | 18,753 to 18,838 (0.5% more) |
+| 30 cycles, behind the second level | 80,319 to 79,887 (0.5% fewer) | 18,797 to 18,835 (0.2% more) |
+
+Nothing else moves by more than six cycles (Dhrystone and CoreMark not
+at all). On the thirtieth run's core the rule cost nothing where it
+did not gain; on this one it is a trade, and which way is right depends
+on the memory. **It is kept** (the default is unchanged); a rule that
+holds only when the bus is the scarce thing was not looked for. So that
+the gate knows the rule is there, `make ooo-bench` has a build with
+every answer nine cycles later and one budget (`ooo-lat9 memcpy`,
+9,296): the core passes with 9,114, the injected bug fails with 9,389
+(both run).
+
 ## Renaming several
 
 Roadmap X4 (sixteenth run). Up to `DISPATCH_W` (4) instructions are

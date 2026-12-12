@@ -1174,7 +1174,7 @@
 -                    if (dcw2_en && dcw2_word[29:3] == rf_line[i]) begin
 +                    if (1'b0 && dcw2_word[29:3] == rf_line[i]) begin
 
-== st2_not_held: the second store goes into the buffer though a refill is waiting for the bus behind a store (only the budgets can tell: `memcpy` behind the second level)
+== st2_not_held: the second store goes into the buffer though a refill is waiting for the bus behind a store (only the budgets can tell: `memcpy` with every answer nine cycles later, since the larger window)
 -    wire          xs_hold = rf_req && sb_n_h != {(SBB+2){1'b0}};
 +    wire          xs_hold = 1'b0;
 

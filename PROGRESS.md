@@ -4,6 +4,109 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-12 - thirty-second scheduled run: the larger window (reorder buffer 64, 128 physical registers, issue queue 32, a store's one word fetched) went through the whole gate at the first attempt and is merged into `claude/dev`: Dhrystone 3.650 DMIPS/MHz to 3.794; the runner over the second store's and the one word's injected bugs: 16 of 17 caught, **1 survived**, and measuring it showed that the rule it removes is now a trade (costs 1 to 1.7% on a fast memory, gains 3% of `memcpy` at ten cycles); a budget added that catches it; **after that addition only `make ooo-bench` was run, not the whole gate**
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
+done.** `REQUESTS.md` is empty (nothing was in it). **Nothing has been
+on a board or a monitor.** No work is on a branch waiting: `claude/dev`
+has everything.
+
+**1. The gate, and the merge.** `claude/dev` as it arrived (the
+thirty-first run's gated tree plus documents) was not gated
+separately. The merge was: commit `908b43f` = `claude/dev` +
+`claude/wip-ooo-window` (four commits, the thirty-first run's item 3)
++ one commit to `tb/tb_gpu.v` (item 2 below). **Every target of
+`make check` passed on `908b43f`, each piece at the first attempt**,
+five pieces in five checkouts (`/home/user/g1` to `g5`, short paths),
+empty build directories but for `build/formal` copied and
+`build/fpga-venv` linked, started 21:16:35 UTC, **nothing else
+running on the machine**:
+- `lint mutants-apply`, `make ooo`'s `isa isa-iverilog directed
+  random coverage stall`, `mulslow norvc`: passed 21:52.
+- `make ooo`'s `smode`: passed 22:16.
+- `ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2
+  ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 soc-test ooo-bench
+  ooo-os`, one after the other: passed 22:36.
+- `isa-ref` to `gpu-soc-test` (the pipeline's, formal, the board, the
+  kit, the GPU): passed 22:29.
+- `os-check web-test linux-boot board-demo chip chip-layout-selftest
+  cc-test cc-rtl`: passed 22:48.
+Until the gate was through, the merge was pushed to
+`claude/wip-ooo-window` only; `claude/dev` then got it as a fast
+forward. The logs are not kept in the repo.
+
+**2. `tb/tb_gpu.v`** keeps 1,024 characters of a file name (128
+before) and prints the names when one cannot be opened (the
+thirty-first run's "Next" 5). A testbench change only. `gpu-test` and
+`gpu-soc-test` passed with it in the gate; **it was not tried from a
+deep directory**, which is the case it is for.
+
+**3. Figures** (README's tables, `docs/OOO.md`, "A larger window", "At
+every latency"): `make ooo-bench` from the gate's own log, `make
+ooo-bench-lat LAT=9` and `LAT=29` run after it on the same commit.
+Dhrystone 3.794 DMIPS/MHz on the SoC's memory (3.787 after four
+cycles, 3.768 after ten, 3.693 after thirty, 3.695 behind the second
+level), CoreMark 7.851 per MHz (7.850, 7.848, 7.836, 7.836). The
+README's "Cycles per instruction" row said 0.40 for the out-of-order
+core, a figure several runs old; it is 0.35 (0.36 after thirty
+cycles), from the same commands. **The size of the larger core was
+not measured** (`make ooo-synth-stat` not run).
+
+**4. The runner** (`scripts/run_mutants.py --ooo --first --match
+'^(st2|stf)_' -j 4`, alone on the machine, 22:51 to 23:41; the
+thirtieth run's sixteen and the thirty-first's one had only been
+tried by hand): the unchanged core passes every check; **16 of 17
+caught, 1 survived.** Caught by: directed tests 8, wait states 3, the
+official tests 3, the budgets 2 (`st2_never`, `stf_whole_line`: the
+thirty-first run had judged the second by a figure, not by the runner;
+the runner agrees). **Survived: `st2_not_held`** (the second store
+goes into the buffer though a refill waits for the bus behind a
+store). The thirtieth run had its budget behind the second level
+tightened for it; the thirty-first lowered that budget to the new
+window's figure and wrote "not measured again on this one". Measured
+now (the bug put into a checkout by hand, `make ooo-bench` and
+`ooo-bench-lat`): it is no longer simply a loss. Without the rule
+`rsort` is 1.7% and `memcpy` 0.9% **faster** on the SoC's memory and
+1.1% each after four cycles; `memcpy` is 3.0% slower after ten
+cycles, 0.5% after thirty, 0.2% behind the second level (`docs/OOO.md`
+has the table, at the end of "A larger window"). **The rule is kept
+and nothing in `rtl_ooo/` changed in this run**; whether it should
+depend on something is "Next" 1.
+- **A budget so the gate knows the rule:** `make ooo-bench` builds the
+  SoC with every answer nine cycles later and holds `memcpy` to 9,296
+  (`ooo-lat9` in `tests/perf_budget.txt`; measured 9,114). **Proved
+  both ways, run:** the clean core passes `make OOO=1 ooo-bench`
+  (exit 0); with `st2_not_held` put in it fails, "OVER BUDGET
+  (ooo-lat9) memcpy: 9389 cycles, budget 9296". **The runner itself
+  was not run again on it** (it calls the same target).
+- **Not gated whole:** that commit (`Makefile`'s `ooo-bench` and one
+  budget line) and the documents after it. `make ooo-bench` passed on
+  it; nothing else can see it.
+
+**5. Not done:** the thirtieth run's 4 and 5; more fill buffers; the
+runner over the older bugs on the new window (only `st2_*` and `stf_*`
+were run: **the other 227 bugs of the out-of-order core have not been
+run by the runner on the window of 64**, and a larger window may hide
+some as it hid this one. `make mutants-apply` says they all still
+apply).
+
+### Next
+
+1. The second store's hold (`xs_hold`): it costs on a fast memory and
+   gains on a slow one. Try holding only when the store buffer is
+   nearly full or the refill has waited more than a cycle or two;
+   judge by all five rows of the table in `docs/OOO.md`.
+2. The runner over all of `tests/ooo_mutants.txt` on this window
+   (hours; alone on the machine; `-j 4 --first`). Before the 20th.
+3. `make ooo-synth-stat`: the size of the core with the larger window,
+   for the README.
+4. Four fill buffers are few for a window of 64: eight, or the
+   prefetcher starting a store's one word with one buffer free.
+5. Two predictions a cycle; a read of a line no buffered store writes
+   before the buffer's writes (the thirtieth run's 4 and 5).
+6. From 2026-12-20 no new features (CLAUDE.md).
+
+
 ## 2026-12-12 - thirty-first scheduled run: the second store a cycle went through the whole gate and is merged into `claude/dev` (every target passed; two pieces only at the second attempt, both through my own doing, neither a fault of the design); a larger window (reorder buffer 64, 128 physical registers, issue queue 32) and a store's one word fetched instead of its line: Dhrystone 3.650 DMIPS/MHz to 3.794, **on the branch `claude/wip-ooo-window`, NOT merged: it has not been through the gate**
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
