@@ -4,7 +4,7 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
-## 2026-12-12 - twenty-ninth scheduled run: the out-of-order core's second load a cycle went through the whole gate and is merged into `claude/dev` (every target of `make check` passed on the merge, in five pieces); its injected bugs went through the runner for the first time: 19 of 23 caught so far, 4 not yet through it; no design change of this run's own
+## 2026-12-12 - twenty-ninth scheduled run: the out-of-order core's second load a cycle went through the whole gate and is merged into `claude/dev` (every target of `make check` passed on the merge, in five pieces); its injected bugs went through the runner for the first time: 20 of 23 caught, 3 not reached (the runner was stopped at an hour); no design change of this run's own
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
 done.** `REQUESTS.md` is empty (nothing was in it). **Nothing has been
@@ -58,23 +58,25 @@ the last piece had passed.
 **3. The runner over the second load's injected bugs**
 (`scripts/run_mutants.py --ooo --first -j 1 --match '^(s_)?ld2_'`, on
 the merged tree; the unchanged core passed every check of the runner
-first). **19 of the 23 are caught** (11 by the
+first). **20 of the 23 are caught** (11 by the
 directed tests, 6 already by the official tests, which the runner
-tries first, `ld2_table_ignored` by the budgets, `s_ld2_other_page`
-by the supervisor build), as they were by hand. **Not through the
-runner when this was written:** `ld2_never` (in progress),
-`ld2_prefetcher_not_shown`, `ld2_prefetch_not_kept` (all three
-expected to fail only budgets) and `ld2_shown_twice` (the known
-survivor). RUNNER_END
+tries first, `ld2_table_ignored` and `ld2_never` by the budgets,
+`s_ld2_other_page` by the supervisor build), as they were by hand.
+**Not reached:** `ld2_prefetcher_not_shown`, `ld2_prefetch_not_kept`
+(by hand each is over `memcpy`'s budget by 0.7%; whether the runner
+agrees is not known) and `ld2_shown_twice` (the survivor by hand).
+The runner was stopped at 14:17 UTC by the time limit of an hour I
+had given it, after `ld2_never`; a bug that fails only budgets takes
+it about half an hour at one at a time (every other check first).
 
 **4. Not done:** everything else under "Next" of the last entry. This
 run was the gate (two hours and a half of its three) and the runner.
 
 ### Next
 
-1. The runner, alone on the machine, over whichever of `ld2_never`,
-   `ld2_prefetcher_not_shown`, `ld2_prefetch_not_kept`,
-   `ld2_shown_twice` item 3 does not call caught; then `'^md_'`,
+1. The runner, alone on the machine, over `ld2_prefetcher_not_shown`,
+   `ld2_prefetch_not_kept` and `ld2_shown_twice` (`--match
+   '^ld2_(pref|shown)'`; allow two hours); then `'^md_'`,
    `'^mp_'`, the nine `bt_*`, the fourteen of the twenty-fourth run's
    list.
 2. Measure "Where the cycles go now" again (the last entry's item 3:
