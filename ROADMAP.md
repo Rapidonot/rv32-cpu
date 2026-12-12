@@ -703,11 +703,10 @@ core's.
   7.804), `towers` 2.2%; **`memcpy` 0.2% worse after four cycles and
   1.0% after ten, `qsort` 6 cycles on the SoC's memory**. Sixteen
   injected bugs, tried by hand: fourteen fail directed tests, two only
-  the budgets. **Since the thirty-first run (2026-12-12), on the
-  branch `claude/wip-ooo-window` until it has been through the
-  gate:** a larger window (a reorder buffer of 64, 128 physical
+  the budgets. **Built in the thirty-first run (2026-12-12), gated and
+  merged in the thirty-second:** a larger window (a reorder buffer of 64, 128 physical
   registers, an issue queue of 32) and a store's own word fetched
-  instead of its line (`docs/OOO.md` on the branch, "A larger
+  instead of its line (`docs/OOO.md`, "A larger
   window"): Dhrystone 3.650 DMIPS/MHz to 3.794, CoreMark 7.818 per
   MHz to 7.851, `spmv` 5.3% fewer cycles; `towers` 0.9% worse.
   **Not begun:**

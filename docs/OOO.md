@@ -1557,7 +1557,8 @@ wait states exercise it too. Injected bugs (`st2_*`): "Injected bugs".
 
 ## A larger window
 
-*(Thirty-first run. `OOO_ROB_BITS` 6, `OOO_PREG_BITS` 7, `OOO_IQ_SIZE`
+*(Thirty-first run; through the whole gate and merged into `claude/dev`
+in the thirty-second. `OOO_ROB_BITS` 6, `OOO_PREG_BITS` 7, `OOO_IQ_SIZE`
 32, `OOO_DC_STFILL` 2; the core as it was: `-DOOO_ROB_BITS=5
 -DOOO_PREG_BITS=6 -DOOO_IQ_SIZE=16 -DOOO_DC_STFILL=1`, which is `make
 ooo-small`.)*
@@ -1638,6 +1639,19 @@ run's own measurement was 8,726); `qsort` by 2 cycles of 66,948 and
 `multiply` on the single-cycle multiplier by 6 of 8,196, as before.
 (The "before" column is `tests/perf_budget.txt`'s comments as the
 thirtieth run left them.)
+
+**At every latency** (thirty-second run, on the commit that went
+through the gate; `make ooo-bench` for one and four cycles and the
+second level, `make ooo-bench-lat LAT=9` and `LAT=29` for ten and
+thirty; before: the table of "A second store a cycle"):
+
+| the memory answers after | Dhrystone, cycles a run (DMIPS/MHz) | CoreMark, cycles an iteration (per MHz) | `rsort` | `memcpy` | `vvadd` | `qsort` |
+|---|---|---|---|---|---|---|
+| 1 cycle (the SoC's memory as it is) | 155.9 to **150.0** (3.650 to **3.794**) | 127,906 to **127,372** (7.818 to **7.851**) | 49,890 to **48,183** | 8,735 to **8,648** | 1,003 to **972** | 66,954 to **66,950** |
+| 4 cycles | 156.2 to **150.3** (3.645 to **3.787**) | 127,921 to **127,387** (7.817 to **7.850**) | 51,281 to **48,844** | 8,726 to **8,735** | 1,067 to **989** | 67,055 to **67,053** |
+| 10 cycles | 156.9 to **151.0** (3.628 to **3.768**) | 127,955 to **127,419** (7.815 to **7.848**) | 55,237 to **51,284** | 9,192 to **9,114** | 1,135 to **1,075** | 67,385 to **67,371** |
+| 30 cycles | 163.7 to **154.1** (3.477 to **3.693**) | 128,152 to **127,616** (7.803 to **7.836**) | 87,230 to **81,940** | 19,730 to **18,753** | 2,301 to **2,195** | 69,916 to **69,283** |
+| 30 cycles, behind the second level | 163.6 to **154.0** (3.479 to **3.695**) | 128,146 to **127,610** (7.804 to **7.836**) | 84,458 to **80,319** | 19,727 to **18,797** | 2,301 to **2,195** | 69,887 to **69,225** |
 
 **The size was not measured** ("Size" below is still the core of X1).
 The reorder buffer's fields, the physical registers and the issue queue
@@ -2918,6 +2932,15 @@ What the measurement above named first:
 | **+ one store behind the head retires with it into the store buffer, held back while a refill waits for the bus behind a store** | the default | **155.9** | **127,906** | **yes: `rsort` 11.3% fewer cycles, `towers` 2.2%, Dhrystone 0.6% (1.8% after thirty cycles); `memcpy` 0.2% worse after four cycles and 1.0% after ten, `qsort` 6 cycles** |
 | the same, not held back | (a line of `xs_ok`; the section has the table) | 155.9 | 127,906 | no: `memcpy` 4.5% worse after ten cycles |
 | six other rules for when it goes in | (the section has the table) | | | no |
+
+**A larger window** (thirty-first run, merged in the thirty-second; "A
+larger window"):
+
+| step | switches | Dhrystone | CoreMark | kept |
+|---|---|---|---|---|
+| the core of the thirtieth run | `-DOOO_ROB_BITS=5 -DOOO_PREG_BITS=6 -DOOO_IQ_SIZE=16 -DOOO_DC_STFILL=1` | 155.9 | 127,906 | |
+| **+ a reorder buffer of 64, 128 physical registers, an issue queue of 32, and a store's own word fetched, not its line** | the default | **150.0** | **127,372** | **yes: Dhrystone 3.8% fewer cycles, `spmv` 5.3%, `calls` 3.8%, `rsort` 3.4%; `towers` 0.9% worse** |
+| the sizes alone, a store's whole line fetched | `-DOOO_DC_STFILL=1` | (not measured on the final tree) | | no: `memcpy` 5.3% worse after four cycles |
 
 What the wide core is: "The front end", "Renaming several" and
 "Retiring several" above. Loads, stores, divisions and the data bus
