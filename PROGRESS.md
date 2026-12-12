@@ -4,6 +4,164 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-11/12 - twenty-fifth scheduled run: a branch target buffer in the out-of-order core's fetch unit, the group renamed in a cycle going on behind a jump it followed (CoreMark 0.3% fewer cycles, `returns` 2.2%; three figures slightly worse); gated in pieces and merged; the gate on arrival was stopped unfinished; one of its nine injected bugs survives
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
+done.** `REQUESTS.md` is empty (nothing was in it). **Nothing has been
+on a board or a monitor.**
+
+Read these first:
+
+**1. `claude/wip-ooo-btb` is merged into `claude/dev`** (a fast
+forward): the branch target buffer, `tests/directed/ooo_btb.S`, nine
+injected bugs, budgets, docs. It is the only design change of the run.
+
+**2. The gate: every target of `make check` passed on the merged tree,
+but in eight invocations in five checkouts, twice interrupted, and
+there was no finished gate on arrival.** What ran, all on the tree of
+commit `78a43f3` (what was merged, but for this entry and the README's
+status rows) unless said otherwise:
+
+- `make lint mutants-apply` and the first three parts of `make ooo`
+  (`isa isa-iverilog directed random coverage stall`; `mulslow norvc`;
+  `smode`) on commit `450bfb2` (23:52 to 01:20 UTC), whose `rtl_ooo/`,
+  `rtl/`, `tb/`, `scripts/` and tests are those of `78a43f3`; what
+  differs is the budgets, the list of injected bugs and docs. `make
+  lint mutants-apply` and `make ooo-bench` passed again on `78a43f3`.
+  I stopped this invocation when it reached `ooo-rob64`, to run the
+  rest side by side:
+- `ooo-rob64 ooo-late ooo-memlat` (01:19 to 01:25);
+- `ooo-smode-memlat ooo-l2` (01:19 to about 01:30), then, after the
+  machine restarted under it, `soc-test ooo-bench ooo-os` (01:31 to
+  02:06);
+- `isa-ref` ... `formal` (00:23 to about 01:17), and after the restart
+  `board-gate january-test gpu-test gpu-soc-test` (01:31 to 01:45);
+  `board-gate` was under way when the machine restarted and was run
+  again from its start;
+- `os-check web-test linux-boot board-demo chip` (00:23 to 01:28; Linux
+  on the pipeline: 177,474,670 cycles), where `chip-layout-selftest`
+  then **failed**: micromamba could not create the environment with the
+  layout tools (a download, in the minute before the machine
+  restarted). Run again after the restart, `chip-layout-selftest
+  cc-test cc-rtl` passed (01:31 to 01:43). I count the failure as the
+  machine's, not the tree's: nothing of the tree had run yet.
+
+**The machine restarted at about 01:30 UTC** (the session's container;
+files were kept, every running command was lost). **The gate on
+arrival** (three parts side by side from 23:16) **was stopped by me at
+00:23, unfinished, with nothing failed**: with my own builds beside it
+it would not have ended inside the run, and I chose to gate what I was
+about to merge instead, as the last two runs did. It had passed `lint
+mutants-apply`, `ooo`'s first two parts and most of `smode`; `isa-ref`
+to `board-test`; `os-check` and `web-test`. The run took 2h55 (23:14 to about 02:10 UTC).
+**For the next run:** four gate streams and builds of my own on four
+processors made everything take twice as long; the Icarus runs of the
+random paging programs on the out-of-order core alone are 25 minutes
+each then. Start the candidate's gate as five pieces at once (the three
+of the twenty-fourth run's entry, with `ooo` split in three as above)
+and build nothing beside it.
+
+
+**3. What the branch target buffer is** (`rtl_ooo/ooo_fetch.v`,
+`rtl_ooo/rv32_core.v`; `OOO_BTB`, 1 by default, 0 takes it out and the
+core is then cycle for cycle the core of the twenty-fourth run: the
+same counts on all twelve benchmarks; `docs/OOO.md`, "The branch target
+buffer"). One entry for each word of code (1,024): in which half of the
+word an instruction ends behind which the fetch goes elsewhere, the
+target, a tag and a two-bit counter. A lookup in the instruction cache
+reads it too and, on a hit, keeps the parcels up to that instruction
+and goes on at the target in the same cycle. The core still predicts at
+decode as before and compares: if the fetch unit went where the
+instruction is predicted to go, the group goes on behind the jump
+(that is the gain; a jump predicted taken never cost an empty cycle
+here, it cost the rest of its group); if not, the fetch unit is
+redirected as it always was. So the buffer is a hint: nothing behind
+decode knows of it. The one thing the core cannot check, an instruction
+of two parcels behind whose *first* half the buffer says the fetch
+goes elsewhere (the same bytes run from two alignments), the fetch unit
+checks itself and starts again there without asking the buffer.
+
+**4. What it gained: little, and not everywhere.** Cycles, without and
+with, on one tree (`docs/OOO.md` has the table at every latency; the
+README's tables are this run's figures):
+
+| | memory after 1 cycle | after 30 | after 30, behind the second level |
+|---|---|---|---|
+| Dhrystone (500 runs) | 88,381 to 88,391 | 90,115 to **90,634 (0.6% worse)** | 90,085 to 90,107 |
+| CoreMark (100 iterations) | 17,572,501 to 17,519,745 (0.3%) | 17,582,503 to 17,527,617 | 17,581,876 to 17,529,494 |
+| `returns` | 165,822 to 162,211 (2.2%) | 166,213 to 162,603 | 166,213 to 162,659 |
+| `spmv` | 507,635 to 503,374 (0.8%) | 552,870 to 548,283 | 549,291 to 545,154 |
+| `qsort` | 71,460 to 71,031 (0.6%) | 73,940 to 73,643 | 73,917 to 73,733 |
+| `towers` | 2,844 to **2,854 (worse)** | 4,594 to 4,594 | 4,594 to 4,594 |
+| `memcpy` | 8,907 to 8,908 | 21,383 to **21,441 (worse)** | 21,383 to **21,438 (worse)** |
+
+Dhrystone DMIPS/MHz and CoreMark per MHz now: 3.220 and 5.708 with
+memory answering in the next cycle, 3.215 and 5.708 after four cycles,
+3.203 and 5.707 after ten, 3.140 and 5.705 after thirty, **3.158 and
+5.705 after thirty behind the second level** (before: 3.159 and 5.688).
+I have not looked into the losses. It is as "Where the cycles go now"
+in `docs/OOO.md` said: this core is held up behind its front end, not
+in it. Kept because most figures gain and because two predictions a
+cycle need it first. The budgets that improved are lowered to the new
+figures (26 lines of `tests/perf_budget.txt`); none is raised.
+
+**5. Its tests, and what they were shown to catch.**
+`tests/directed/ooo_btb.S` (new, for every core with C; 2,712 cycles on
+this core, 4,743 on the pipeline): bytes run from two alignments (a
+branch whose second half, with the two bytes behind it, is an `addi`;
+a `c.j` that is the second half of a `lui`), a JALR with two targets by
+a pattern, and a JALR with two targets in turn in a loop held up by a
+division, so that the fetch unit is two jumps ahead and wrong at the
+first. Nine injected bugs (`bt_*`; 177 in `tests/ooo_mutants.txt`).
+**By hand, not by the runner** (the bug put into the tree, the check
+run, the tree put back): six fail `ooo_btb` (two of them fail nothing
+else among the directed tests); `bt_never` and `bt_target_not_queued`
+change no result and are over the budget of `returns` (165,822 and
+165,825 cycles against 163,023); **`bt_stack_behind_call` survives
+everything I ran** (the directed, random and official tests, and every
+benchmark's count is unchanged): what it gets wrong is the return
+stack's top after a trap that comes just behind a call's group, which
+costs a wrongly predicted return. `docs/OOO.md`, "Injected bugs", has
+the table. Two older bugs (`f_skip_forgotten`, `o_group_past_jump`) are
+written for the changed lines.
+
+**6. Mistakes of mine on the way.** (a) The fourth case of the test did
+not catch `bt_queue_newest` in three forms; the last form was right but
+jumped through `t0`, which the predictor takes for a return: with `a6`
+it fails with the bug. (b) I wrote a fifth case for
+`bt_target_not_queued`, could not make it fail with the bug, and took
+it out again rather than leave a case whose comment claimed more than
+I had seen; that bug turned out to cost only time (the core finds the
+wrong report and redirects). (c) A tenth bug, "no counter", was the
+design I had tried first, not a bug (Dhrystone half a percent worse,
+four others a tenth better); taken out before it reached `claude/dev`.
+
+**7. Also in the README now:** the counts of directed tests (90; the
+figures there were older than the tests), what the out-of-order core
+passes (this run's lines), and its kernel tests' cycles with the
+buffer (15,012,194; 15,826,927 was an earlier core's).
+
+**8. Not done:** everything under "Next" in the twenty-fourth run's
+entry (the runner over `fl_no_store_fill`, `fl_store_does_not_wait`,
+`pf_loads_one_word`, `l2_core_never_asks` and the ten `l2_*`; why the
+smoke boot is slower with the second level; whether `OOO_DC_STFILL`
+stays; the shadow of memory in the testbench; the runner over the older
+bugs). The machine was full of the gate the whole run.
+
+### Next
+
+1. The runner, alone on the machine, over the nine `bt_*` and the
+   fourteen of the twenty-fourth run's list (`--ooo --first --match`).
+2. A check for `bt_stack_behind_call` (a benchmark with interrupts and
+   a budget), or the reason why none is possible.
+3. Why Dhrystone at thirty cycles and `memcpy` lose with the buffer
+   (count the words the fetch unit asks of memory and never hands
+   over).
+4. Two predictions a cycle (the group going on through a second branch
+   or jump); a second load a cycle; loads past unknown stores.
+5. The twenty-fourth run's open questions (item 8).
+
+
 ## 2026-12-11 - twenty-fourth scheduled run: two branches gated and merged: `claude/wip-fetch-tests` (the fetch unit's four surviving injected bugs dealt with), then `claude/wip-ooo-l2`: the twenty-second run's fills and prefetcher with tests, and a second-level cache (the kernel tests at thirty cycles of latency: 32,478,122 cycles to 25,288,451); two injected bugs survive
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
