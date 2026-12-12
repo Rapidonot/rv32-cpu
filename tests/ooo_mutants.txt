@@ -437,8 +437,8 @@
 
 == d_fill_over_write: a read's answer is kept although a write to the same word was accepted in its cycle
 @rtl_ooo/ooo_dcache.v
--    wire               f_keep = f_en && !(w_en && w_word == f_word);
-+    wire               f_keep = f_en;
+-    wire               f_keep = f_en && !(w_en && w_word == f_word) && !(w2_en && w2_word == f_word);
++    wire               f_keep = f_en && !(w2_en && w2_word == f_word);
 
 == d_tag_ignored: a lookup is answered by whatever word is in its place in the line
 @rtl_ooo/ooo_dcache.v
@@ -608,6 +608,8 @@
 == sb_never: no store ever goes into the store buffer
 -    wire        h_sb_elig = (SB != 0) && h_memop && h_known && hs == HS_IDLE && !irq_now &&
 +    wire        h_sb_elig = 1'b0 && h_memop && h_known && hs == HS_IDLE && !irq_now &&
+-        xs_v   = (ST2 != 0) && (SB != 0) && xs_v_t;
++        xs_v   = 1'b0 && xs_v_t;
 
 == sb_bus_two_requests: the store buffer puts a write on the bus before the bus has answered the last request
 -    wire        p_free   = !p_wait || dbus_rsp_valid;
@@ -726,7 +728,7 @@
 +    wire m_park   = m_miss && (rf_coming || rf_start_all);
 
 == fl_write_does_not_wake: a load set aside for a word is not woken when a store to that word gives the word up
--    wire          rf_wake  = rf_rsp || dcw_en || (hd_rsp && da_rsp_err);
+-    wire          rf_wake  = rf_rsp || dcw_en || dcw2_en || (hd_rsp && da_rsp_err);
 +    wire          rf_wake  = rf_rsp || (hd_rsp && da_rsp_err);
 
 == fl_held_buffer_lost: a refill's read that the bus did not take at once is counted for the first buffer
@@ -1099,3 +1101,93 @@
 == ld2_shown_twice: an access that waits at the memory port is shown to the prefetcher again when a younger one has been (only the budgets can tell)
 -                             !(LD2 != 0 && q_ps[sel_mem[QB-1:0]]);
 +                             1'b1;
+
+# ------------------------------------------------- a second store a cycle
+# (docs/OOO.md, "A second store a cycle"; tests/directed/ooo_store2.S and
+# ooo_store_buffer.S, with bus wait states and the memory model's latency;
+# the budgets for the one that only costs time.)
+
+== st2_never: no second store ever retires in a cycle (as before; only the budgets can tell)
+-        xs_v   = (ST2 != 0) && (SB != 0) && xs_v_t;
++        xs_v   = 1'b0 && xs_v_t;
+
+== st2_any_address: the second store goes into the store buffer whether or not the cache has its line
+-                           dc_xs_here && sb_n_h < SBN[SBB+1:0];
++                           sb_n_h < SBN[SBB+1:0];
+
+== st2_overflow: the second store goes into the store buffer when it is full
+-                           dc_xs_here && sb_n_h < SBN[SBB+1:0];
++                           dc_xs_here;
+
+== st2_room_without_head: the room for the second store is counted without the head's store of the same cycle
+-    wire [SBB+1:0] sb_n_h = {1'b0, sb_n} + {{(SBB+1){1'b0}}, h_sb_go};
++    wire [SBB+1:0] sb_n_h = {1'b0, sb_n};
+
+== st2_not_known: the second store goes into the store buffer though it is not one known word (over two words, or refused)
+-    wire          xs_ok  = !r_trap[xs_idx] && !r_sc[xs_idx] && r_cap[xs_idx] && r_sknown[xs_idx] &&
++    wire          xs_ok  = !r_trap[xs_idx] && !r_sc[xs_idx] && r_cap[xs_idx] &&
+
+== st2_not_captured: the second store retires before its address and data have been taken
+-    wire          xs_ok  = !r_trap[xs_idx] && !r_sc[xs_idx] && r_cap[xs_idx] && r_sknown[xs_idx] &&
++    wire          xs_ok  = !r_trap[xs_idx] && !r_sc[xs_idx] && r_sknown[xs_idx] &&
+
+== st2_cache_not_written: the second store is not written to the data cache
+-                .w2_en   (sb_push2),
++                .w2_en   (1'b0),
+
+== st2_cache_older_lost: two stores to one word in a cycle: the cache keeps the younger's bytes over the word as it was, not over the older's
+@rtl_ooo/ooo_dcache.v
+-    wire [31:0]        w2_old  = w2_same ? w_res : dc_data[w2_word[DC_BITS+2:0]];
++    wire [31:0]        w2_old  = dc_data[w2_word[DC_BITS+2:0]];
+
+== st2_cache_word_not_new: two stores to one word in a cycle: the younger does not see that the older has just put the word into the cache
+@rtl_ooo/ooo_dcache.v
+-    wire               w2_here = w2_same ? w_keeps : (dc_wv[w2_word[DC_BITS+2:0]] && w2_tagok);
++    wire               w2_here = dc_wv[w2_word[DC_BITS+2:0]] && w2_tagok;
+
+== st2_cache_takes_line: the second store's word is put into a line of the cache that is another address's
+@rtl_ooo/ooo_dcache.v
+-    wire               w2_new_c = w2_en && !w2_taken && w2_tagok && w2_strb == 4'b1111;
++    wire               w2_new_c = w2_en && !w2_taken && w2_strb == 4'b1111;
+
+== st2_cache_part_word: a second store that writes part of a word puts the word into the cache
+@rtl_ooo/ooo_dcache.v
+-    wire               w2_new_c = w2_en && !w2_taken && w2_tagok && w2_strb == 4'b1111;
++    wire               w2_new_c = w2_en && !w2_taken && w2_tagok;
+
+== st2_cache_gone_ignored: the second store changes a word of a line that an answer from memory takes for another address in the same cycle
+@rtl_ooo/ooo_dcache.v
+-    wire               w2_upd  = w2_en && w2_here && !w2_gone && !w2_taken;
++    wire               w2_upd  = w2_en && w2_here && !w2_taken;
+
+== st2_fill_over_write: a read's answer is kept although the second store wrote the same word in its cycle
+@rtl_ooo/ooo_dcache.v
+-    wire               f_keep = f_en && !(w_en && w_word == f_word) && !(w2_en && w2_word == f_word);
++    wire               f_keep = f_en && !(w_en && w_word == f_word);
+
+== st2_buffer_same_place: the second store is put where the head's store of the same cycle goes
+-    wire [SBB-1:0] sb_t2 = sb_t + {{(SBB-1){1'b0}}, sb_push};   // where a second store of the cycle goes
++    wire [SBB-1:0] sb_t2 = sb_t;
+
+== st2_buffer_not_counted: the second store is not counted among the store buffer's
+-            sb_n <= sb_n + {{SBB{1'b0}}, sb_push} + {{SBB{1'b0}}, sb_push2} - {{SBB{1'b0}}, sb_pop};
++            sb_n <= sb_n + {{SBB{1'b0}}, sb_push} - {{SBB{1'b0}}, sb_pop};
+
+== st2_sent_ahead_past: a store is sent to the bus a cycle ahead past a second store that goes into the buffer now
+-    wire        p_req    = c_ok && !flush && n_known && !irq_pending && !sb_req && !h_sb_go && !x_st &&
++    wire        p_req    = c_ok && !flush && n_known && !irq_pending && !sb_req && !h_sb_go &&
+
+== st2_stale_fill: the answer to a read that the second store has overtaken is kept in the cache
+-                (sb_push2 && ((ld_state != LD_IDLE && ld_pword == r_pword[xs_idx]) ||
++                (1'b0 && ((ld_state != LD_IDLE && ld_pword == r_pword[xs_idx]) ||
+-                ld_stale <= (sb_push && d_pword == r_pword[head]) || (sb_push2 && d_pword == r_pword[xs_idx]);
++                ld_stale <= (sb_push && d_pword == r_pword[head]);
+
+== st2_refill_not_told: a refill still brings a word the second store has written meanwhile
+-                    if (dcw2_en && dcw2_word[29:3] == rf_line[i]) begin
++                    if (1'b0 && dcw2_word[29:3] == rf_line[i]) begin
+
+== st2_refill_asks_again: a refill that starts in the second store's cycle asks for the word the store writes
+-                             ~((dcw2_en && dcw2_word[29:3] == d_pword[29:3]) ? (8'd1 << dcw2_word[2:0]) : 8'd0);
++                             8'hff;
+

@@ -61,6 +61,9 @@ module ooo_dcache #(
     // ... and of this one (a prefetch that is waiting to start)?
     input  wire [26:0] t_lword,
     output wire        t_here,
+    // ... and of this one (a store retiring behind the head)?
+    input  wire [26:0] u_lword,
+    output wire        u_here,
     // a word read from memory
     input  wire        f_en,
     input  wire [29:0] f_word,
@@ -70,7 +73,15 @@ module ooo_dcache #(
     input  wire        w_alloc,
     input  wire [29:0] w_word,
     input  wire [3:0]  w_strb,
-    input  wire [31:0] w_data
+    input  wire [31:0] w_data,
+    // a second write in the same cycle, younger than the first (the
+    // core's second store a cycle, as it goes into the store buffer).
+    // It never gives a line to another address: its word is kept only
+    // if the line is this address's already.
+    input  wire        w2_en,
+    input  wire [29:0] w2_word,
+    input  wire [3:0]  w2_strb,
+    input  wire [31:0] w2_data
 );
     localparam NL = 1 << DC_BITS;
     localparam TW = 27 - DC_BITS;       // a tag: the rest of the word address
@@ -112,6 +123,9 @@ module ooo_dcache #(
     wire [DC_BITS-1:0] t_line = t_lword[DC_BITS-1:0];
     assign t_here = dc_wv[{t_line, 3'd0} +: 8] != 8'd0 && dc_tag[t_line] == t_lword[26:DC_BITS];
 
+    wire [DC_BITS-1:0] u_line = u_lword[DC_BITS-1:0];
+    assign u_here = dc_wv[{u_line, 3'd0} +: 8] != 8'd0 && dc_tag[u_line] == u_lword[26:DC_BITS];
+
     wire [DC_BITS-1:0] f_line = f_word[DC_BITS+2:3];
     wire [TW-1:0]      f_tag  = f_word[29:DC_BITS+3];
     wire [DC_BITS-1:0] w_line = w_word[DC_BITS+2:3];
@@ -119,25 +133,53 @@ module ooo_dcache #(
     wire [31:0]        w_bits = {{8{w_strb[3]}}, {8{w_strb[2]}}, {8{w_strb[1]}}, {8{w_strb[0]}}};
     wire               w_here = dc_wv[w_word[DC_BITS+2:0]] && dc_tag[w_line] == w_tag;
     // The answer is older than a write accepted in the same cycle.
-    wire               f_keep = f_en && !(w_en && w_word == f_word);
+    wire               f_keep = f_en && !(w_en && w_word == f_word) && !(w2_en && w2_word == f_word);
     // A word comes in by a write only if all of it is written.
     wire               w_new  = w_en && !w_here && w_alloc && w_strb == 4'b1111;
     // (The two never put words into one line in one cycle with different
     // tags: then the later statement below has the line, and the earlier
     // one's word is not marked.)
     wire               both   = f_keep && w_new && f_line == w_line;
+
+    // The second write. It is the younger: where the first writes the
+    // same word, it writes over what the first leaves.
+    wire [DC_BITS-1:0] w2_line  = w2_word[DC_BITS+2:3];
+    wire [TW-1:0]      w2_tag   = w2_word[29:DC_BITS+3];
+    wire [31:0]        w2_bits  = {{8{w2_strb[3]}}, {8{w2_strb[2]}}, {8{w2_strb[1]}}, {8{w2_strb[0]}}};
+    wire               w2_tagok = dc_tag[w2_line] == w2_tag;
+    wire               w2_same  = w_en && w2_en && w_word == w2_word;
+    // The first write takes the line for another address: the second's
+    // word has no place here any more.
+    wire               w2_taken = w_new && w_line == w2_line && w_tag != w2_tag;
+    // A word comes in by it if all of it is written and the line is its
+    // address's. (Decided without looking at the answer from memory: an
+    // answer for another address that wants the same line gives way, as
+    // it does to the first write.)
+    wire               w2_new_c = w2_en && !w2_taken && w2_tagok && w2_strb == 4'b1111;
+    // The answer from memory is kept.
+    wire               f_do   = f_keep && !(both && f_tag != w_tag) &&
+                                !(w2_new_c && f_line == w2_line && f_tag != w2_tag);
     // A word read from memory that takes the line from another address
     // in the very cycle a write changes a word of that other address:
     // the line is the new address's from now on, and the write's data
     // must not land in it (it would be the new address's word at that
     // place, with the old address's data). Memory has the write.
-    wire               w_gone = f_keep && f_line == w_line && f_tag != w_tag;
+    wire               w_gone = f_do && f_line == w_line && f_tag != w_tag;
+    wire               w2_gone = f_do && f_line == w2_line && f_tag != w2_tag;
+    // The first write's word is here when the first write is done.
+    wire               w_keeps = (w_en && w_here && !w_gone) || w_new;
+    wire [31:0]        w_res   = w_new ? w_data : (dc_data[w_word[DC_BITS+2:0]] & ~w_bits) | (w_data & w_bits);
+    // What the second write finds at its word.
+    wire               w2_here = w2_same ? w_keeps : (dc_wv[w2_word[DC_BITS+2:0]] && w2_tagok);
+    wire [31:0]        w2_old  = w2_same ? w_res : dc_data[w2_word[DC_BITS+2:0]];
+    wire               w2_upd  = w2_en && w2_here && !w2_gone && !w2_taken;
+    wire               w2_new  = w2_new_c && !w2_here;
 
     always @(posedge clk) begin
         if (rst || clear) begin
             dc_wv <= {(8*NL){1'b0}};
         end else begin
-            if (f_keep && !(both && f_tag != w_tag)) begin
+            if (f_do) begin
                 dc_data[f_word[DC_BITS+2:0]] <= f_data;
                 dc_tag[f_line] <= f_tag;
                 dc_wv[{f_line, 3'd0} +: 8] <= (dc_tag[f_line] == f_tag ? dc_wv[{f_line, 3'd0} +: 8] : 8'd0) |
@@ -151,6 +193,14 @@ module ooo_dcache #(
                 dc_wv[{w_line, 3'd0} +: 8] <= (dc_tag[w_line] == w_tag ? dc_wv[{w_line, 3'd0} +: 8] : 8'd0) |
                                               (8'd1 << w_word[2:0]) |
                                               ((both && f_tag == w_tag) ? (8'd1 << f_word[2:0]) : 8'd0);
+            end
+            // (After the first write's statements: the later assignment
+            // to a word or to a bit is the one that stays.)
+            if (w2_upd)
+                dc_data[w2_word[DC_BITS+2:0]] <= (w2_old & ~w2_bits) | (w2_data & w2_bits);
+            if (w2_new) begin
+                dc_data[w2_word[DC_BITS+2:0]] <= w2_data;
+                dc_wv[w2_word[DC_BITS+2:0]]   <= 1'b1;
             end
         end
     end
