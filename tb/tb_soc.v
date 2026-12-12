@@ -454,6 +454,11 @@ module tb_soc (
             end
         end
     end
+    // Where the out-of-order core's cycles go (make ooo-where): counters
+    // that read the core and drive nothing. Never defined in the gate.
+`ifdef OOO_WHERE
+`include "ooo_where.vh"
+`endif
 endmodule
 
 `default_nettype wire

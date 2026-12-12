@@ -161,7 +161,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-bench-lat ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-bench-lat ooo-where ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -712,6 +712,19 @@ L2  ?= 0
 ooo-bench-lat:
 	$(OOO_MAKE)/soc_lat$(LAT)_l2$(L2) VEXTRA="-DOOO_MEM_LAT=$(LAT) -DOOO_L2=$(L2)" sim-soc
 	python3 scripts/bench.py --sim-dir $(BUILD)/ooo/soc_lat$(LAT)_l2$(L2)/sim_soc --label "out-of-order core, multiplier of three cycles, every memory answer $(LAT) cycles later, second level: $(L2)"
+
+# Not in check (minutes of simulation, no budgets): where the
+# out-of-order core's cycles go on PROG (tb/ooo_where.vh, counters in the
+# testbench that read the core; scripts/ooo_where.py prints them as
+# shares). WHERE_V: more switches for the build, e.g. -DOOO_MEM_LAT=3.
+#   make ooo-where PROG="dhrystone coremark rvbench:qsort"
+PROG    ?= dhrystone coremark
+WHERE_V ?=
+ooo-where:
+	@# (Built afresh: the rule for the simulator does not know the include.)
+	rm -f $(BUILD)/ooo/where/sim_soc/Vtb_soc
+	$(OOO_MAKE)/where VEXTRA="-DOOO_WHERE -Itb $(WHERE_V)" sim-soc
+	python3 scripts/ooo_where.py --sim-dir $(BUILD)/ooo/where/sim_soc $(PROG)
 
 # Not in check: every deliberate bug in tests/ooo_mutants.txt, injected
 # into a copy of the out-of-order core, must make one of its checks fail.
