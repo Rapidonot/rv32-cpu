@@ -181,7 +181,8 @@ lint: $(OOO_CSR)
 	verilator --lint-only -Wall --top-module rv32_core $(OOO_RTL)
 	verilator --lint-only -Wall -GSUPERVISOR=1 --top-module rv32_core $(OOO_RTL)
 	verilator --lint-only -Wall -GSUPERVISOR=1 -DOOO_L2=1 -DOOO_MEM_LAT=9 --top-module rv32_core $(OOO_RTL)
-	verilator --lint-only -Wall -GRVC=0 -GBPRED=0 -GMUL_FAST=0 --top-module rv32_core $(OOO_RTL)
+	verilator --lint-only -Wall -GRVC=0 -GBPRED=0 -GMUL_FAST=0 -DOOO_MULP=0 --top-module rv32_core $(OOO_RTL)
+	verilator --lint-only -Wall -DOOO_MULP=1 --top-module rv32_core $(OOO_RTL)
 	@# The SoC, with the core in its default configuration. (The core is
 	@# not lint-clean yet with PMP_ENTRIES=0 or MUL_FAST=0: unused signals.)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module rv32_soc $(RTL) $(SOC)
@@ -531,8 +532,14 @@ stall-iverilog: sim-iverilog ref
 # The core's other multiplier, and no branch prediction (BPRED=0): the two
 # parameters do not interact, so one extra build tests both alternatives.
 # A separate build directory keeps the simulators apart.
+# (The out-of-order core multiplies in a pipeline of its own whatever
+# MUL_FAST says, rtl_ooo/ooo_mul.v; here and in 'norvc' it is built
+# without it, OOO_MULP=0, so that these two builds go on testing it with
+# the iterative multipliers. Its build with the single-cycle one of
+# rv32_muldiv is 'ooo-late'.)
+OOO_ITER = $(if $(filter 1,$(OOO)), -DOOO_MULP=0)
 mulslow:
-	$(MAKE) --no-print-directory BUILD=$(BUILD)/mulslow VEXTRA="-GMUL_FAST=0 -GBPRED=0" isa directed-verilator random-verilator
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/mulslow VEXTRA="-GMUL_FAST=0 -GBPRED=0$(OOO_ITER)" isa directed-verilator random-verilator
 
 # The core without the C extension (RVC=0): 16-bit encodings are illegal and
 # jumps to addresses that are 2 mod 4 trap. The tests of that behaviour only
@@ -541,7 +548,7 @@ mulslow:
 # that each of the three multipliers is in the gate once: single-cycle in
 # the default build, four bits per cycle in 'mulslow', one bit here.
 norvc:
-	$(MAKE) --no-print-directory BUILD=$(BUILD)/norvc RVC=0 VEXTRA="-GMUL_FAST=0 -GMUL_BITS=1" isa directed-verilator random-verilator
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/norvc RVC=0 VEXTRA="-GMUL_FAST=0 -GMUL_BITS=1$(OOO_ITER)" isa directed-verilator random-verilator
 
 # Roadmap X1: the out-of-order core (rtl_ooo/, docs/OOO.md) through what
 # the pipeline goes through, in build directories of its own under
@@ -589,9 +596,13 @@ ooo-rob64:
 # buffer that must be dropped, and not retire with it (the injected bug
 # o_wide_behind_dropper survives every check on the default build;
 # docs/OOO.md, "Injected bugs").
+# This build is also the one without the multiplier's pipeline and with
+# rv32_muldiv's single-cycle multiplier in its place (OOO_MULP=0 with the
+# testbench's MUL_FAST=1), which no other build of this core has since
+# the pipeline is the default (docs/OOO.md, "The multiplier").
 # (Called with OOO=1, by the above and by scripts/run_mutants.py.)
 ooo-late:
-	$(MAKE) --no-print-directory BUILD=$(BUILD)/late VEXTRA=-DOOO_EARLY=0 IVTOP=-DOOO_EARLY=0 isa isa-iverilog directed-verilator random-verilator stall-verilator
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/late VEXTRA="-DOOO_EARLY=0 -DOOO_MULP=0" IVTOP="-DOOO_EARLY=0 -DOOO_MULP=0" isa isa-iverilog directed-verilator random-verilator stall-verilator
 
 # The memory model (rtl_ooo/ooo_memlat.v; docs/OOO.md, "A memory with a
 # latency"). First the model by itself, on both simulators: that it hands
@@ -645,13 +656,15 @@ ooo-l2:
 
 # (Called with OOO=1, by the above.)
 ooo-bench: sim-soc
-	python3 scripts/bench.py --config ooo --label "out-of-order core, iterative multiplier"
-	$(MAKE) --no-print-directory BUILD=$(BUILD)/soc_mulfast VEXTRA=-GMUL_FAST=1 sim-soc
-	python3 scripts/bench.py --config ooo-fast --sim-dir $(BUILD)/soc_mulfast/sim_soc --label "out-of-order core, single-cycle multiplier"
+	python3 scripts/bench.py --config ooo --label "out-of-order core, multiplier of three cycles"
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/soc_mulfast VEXTRA="-GMUL_FAST=1 -DOOO_MULP=0" sim-soc
+	python3 scripts/bench.py --config ooo-fast --sim-dir $(BUILD)/soc_mulfast/sim_soc --label "out-of-order core, single-cycle multiplier (OOO_MULP=0)"
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/soc_muliter VEXTRA=-DOOO_MULP=0 sim-soc
+	python3 scripts/bench.py --config ooo-iter --sim-dir $(BUILD)/soc_muliter/sim_soc --label "out-of-order core, iterative multiplier (OOO_MULP=0)"
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/soc_lat3 VEXTRA=-DOOO_MEM_LAT=3 sim-soc
-	python3 scripts/bench.py --config ooo-lat3 --sim-dir $(BUILD)/soc_lat3/sim_soc --label "out-of-order core, iterative multiplier, every memory answer 3 cycles later"
+	python3 scripts/bench.py --config ooo-lat3 --sim-dir $(BUILD)/soc_lat3/sim_soc --label "out-of-order core, multiplier of three cycles, every memory answer 3 cycles later"
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/soc_l2 VEXTRA="-DOOO_MEM_LAT=29 -DOOO_L2=1" sim-soc
-	python3 scripts/bench.py --config ooo-l2 --sim-dir $(BUILD)/soc_l2/sim_soc --label "out-of-order core, iterative multiplier, memory answers after 30 cycles, the second level after 4"
+	python3 scripts/bench.py --config ooo-l2 --sim-dir $(BUILD)/soc_l2/sim_soc --label "out-of-order core, multiplier of three cycles, memory answers after 30 cycles, the second level after 4"
 
 # Not in check (minutes of simulation): the benchmarks with the memory
 # model at another latency, LAT cycles added to every answer. No budgets:
@@ -662,7 +675,7 @@ LAT ?= 29
 L2  ?= 0
 ooo-bench-lat:
 	$(OOO_MAKE)/soc_lat$(LAT)_l2$(L2) VEXTRA="-DOOO_MEM_LAT=$(LAT) -DOOO_L2=$(L2)" sim-soc
-	python3 scripts/bench.py --sim-dir $(BUILD)/ooo/soc_lat$(LAT)_l2$(L2)/sim_soc --label "out-of-order core, iterative multiplier, every memory answer $(LAT) cycles later, second level: $(L2)"
+	python3 scripts/bench.py --sim-dir $(BUILD)/ooo/soc_lat$(LAT)_l2$(L2)/sim_soc --label "out-of-order core, multiplier of three cycles, every memory answer $(LAT) cycles later, second level: $(L2)"
 
 # Not in check: every deliberate bug in tests/ooo_mutants.txt, injected
 # into a copy of the out-of-order core, must make one of its checks fail.

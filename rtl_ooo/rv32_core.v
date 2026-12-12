@@ -20,7 +20,8 @@
 //   execute   out of the issue queue, oldest ready first of its kind:
 //               - ALU, branches and jumps: one cycle; 1 + MORE_ALUS
 //                 ALUs, the first of which does the branches and jumps
-//               - multiply and divide: rv32_muldiv, one at a time
+//               - divide: rv32_muldiv, one at a time; multiply: ooo_mul, a
+//                 pipeline (OOO_MULP; 0: rv32_muldiv for both)
 //               - loads: speculatively, if the address is in the TLB, is
 //                 allowed, and lies where reading has no side effect
 //                 (SPEC_BASE/SPEC_MASK): from an older store still in the
@@ -186,6 +187,13 @@
 `ifndef OOO_BTB_BITS
 `define OOO_BTB_BITS 10
 `endif
+// The multiplier (rtl_ooo/ooo_mul.v; docs/OOO.md, "The multiplier"): n > 0:
+// multiplications go through a pipeline of n cycles that takes a new one
+// every cycle, whatever MUL_FAST and MUL_BITS say; divisions stay with
+// rv32_muldiv. 0: both in rv32_muldiv, one at a time, as in X1.
+`ifndef OOO_MULP
+`define OOO_MULP 3
+`endif
 
 module rv32_core #(
     parameter [31:0] RESET_PC = 32'h8000_0000,
@@ -250,6 +258,7 @@ module rv32_core #(
     parameter        PAST_NT = `OOO_PAST_NT,
     parameter        BTB = `OOO_BTB,
     parameter        BTB_BITS = `OOO_BTB_BITS,
+    parameter        MULP = `OOO_MULP,
     parameter        GH = 64,
     // Where a load may be made before it is known to retire: physical
     // addresses a with (a & SPEC_MASK) == SPEC_BASE. That must be memory:
@@ -1038,24 +1047,24 @@ module rv32_core #(
     reg [PB-1:0]      q_p2  [0:IQ_SIZE-1];
     reg [1:0]         q_k   [0:IQ_SIZE-1];
 
-    // Results written to physical registers in this cycle (up to six),
+    // Results written to physical registers in this cycle (up to seven),
     // which is also what wakes waiting entries up.
-    wire          w_alu, w_md, w_ld, w_hd;
-    wire [PB-1:0] w_alu_p, w_md_p, w_ld_p, w_hd_p;
-    wire [31:0]   w_alu_v, w_md_v, w_ld_v, w_hd_v;
+    wire          w_alu, w_md, w_ld, w_hd, w_mp;
+    wire [PB-1:0] w_alu_p, w_md_p, w_ld_p, w_hd_p, w_mp_p;
+    wire [31:0]   w_alu_v, w_md_v, w_ld_v, w_hd_v, w_mp_v;
     wire [1:0]      w_x;                // the other ALUs'
     wire [2*PB-1:0] w_x_p;
     wire [63:0]     w_x_v;
     function woken;
         input [PB-1:0] p;
-        input          a, b, c, d;
-        input [PB-1:0] pa, pb, pc, pd;
+        input          a, b, c, d, e;
+        input [PB-1:0] pa, pb, pc, pd, pe;
         input [1:0]      x;
         input [2*PB-1:0] px;
-        woken = (a && pa == p) || (b && pb == p) || (c && pc == p) || (d && pd == p) ||
+        woken = (a && pa == p) || (b && pb == p) || (c && pc == p) || (d && pd == p) || (e && pe == p) ||
                 (x[0] && px[PB-1:0] == p) || (x[1] && px[2*PB-1:PB] == p);
     endfunction
-    `define WOKEN(p) woken(p, w_alu, w_md, w_ld, w_hd, w_alu_p, w_md_p, w_ld_p, w_hd_p, w_x, w_x_p)
+    `define WOKEN(p) woken(p, w_alu, w_md, w_ld, w_hd, w_mp, w_alu_p, w_md_p, w_ld_p, w_hd_p, w_mp_p, w_x, w_x_p)
 
     // Selection: the oldest ready entry of each kind. Of the ALU's kind,
     // the first ALU takes the oldest branch or jump that is ready (the
@@ -1079,12 +1088,19 @@ module rv32_core #(
     reg [QB:0] sel_sd_t;
     reg [QB:0] sel_alu_t;
     reg [QB:0] sel_md_t;
+    // The oldest ready multiplication, when the multiplier is the pipeline
+    // (then sel_md is the oldest ready division).
+    reg               sel_mp_v;
+    reg [QB:0]        sel_mp;
+    reg sel_mp_v_t;
+    reg [QB:0] sel_mp_t;
     reg [QB:0] sel_mem_t;
     reg [1:0] sel_x_v_t;
     reg [2*QB+1:0] sel_x_t;
     always @* begin
         sel_md_v_t = 1'b0; sel_mem_v_t = 1'b0; sel_ctl_v = 1'b0;
         sel_sd_v_t = 1'b0; sel_sd_t = {(QB+1){1'b0}};
+        sel_mp_v_t = 1'b0; sel_mp_t = {(QB+1){1'b0}};
         sel_md_t = {(QB+1){1'b0}}; sel_mem_t = {(QB+1){1'b0}}; sel_alu_t = {(QB+1){1'b0}};
         for (i = IQ_SIZE - 1; i >= 0; i = i - 1) begin
             if (q_v[i] && q_r1[i] && q_r2[i]) begin
@@ -1092,7 +1108,8 @@ module rv32_core #(
                     sel_ctl_v = 1'b1;
                     sel_alu_t   = i[QB:0];
                 end
-                if (q_k[i] == K_MD)  begin sel_md_v_t  = 1'b1; sel_md_t  = i[QB:0]; end
+                if (q_k[i] == K_MD && (MULP == 0 || r_f3[q_rob[i]][2])) begin sel_md_v_t  = 1'b1; sel_md_t  = i[QB:0]; end
+                if (q_k[i] == K_MD && MULP != 0 && !r_f3[q_rob[i]][2])  begin sel_mp_v_t  = 1'b1; sel_mp_t  = i[QB:0]; end
                 if (q_k[i] == K_LOAD && !q_pk[i]) begin sel_mem_v_t = 1'b1; sel_mem_t = i[QB:0]; end
                 if (q_k[i] == K_STORE && q_ad[i]) begin sel_sd_v_t = 1'b1; sel_sd_t = i[QB:0]; end
             end
@@ -1123,6 +1140,8 @@ module rv32_core #(
         sel_mem = sel_mem_t;
         sel_sd_v = sel_sd_v_t;
         sel_sd = sel_sd_t;
+        sel_mp_v = sel_mp_v_t;
+        sel_mp = sel_mp_t;
         sel_x_v = sel_x_v_t;
         sel_x = sel_x_t;
     end
@@ -1238,6 +1257,41 @@ module rv32_core #(
     assign w_md   = md_finish && !flush && r_rdw[md_rob];
     assign w_md_p = r_preg[md_rob];
     assign w_md_v = md_result;
+
+    // =================================================================
+    // Execute: multiply, a new one every cycle (MULP != 0)
+    // =================================================================
+    // Nothing holds a multiplication back: the pipeline always takes it.
+    wire [RB-1:0] mp_in_rob = q_rob[sel_mp[QB-1:0]];
+    wire          go_mp     = sel_mp_v;
+    wire          mp_done;
+    wire [RB-1:0] mp_rob;
+    generate
+        if (MULP != 0) begin : g_mulp
+            ooo_mul #(.STAGES(MULP), .RB(RB)) mul (
+                .clk       (clk),
+                .rst       (rst),
+                .start     (go_mp && !(early && younger(mp_in_rob, head, a_age))),
+                .start_rob (mp_in_rob),
+                .funct3    (r_f3[mp_in_rob][1:0]),
+                .a         (prf[q_p1[sel_mp[QB-1:0]]]),
+                .b         (prf[q_p2[sel_mp[QB-1:0]]]),
+                .flush     (flush),
+                .kill      (early),
+                .head      (head),
+                .age       (a_age),
+                .done      (mp_done),
+                .done_rob  (mp_rob),
+                .result    (w_mp_v)
+            );
+        end else begin : g_no_mulp
+            assign mp_done = 1'b0;
+            assign mp_rob  = {RB{1'b0}};
+            assign w_mp_v  = 32'd0;
+        end
+    endgenerate
+    assign w_mp   = mp_done && !flush && r_rdw[mp_rob];
+    assign w_mp_p = r_preg[mp_rob];
 
     // =================================================================
     // The data bus: one request at a time, from three places.
@@ -2215,6 +2269,7 @@ module rv32_core #(
         if (w_x[0]) prf[w_x_p[PB-1:0]]    <= w_x_v[31:0];
         if (w_x[1]) prf[w_x_p[2*PB-1:PB]] <= w_x_v[63:32];
         if (w_md)  prf[w_md_p]  <= w_md_v;
+        if (w_mp)  prf[w_mp_p]  <= w_mp_v;
         if (w_ld)  prf[w_ld_p]  <= w_ld_v;
         if (w_hd)  prf[w_hd_p]  <= w_hd_v;
 
@@ -2398,6 +2453,7 @@ module rv32_core #(
             if (sel_x_v[0]) r_done[x_rob2[RB-1:0]]    <= 1'b1;
             if (sel_x_v[1]) r_done[x_rob2[2*RB-1:RB]] <= 1'b1;
             if (w_md)  prf_rdy[w_md_p]  <= 1'b1;
+            if (w_mp)  prf_rdy[w_mp_p]  <= 1'b1;
             if (w_ld)  prf_rdy[w_ld_p]  <= 1'b1;
             if (w_hd)  prf_rdy[w_hd_p]  <= 1'b1;
 
@@ -2428,6 +2484,8 @@ module rv32_core #(
             end
             if (md_cancel)
                 md_busy <= 1'b0;
+            if (mp_done)
+                r_done[mp_rob] <= 1'b1;
 
             // ---------------- loads and stores out of the issue queue
             if (m_store) begin
@@ -2491,7 +2549,7 @@ module rv32_core #(
             for (i = 0; i < IQ_SIZE; i = i + 1) begin
                 keep = 1'b0;
                 if (q_v[i])
-                keep = !(go_alu && sel_alu == i[QB:0]) && !(go_md && sel_md == i[QB:0]) &&
+                keep = !(go_alu && sel_alu == i[QB:0]) && !(go_md && sel_md == i[QB:0]) && !(go_mp && sel_mp == i[QB:0]) &&
                        !(sel_x_v[0] && sel_x[QB:0] == i[QB:0]) && !(sel_x_v[1] && sel_x[2*QB+1:QB+1] == i[QB:0]) &&
                        !(go_mem && !(m_fwd && !m_fwd_go) && sel_mem == i[QB:0]) &&
                        !(sel_sd_v && sel_sd == i[QB:0]) &&
@@ -2782,7 +2840,7 @@ module rv32_core #(
     // Nothing here reads these (they are for testbenches, or parts of
     // values that are only partly used).
     /* verilator lint_off UNUSEDSIGNAL */
-    wire unused = &{1'b0, irq_any, dbus_req_spec, dbus_req_sb, wb_spec, wb_sb, x_go[0], sel_x[QB], sel_x[2*QB+1], sel_alu[QB], sel_md[QB], sel_mem[QB],
+    wire unused = &{1'b0, irq_any, dbus_req_spec, dbus_req_sb, wb_spec, wb_sb, x_go[0], sel_x[QB], sel_x[2*QB+1], sel_alu[QB], sel_md[QB], sel_mp[QB], mp_in_rob, sel_mem[QB],
                     a_rs1_imm[0], ptw_fire, ptw_rsp,
                     dispatch, id_pc, if_valid, bp_u_valid, bp_u_taken, bp_u_ind, bp_u_pc, bp_u_target, bp_known, bp_taken, 1'b0};
     /* verilator lint_on UNUSEDSIGNAL */

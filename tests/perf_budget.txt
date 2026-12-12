@@ -6,8 +6,9 @@
 #         small-c  the same, programs compiled to compressed code (rv32imac)
 #         fast     single-cycle multiplier (MUL_FAST=1), rv32im code
 #         fast-c   the same with compressed code
-#         ooo      the out-of-order core (rtl_ooo/, 'make ooo'), iterative multiplier, rv32im code
-#         ooo-fast the same with the single-cycle multiplier
+#         ooo      the out-of-order core (rtl_ooo/, 'make ooo'), its multiplier of three cycles (OOO_MULP=3), rv32im code
+#         ooo-fast the same without that multiplier (OOO_MULP=0) and with the single-cycle one
+#         ooo-iter the same without it and with the iterative one (what `ooo` was until the twenty-sixth run)
 #         ooo-lat3 as ooo, with every memory answer three cycles later (the memory model)
 #         ooo-l2   as ooo, with memory answering after 30 cycles and the second-level cache (4 cycles)
 # cycles: Dhrystone: the 500 timed runs; CoreMark: its "Total ticks" (100
@@ -75,8 +76,8 @@ fast-c   memcpy         20453   # measured 20052
 fast-c   spmv          875362   # measured 858199 with word-aligned jump targets; budget kept from before
 
 # The out-of-order core (roadmap X1), fourteenth run.
-ooo      dhrystone      90148   # measured 88381
-ooo      coremark    17870140   # measured 17519745
+ooo      dhrystone       88632   # measured 86894 with the multiplier of three cycles (twenty-sixth run)
+ooo      coremark     13726042   # measured 13456903 with the multiplier of three cycles (twenty-sixth run)
 ooo      median           2530   # measured 2480
 ooo      multiply         8368   # measured 8203
 ooo      qsort           72452   # measured 71031
@@ -84,9 +85,9 @@ ooo      rsort          67606   # measured 66281
 ooo      towers          2901   # measured 2844
 ooo      vvadd           1069   # measured 1049
 ooo      memcpy           9085   # measured 8907
-ooo      spmv           513442   # measured 503374
+ooo      spmv           295767   # measured 289967 with the multiplier of three cycles (twenty-sixth run)
 ooo      calls         176625   # measured 173161
-ooo      returns        163023   # measured 162211; +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it
+ooo      returns        122506   # measured 121896 with the multiplier of three cycles (twenty-sixth run); +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it
 
 ooo-fast dhrystone      88112   # measured 86385
 ooo-fast coremark    13625991   # measured 13358814
@@ -104,8 +105,8 @@ ooo-fast returns        116226   # measured 113948
 # The out-of-order core with the memory model at 3: every answer on both
 # buses three cycles later than the SoC's memory gives it (rtl_ooo/ooo_memlat.v;
 # docs/OOO.md, "A memory with a latency"). Nineteenth run.
-ooo-lat3 dhrystone      90264   # measured 88495
-ooo-lat3 coremark    17870527   # measured 17520124
+ooo-lat3 dhrystone       88747   # measured 87006 with the multiplier of three cycles (twenty-sixth run)
+ooo-lat3 coremark     13726429   # measured 13457283 with the multiplier of three cycles (twenty-sixth run)
 ooo-lat3 median           2559   # measured 2508
 ooo-lat3 multiply         8389   # measured 8224
 ooo-lat3 qsort           72554   # measured 71131
@@ -113,14 +114,14 @@ ooo-lat3 rsort           69069   # measured 67715
 ooo-lat3 towers          3004   # measured 2946
 ooo-lat3 vvadd            1118   # measured 1097
 ooo-lat3 memcpy           9117   # measured 8939
-ooo-lat3 spmv           517505   # measured 507357
+ooo-lat3 spmv           299825   # measured 293946 with the multiplier of three cycles (twenty-sixth run)
 ooo-lat3 calls         176644   # measured 173180
-ooo-lat3 returns        163054   # measured 162242; +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it
+ooo-lat3 returns        122530   # measured 121920 with the multiplier of three cycles (twenty-sixth run); +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it
 
 # The out-of-order core behind its second-level cache (OOO_L2=1), memory
 # answering after thirty cycles (OOO_MEM_LAT=29); twenty-fourth run.
-ooo-l2   dhrystone       91886   # measured 90085
-ooo-l2   coremark     17880084   # measured 17529494
+ooo-l2   dhrystone       90383   # measured 88610 with the multiplier of three cycles (twenty-sixth run)
+ooo-l2   coremark     13736158   # measured 13466821 with the multiplier of three cycles (twenty-sixth run)
 ooo-l2   median           3535   # measured 3466
 ooo-l2   multiply         8645   # measured 8475
 ooo-l2   qsort           75208   # measured 73733
@@ -128,6 +129,22 @@ ooo-l2   rsort           92996   # measured 92534; +0.5%, not 2: without the sec
 ooo-l2   towers           4685   # measured 4594
 ooo-l2   vvadd            2373   # measured 2327
 ooo-l2   memcpy          21810   # measured 21383
-ooo-l2   spmv           556058   # measured 545154
+ooo-l2   spmv           338501   # measured 331863 with the multiplier of three cycles (twenty-sixth run)
 ooo-l2   calls          177206   # measured 173731
-ooo-l2   returns        165913   # measured 162659
+ooo-l2   returns        124779   # measured 122332 with the multiplier of three cycles (twenty-sixth run)
+
+# The out-of-order core without its own multiplier (OOO_MULP=0), with the
+# SoC's iterative one, one multiplication or division at a time: the
+# budgets `ooo` had before the twenty-sixth run, unchanged.
+ooo-iter dhrystone      90148   # measured 88381
+ooo-iter coremark    17870140   # measured 17519745
+ooo-iter median           2530   # measured 2480
+ooo-iter multiply         8368   # measured 8203
+ooo-iter qsort           72452   # measured 71031
+ooo-iter rsort          67606   # measured 66281
+ooo-iter towers          2901   # measured 2844
+ooo-iter vvadd           1069   # measured 1049
+ooo-iter memcpy           9085   # measured 8907
+ooo-iter spmv           513442   # measured 503374
+ooo-iter calls         176625   # measured 173161
+ooo-iter returns        163023   # measured 162211; +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it
