@@ -93,20 +93,24 @@
 `ifndef OOO_DCACHE
 `define OOO_DCACHE 1
 `endif
-// Reorder buffer entries, as a power of two. With 6 the buffer holds as
-// many instructions as there are physical registers, and the free list
-// can run out before the buffer is full: `make ooo` has such a build, for
-// the checks that never bind with the default sizes.
-// Physical registers, as a power of two (64 at least), and issue queue
-// entries (a power of two).
+// Reorder buffer entries, as a power of two (64 since the thirty-first
+// run: docs/OOO.md, "A larger window").
+// Physical registers, as a power of two (64 or 128: the reset loops are
+// written for Verilator up to 128), and issue queue entries (a power of
+// two). With 64 registers and a buffer of 64 the buffer holds as many
+// instructions as there are registers, and the free list can run out
+// before the buffer is full: `make ooo` has such a build (ooo-rob64), for
+// the checks that never bind with the default sizes, and one with the
+// sizes of before (ooo-small: 32, 64, 16), where the buffer and the queue
+// are full far more often.
 `ifndef OOO_PREG_BITS
-`define OOO_PREG_BITS 6
+`define OOO_PREG_BITS 7
 `endif
 `ifndef OOO_IQ_SIZE
-`define OOO_IQ_SIZE 16
+`define OOO_IQ_SIZE 32
 `endif
 `ifndef OOO_ROB_BITS
-`define OOO_ROB_BITS 5
+`define OOO_ROB_BITS 6
 `endif
 // 1: a mispredicted branch or jump is acted on when it executes; 0: only
 // when it retires (the mechanism that traps and the instructions done at
@@ -136,14 +140,17 @@
 `ifndef OOO_DC_REFILL
 `define OOO_DC_REFILL 1
 `endif
-// How many lines may be on their way at a time (1 to 4), and 1: a store
-// whose address is known and whose line the cache has nothing of has
-// the line fetched (docs/OOO.md, "Several refills at a time").
+// How many lines may be on their way at a time (1 to 4), and whether a
+// store whose address is known and whose line the cache has nothing of
+// has it fetched (docs/OOO.md, "Several refills at a time"): 0 no, 1 the
+// whole line, 2 the store's own word only (the default since the
+// thirty-first run: one word shows the line is memory, which is all the
+// store needs to go into the store buffer; "A larger window").
 `ifndef OOO_DC_FILLS
 `define OOO_DC_FILLS 4
 `endif
 `ifndef OOO_DC_STFILL
-`define OOO_DC_STFILL 1
+`define OOO_DC_STFILL 2
 `endif
 // 1: a stride prefetcher starts refills ahead of loads and stores that
 // walk through memory in equal steps (docs/OOO.md, "The prefetcher");
@@ -2042,8 +2049,9 @@ module rv32_core #(
     //  - for a load that misses while another load's read is on the bus:
     //    the whole line, its own word first, and the load is set aside;
     //  - for a store whose address is taken and whose line the cache has
-    //    nothing of: the whole line, so that the store finds it there
-    //    when it retires and can go into the store buffer.
+    //    nothing of: its own word (the whole line with DC_STFILL == 1),
+    //    so that the store finds the line there when it retires and can
+    //    go into the store buffer.
     wire          rf_ok    = (DC_REFILL != 0) && (DCACHE != 0) && rf_free && !rf_dhas;
     wire          rf_start_ld, rf_start_all, rf_start_st;
     wire          rf_start = rf_start_ld || rf_start_all || rf_start_st;
@@ -2145,6 +2153,10 @@ module rv32_core #(
     assign rf_start_all = rf_ok && m_miss && !rf_coming && ld_state != LD_IDLE;
     assign rf_start_st  = rf_ok && (DC_STFILL != 0) && (SB != 0) && m_store && m_easy && dc_lwv == 8'd0;
     // Set aside: its word is on its way, or has just been asked for.
+    // For a store, its own word only (DC_STFILL == 2), unless that word
+    // is being written in this very cycle and is not wanted: then what
+    // is wanted of the line, as with 1.
+    wire rf_st_one = (DC_STFILL == 2) && rf_start_st && rf_want[d_pword[2:0]];
     wire m_park   = m_miss && (rf_coming || rf_start_all) && !rf_wake;
     wire m_store  = m_turn && !m_is_ld;                             // its address is taken
     wire m_store_d = m_store && q_r2[sel_mem[QB-1:0]];              // ... and its data with it
@@ -2607,8 +2619,14 @@ module rv32_core #(
                 rat[i]  <= i[PB-1:0];
                 crat[i] <= i[PB-1:0];
             end
-            for (i = 0; i < NP; i = i + 1)
-                fl[i] <= i[PB-1:0] + {{(PB-6){1'b0}}, 6'd32};     // the first NP - 32 slots are what is free
+            // (Two halves in one loop, here and for prf below: Verilator
+            // unrolls a loop of nonblocking array writes only up to 64
+            // turns and refuses it otherwise, which 128 registers met.)
+            for (i = 0; i < NP/2; i = i + 1) begin
+                // the first NP - 32 slots are what is free
+                fl[i]        <= i[PB-1:0] + {{(PB-6){1'b0}}, 6'd32};
+                fl[i + NP/2] <= i[PB-1:0] + {{(PB-6){1'b0}}, 6'd32} + {1'b1, {(PB-1){1'b0}}};
+            end
             fl_head  <= {(PB+1){1'b0}};
             fl_chead <= {(PB+1){1'b0}};
             fl_tail  <= NP[PB:0] - {{(PB-6){1'b0}}, 7'd32};
@@ -2617,8 +2635,10 @@ module rv32_core #(
             // register nothing has written yet, before the trap that would
             // have written it is taken, and what it then does must not
             // depend on what the simulator puts in an unwritten register.
-            for (i = 0; i < NP; i = i + 1)
-                prf[i] <= 32'd0;
+            for (i = 0; i < NP/2; i = i + 1) begin
+                prf[i]        <= 32'd0;
+                prf[i + NP/2] <= 32'd0;
+            end
             q_v      <= {IQ_SIZE{1'b0}};
             iq_n     <= {(QB+1){1'b0}};
             halt     <= 1'b0;
@@ -2693,8 +2713,8 @@ module rv32_core #(
                 if (rf_start && rf_new == i[1:0]) begin
                     rf_line[i]  <= d_pword[29:3];
                     rf_base[i]  <= d_pword[2:0];
-                    rf_todo[i]  <= rf_start_ld ? rf_want & ~(8'd1 << d_pword[2:0]) : rf_want;
-                    rf_keep[i]  <= rf_start_ld ? rf_want & ~(8'd1 << d_pword[2:0]) : rf_want;
+                    rf_todo[i]  <= rf_start_ld ? rf_want & ~(8'd1 << d_pword[2:0]) : rf_st_one ? (8'd1 << d_pword[2:0]) : rf_want;
+                    rf_keep[i]  <= rf_start_ld ? rf_want & ~(8'd1 << d_pword[2:0]) : rf_st_one ? (8'd1 << d_pword[2:0]) : rf_want;
                     rf_fresh[i] <= 1'b1;
                     rf_st[i]    <= rf_start_st;
                 end else if (rf_start_pf && rf_new == i[1:0]) begin

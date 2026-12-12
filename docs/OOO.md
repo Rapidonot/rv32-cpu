@@ -31,7 +31,7 @@ between, instructions execute as their operands arrive.
 | | |
 |---|---|
 | front end | `ooo_fetch.v`: an instruction cache read four words a cycle, a buffer of 16-bit parcels, up to four instructions cut from its head a cycle ("The front end" below). The translation of the fetch address and `rv32_decode` are the pipeline's, the decoder four times. Prediction at decode by `ooo_bpred.v`, a return stack and, where those know nothing, the pipeline's static rule ("Branch prediction") |
-| rename | up to four a cycle ("Renaming several"): 32 registers onto 64 physical ones (`rat`, a free list that is a ring); an entry in the reorder buffer (`rob`, 32); for most instructions an entry in the issue queue (16, kept in order of age) |
+| rename | up to four a cycle ("Renaming several"): 32 registers onto 128 physical ones (`rat`, a free list that is a ring); an entry in the reorder buffer (`rob`, 64); for most instructions an entry in the issue queue (32, kept in order of age); the sizes are of the thirty-first run, "A larger window" |
 | execute | out of the issue queue, the oldest ready entries of each kind: three ALUs, the first of which also does branches and jumps and takes the oldest of those that is ready; multiply and divide in `rv32_muldiv`, one at a time; loads and stores one a cycle: a load takes its word from an older store in the buffer, else from the data cache, else from the bus ("The data cache"); stores are written when they retire |
 | retire | at the head of the reorder buffer, in order, up to four a cycle ("Retiring several"); the retire port (`rvfi_*`) one cycle later, as in the pipeline, and the other three in `wbx_*` |
 
@@ -96,7 +96,7 @@ Two mechanisms.
   and the fetch restarts at the real target in the same cycle. With
   `EARLY=0` the branch waits for retirement and uses the first mechanism.
 
-The undo is a loop over all 32 entries in one cycle. In hardware that is
+The undo is a loop over all 64 entries in one cycle. In hardware that is
 a long chain of multiplexers; whether it meets any clock has not been
 looked at.
 
@@ -499,7 +499,10 @@ at a time and only behind a load's own read:
   or a write gives a word up. (Before, a load that could not go kept
   the port: nothing behind it reached the cache or the bus.)
 - **A store's line is fetched when its address is known**
-  (`OOO_DC_STFILL`, 1), if the cache has nothing of the line: by the
+  (`OOO_DC_STFILL`; the whole line with 1, which is what this
+  paragraph describes; since the thirty-first run the default is 2,
+  the store's own word only: "A larger window"), if the cache has
+  nothing of the line: by the
   time the store retires a word of the line is there, which is what
   lets it go into the store buffer instead of waiting at the head for
   its write to be answered. A store at the head whose line is on its
@@ -1551,6 +1554,115 @@ wait states exercise it too. Injected bugs (`st2_*`): "Injected bugs".
 - A second write port on the data cache and a second place in the
   store buffer in one cycle: nothing is known about what that does to
   this core's clock.
+
+## A larger window
+
+*(Thirty-first run. `OOO_ROB_BITS` 6, `OOO_PREG_BITS` 7, `OOO_IQ_SIZE`
+32, `OOO_DC_STFILL` 2; the core as it was: `-DOOO_ROB_BITS=5
+-DOOO_PREG_BITS=6 -DOOO_IQ_SIZE=16 -DOOO_DC_STFILL=1`, which is `make
+ooo-small`.)*
+
+The reorder buffer has 64 entries (32 before), there are 128 physical
+registers (64) and the issue queue has 32 entries (16). The thirtieth
+run measured that the window had become short for Dhrystone once two
+loads and two stores a cycle were there. Nothing in the logic changed
+for it but the two reset loops over the physical registers, written in
+halves: Verilator 5.020 unrolls a loop of nonblocking writes to an
+array up to 64 turns and refuses it beyond (`BLKLOOPINIT`). 128 is the
+most that form allows; a reorder buffer of 128 does not build for the
+same reason at another loop, and was not pursued.
+
+**What the larger window alone did** (`make ooo-where`, cycles of the
+timed region, the SoC's memory): Dhrystone 77,940 to 74,989, CoreMark
+12,790,642 to 12,737,220, `spmv` 284,378 to 269,214, `rsort` 49,890 to
+49,254, `memcpy` 8,735 to 8,687; `towers` 1,903 to 1,922 (worse).
+**And with every memory answer three cycles later `memcpy` went from
+8,726 to 9,187, 5.3% worse**, and behind the second level from 19,727
+to 20,459. The reorder buffer does it, not the registers or the queue
+(a buffer of 32 with 128 registers: 8,726; a buffer of 64 with 64
+registers and a queue of 16: 9,038).
+
+**Why, and what was changed.** `memcpy` keeps the data bus busy: it
+carried a request in 97.5% of the cycles either way. Counted over the
+timed region at four cycles (counters put into `tb/ooo_where.vh` for
+the measurement and taken out again):
+
+| | buffer of 32 | buffer of 64 |
+|---|---|---|
+| writes on the bus | 4,003 | 4,003 |
+| reads on the bus | 4,570 | 4,959 |
+| refills begun by the prefetcher | 954 | 823 |
+| ... behind a load's own read | 40 | 80 |
+| ... for a store whose line the cache has nothing of | 9 | 100 |
+| cycles with no fill buffer free | 109 | 1,372 |
+| cycles a store at the head waited for a word of its line | 531 | 811 |
+
+The same 1,003 lines either way, and 389 more reads. With twice as
+many loads under way the four fill buffers are busy; the prefetcher
+needs two free to start and falls behind on the stream of stores; a
+store then reaches the memory port with nothing of its line in the
+cache and has the line fetched itself, and that was **the whole line,
+eight reads** of words about to be overwritten, where the prefetcher
+ahead of a store fetches one word. A longer reach for the prefetcher
+(`-DOOO_DC_PF_SHIFT=5`) made it worse (`memcpy` 9,548 at four cycles,
+9,198 on the SoC's memory).
+
+So a store whose line the cache has nothing of now has **its own word
+fetched and no more** (`OOO_DC_STFILL=2`, `rf_st_one`; 1: the whole
+line, as before; 0: nothing): one word shows that the line is memory
+that answers, which is all the store needs to go into the store buffer
+when it retires. If that word is being written in the same cycle (and
+so is not among the words wanted), what is wanted of the line is
+fetched as before.
+
+**What both gained** (`make ooo-bench`; cycles, before to after):
+
+| | SoC's memory | every answer three cycles later | 30 cycles, behind the second level |
+|---|---|---|---|
+| Dhrystone, whole timed region | 77,958 to **75,007** (3.650 to **3.794** DMIPS/MHz) | 78,079 to **75,137** | 81,805 to **77,024** |
+| CoreMark, 100 iterations | 12,790,642 to **12,737,220** (7.818 to **7.851** per MHz) | 12,792,104 to **12,738,698** | 12,814,570 to **12,761,023** |
+| `spmv` | 284,378 to **269,193** | 286,303 to **270,702** | 323,914 to **299,192** |
+| `rsort` | 49,890 to **48,183** | 51,281 to **48,844** | 84,458 to **80,319** |
+| `memcpy` | 8,735 to **8,648** | 8,707 to **8,735** | 19,727 to **18,797** |
+| `median` | 2,237 to 2,237 | 2,268 to 2,268 | 3,314 to **2,667** |
+| `vvadd` | 1,003 to **972** | 1,067 to **989** | 2,301 to **2,195** |
+| `towers` | 1,903 to **1,921** | 2,008 to **2,030** | 4,573 to **4,536** |
+| `calls` | 172,349 to **165,716** | 172,369 to **165,738** | 172,920 to **166,304** |
+
+Dhrystone takes 3.8% fewer cycles on the SoC's memory and 5.8% behind
+the second level; `spmv` 5.3% and 7.6%; `calls` 3.8%; `median` behind
+the second level 19.5%. **Worse:** `towers` by 0.9% on the SoC's memory
+(18 cycles) and 1.1% at four cycles (22); `memcpy` at four cycles by
+0.3% against the thirtieth run's budgeted figure (8,707 to 8,735; that
+run's own measurement was 8,726); `qsort` by 2 cycles of 66,948 and
+`multiply` on the single-cycle multiplier by 6 of 8,196, as before.
+(The "before" column is `tests/perf_budget.txt`'s comments as the
+thirtieth run left them.)
+
+**The size was not measured** ("Size" below is still the core of X1).
+The reorder buffer's fields, the physical registers and the issue queue
+are flip-flops and loops over all entries: twice the entries is about
+twice that logic. That is said, not counted.
+
+**Tests.** No program can tell the sizes apart but by cycles, so:
+45 budgets lowered to the new figures + 2% (none raised); `make
+ooo-rob64` now also says 64 physical registers, so it is still the
+build where the free list can run out before the buffer is full
+(`o_group_no_free_check`); `make ooo-small` is new in `make ooo`: the
+core as it was (the sizes of before and a store's whole line), through
+the official tests on both simulators and the directed and random
+programs with and without wait states, so that a full buffer and a
+full queue, far rarer now, stay in the gate. One injected bug,
+`stf_whole_line`: only the budgets can tell (`memcpy` at four cycles
+is 9,187 with it, the budget 8,881). Two more were thought of and not
+written, because no program can tell them from the design: the one
+word being another word of the line (any word shows the line is
+memory), and the one word fetched although it is being written in that
+cycle (it needs a store retiring by the old way into a line the cache
+has nothing of in the cycle another store to the same word has its
+address taken, and a fill buffer free then that was not free when the
+first store's address was taken; I could not write a program that
+meets it).
 
 ## Renaming several
 
