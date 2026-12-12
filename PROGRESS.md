@@ -4,6 +4,149 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-12 - thirty-first scheduled run: the second store a cycle went through the whole gate and is merged into `claude/dev` (every target passed; two pieces only at the second attempt, both through my own doing, neither a fault of the design); a larger window (reorder buffer 64, 128 physical registers, issue queue 32) and a store's one word fetched instead of its line: Dhrystone 3.650 DMIPS/MHz to 3.794, **on the branch `claude/wip-ooo-window`, NOT merged: it has not been through the gate**
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
+done.** `REQUESTS.md` is empty (nothing was in it). **Nothing has been
+on a board or a monitor.** `claude/dev` is the thirtieth run's tree
+plus the second store a cycle (`OOO_ST2`), this entry and the README's
+status block.
+
+Read these first:
+
+**1. `claude/wip-ooo-st2` is merged into `claude/dev`** (commit
+`a9f8cf2`, a merge commit made locally on this run's lock and pushed
+as a fast forward once the gate was through). What it is: the
+thirtieth run's entry below, item 3, and `docs/OOO.md`, "A second
+store a cycle". Nothing in it was changed in this run. Nothing under
+`rtl/` changed.
+
+**2. The gate. Every target of `make check` passed on commit
+`a9f8cf2`**, in five invocations in five checkouts of that commit
+(`git worktree`), each with an empty build directory but for
+`build/formal` copied and `build/fpga-venv` linked in, all started at
+18:16:36 UTC. I did not gate `claude/dev` as it arrived separately:
+the merge is that tree plus the change. **Two pieces did not pass at
+the first attempt. Both are mine and neither is the design's; I say
+so plainly because "the gate passed" would otherwise hide it:**
+- `make lint mutants-apply`, then `make ooo`'s `isa isa-iverilog
+  directed random coverage stall` and `mulslow norvc`: **passed**,
+  19:26.
+- `make ooo`'s `smode`: **failed at 18:50, passed when run again
+  whole (18:51 to 19:44).** The failure: `rv32ui-v/st_ld` on Icarus,
+  `HOST_TIMEOUT` (`scripts/run_isa_tests.py` gives a simulation 300
+  seconds of this computer's time), 145 of 146 passed. The machine
+  had a load of 16 on four processors then: I was building and
+  running item 3's measurements beside the gate, at `nice -n 19`,
+  which the twenty-ninth run advised against and the thirtieth got
+  away with. I stopped all of it, ran the piece again from the start
+  in the same checkout, and it passed (146 of 146). The first log is
+  not kept in the repo; this paragraph is the record.
+- The rest of `make ooo`, one target after the other (`ooo-rob64
+  ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat
+  ooo-smode-memlat ooo-l2 soc-test ooo-bench ooo-os`): **passed**,
+  20:13.
+- `isa-ref isa isa-iverilog directed random coverage stall mulslow
+  norvc smode soc-test video-test demo-quick bench board-test formal
+  board-gate january-test gpu-test gpu-soc-test`: everything up to
+  `january-test` **passed**; **`gpu-test` failed at 20:11** with 82
+  cases "no result: tb_gpu: cannot open the steps or the output
+  file". The checkout was in this session's scratch directory, whose
+  path is long, and `tb/tb_gpu.v` keeps 128 characters of a file name
+  (`reg [1023:0] steps_file`): the cases with short names passed,
+  those from `texture` on did not. **`gpu-test gpu-soc-test` run in a
+  sixth checkout of the same commit at `/home/user/gw4`: passed**,
+  20:14 (10 scenes and 40 random cases on Verilator, 4 on Icarus,
+  every framebuffer equal). The testbench's limit is still there
+  ("Next" 5).
+- `os-check web-test linux-boot board-demo chip chip-layout-selftest
+  cc-test cc-rtl`: **passed**, 20:38. Linux on the pipeline: booted
+  to the shell, 20 lines typed, powered off, 177,474,670 clock cycles
+  (the last runs' figure).
+
+**3. A larger window, on `claude/wip-ooo-window`, NOT merged**
+(`docs/OOO.md` on the branch, "A larger window"; the branch is
+`claude/dev` as merged plus four commits).
+- **The sizes:** a reorder buffer of 64 (32), 128 physical registers
+  (64), an issue queue of 32 (16). The two reset loops over the
+  physical registers are written in halves, which is what Verilator
+  wanted to build 128 (the thirtieth run's item 4).
+- **What that alone cost:** `memcpy` with every memory answer three
+  cycles later went from 8,726 cycles to 9,187 (5.3% worse; over its
+  budget) and behind the second level from 19,727 to 20,459. It is
+  the reorder buffer, not the registers or the queue. With counters
+  put into `tb/ooo_where.vh` for it (and taken out again): the same
+  lines fetched, 389 more reads on a bus that is busy 97.5% of the
+  time; the fill buffers are busy with twice the loads, the
+  prefetcher (which needs two free) falls behind on the stores, and a
+  store then has its line fetched itself: the whole line, eight
+  reads. **A mistake of mine on the way:** I took it for the
+  prefetcher's reach being too short for the window and tried twice
+  the reach; that was worse everywhere (9,548).
+- **The change:** such a store has its own word fetched and no more
+  (`OOO_DC_STFILL=2`, the default now; 1 is the whole line as
+  before). `rtl_ooo/rv32_core.v` only; nothing under `rtl/`.
+- **Gained, both together** (`make ooo-bench` on the branch, against
+  the figures `claude/dev` has): Dhrystone 3.650 DMIPS/MHz to 3.794
+  (3.8% fewer cycles; 5.8% behind the second level), CoreMark 7.818
+  per MHz to 7.851, `spmv` 5.3% (7.6% behind the second level),
+  `calls` 3.8%, `rsort` 3.4%, `vvadd` 3.1%, `memcpy` 1.0% on the
+  SoC's memory and 4.7% behind the second level, `median` 19.5%
+  behind the second level.
+- **Worse:** `towers` 0.9% on the SoC's memory (1,903 to 1,921) and
+  1.1% after four cycles; `memcpy` after four cycles 8,707 (the
+  budget's figure) to 8,735; `qsort` 2 cycles of 66,948.
+- **The size of the core was not measured** and is certainly larger:
+  twice the entries of everything that is flip-flops and loops.
+- **Tests:** 45 budgets lowered to the new figures + 2%, none raised
+  (`make ooo-bench` passes with them). `make ooo-rob64` now also says
+  64 physical registers, so it remains the build where the free list
+  can run out. `make ooo-small`, new in `make ooo`: the core as it
+  was (old sizes, a store's whole line), so a full buffer and a full
+  queue stay in the gate. One injected bug, `stf_whole_line`; only the
+  budgets can tell (9,187 against a budget of 8,881), **judged by the
+  figure measured on that build before the change, not by the runner
+  on the bug**. Two more thought of and not written: the document
+  says which and why.
+- **What the branch has passed, by hand:** `make lint`, `make
+  mutants-apply` (244 apply), `make ooo-bench` with the lowered
+  budgets, on the final tree. On an earlier tree of the branch (the
+  sizes, before the one word): the directed tests on Verilator (81 of
+  81), `ooo-rob64`, `ooo-small` as it then was, the official tests
+  on both simulators. **Not run on the final tree: everything else**,
+  the directed and random tests among it. The random and wait-state
+  runs I had started were stopped when the gate's piece timed out.
+- **Not done for it:** the README's tables (they are `claude/dev`'s
+  figures and stay so until the merge; the figures at ten and thirty
+  cycles want `make ooo-bench-lat`), `docs/OOO.md`'s "Figures".
+
+**4. Not done:** the runner over anything (the thirtieth run's "Next"
+2), and that run's items 4 to 6.
+
+### Next
+
+1. **Gate `claude/wip-ooo-window` and merge it.** First the cheap
+   half on the final tree (`OOO=1`: `directed random stall`,
+   `ooo-small`, `ooo-rob64`), then the five pieces, **with nothing
+   beside them, and in checkouts with a short path** (`/home/user/g1`
+   to `g5`, not the session's scratch directory). `ooo-small` goes
+   into the third piece. Then the README's tables from `make
+   ooo-bench` and `make ooo-bench-lat LAT=9` / `LAT=29`.
+2. The runner, alone on the machine: `--ooo --first --match
+   '^(st2|stf)_'`, then the thirtieth run's list.
+3. The thirtieth run's 4 (a read of a line no buffered store writes
+   before the buffer's writes) and 5 (two predictions a cycle).
+4. Four fill buffers are few for a window of 64 (no buffer free in
+   15% of `memcpy`'s cycles at four cycles of latency): eight, or
+   the prefetcher starting a store's one word with one buffer free.
+   Not tried.
+5. `tb/tb_gpu.v` keeps 128 characters of a file name and fails
+   without saying which name: make the three `reg`s longer (a
+   testbench change; the gate from a deep directory then passes).
+6. From 2026-12-20 no new features (CLAUDE.md): there are about
+   seven days of features left.
+
+
 ## 2026-12-12 - thirtieth scheduled run: `make ooo-where` says where the out-of-order core's cycles go (counters in the testbench, on `claude/dev`); it named stores retiring one a cycle, and a second store a cycle was built: `rsort` 11.3% fewer cycles, Dhrystone 0.6% (3.627 DMIPS/MHz to 3.650), `memcpy` up to 1.0% worse with a memory that answers late; **on the branch `claude/wip-ooo-st2`, NOT merged: it has not been through the whole gate**; sixteen injected bugs tried by hand, all caught, five of them only after the new test was rewritten; the gate on arrival was run in five pieces beside all of that: every target passed
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not

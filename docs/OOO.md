@@ -1377,9 +1377,8 @@ bugs".
 ## A second store a cycle
 
 *(Thirtieth run, 2026-12-12; `OOO_ST2`, on by default. On the branch
-`claude/wip-ooo-st2` at the end of that run, not merged: it has not
-been through the whole gate. PROGRESS.md, that run's entry, says what
-it has passed.)*
+`claude/wip-ooo-st2` at the end of that run; the thirty-first run took
+it through the whole of `make check` and merged it.)*
 
 "Where the cycles go, measured again" (in "X4: the plan and what each
 step gained") found it: a store retired only as the head of the reorder
