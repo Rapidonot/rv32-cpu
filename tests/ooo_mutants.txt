@@ -858,7 +858,7 @@
 -                f2_nobtb <= recut;
 +                f2_nobtb <= 1'b0;
 
-== bt_stack_behind_call: an instruction renamed in a call's group behind the call remembers the return stack's top before the call
+== bt_stack_behind_call: an instruction renamed in a call's group behind the call remembers the return stack's top before the call (a trap or interrupt just behind it then puts the stack back one too low: costs only time)
 -                    r_rsp[dt]    <= (c_v && kc <= i[1:0]) ? ras_sp_after : ras_sp;
 +                    r_rsp[dt]    <= (c_v && kc == i[1:0]) ? ras_sp_after : ras_sp;
 
@@ -872,7 +872,7 @@
 -            ctg   = (cj < tq_n) ? tq[tq_h + cj[1:0]] : btgt;
 +            ctg   = bhit ? btgt : tq[tq_h + tq_n[1:0] - 2'd1];
 
-== bt_target_not_queued: the target of a jump the fetch unit followed is not kept for the instructions behind it
+== bt_target_not_queued: the target of a jump the fetch unit followed is not kept for the instructions behind it (the core then finds nearly every second one wrong and redirects: costs only time)
 @rtl_ooo/ooo_fetch.v
 -            tq_n <= tq_n + {2'd0, bhit} - jused;
 +            tq_n <= tq_n - jused;
@@ -881,8 +881,3 @@
 @rtl_ooo/ooo_fetch.v
 -                !(g == 0 && f2_skip && !be[31])) begin
 +                !(g == 0 && f2_skip && !be[31]) && 1'b0) begin
-
-== bt_no_counter: an entry is followed until the core says once that the fetch should have gone straight on (costs only time)
-@rtl_ooo/ooo_fetch.v
--                                                             : (bt_old == 2'd0 ? 2'd0 : bt_old - 2'd1);
-+                                                             : 2'd0;

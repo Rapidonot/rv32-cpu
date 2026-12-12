@@ -18,7 +18,9 @@ next; "Simulating it with Icarus Verilog" is about what the width cost
 there. *(That paragraph is the seventeenth run's. Since then: a data
 cache, a store buffer, a model of a memory with a latency, and, in the
 twenty-second run, the refill of whole lines; each has its section
-below.)* Nothing is known about its clock frequency, and it has not been
+below; in the twenty-fourth several refills at a time, a prefetcher
+and a second-level cache; in the twenty-fifth a branch target buffer.)*
+Nothing is known about its clock frequency, and it has not been
 placed or routed for any FPGA.
 
 ## What it is
@@ -785,8 +787,9 @@ looks such a word up); and `i_again`/`!held` above.
 Roadmap X4's first step (sixteenth run). Predictions are made where the
 pipeline makes its static one: at decode, by telling the fetch unit to
 continue elsewhere (`redirect`). So a jump predicted taken still costs
-the words fetched behind it; a branch target buffer that redirects the
-fetch before decode does not exist yet.
+the rest of its group, unless the fetch unit had gone to the target
+before by its branch target buffer (twenty-fifth run; "The branch target
+buffer", below).
 
 | what | how | switch |
 |---|---|---|
@@ -855,8 +858,9 @@ pipeline's `rv32_fetch` in this core (`OOO_FETCH=0` puts that back).
   cycle. A request already on the bus is completed and its answer
   dropped.
 
-There is no branch target buffer: a jump predicted taken costs the
-words fetched behind it, as in the pipeline.
+Since the twenty-fifth run there is a branch target buffer in this
+unit; "The branch target buffer", below. Without it (`OOO_BTB=0`) a jump
+predicted taken costs the words fetched behind it, as in the pipeline.
 
 **A word out of which a jump is taken in the cycle it arrives**
 (twentieth run, merged in the twenty-first). A redirection drops the
@@ -869,6 +873,135 @@ has one in its loop: 235.8 to 186.8 cycles a run on the ideal memory,
 343.8 to 188.5 at four cycles of latency. Now the word is kept.
 Injected bug `f_jump_word_not_kept` (the old behaviour) changes no
 result and fails ten budgets.
+
+## The branch target buffer
+
+Roadmap X4 (twenty-fifth run). `OOO_BTB` (1 by default; 0: none, and the
+core is cycle for cycle the core before it: measured, the same counts
+on every benchmark), `OOO_BTB_BITS` (10: 1,024 entries).
+
+**What it is for.** Predictions are still made at decode, and a
+prediction at decode already sends the fetch unit to the target in the
+cycle the jump is renamed, so that the target's instructions come in
+the next cycle: a jump predicted taken never cost an empty cycle here.
+What it cost is the rest of its group: nothing could be renamed behind
+it in the same cycle, because what the fetch unit had behind it was the
+code behind the jump, not the target's ("Where the cycles go now"
+below: a group ended behind a jump predicted taken in 14% of CoreMark's
+cycles). With the buffer the fetch unit's lookups go on at the target
+*before* the jump is decoded, the target's instructions stand behind
+the jump in the unit's buffer of parcels, and the group goes on through
+the jump.
+
+**The buffer** (`rtl_ooo/ooo_fetch.v`). One entry for each word of code,
+found by the word's address (four memories by the two low bits of the
+word address, so that the up to four words of a lookup are one read of
+each; they are read with the instruction cache, with the registered
+address). An entry says: in this half of the word an instruction ends
+behind which the fetch goes to this target; a tag (the rest of the word
+address and the privilege mode); and a two-bit counter (flip-flops). A
+lookup that finds such an entry among the words it brings keeps the
+parcels up to that one, marks the last, and the next lookup is at the
+target, in the same cycle (no cycle is lost between the two). The
+targets of marked parcels wait in a queue of four beside the buffer of
+parcels; with four waiting the unit follows no more. Words that come
+from the bus (a miss in the instruction cache) are not looked up in
+the buffer.
+
+**It is a hint and nothing else.** With every instruction the unit
+hands over it says whether it went elsewhere behind it and where
+(`out_jmp`, `out_tgt`). The core compares that with where the fetch
+*should* be behind the instruction: the prediction made at decode for
+the group's branch or jump, as before, and straight on for everything
+else (`s_exp`). If they differ, the group ends there and the fetch unit
+is redirected, exactly as it is behind a jump predicted taken that it
+did not follow. So `r_pnpc`, the address the fetch went to behind an
+instruction, which is what a wrong guess is found by when the
+instruction executes, is what it was before the buffer existed, and
+nothing behind decode knows of the buffer. A wrong entry (another
+branch in the same word, a branch that is not taken this time, a return
+to another caller, code run from another alignment) costs a redirect at
+decode and no more.
+
+One case the core cannot see: the buffer says an instruction ends in a
+parcel that is in fact the first half of an instruction of two (the
+same bytes run from two alignments; the cache is emptied when code is
+written and FENCE.I executed, and the buffer with it, `ic_clear`, so
+old code cannot do this). The second half is then not behind it. The
+unit does not hand such an instruction over; when it is the oldest, the
+unit starts again at it with a lookup that does not ask the buffer
+(`miscut`, `f2_nobtb`).
+
+**Learning.** The core tells the unit about every branch or jump it
+renames and about every instruction behind which the unit went
+somewhere it should not have (`bt_u`): "the fetch should go to this
+target here" counts the entry's counter up (and writes the target; a
+counter at zero starts at two), "straight on" counts it down. An entry
+is followed from two up. Without the counter (an entry dropped at the
+first "straight on") a branch that is sometimes not taken costs a
+redirect each time it is and another to learn it again: Dhrystone 177.8
+cycles a run instead of 176.8. The direction predictor is not asked in
+the fetch unit; the counter is all the buffer knows of direction, and
+TAGE at decode overrules it.
+
+**The group behind a followed jump** (`rv32_core.v`, `grp[].open`). A
+slot behind which the fetch unit went where the instruction is expected
+to go does not end the group. There is still one prediction a cycle:
+the group ends before a second branch or jump. The return stack's top
+kept with each instruction (`r_rsp`) is the top after the call for the
+instructions renamed behind a call in its group.
+
+**What it gained** (twenty-fifth run; cycles, `OOO_BTB=0` and the
+default, on one tree; Dhrystone the 500 timed runs, CoreMark 100
+iterations; `scripts/bench.py --measure` on builds with
+`VEXTRA="-DOOO_BTB=<n> -DOOO_MEM_LAT=<n> -DOOO_L2=<n>"`):
+
+| memory answers after | | Dhrystone | CoreMark | `qsort` | `spmv` | `returns` | `towers` | `memcpy` |
+|---|---|---|---|---|---|---|---|---|
+| 1 cycle | without | 88,381 | 17,572,501 | 71,460 | 507,635 | 165,822 | 2,844 | 8,907 |
+| | with | 88,391 | 17,519,745 | 71,031 | 503,374 | 162,211 | 2,854 | 8,908 |
+| 4 cycles | without | 88,495 | 17,572,879 | 71,555 | 511,619 | 165,847 | 2,946 | 8,939 |
+| | with | 88,503 | 17,520,124 | 71,131 | 507,357 | 162,242 | 2,953 | 8,945 |
+| 10 cycles | without | 88,847 | 17,574,061 | 71,845 | 520,405 | 165,922 | 3,257 | 9,703 |
+| | with | 88,849 | 17,521,325 | 71,433 | 516,143 | 162,327 | 3,270 | 9,721 |
+| 30 cycles | without | 90,115 | 17,582,503 | 73,940 | 552,870 | 166,213 | 4,594 | 21,383 |
+| | with | 90,634 | 17,527,617 | 73,643 | 548,283 | 162,603 | 4,594 | 21,441 |
+| 30 cycles, behind the second level | without | 90,085 | 17,581,876 | 73,917 | 549,291 | 166,213 | 4,594 | 21,383 |
+| | with | 90,107 | 17,529,494 | 73,733 | 545,154 | 162,659 | 4,594 | 21,438 |
+
+So: CoreMark 0.3% fewer cycles at every latency, `spmv` 0.8%, `qsort`
+0.3 to 0.6%, `returns` 2.2%; `median`, `multiply`, `calls`, `vvadd` and
+`rsort` within a few cycles either way; **worse:** `towers` 0.2 to 0.4%
+at one to ten cycles, `memcpy` up to 0.3% with a latency, and Dhrystone
+0.6% at thirty cycles without the second level (90,115 to 90,634; with
+the second level 0.02%). I have not looked into the losses; the likely
+cause of the ones with a latency is that the fetch unit, following
+jumps the core then does not take, asks memory for more code that is
+never run. It is a small gain, as "Where the cycles go now" said it
+would be: the back end, not the front end, is what holds this core up
+(a group was cut short for want of room in the buffer or the queue in
+44% of CoreMark's cycles). It is kept because the larger part of the
+benchmarks gains and because two predictions a cycle, which is where
+the front end's width would begin to count, need the fetch unit to be
+past the first jump before it is decoded.
+
+Tried and not kept: without the counter (above; Dhrystone 88,888
+against 88,391, CoreMark 17,517,649 against 17,519,745, `qsort` 70,913
+against 71,031, `spmv` 503,013 against 503,374, `returns` 162,155
+against 162,211: half a percent worse on Dhrystone and a tenth of a
+percent better on four others; the counter is kept for Dhrystone).
+
+**What checks it.** `tests/directed/ooo_btb.S` (new; it runs on every
+build with C): the same bytes run from two alignments, so that what the
+buffer learnt is wrong for the other one (an instruction of two parcels
+behind whose first half the buffer says the fetch goes elsewhere; a
+jump that is the second half of an instruction that does not jump); a
+JALR with two targets by a pattern; and a JALR with two targets in
+turn, which the predictor gets right and the buffer wrong, in a loop
+held up by a division so that the fetch unit is two jumps ahead when
+the JALR is renamed. Nine injected bugs (`bt_*`, under "Injected
+bugs"). The budget of `returns` is lowered to the new figure + 0.5%
+(163,023): without the buffer the benchmark takes 165,822 and fails it.
 
 ## Renaming several
 
@@ -1153,7 +1286,30 @@ types with 2,300.
 
 ## Injected bugs
 
-`make ooo-mutants` (`tests/ooo_mutants.txt`, 144 deliberate bugs in
+**Twenty-fifth run (2026-12-12): nine for the branch target buffer
+(`bt_*`); 177 bugs in the file.** None of them has been through the
+runner; each was tried by hand, the bug put into the tree, the check
+named run, the tree put back.
+
+| bug | what fails with it (by hand) |
+|---|---|
+| `bt_unchecked` (the core does not check where the fetch unit went) | `ooo_btb` (`FAIL testnum=1`) and nine other directed tests |
+| `bt_jump_not_checked` (... not behind the group's branch or jump) | `ooo_btb` and nine other directed tests |
+| `bt_cut_in_two` (an instruction handed over with its second half from the target) | `ooo_btb` only, of the directed tests (`FAIL testnum=258`: an illegal instruction) |
+| `bt_recut_asks_again` (the lookup that starts again follows the buffer again) | `ooo_btb` only (no instruction retires any more: TIMEOUT) |
+| `bt_label_straight_on` (the instruction behind a followed jump has the address behind the jump) | `ooo_btb` (the trace differs) and ten other directed tests |
+| `bt_queue_newest` (the newest followed jump's target reported for the oldest) | `ooo_btb`, its fourth case (`FAIL testnum=1`). It survived three earlier forms of that case; the last of them failed to catch it because the JALR went through `t0`, which makes it a return to the predictor |
+| `bt_never` (the buffer is never followed; costs only time) | the budget of `returns` (165,822 cycles against 163,023), from the figure with `OOO_BTB=0`; the bug itself not built |
+| `bt_target_not_queued` (a followed jump's target is not kept; costs only time: the core finds about every second one wrong and redirects) | the budget of `returns` (165,825). It passes the directed and the 200 random programs, with and without wait states, and the official tests |
+| **`bt_stack_behind_call`** (an instruction renamed behind a call in the call's group remembers the return stack's top before the call) | **nothing: a survivor.** It passes the directed, random and official tests and changes no benchmark's cycle count. The top it gets wrong is only used when a trap or an interrupt drops everything just behind such an instruction; a return is then predicted wrong once. A check would be a benchmark with interrupts and a budget; there is none |
+
+(`f_skip_forgotten` and `o_group_past_jump` are written for the changed
+lines, the same bugs as before. A tenth bug, "no counter",
+was taken out again before it was ever on `claude/dev`: it is the
+design that was tried and not kept, not a bug; its figures are under
+"The branch target buffer".)
+
+`make ooo-mutants` (`tests/ooo_mutants.txt`, 177 deliberate bugs in
 `rtl_ooo/`; `scripts/run_mutants.py --ooo --first` builds the core with
 each and requires one of its checks to fail). `make check` itself only
 checks that all of them still apply.
@@ -1865,8 +2021,9 @@ side.
    (`rtl/rv32_mmu.v` has one data port and cannot change; a second
    `rv32_pmp` written to alongside the first would do for PMP).
 4. More than one branch a cycle: a branch target buffer in the fetch
-   unit (a predicted jump still costs the words fetched behind it), two
-   predictions and two trainings a cycle, a group that goes on behind a
+   unit (**done in the twenty-fifth run**, "The branch target buffer":
+   the group goes on behind a jump the unit followed; CoreMark 0.3%),
+   two predictions and two trainings a cycle (not done), a group that goes on behind a
    branch predicted not taken (12% of CoreMark's cycles end a group
    there, 14% behind a jump predicted taken).
 5. Loads past stores whose address is not known, with a predictor of

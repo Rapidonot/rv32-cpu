@@ -634,8 +634,16 @@ core's.
   second-level cache, off by default (`OOO_L2`; the operating system's
   kernel tests after thirty cycles: 32,478,122 cycles to 25,288,451;
   the small benchmarks almost nothing). Two of the fills' injected
-  bugs survive. **Not begun:** several loads and
-  stores a cycle, a branch target buffer, loads past unresolved stores
+  bugs survive. **Since the twenty-fifth run (2026-12-12):** a
+  branch target buffer in the fetch unit (`OOO_BTB`; `docs/OOO.md`,
+  "The branch target buffer"): the fetch goes on at a jump's target
+  before the jump is decoded and the group renamed in a cycle goes on
+  behind it. CoreMark 5.691 per MHz to 5.708 on the SoC's memory (5.688
+  to 5.705 behind the second level at thirty cycles), `returns` 2.2%
+  fewer cycles; Dhrystone unchanged but for thirty cycles without the
+  second level, where it is 0.6% worse. One of its nine injected bugs
+  survives. **Not begun:** several loads and
+  stores a cycle, two predictions a cycle, loads past unresolved stores
   with a predictor, move elimination, loads over two words from the
   cache (tried on `claude/wip-ooo-ld2`, gained nothing on these
   benchmarks, not kept), a larger window (measured twice: not what is

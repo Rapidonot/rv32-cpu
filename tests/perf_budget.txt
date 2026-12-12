@@ -76,58 +76,58 @@ fast-c   spmv          875362   # measured 858199 with word-aligned jump targets
 
 # The out-of-order core (roadmap X1), fourteenth run.
 ooo      dhrystone      90148   # measured 88381
-ooo      coremark    17923952   # measured 17572501
-ooo      median           2533   # measured 2484
-ooo      multiply         8368   # measured 8204
-ooo      qsort           72889   # measured 71460
+ooo      coremark    17870140   # measured 17519745
+ooo      median           2530   # measured 2480
+ooo      multiply         8368   # measured 8203
+ooo      qsort           72452   # measured 71031
 ooo      rsort          67606   # measured 66281
 ooo      towers          2901   # measured 2844
 ooo      vvadd           1069   # measured 1049
 ooo      memcpy           9085   # measured 8907
-ooo      spmv           517787   # measured 507635
-ooo      calls         176647   # measured 173183
-ooo      returns        166651   # measured 165822; +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it
+ooo      spmv           513442   # measured 503374
+ooo      calls         176625   # measured 173161
+ooo      returns        163023   # measured 162211; +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it
 
 ooo-fast dhrystone      88112   # measured 86385
-ooo-fast coremark    13677688   # measured 13409498
-ooo-fast median           2533   # measured 2484
-ooo-fast multiply         8368   # measured 8204
-ooo-fast qsort           72889   # measured 71460
+ooo-fast coremark    13625991   # measured 13358814
+ooo-fast median           2528   # measured 2478
+ooo-fast multiply         8360   # measured 8196
+ooo-fast qsort           72332   # measured 70913
 ooo-fast rsort          67606   # measured 66281
 ooo-fast towers          2901   # measured 2844
 ooo-fast vvadd           1069   # measured 1049
 ooo-fast memcpy           9085   # measured 8907
-ooo-fast spmv           322502   # measured 316179
-ooo-fast calls         176647   # measured 173183
+ooo-fast spmv           317789   # measured 311557
+ooo-fast calls         176623   # measured 173159
 ooo-fast returns        116226   # measured 113948
 
 # The out-of-order core with the memory model at 3: every answer on both
 # buses three cycles later than the SoC's memory gives it (rtl_ooo/ooo_memlat.v;
 # docs/OOO.md, "A memory with a latency"). Nineteenth run.
 ooo-lat3 dhrystone      90264   # measured 88495
-ooo-lat3 coremark    17924336   # measured 17572879
-ooo-lat3 median           2562   # measured 2512
-ooo-lat3 multiply         8389   # measured 8225
-ooo-lat3 qsort           72986   # measured 71555
+ooo-lat3 coremark    17870527   # measured 17520124
+ooo-lat3 median           2559   # measured 2508
+ooo-lat3 multiply         8389   # measured 8224
+ooo-lat3 qsort           72554   # measured 71131
 ooo-lat3 rsort           69069   # measured 67715
 ooo-lat3 towers          3004   # measured 2946
 ooo-lat3 vvadd            1118   # measured 1097
 ooo-lat3 memcpy           9117   # measured 8939
-ooo-lat3 spmv           521851   # measured 511619
-ooo-lat3 calls         176669   # measured 173205
-ooo-lat3 returns        166676   # measured 165847; +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it
+ooo-lat3 spmv           517505   # measured 507357
+ooo-lat3 calls         176644   # measured 173180
+ooo-lat3 returns        163054   # measured 162242; +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it
 
 # The out-of-order core behind its second-level cache (OOO_L2=1), memory
 # answering after thirty cycles (OOO_MEM_LAT=29); twenty-fourth run.
 ooo-l2   dhrystone       91886   # measured 90085
-ooo-l2   coremark     17933513   # measured 17581876
+ooo-l2   coremark     17880084   # measured 17529494
 ooo-l2   median           3535   # measured 3466
-ooo-l2   multiply         8647   # measured 8478
-ooo-l2   qsort           75395   # measured 73917
+ooo-l2   multiply         8645   # measured 8475
+ooo-l2   qsort           75208   # measured 73733
 ooo-l2   rsort           92996   # measured 92534; +0.5%, not 2: without the second level it takes 94613 (2.2% more), and nothing else here notices if the core stops asking it
 ooo-l2   towers           4685   # measured 4594
 ooo-l2   vvadd            2373   # measured 2327
 ooo-l2   memcpy          21810   # measured 21383
-ooo-l2   spmv           560276   # measured 549291
-ooo-l2   calls          177231   # measured 173756
-ooo-l2   returns        169537   # measured 166213
+ooo-l2   spmv           556058   # measured 545154
+ooo-l2   calls          177206   # measured 173731
+ooo-l2   returns        165913   # measured 162659
