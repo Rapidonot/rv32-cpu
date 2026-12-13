@@ -377,10 +377,26 @@ module tb_soc (
         if ($value$plusargs("profile=%s", prof_file))
             prof_fd = $fopen(prof_file, "w");
     end
+`ifdef SOC_MP
+    wire [32*`SOC_MP-1:0] hart_pc;
+    integer hk;
+    genvar  hg;
+    generate
+        for (hg = 0; hg < `SOC_MP; hg = hg + 1) begin : g_hart_pc
+            assign hart_pc[32*hg +: 32] = soc.cores.hart[hg].core.wb_pc;
+        end
+    endgenerate
+`endif
+    // (With several cores the profile is hart 0's.)
+`ifdef SOC_MP
+ `define TB_SOC_CORE soc.cores.hart[0].core
+`else
+ `define TB_SOC_CORE soc.core
+`endif
     always @(posedge clk) begin
-        if (!rst && prof_fd != 0 && soc.core.wb_valid) begin
-            $fwrite(prof_fd, "%08x %08x %0d %0d\n", soc.core.wb_pc, soc.core.wb_insn,
-                    cycles - prof_last, soc.core.wb_trap);
+        if (!rst && prof_fd != 0 && `TB_SOC_CORE.wb_valid) begin
+            $fwrite(prof_fd, "%08x %08x %0d %0d\n", `TB_SOC_CORE.wb_pc, `TB_SOC_CORE.wb_insn,
+                    cycles - prof_last, `TB_SOC_CORE.wb_trap);
             prof_last <= cycles;
         end
     end
@@ -450,6 +466,12 @@ module tb_soc (
             if (cycles >= max_cycles) begin
                 done <= 1;
                 $display("\nRESULT TIMEOUT cycles=%0d", cycles);
+`ifdef SOC_MP
+                // Where each hart was: the first thing asked after a
+                // run of several cores that did not end.
+                for (hk = 0; hk < `SOC_MP; hk = hk + 1)
+                    $display("  hart %0d: last instruction at %08x", hk, hart_pc[32*hk +: 32]);
+`endif
                 finish_run;
             end
         end

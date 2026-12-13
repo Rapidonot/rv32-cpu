@@ -1,0 +1,10 @@
+hart 0 of 4: mhartid 0
+hart 1 of 4: mhartid 1
+hart 2 of 4: mhartid 2
+hart 3 of 4: mhartid 3
+ipi to 1: cause 80000003, msip now 0
+ipi to 2: cause 80000003, msip now 0
+ipi to 3: cause 80000003, msip now 0
+timer order: 3 2 1 0
+counter 8000, by lr/sc 5000, pair 1200 1200, torn 0, wrong 0
+[exit 0]

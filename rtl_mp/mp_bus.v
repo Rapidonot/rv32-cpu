@@ -20,7 +20,15 @@
 //
 // Among the cores that may be served the choice goes round: the one after
 // the core served last comes first, so no core waits for ever behind
-// another that asks in every cycle. `mask` (all ones in a design) lets a
+// another that asks in every cycle. Only requests served without the lock
+// take a turn. (Until the thirty-ninth run those under the lock did too,
+// and with four cores one could wait for ever: two cores trying in a loop
+// to take a software lock with AMOSWAP hand the bus lock to each other, the
+// one cycle between two holders is the only one in which a plain request
+// is served, and after either of them the round began again at a third
+// core that reads in a loop, never at the fourth, the one holding the
+// software lock and trying to store. sw/mpsoc found it; tests/mp/starve.S
+// is that case.) `mask` (all ones in a design) lets a
 // testbench keep cores off the bus in a cycle, to vary the interleaving.
 //
 // The bus below has at most one answer outstanding (a request is accepted
@@ -90,6 +98,9 @@ module mp_bus #(
     wire [N-1:0] may      = (any_lock ? locked : {N{1'b1}}) & mask;
     wire [N-1:0] grant    = next_after(c_req_valid & may, last);
     wire         fire     = m_req_valid && m_req_ready;
+    // A request served under the lock does not count as a turn in the
+    // round (the header says why).
+    wire         turn     = fire && !any_lock;
     // Kept while the holder asks; otherwise to the next that asks.
     wire [N-1:0] lock_next = next_after(c_lock_req, lock == {N{1'b0}} ? last : lock);
 
@@ -134,10 +145,10 @@ module mp_bus #(
             lock  <= {N{1'b0}};
             owner <= {N{1'b0}};
         end else begin
-            if (fire) begin
-                last  <= grant;
+            if (fire)
                 owner <= grant;
-            end
+            if (turn)
+                last <= grant;
             if (!any_lock)
                 lock <= lock_next;
         end

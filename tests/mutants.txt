@@ -1879,6 +1879,11 @@
 -wire [N-1:0] grant    = next_after(c_req_valid & may, last);
 +wire [N-1:0] grant    = next_after(c_req_valid & may, ONE << (N - 1));
 
+== mp_bus_locked_takes_turn: a request served under the lock takes a turn in the round (the bus as it was until the thirty-ninth run: a core can wait for ever, tests/mp/starve.S)
+@rtl_mp/mp_bus.v
+-wire         turn     = fire && !any_lock;
++wire         turn     = fire;
+
 == mp_bus_lock_kept: the lock stays with a core that no longer asks for it
 @rtl_mp/mp_bus.v
 -wire [N-1:0] locked   = lock & c_lock_req;
@@ -1893,3 +1898,34 @@
 @rtl_mp/mp_bus.v
 -sel_wdata = c_req_wdata[32*k +: 32];
 +sel_wdata = c_req_wdata[31:0];
+
+# ------------------------------------------------ the SoC with several cores
+# (soc/rv32_soc.v with SOC_MP, rtl_mp/mp_cores.v, mp_timer.v; docs/MP.md.
+# Judged by `make mp-soc`, which runs sw/mpsoc.)
+== mp_soc_msip_hart0: every hart's software interrupt is hart 0's msip
+@rtl_mp/mp_timer.v
+-assign irq_software = msip;
++assign irq_software = {N{msip[0]}};
+
+== mp_soc_msip_write_all: a write to one hart's msip sets every hart's
+@rtl_mp/mp_timer.v
+-if (is_msip) msip[g]                   <= wnew[0];
++if (in_msip) msip[g]                   <= wnew[0];
+
+== mp_soc_timer_one_cmp: every hart's timer interrupt is by hart 0's mtimecmp
+@rtl_mp/mp_timer.v
+-assign irq_timer[g] = mtime >= mtimecmp[64*g +: 64];
++assign irq_timer[g] = mtime >= mtimecmp[63:0];
+
+== mp_soc_hartid_zero: every core of the SoC reads mhartid 0
+@rtl_mp/mp_cores.v
+-.HARTID      (g)
++.HARTID      (0)
+
+== mp_soc_fetch_hart0: the other harts are answered with what hart 0 fetched
+@soc/rv32_soc.v
+-.a_rdata ({ix_rsp_rdata, ibus_ram_rdata}),
++.a_rdata ({ix_rsp_rdata_unused, ibus_ram_rdata}),
+-wire [32*(NC-1)-1:0]   ix_rsp_rdata;
++wire [32*(NC-1)-1:0]   ix_rsp_rdata = {(NC-1){ibus_ram_rdata}}; wire [32*(NC-1)-1:0] ix_rsp_rdata_unused;
+

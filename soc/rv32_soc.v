@@ -28,6 +28,15 @@
 // `endif, so that a build without it (every build for the board) reads
 // exactly the source it read before the GPU existed, and synthesis and
 // place and route cannot come out differently because of it.
+//
+// Several cores (docs/MP.md) are a macro in the same way: compiled with
+// SOC_MP defined as a number of two or more, that many pipelines
+// (rtl_mp/mp_cores.v) stand where the one core does, sharing the data bus
+// below through rtl_mp/mp_bus.v; the RAM has an instruction port for each
+// (rtl_mp/mp_ram.v), the timer block an msip and an mtimecmp for each
+// (rtl_mp/mp_timer.v), and the UART's interrupt goes to all of them.
+// Simulation only, and without a boot ROM (BOOT_ROM = 0): only hart 0's
+// fetches would reach it.
 `default_nettype none
 
 module rv32_soc #(
@@ -63,7 +72,10 @@ module rv32_soc #(
     //   RAM_KIND   0: soc_ram.v   1: soc_ram_banks.v (2048 x 8 blocks)
     //              2: soc_ram_lut.v (no block RAM; RAM_WORDS at most 128)
     //   BOOT_LOGIC 1: the boot ROM is built from LUTs
+    /* verilator lint_off UNUSEDPARAM */
+    // (not used with SOC_MP: the memory is then rtl_mp/mp_ram.v)
     parameter        RAM_KIND    = 0,
+    /* verilator lint_on UNUSEDPARAM */
     parameter        BOOT_LOGIC  = 0,
     // 1: the framebuffer and video timing of soc_video.v, whose header
     // explains the parameters below. The clock must then be the pixel clock
@@ -118,7 +130,23 @@ module rv32_soc #(
     wire [31:0] ibus_req_addr, dbus_req_addr;
     /* verilator lint_on UNUSEDSIGNAL */
     wire [3:0]  dbus_req_wstrb;
+`ifdef SOC_MP
+    localparam NC = `SOC_MP;        // cores
+    wire [NC-1:0]  irq_software, irq_timer;
+    // Hart 0's instruction port is the one below, as with one core; these
+    // are the other harts'.
+    wire [NC-2:0]          ix_req_valid;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [32*(NC-1)-1:0]   ix_req_addr;     // word-aligned, as above
+    /* verilator lint_on UNUSEDSIGNAL */
+    wire [32*(NC-1)-1:0]   ix_rsp_rdata;
+    reg  [NC-2:0]          ix_rsp_valid, ix_err_q;
+    wire [RAM_AW*(NC-1)-1:0] ix_word;
+    wire [NC-2:0]          ix_in_ram;
+    wire        irq_uart;
+`else
     wire        irq_software, irq_timer, irq_uart;
+`endif
 `ifdef SOC_GPU
     wire        gpu_busy;           // the GPU is drawing
     wire        d_stall;            // the processor's request waits for it
@@ -139,6 +167,58 @@ module rv32_soc #(
                                  (d_sel_q == SEL_PIX)  ? dbus_pix_rdata :
                                  (d_sel_q == SEL_DISK) ? disk_rdata : d_reg_q;
 
+`ifdef SOC_MP
+    mp_cores #(
+        .N           (NC),
+        .RESET_PC    (RAM_BASE),
+        .PMP_ENTRIES (PMP_ENTRIES),
+        .MUL_FAST    (MUL_FAST),
+        .MUL_BITS    (MUL_BITS),
+        .RVC         (RVC),
+        .BPRED       (BPRED),
+        .SUPERVISOR  (SUPERVISOR)
+    ) cores (
+        .clk            (clk),
+        .rst            (rst),
+        .ibus_req_valid ({ix_req_valid, ibus_req_valid}),
+        .ibus_req_addr  ({ix_req_addr, ibus_req_addr}),
+        .ibus_rsp_valid ({ix_rsp_valid, ibus_rsp_valid}),
+        .ibus_rsp_err   ({ix_err_q, ibus_rsp_err}),
+        .ibus_rsp_rdata ({ix_rsp_rdata, ibus_rsp_rdata}),
+        .dbus_req_valid (dbus_req_valid),
+ `ifdef SOC_GPU
+        .dbus_req_ready (!d_stall),
+ `else
+        .dbus_req_ready (1'b1),
+ `endif
+        .dbus_req_addr  (dbus_req_addr),
+        .dbus_req_wdata (dbus_req_wdata),
+        .dbus_req_wstrb (dbus_req_wstrb),
+        .dbus_rsp_valid (dbus_rsp_valid),
+        .dbus_rsp_err   (dbus_rsp_err),
+        .dbus_rsp_rdata (dbus_rsp_rdata),
+        .irq_software (irq_software), .irq_timer (irq_timer),   // a bit for each hart
+        .irq_external (irq_uart)
+    );
+
+    // The other harts' fetches: RAM only, answered in the next cycle.
+    genvar gi;
+    generate
+        for (gi = 0; gi < NC - 1; gi = gi + 1) begin : g_ix
+            wire [29:0] w = ix_req_addr[32*gi + 2 +: 30] - RAM_BASE[31:2];
+            assign ix_word[RAM_AW*gi +: RAM_AW] = w[RAM_AW-1:0];
+            assign ix_in_ram[gi]                = w < RAM_WORDS;
+        end
+    endgenerate
+    always @(posedge clk) begin
+        if (rst)
+            ix_rsp_valid <= {(NC-1){1'b0}};
+        else begin
+            ix_rsp_valid <= ix_req_valid;
+            ix_err_q     <= ~ix_in_ram;
+        end
+    end
+`else
     rv32_core #(
         .RESET_PC    (BOOT_ROM != 0 ? BOOT_BASE : RAM_BASE),
         .PMP_ENTRIES (PMP_ENTRIES),
@@ -189,6 +269,7 @@ module rv32_soc #(
         .mp_snoop_valid (1'b0),
         .mp_snoop_word  (30'd0)
     );
+`endif
 
     // ------------------------------------------------------ address decode
     // Word index into RAM (wraps for addresses below the base, which then
@@ -253,6 +334,20 @@ module rv32_soc #(
     // whichever it is, so that the path to the memory does not depend on
     // the kind).
     generate
+`ifdef SOC_MP
+        if (1) begin : g_ram
+            mp_ram #(.N(NC), .WORDS(RAM_WORDS), .AW(RAM_AW)) ram (
+                .clk     (clk),
+                .a_addr  ({ix_word, i_word[RAM_AW-1:0]}),
+                .a_rdata ({ix_rsp_rdata, ibus_ram_rdata}),
+                .b_en    (`SOC_RAM_B_EN),
+                .b_addr  (`SOC_RAM_B_ADDR),
+                .b_wstrb (`SOC_RAM_B_WSTRB),
+                .b_wdata (dbus_req_wdata),
+                .b_rdata (dbus_ram_rdata)
+            );
+        end
+`else
         if (RAM_KIND == 0) begin : g_ram
             soc_ram #(.WORDS(RAM_WORDS), .AW(RAM_AW)) ram (
                 .clk     (clk),
@@ -287,6 +382,7 @@ module rv32_soc #(
                 .b_rdata (dbus_ram_rdata)
             );
         end
+`endif
     endgenerate
 
     generate
@@ -313,7 +409,11 @@ module rv32_soc #(
     wire [31:0] timer_rdata, uart_rdata;
     wire        timer_exists;
 
+`ifdef SOC_MP
+    mp_timer #(.N(NC)) timer (
+`else
     soc_timer timer (
+`endif
         .clk          (clk),
         .rst          (rst),
         .sel          (d_fire && d_timer),

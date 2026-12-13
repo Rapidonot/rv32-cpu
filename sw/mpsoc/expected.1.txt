@@ -1,0 +1,4 @@
+hart 0 of 1: mhartid 0
+timer order: 0
+counter 2000, by lr/sc 500, pair 300 300, torn 0, wrong 0
+[exit 0]

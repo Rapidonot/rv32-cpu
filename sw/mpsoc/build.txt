@@ -1,0 +1,5 @@
+# Several harts on the SoC (docs/MP.md; scripts/run_mp_soc.py). Built as
+# mpsoc:<number of harts>. Its own start: every hart needs a stack.
+bare
+src sw/common/libc.c
+cflags -O2 -Wall -Wextra -Werror -DNHARTS={bench}

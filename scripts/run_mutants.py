@@ -19,8 +19,9 @@ then on the C programs that run on the whole SoC (`make
 soc-test`) and on the board design with its bootloader (`make board-test`).
 A mutant whose name starts with mp_ is in what several cores on one bus need
 (rtl_mp/mp_bus.v, and the lock, the snoop and mhartid in the core;
-docs/MP.md) and is tried on `make mp-verilator` alone: a core by itself has
-none of it.
+docs/MP.md) and is tried on `make mp-verilator` and then on `make mp-soc`:
+a core by itself has none of it. (mp_soc_: in what the SoC with several
+cores adds, tried on `make mp-soc` alone.)
 A mutant of a file under soc/ is tried on those last two and on the video
 device's test (`make video-test`) only: the other checks do not contain the
 SoC. A mutant whose name starts with socgpu_ is in how the GPU sits in the
@@ -173,7 +174,11 @@ def main():
             # (The out-of-order core's mp_ entries are its multiplier's.)
             # Several cores on one bus (docs/MP.md): a core that is alone
             # has none of this, so only the testbench of several can tell.
-            checks = [("mp", "mp-verilator")]
+            checks = [("mp", "mp-verilator"), ("mpsoc", "mp-soc")]
+            if m["name"].startswith("mp_soc_"):
+                # What the SoC with several cores adds (the timer block
+                # per hart, the cores' numbers): only sw/mpsoc runs on it.
+                checks = [("mpsoc", "mp-soc")]
         if a.ooo:
             # The out-of-order core: its build takes the place of the
             # pipeline's in the same goals (OOO=1 below). Not the board:
