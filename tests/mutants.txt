@@ -1805,3 +1805,91 @@
 @soc/soc_video.v
 -if (fb_we) fb[cpu_addr] <= cpu_wdata;
 +if (fb_we) fb[cpu_addr] <= {1'b0, cpu_wdata[2:0]};
+
+# ------------------------------------------------------------ several cores
+# What several cores on one data bus need (docs/MP.md): the lock, the snoop
+# and mhartid in the core, and rtl_mp/mp_bus.v. Tried on `make mp-verilator`
+# alone (scripts/run_mutants.py): a core by itself has none of this.
+
+== mp_snoop_ignored: another core's store to the reserved word does not end the reservation
+-if (mp_snoop_valid && mp_snoop_word == resv_pword)
++if (1'b0)
+
+== mp_snoop_any_word: another core's store to any word ends the reservation
+-if (mp_snoop_valid && mp_snoop_word == resv_pword)
++if (mp_snoop_valid)
+
+== mp_sc_no_lock: SC makes its request without the lock, and takes it back if the reservation is lost meanwhile
+-wire lock_wait   = (ex_is_lr || ex_is_sc || ex_is_amo) && !mp_lock_grant;
++wire lock_wait   = (ex_is_lr || ex_is_amo) && !mp_lock_grant;
+
+== mp_amo_no_lock: an AMO reads and writes without the lock
+-wire lock_wait   = (ex_is_lr || ex_is_sc || ex_is_amo) && !mp_lock_grant;
++wire lock_wait   = (ex_is_lr || ex_is_sc) && !mp_lock_grant;
+
+== mp_lr_no_lock: LR reads without the lock
+-wire lock_wait   = (ex_is_lr || ex_is_sc || ex_is_amo) && !mp_lock_grant;
++wire lock_wait   = (ex_is_sc || ex_is_amo) && !mp_lock_grant;
+
+== mp_lr_lock_dropped: LR gives the lock back before it has made its reservation
+-assign mp_lock_req = (ex_valid && (ex_is_lr || ex_is_sc || ex_is_amo)) || (mem_valid && mem_is_lr);
++assign mp_lock_req = (ex_valid && (ex_is_lr || ex_is_sc || ex_is_amo));
+
+== mp_resv_pword_stale: the physical word of the reservation is never recorded
+-resv_pword <= mem_pword;
++resv_pword <= resv_pword;
+
+== mp_hartid_zero: mhartid reads 0 on every core
+@rtl/rv32_csr.v
+-MHARTID:           rdata = HARTID;
++MHARTID:           rdata = 32'd0;
+
+== mp_bus_lock_not_enforced: the bus accepts other cores' requests while one holds the lock
+@rtl_mp/mp_bus.v
+-wire [N-1:0] may      = (any_lock ? locked : {N{1'b1}}) & mask;
++wire [N-1:0] may      = mask;
+
+== mp_bus_lock_to_all: every core is told it holds the lock
+@rtl_mp/mp_bus.v
+-assign c_lock_grant = locked;
++assign c_lock_grant = {N{1'b1}};
+
+== mp_bus_no_snoop: no core is shown the others' writes
+@rtl_mp/mp_bus.v
+-assign c_snoop_valid[g]          = wr_fire && !grant[g];
++assign c_snoop_valid[g]          = 1'b0;
+
+== mp_bus_snoop_reads: reads are shown to the other cores as writes
+@rtl_mp/mp_bus.v
+-wire wr_fire = fire && m_req_wstrb != 4'd0;
++wire wr_fire = fire;
+
+== mp_bus_snoop_own: a core is shown its own writes
+@rtl_mp/mp_bus.v
+-assign c_snoop_valid[g]          = wr_fire && !grant[g];
++assign c_snoop_valid[g]          = wr_fire;
+
+== mp_bus_answer_misrouted: the answer goes to the lowest core that was asking, not to the one served
+@rtl_mp/mp_bus.v
+-owner <= grant;
++owner <= c_req_valid & ~(c_req_valid - ONE);
+
+== mp_bus_fixed_order: core 0 is always served first
+@rtl_mp/mp_bus.v
+-wire [N-1:0] grant    = next_after(c_req_valid & may, last);
++wire [N-1:0] grant    = next_after(c_req_valid & may, ONE << (N - 1));
+
+== mp_bus_lock_kept: the lock stays with a core that no longer asks for it
+@rtl_mp/mp_bus.v
+-wire [N-1:0] locked   = lock & c_lock_req;
++wire [N-1:0] locked   = lock;
+
+== mp_bus_lock_two: the lock can be given while another core still holds it
+@rtl_mp/mp_bus.v
+-if (!any_lock)
++if (1'b1)
+
+== mp_bus_wdata_core0: every write carries core 0's data
+@rtl_mp/mp_bus.v
+-sel_wdata = c_req_wdata[32*k +: 32];
++sel_wdata = c_req_wdata[31:0];

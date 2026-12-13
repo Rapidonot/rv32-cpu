@@ -275,16 +275,18 @@ module rv32_core #(
     //    commit, so it must see MEM empty to see it up to date;
     //  - the write half of an AMO, so that the value it writes is computed
     //    from the registered read data rather than straight off the bus.
-    // And all three kinds wait for the lock on the data bus when there are
-    // other cores (mp_lock_grant is 1 when there are none): LR keeps it
-    // until it has committed and the reservation is made, so that no store
-    // of another core falls between its read and its reservation; SC tests
-    // the reservation with the lock held, so that none falls between the
-    // test and its write; an AMO holds it from its read to its write.
+    wire a_wait      = ex_valid && mem_valid && (ex_is_sc || (ex_is_amo && ex_second));
+    // And the accesses of all three kinds wait for the lock on the data bus
+    // when there are other cores (mp_lock_grant is 1 when there are none):
+    // LR keeps it until it has committed and the reservation is made, so
+    // that no store of another core falls between its read and its
+    // reservation; an AMO holds it from its read to its write; SC makes its
+    // request with the lock held, so that the request, once made, cannot
+    // lose its reservation to another core's store and have to be taken
+    // back (an SC whose reservation is gone already makes no request and
+    // does not wait).
     assign mp_lock_req = (ex_valid && (ex_is_lr || ex_is_sc || ex_is_amo)) || (mem_valid && mem_is_lr);
-    wire a_wait      = ex_valid &&
-                       ((mem_valid && (ex_is_sc || (ex_is_amo && ex_second))) ||
-                        ((ex_is_lr || ex_is_sc || ex_is_amo) && !mp_lock_grant));
+    wire lock_wait   = (ex_is_lr || ex_is_sc || ex_is_amo) && !mp_lock_grant;
     // With paging, a data access also waits in EX while its translation is
     // being fetched, and while the page-table walker has the data bus.
     wire d_wait;
@@ -667,7 +669,7 @@ module rv32_core #(
     // request that EX has already offered: that one stays (bus rule 5) and
     // the walker waits for it.
     wire        d_block   = mmu_busy && !ex_req_held;
-    assign      d_wait    = ex_access && (d_miss || d_block);
+    assign      d_wait    = ex_access && (d_miss || d_block || lock_wait);
     assign      d_vpn     = ex_word[29:10];
     assign      d_walk    = d_miss && !mem_kills_ex;
     wire        ex_page_fault = d_xlate && d_cand && ((d_hit && !d_perm_ok) || ex_walk_pf);

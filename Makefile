@@ -490,7 +490,7 @@ isa-ref: ref
 # programs in tests/mp/ on 1, 2 and 4 harts, the harts taking turns and
 # under twenty random interleavings, and the model told to repeat an order.
 mp-ref: ref
-	python3 scripts/run_mp.py
+	python3 scripts/run_mp.py --random 0:30
 
 # Several cores (docs/MP.md): tb/tb_mp.v, 1, 2 and 4 pipelines behind
 # rtl_mp/mp_bus.v, on both simulators; the same programs, every trace
@@ -510,9 +510,9 @@ $(BUILD)/mp/sim%_iverilog/tb.vvp: $(MP_SRC) tb/tb_mp_iverilog.v
 	iverilog -g2005 -Wall -s tb_mp_iverilog -Ptb_mp_iverilog.NHARTS=$* -o $@ tb/tb_mp_iverilog.v $(MP_SRC)
 mp: mp-verilator mp-iverilog
 mp-verilator: sim-mp ref
-	python3 scripts/run_mp.py --sim verilator
+	python3 scripts/run_mp.py --sim verilator --random 0:30
 mp-iverilog: sim-mp sim-mp-iverilog ref
-	python3 scripts/run_mp.py --sim iverilog --same-as verilator --seeds 0:3
+	python3 scripts/run_mp.py --sim iverilog --same-as verilator --seeds 0:3 --random 0:4
 
 isa: sim ref
 	python3 scripts/run_isa_tests.py --sim verilator --diff

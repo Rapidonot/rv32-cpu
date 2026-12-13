@@ -17,6 +17,10 @@ build has and is tried on it alone), on the benchmarks with their cycle budgets 
 a performance feature changes no result, only how long things take), and
 then on the C programs that run on the whole SoC (`make
 soc-test`) and on the board design with its bootloader (`make board-test`).
+A mutant whose name starts with mp_ is in what several cores on one bus need
+(rtl_mp/mp_bus.v, and the lock, the snoop and mhartid in the core;
+docs/MP.md) and is tried on `make mp-verilator` alone: a core by itself has
+none of it.
 A mutant of a file under soc/ is tried on those last two and on the video
 device's test (`make video-test`) only: the other checks do not contain the
 SoC. A mutant whose name starts with socgpu_ is in how the GPU sits in the
@@ -229,7 +233,10 @@ def main():
     # (When only socgpu_ mutants are asked for, the baseline goes through
     # their one check and no other.)
     gpu_only = bool(mutants) and all(m["name"].startswith("socgpu_") for m in mutants)
-    base_m = {"name": "socgpu_" + BASELINE if gpu_only else BASELINE, "desc": "the RTL as it is",
+    # (And the same for mp_ mutants and theirs.)
+    mp_only = bool(mutants) and all(m["name"].startswith("mp_") for m in mutants)
+    base_m = {"name": "socgpu_" + BASELINE if gpu_only else "mp_" + BASELINE if mp_only else BASELINE,
+              "desc": "the RTL as it is",
               "file": "rtl_ooo/rv32_core.v" if a.ooo else "rtl/rv32_core.v"}
 
     def judge_baseline(status, msg):

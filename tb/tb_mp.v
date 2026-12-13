@@ -65,6 +65,7 @@ module tb_mp (
     reg  [63:0]          mtimecmp [0:NHARTS-1];
     reg  [63:0]          mtime;
     wire [NHARTS-1:0]    mtip;
+    wire [NHARTS-1:0]    d_changed;
 
     genvar g;
     generate
@@ -82,6 +83,18 @@ module tb_mp (
                 i_rsp_rdata <= i_ok ? mem[i_off[19:2]] : 32'h0000_0013;
             end
             assign mtip[g] = mtime >= mtimecmp[g];
+
+            // A request that was not accepted must be there, unchanged, in
+            // the next cycle (the bus protocol's rule; a core that took a
+            // request back would get away with it on this bus).
+            reg         d_held;
+            reg  [67:0] d_held_req;
+            wire [67:0] d_req_now = {c_req_wstrb[4*g +: 4], c_req_wdata[32*g +: 32], c_req_addr[32*g +: 32]};
+            assign d_changed[g] = d_held && (!c_req_valid[g] || d_held_req != d_req_now);
+            always @(posedge clk) begin
+                d_held     <= !rst && c_req_valid[g] && !c_req_ready[g];
+                d_held_req <= d_req_now;
+            end
 
             /* verilator lint_off PINCONNECTEMPTY */
             rv32_core #(.RESET_PC(RAM_BASE), .HARTID(g)) core (
@@ -271,6 +284,12 @@ module tb_mp (
             cycles <= cycles + 1;
             n    = lines;
             stop = 1'b0;
+            if (d_changed != {NHARTS{1'b0}}) begin
+                stop = 1'b1;
+                done <= 1'b1;
+                $display("RESULT ERROR data bus request changed before it was accepted cycles=%0d", cycles);
+                $finish;
+            end
             for (h = 0; h < NHARTS; h = h + 1) begin
                 if (r_valid[h] && !stop) begin
                     t_cause = r_cause[32*h +: 32];
