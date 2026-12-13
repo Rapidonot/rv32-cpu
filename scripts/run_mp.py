@@ -3,7 +3,7 @@
 several cores in simulation against it.
 
 Usage: scripts/run_mp.py [--sim ref|verilator|iverilog] [--harts 1,2,4]
-                         [--seeds 0:20] [--only SUBSTR] [-v]
+                         [--seeds 0:20] [--random A:B] [--only SUBSTR] [-v]
 
 Each tests/mp/*.S is assembled with -DNHARTS=<n> for every n asked for and
 run on the model with +harts=<n>: once with the harts taking turns, and once
@@ -25,6 +25,13 @@ with RESULT PASS, and the model, told the order of the run's trace lines
 (+order) and where interrupts were taken (+irqlog), must end the same way
 with exactly the same trace: every register written, every value loaded,
 every SC that failed.
+
+--random A:B adds the random programs of scripts/gen_mp_random.py with seeds
+A to B-1, one for each number of harts: on the model with the harts in turns
+and one random interleaving, on the cores unmixed and with one mix. They
+have no expected outcome but RESULT PASS at the end; what counts is the
+trace, which holds every value a hart loaded from the words they share and
+every SC's result.
 """
 import argparse
 import subprocess
@@ -33,7 +40,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_isa_tests as isa  # noqa: E402
-import run_directed  # noqa: E402
+import gen_mp_random  # noqa: E402
 
 SRC = isa.ROOT / "tests/mp"
 REF = isa.BUILD / "ref/rv32_ref"
@@ -112,16 +119,42 @@ def main():
                          "(the same number of cycles) and the same trace")
     ap.add_argument("--harts", default="1,2,4")
     ap.add_argument("--seeds", default="0:20", help="first:end, the end not included")
+    ap.add_argument("--random", default="", metavar="A:B", help="also random programs with these seeds")
     ap.add_argument("--only", default="")
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
     lo, hi = (int(v) for v in a.seeds.split(":"))
+    rlo, rhi = (int(v) for v in a.random.split(":")) if a.random else (0, 0)
     prefix = isa.find_prefix()
     srcs = [s for s in sorted(SRC.glob("*.S")) if a.only in s.stem]
-    if not srcs:
+    if not srcs and rlo == rhi:
         sys.exit("error: no tests selected")
-    runs = bad = 0
+    runs = bad = nrand = 0
     for n in (int(v) for v in a.harts.split(",")):
+        # The random programs: one per seed and number of harts, each run
+        # two ways.
+        for seed in range(rlo, rhi):
+            src = isa.BUILD / "mp" / str(n) / f"random{seed}.S"
+            src.parent.mkdir(parents=True, exist_ok=True)
+            src.write_text(gen_mp_random.gen(seed, n, 400))
+            hexf, tohost, err = build(prefix, src, n)
+            nrand += 1
+            failed = [err] if err else []
+            if not err and a.sim == "ref":
+                for extra in ([], [f"+interleave={seed}"]):
+                    runs += 1
+                    res = model(hexf, tohost, n, extra)
+                    if not res.startswith("RESULT PASS"):
+                        failed.append(f"{' '.join(extra) or 'in turns'}: '{res}'")
+            elif not err:
+                for mix in (0, seed + 1):
+                    runs += 1
+                    why = rtl(a.sim, hexf, tohost, n, mix, a.same_as)
+                    if why:
+                        failed.append(f"mix {mix}: {why}")
+            if failed:
+                bad += 1
+                print(f"  FAIL random program {seed} ({n} harts): {failed[0]}")
         for src in srcs:
             hexf, tohost, err = build(prefix, src, n)
             if err:
@@ -162,13 +195,14 @@ def main():
                 print(f"  FAIL {src.stem} ({n} harts): {failed[0]}" + (f" (and {len(failed) - 1} more)" if len(failed) > 1 else ""))
             elif a.verbose:
                 print(f"  OK   {src.stem} ({n} harts)")
+    rnd = f" and {nrand} random ones" if nrand else ""
     if a.sim == "ref":
         print(f"Tests of several harts (reference model; harts {a.harts}; in turns and seeds {lo} to {hi - 1}): "
-              f"{len(srcs)} programs, {runs} runs, {bad} programs failed")
+              f"{len(srcs)} programs{rnd}, {runs} runs, {bad} programs failed")
     else:
         same = f", and {a.same_as} cycle for cycle" if a.same_as else ""
         print(f"Tests of several harts ({a.sim} vs ref{same}, traces compared; cores {a.harts}; unmixed and mixes {lo + 1} to {hi}): "
-              f"{len(srcs)} programs, {runs} runs, {bad} programs failed")
+              f"{len(srcs)} programs{rnd}, {runs} runs, {bad} programs failed")
     sys.exit(1 if bad else 0)
 
 

@@ -161,7 +161,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-bench-lat ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp sim-mp sim-mp-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-bench-lat ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog sim-mp sim-mp-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -189,9 +189,9 @@ lint: $(OOO_CSR)
 	verilator --lint-only -Wall -DOOO_ST2=0 --top-module rv32_core $(OOO_RTL)
 	verilator --lint-only -Wall -DOOO_ST2=0 -DOOO_SB=0 -GSUPERVISOR=1 --top-module rv32_core $(OOO_RTL)
 	@# The bus of several cores (docs/MP.md).
-	verilator --lint-only -Wall -GN=1 --top-module mp_bus rtl_mp/mp_bus.v
-	verilator --lint-only -Wall -GN=2 --top-module mp_bus rtl_mp/mp_bus.v
-	verilator --lint-only -Wall -GN=4 --top-module mp_bus rtl_mp/mp_bus.v
+	verilator --lint-only -Wall -GN=1 --top-module mp_bus $(MP_DIR)/mp_bus.v
+	verilator --lint-only -Wall -GN=2 --top-module mp_bus $(MP_DIR)/mp_bus.v
+	verilator --lint-only -Wall -GN=4 --top-module mp_bus $(MP_DIR)/mp_bus.v
 	@# The SoC, with the core in its default configuration. (The core is
 	@# not lint-clean yet with PMP_ENTRIES=0 or MUL_FAST=0: unused signals.)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module rv32_soc $(RTL) $(SOC)
@@ -495,7 +495,8 @@ mp-ref: ref
 # Several cores (docs/MP.md): tb/tb_mp.v, 1, 2 and 4 pipelines behind
 # rtl_mp/mp_bus.v, on both simulators; the same programs, every trace
 # compared with the model's, which is told the order of its lines.
-MP_SRC := tb/tb_mp.v rtl_mp/mp_bus.v $(wildcard rtl/*.v)
+MP_DIR ?= rtl_mp
+MP_SRC := tb/tb_mp.v $(MP_DIR)/mp_bus.v $(wildcard $(RTL_DIR)/*.v)
 MP_N   := 1 2 4
 sim-mp: $(foreach n,$(MP_N),$(BUILD)/mp/sim$(n)/Vtb_mp)
 $(BUILD)/mp/sim%/Vtb_mp: $(MP_SRC) tb/sim_mp.cpp
@@ -507,8 +508,10 @@ sim-mp-iverilog: $(foreach n,$(MP_N),$(BUILD)/mp/sim$(n)_iverilog/tb.vvp)
 $(BUILD)/mp/sim%_iverilog/tb.vvp: $(MP_SRC) tb/tb_mp_iverilog.v
 	@mkdir -p $(BUILD)/mp/sim$*_iverilog
 	iverilog -g2005 -Wall -s tb_mp_iverilog -Ptb_mp_iverilog.NHARTS=$* -o $@ tb/tb_mp_iverilog.v $(MP_SRC)
-mp: sim-mp sim-mp-iverilog ref
+mp: mp-verilator mp-iverilog
+mp-verilator: sim-mp ref
 	python3 scripts/run_mp.py --sim verilator
+mp-iverilog: sim-mp sim-mp-iverilog ref
 	python3 scripts/run_mp.py --sim iverilog --same-as verilator --seeds 0:3
 
 isa: sim ref

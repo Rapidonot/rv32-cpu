@@ -135,6 +135,7 @@ def main():
         shutil.copytree(ROOT / "rtl", work / "rtl")
         shutil.copytree(ROOT / "soc", work / "soc")
         shutil.copytree(ROOT / "gpu/rtl", work / "gpu/rtl")
+        shutil.copytree(ROOT / "rtl_mp", work / "rtl_mp")
         if a.ooo:
             shutil.copytree(ROOT / "rtl_ooo", work / "rtl_ooo")
         target = work / m["file"]
@@ -164,6 +165,10 @@ def main():
         if m["name"].startswith("s_"):
             # Logic that exists only with SUPERVISOR = 1: no other build has it.
             checks = [("smode", "smode-verilator")]
+        if m["name"].startswith("mp_"):
+            # Several cores on one bus (docs/MP.md): a core that is alone
+            # has none of this, so only the testbench of several can tell.
+            checks = [("mp", "mp-verilator")]
         if a.ooo:
             # The out-of-order core: its build takes the place of the
             # pipeline's in the same goals (OOO=1 below). Not the board:
@@ -191,7 +196,7 @@ def main():
             if later and caught and not m["name"].endswith(BASELINE):
                 break
             r = subprocess.run(["make", "-C", str(ROOT), goal, f"RTL_DIR={work / 'rtl'}",
-                                f"SOC_DIR={work / 'soc'}", f"GPU_DIR={work / 'gpu/rtl'}",
+                                f"SOC_DIR={work / 'soc'}", f"GPU_DIR={work / 'gpu/rtl'}", f"MP_DIR={work / 'rtl_mp'}",
                                 f"BUILD={work / 'build'}", f"SEEDS={a.seeds}", "OS_MAX_CYCLES=120000000"] +
                                (["OOO=1", f"OOO_DIR={work / 'rtl_ooo'}"] if a.ooo else []),
                                env=env, capture_output=True, text=True)
@@ -212,7 +217,7 @@ def main():
                     return "BROKEN", f"'{goal}' hit an infrastructure error: {sign} (see {work}/{label}.log)"
             if r.returncode != 0:
                 # A mutant that does not even build proves nothing.
-                if not any(sign in r.stdout for sign in ("passed", "seeds match", "MEMLAT", "SoC program", "Dhrystone", "Board, ", "Video test", "OS ktest", "Lua s", "GPU in the SoC")):
+                if not any(sign in r.stdout for sign in ("passed", "seeds match", "MEMLAT", "SoC program", "Dhrystone", "Board, ", "Video test", "OS ktest", "Lua s", "GPU in the SoC", "Tests of several harts")):
                     return "BROKEN", f"'{goal}' did not run (see {work}/{label}.log)"
                 caught.append(label)
                 if a.first:
