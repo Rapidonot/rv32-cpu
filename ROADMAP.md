@@ -726,6 +726,21 @@ core's.
   the larger window, all caught (89 of 244; the caveat about the
   baseline is in `PROGRESS.md`).
 
+  *Owner, 2026-12-13: X4 stops here; X5 next.* Add no more techniques
+  to the out-of-order core. Finish X4 in this order, then begin X5:
+  (1) the runner over the out-of-order core's injected bugs not yet
+  tried (156 after the thirty-fifth run), each survivor dealt with as
+  usual; (2) the README's table of what each technique gained, with the
+  memory model's latencies beside every figure, as the core stands;
+  (3) in `docs/OOO.md`, what was not begun (two predictions a cycle,
+  store sets, move elimination, more memory ports, eight fill buffers)
+  marked as left by the owner's choice, not tried. The size of the
+  larger core may wait. Then mark X4 done as far as its *Done when*
+  is met, saying what is left, and start X5: several cores, on
+  whichever core gets the multi-hart tests and the OS on 2 and 4 cores
+  passing soonest (the pipeline first if that is quicker, the
+  out-of-order core after), to X5's *Done when*.
+
 - [ ] **X5 - Multi-core.** Several cores (a parameter; test with 2 and 4)
   sharing memory: an interrupt controller with inter-processor interrupts,
   LR/SC and AMOs correct between cores, cache coherence if the caches need
