@@ -60,7 +60,7 @@ average stood near 20 on four processors throughout. No piece failed on
 a time limit (it is 1,200 seconds since `a4f5a05`), but the gate took
 2 h 22 min (19:16 to 21:38) where two hours is what it takes alone.
 
-**2. X5 on `claude/wip-mp`** (commits `d1d1627` to `a04ee7f` there;
+**2. X5 on `claude/wip-mp`** (commits `d1d1627` to `d8653e6` there;
 `docs/MP.md` on that branch is the description). In the order it was
 built:
 
