@@ -3,7 +3,7 @@
 require the test suites to catch it.
 
 Usage: scripts/run_mutants.py [--check] [--first] [--only SUBSTR] [--match REGEX]
-                              [--seeds A:B] [--os] [--lua] [-j N]
+                              [--seeds A:B] [--os] [--lua] [--beside] [-j N]
 
 For every mutant: copy rtl/ and soc/ to build/mutants/<name>/, apply the change, build the Verilator simulator from the copy, and run the ISA suite
 (with trace comparison), the directed tests, the random difftest, and all
@@ -39,7 +39,11 @@ Before any mutant, the unchanged RTL goes through exactly the same machinery
 and must pass every check (the "baseline"). Without that, something wrong
 with the machinery itself, such as a file that cannot be opened, makes every
 run fail and every mutant look caught. That has happened: see PROGRESS.md,
-2026-12-06, second run.
+2026-12-06, second run. With --beside the baseline runs beside the first
+mutants instead (same machinery, same checks, same verdict); the results
+printed before its line are to be discarded if it fails or never appears.
+Every result is also appended to <build dir>/results.log as soon as it is
+known (the printed lines keep the file's order and can lag).
 """
 import argparse
 import concurrent.futures as cf
@@ -95,6 +99,11 @@ def main():
                     help="the mutants of the out-of-order core (tests/ooo_mutants.txt, in rtl_ooo/), "
                          "judged by that core's checks (`make ooo`'s parts)")
     ap.add_argument("-j", "--jobs", type=int, default=2, help="mutants tested in parallel")
+    ap.add_argument("--beside", action="store_true",
+                    help="run the baseline beside the first mutants instead of before them (it "
+                         "is half an hour for the out-of-order core). Results are printed as "
+                         "before, but mean nothing until the line about the baseline is printed: "
+                         "if the baseline fails, or the run is cut off before that line, discard them")
     ap.add_argument("--sooner", default="", metavar="REGEX",
                     help="test the mutants whose name matches this before the others (the same "
                          "mutants are tested; only the order changes)")
@@ -215,21 +224,55 @@ def main():
     # (When only socgpu_ mutants are asked for, the baseline goes through
     # their one check and no other.)
     gpu_only = bool(mutants) and all(m["name"].startswith("socgpu_") for m in mutants)
-    status, msg = one({"name": "socgpu_" + BASELINE if gpu_only else BASELINE, "desc": "the RTL as it is",
-                       "file": "rtl_ooo/rv32_core.v" if a.ooo else "rtl/rv32_core.v"})
-    if status != "SURVIVED":
-        sys.exit(f"error: the unchanged RTL does not pass in the mutant machinery: {status} {msg}\n"
-                 f"       (logs in {base / BASELINE}); no mutant result would mean anything")
-    print(f"  baseline: the unchanged RTL passes every check here", flush=True)
+    base_m = {"name": "socgpu_" + BASELINE if gpu_only else BASELINE, "desc": "the RTL as it is",
+              "file": "rtl_ooo/rv32_core.v" if a.ooo else "rtl/rv32_core.v"}
+
+    def judge_baseline(status, msg):
+        if status != "SURVIVED":
+            sys.stdout.flush()
+            # os._exit: the mutants still running in other threads would
+            # otherwise be waited for, and their results mean nothing now.
+            print(f"error: the unchanged RTL does not pass in the mutant machinery: {status} {msg}\n"
+                  f"       (logs in {base / BASELINE}); no mutant result would mean anything"
+                  + ("\n       DISCARD every result printed above" if a.beside else ""),
+                  file=sys.stderr, flush=True)
+            os._exit(1)
+        print(f"  baseline: the unchanged RTL passes every check here", flush=True)
+
+    if not a.beside:
+        judge_baseline(*one(base_m))
+    else:
+        print("  (--beside: the lines below mean nothing until the baseline's line is printed)", flush=True)
+
+    # Every result is also appended to results.log the moment it is known:
+    # the lines printed here come in the file's order, so one slow mutant
+    # holds back the lines of the quick ones behind it, and a run that is
+    # cut off would lose them.
+    base.mkdir(parents=True, exist_ok=True)
+    results = open(base / "results.log", "a")
+    results.write(f"# run: {' '.join(sys.argv[1:])}\n")
+    results.flush()
+
+    def logged(m):
+        status, msg = one(m)
+        results.write(f"  {status:8} {m['name']:26} {msg}\n")
+        results.flush()
+        return status, msg
 
     survivors, broken = [], []
     with cf.ThreadPoolExecutor(max_workers=a.jobs) as ex:
-        for m, (status, msg) in zip(mutants, ex.map(one, mutants)):
+        base_f = ex.submit(logged, base_m) if a.beside else None  # first in the queue
+        for m, (status, msg) in zip(mutants, ex.map(logged, mutants)):
+            if base_f and base_f.done():
+                judge_baseline(*base_f.result())
+                base_f = None
             print(f"  {status:8} {m['name']:26} {msg}", flush=True)
             if status == "SURVIVED":
                 survivors.append(m["name"])
             elif status == "BROKEN":
                 broken.append(m["name"])
+        if base_f:
+            judge_baseline(*base_f.result())
     n = len(mutants)
     print(f"Mutants: {n - len(survivors) - len(broken)} of {n} caught, "
           f"{len(survivors)} survived, {len(broken)} broken")
