@@ -42,6 +42,14 @@ same trace (thirty-eighth run, by hand).
 | `spinlock` | an `amoswap` lock around two words updated with plain loads and stores, 300 times per hart |
 | `resv_store` | a word store and a byte store by another hart each make SC fail and not write, whatever the interleaving; without one SC succeeds |
 | `ipi` | hart 0 interrupts each other hart through its `msip`; per-hart `mtimecmp` |
+| `fair` | while hart 0 stores in nearly every cycle the last hart still gets its share of the bus |
+
+And random programs (`scripts/gen_mp_random.py`, `run_mp.py --random`):
+every hart runs 400 random operations on its own registers and on sixteen
+shared words: loads and stores of words, bytes and halfwords, every AMO, LR
+and SC paired, on different words and alone, branches on what was loaded.
+They expect nothing; the trace holds every value loaded and every SC's
+result, and it must be the model's. No access spans two words.
 
 `make mp-ref` (in `make check`): on the model with 1, 2 and 4 harts, in
 turns and with twenty seeds, and the model told to repeat the order of a
@@ -58,8 +66,9 @@ ports. A core that is alone has `mp_lock_grant` tied to 1 and
 
 - `mp_lock_req`, `mp_lock_grant`. While LR, SC or an AMO is in the execute
   stage (and while an LR is in the memory stage) the core asks for the lock
-  and the instruction waits in execute until it is granted. Only then does
-  it make its bus requests, and only then does SC look at the reservation.
+  and makes none of that instruction's bus requests until it is granted.
+  (An SC whose reservation is gone already makes no request and does not
+  wait.)
 - `mp_snoop_valid`, `mp_snoop_word`: another core's write to this physical
   word was accepted in this cycle. It ends the reservation if that is the
   word reserved (the core keeps the physical word of its reservation for
@@ -80,10 +89,14 @@ Why that makes the atomic instructions atomic:
 
 - **AMO.** The lock is held from before the read to after the write; no
   other core's request is accepted in between.
-- **SC.** It tests the reservation in a cycle in which it holds the lock and
-  writes while still holding it. A write of another core accepted in cycle T
-  ends the reservation at the end of T; the lock can be in force from T+1 at
-  the earliest, so the test sees it.
+- **SC.** Its write is requested only while the reservation stands, and the
+  request is a function of the reservation in that same cycle: a write of
+  another core accepted in cycle T ends the reservation at the end of T, so
+  an SC that had not been accepted by then no longer asks. That alone would
+  make SC atomic, but an SC that was asking and stops has taken a request
+  back, which the bus protocol forbids. So SC asks only with the lock held,
+  when no other core's write can be accepted; `tb/tb_mp.v` checks every
+  core's requests for that rule.
 - **LR.** The reservation is made when LR commits, a cycle or more after
   its read. LR holds the lock until then, so no other core's write can fall
   between the read and the reservation (it would not be noticed).
@@ -130,8 +143,7 @@ What it does not cover:
 
 ## Not done
 
-In order: the bugs injected into the cores and the bus as entries of the
-mutant runner; random programs for several harts; a SoC with several cores
+In order: a SoC with several cores
 (`soc_timer.v` has one `msip` and one `mtimecmp`; block RAM has two ports,
 so the instruction ports of more than one core need thought); the kernel
 made safe for several processors; a parallel workload and its speed-up.
