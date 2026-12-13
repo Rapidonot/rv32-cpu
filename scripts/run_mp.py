@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Run the tests of several harts in tests/mp/ on the reference model.
+"""Run the tests of several harts in tests/mp/ on the reference model, or on
+several cores in simulation against it.
 
-Usage: scripts/run_mp.py [--harts 1,2,4] [--seeds 0:20] [--only SUBSTR] [-v]
+Usage: scripts/run_mp.py [--sim ref|verilator|iverilog] [--harts 1,2,4]
+                         [--seeds 0:20] [--only SUBSTR] [-v]
 
 Each tests/mp/*.S is assembled with -DNHARTS=<n> for every n asked for and
 run on the model with +harts=<n>: once with the harts taking turns, and once
@@ -15,7 +17,14 @@ trace and RESULT. That is the way a testbench will dictate the order in
 which the cores' instructions took effect; this checks that the model
 follows it.
 
-The model only: no core has several harts yet (ROADMAP.md, X5).
+With --sim verilator or iverilog the programs run on tb/tb_mp.v (that many
+pipelines on one data bus, docs/MP.md): once with every core allowed on the
+bus in every cycle and once for every seed with +mix=<seed + 1>, which keeps
+a pseudo-random set of cores off the bus in each cycle. Every run must end
+with RESULT PASS, and the model, told the order of the run's trace lines
+(+order) and where interrupts were taken (+irqlog), must end the same way
+with exactly the same trace: every register written, every value loaded,
+every SC that failed.
 """
 import argparse
 import subprocess
@@ -56,8 +65,39 @@ def model(hexf, tohost, n, extra):
     return lines[-1] if lines else f"NO RESULT (exit {r.returncode})"
 
 
+def rtl(sim, hexf, tohost, n, mix):
+    """One run on n cores, then the model in the same order. Returns None or what is wrong."""
+    base = hexf.with_suffix(f".{sim}")
+    t_rtl, t_ref, irq = (Path(str(base) + e) for e in (".trace", ".ref.trace", ".irq"))
+    args = [f"+hex={hexf}", f"+tohost={tohost}", f"+max_cycles={MAX}", f"+trace={t_rtl}", f"+irqlog={irq}",
+            f"+mix={mix}"]
+    if sim == "verilator":
+        cmd = [str(isa.BUILD / f"mp/sim{n}/Vtb_mp")] + args
+    else:
+        cmd = ["vvp", "-n", str(isa.BUILD / f"mp/sim{n}_iverilog/tb.vvp")] + args
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    lines = [l for l in r.stdout.splitlines() if l.startswith("RESULT")]
+    res = lines[-1] if lines else f"NO RESULT (exit {r.returncode})"
+    if not res.startswith("RESULT PASS"):
+        return f"'{res}'"
+    ref = model(hexf, tohost, n, [f"+order={t_rtl}", f"+irqlog={irq}", f"+trace={t_ref}"])
+    if not ref.startswith("RESULT PASS"):
+        return f"the model in the same order: '{ref}'"
+    a, b = t_rtl.read_text().splitlines(), t_ref.read_text().splitlines()
+    if n == 1:      # the model with one hart writes its lines as it always has, without the hart
+        a = [l[2:] for l in a]
+    if a != b:
+        k = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+        return (f"trace differs from the model's at line {k + 1}: "
+                f"'{a[k] if k < len(a) else '(ends)'}' against '{b[k] if k < len(b) else '(ends)'}'")
+    if n > 1 and len({l.split()[0] for l in a}) != n:
+        return "not every hart is in the trace"
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--sim", default="ref", choices=["ref", "verilator", "iverilog"])
     ap.add_argument("--harts", default="1,2,4")
     ap.add_argument("--seeds", default="0:20", help="first:end, the end not included")
     ap.add_argument("--only", default="")
@@ -76,8 +116,20 @@ def main():
                 print(f"  FAIL {src.stem} ({n} harts): {err}")
                 bad += 1
                 continue
-            ways = [("in turns", [])] + [(f"seed {s}", [f"+interleave={s}"]) for s in range(lo, hi)]
             failed = []
+            if a.sim != "ref":
+                for mix in [0] + [s + 1 for s in range(lo, hi)]:
+                    runs += 1
+                    why = rtl(a.sim, hexf, tohost, n, mix)
+                    if why:
+                        failed.append(f"mix {mix}: {why}")
+                if failed:
+                    bad += 1
+                    print(f"  FAIL {src.stem} ({n} harts): {failed[0]}" + (f" (and {len(failed) - 1} more)" if len(failed) > 1 else ""))
+                elif a.verbose:
+                    print(f"  OK   {src.stem} ({n} harts)")
+                continue
+            ways = [("in turns", [])] + [(f"seed {s}", [f"+interleave={s}"]) for s in range(lo, hi)]
             for name, extra in ways:
                 runs += 1
                 res = model(hexf, tohost, n, extra)
@@ -98,8 +150,12 @@ def main():
                 print(f"  FAIL {src.stem} ({n} harts): {failed[0]}" + (f" (and {len(failed) - 1} more)" if len(failed) > 1 else ""))
             elif a.verbose:
                 print(f"  OK   {src.stem} ({n} harts)")
-    print(f"Tests of several harts (reference model; harts {a.harts}; in turns and seeds {lo} to {hi - 1}): "
-          f"{len(srcs)} programs, {runs} runs, {bad} programs failed")
+    if a.sim == "ref":
+        print(f"Tests of several harts (reference model; harts {a.harts}; in turns and seeds {lo} to {hi - 1}): "
+              f"{len(srcs)} programs, {runs} runs, {bad} programs failed")
+    else:
+        print(f"Tests of several harts ({a.sim} vs ref, traces compared; cores {a.harts}; unmixed and mixes {lo + 1} to {hi}): "
+              f"{len(srcs)} programs, {runs} runs, {bad} programs failed")
     sys.exit(1 if bad else 0)
 
 

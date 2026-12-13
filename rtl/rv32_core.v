@@ -66,7 +66,9 @@ module rv32_core #(
     // before; the board builds use this.
     parameter        SUPERVISOR = 0,
     // With SUPERVISOR = 1: translations the TLB holds (a power of two).
-    parameter        TLB_ENTRIES = 16
+    parameter        TLB_ENTRIES = 16,
+    // What mhartid reads: this core's number in a system of several.
+    parameter [31:0] HARTID = 32'd0
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -93,6 +95,23 @@ module rv32_core #(
     // For testbenches: this request is the page-table walker's, not part of
     // any instruction. (Always 0 without SUPERVISOR.)
     output wire        dbus_req_ptw,
+
+    // Several cores on one data bus (docs/MP.md). A core that is alone has
+    // mp_lock_grant tied to 1 and mp_snoop_valid to 0, and is then exactly
+    // the core it was without these ports.
+    //  - mp_lock_req: this core is executing LR, SC or an AMO and wants
+    //    the data bus to itself; it makes none of that instruction's
+    //    requests, and SC does not look at the reservation, before
+    //    mp_lock_grant, which must then stay until mp_lock_req falls.
+    //    While one core holds the lock no other core's request may be
+    //    accepted.
+    //  - mp_snoop_valid: in this cycle the bus accepted another core's
+    //    write to the physical word mp_snoop_word. It ends this core's
+    //    reservation of that word.
+    output wire        mp_lock_req,
+    input  wire        mp_lock_grant,
+    input  wire        mp_snoop_valid,
+    input  wire [29:0] mp_snoop_word,
 
     // Interrupt requests: levels, synchronous to clk, held until the handler
     // removes the cause. They appear in mip as MSIP, MTIP and MEIP.
@@ -194,6 +213,7 @@ module rv32_core #(
     // handler that switches context must clear it with an SC of its own.
     reg        resv_valid;
     reg [29:0] resv_word;
+    reg [29:0] resv_pword;          // the physical word, for the other cores' stores
 
     // The source registers and the operand values an instruction used, on
     // their way to the retire port. Nothing in the core reads them: when
@@ -255,7 +275,16 @@ module rv32_core #(
     //    commit, so it must see MEM empty to see it up to date;
     //  - the write half of an AMO, so that the value it writes is computed
     //    from the registered read data rather than straight off the bus.
-    wire a_wait      = ex_valid && mem_valid && (ex_is_sc || (ex_is_amo && ex_second));
+    // And all three kinds wait for the lock on the data bus when there are
+    // other cores (mp_lock_grant is 1 when there are none): LR keeps it
+    // until it has committed and the reservation is made, so that no store
+    // of another core falls between its read and its reservation; SC tests
+    // the reservation with the lock held, so that none falls between the
+    // test and its write; an AMO holds it from its read to its write.
+    assign mp_lock_req = (ex_valid && (ex_is_lr || ex_is_sc || ex_is_amo)) || (mem_valid && mem_is_lr);
+    wire a_wait      = ex_valid &&
+                       ((mem_valid && (ex_is_sc || (ex_is_amo && ex_second))) ||
+                        ((ex_is_lr || ex_is_sc || ex_is_amo) && !mp_lock_grant));
     // With paging, a data access also waits in EX while its translation is
     // being fetched, and while the page-table walker has the data bus.
     wire d_wait;
@@ -869,7 +898,7 @@ module rv32_core #(
     );
 
     wire [31:0] sepc;
-    rv32_csr #(.HAS_PMP(PMP_ENTRIES != 0), .RVC(RVC), .SUPERVISOR(SUPERVISOR)) csr (
+    rv32_csr #(.HAS_PMP(PMP_ENTRIES != 0), .RVC(RVC), .SUPERVISOR(SUPERVISOR), .HARTID(HARTID)) csr (
         .clk          (clk),
         .rst          (rst),
         .chk_addr     (id_dec[31:20]),
@@ -964,6 +993,12 @@ module rv32_core #(
         end else begin
             ex_req_held <= ex_wait;
 
+            // Another core's store to the reserved word ends the
+            // reservation. (An LR committing in this same cycle holds the
+            // lock, so nothing is snooped then.)
+            if (mp_snoop_valid && mp_snoop_word == resv_pword)
+                resv_valid <= 1'b0;
+
             // ---------------- MEM -> WB
             wb_valid <= mem_commit;
             if (mem_valid && mem_advance && mem_first) begin
@@ -974,6 +1009,7 @@ module rv32_core #(
                 if (mem_is_lr) begin
                     resv_valid <= 1'b1;
                     resv_word  <= mem_addr[31:2];
+                    resv_pword <= mem_pword;
                 end else if (mem_is_sc) begin
                     resv_valid <= 1'b0;
                 end

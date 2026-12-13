@@ -328,6 +328,16 @@ module rv32_core #(
     input  wire        dbus_rsp_err,
     input  wire [31:0] dbus_rsp_rdata,
     output wire        dbus_req_ptw,
+    // Several cores on one data bus: the pipeline's ports (rtl/rv32_core.v,
+    // docs/MP.md), here so that the same testbench and SoC take either
+    // core. This core is only ever alone: it asks for no lock and looks at
+    // no other core's stores.
+    output wire        mp_lock_req,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  wire        mp_lock_grant,
+    input  wire        mp_snoop_valid,
+    input  wire [29:0] mp_snoop_word,
+    /* verilator lint_on UNUSEDSIGNAL */
 
     input  wire        irq_software,
     input  wire        irq_timer,
@@ -1468,6 +1478,7 @@ module rv32_core #(
     assign dbus_req_wdata = held ? held_wdata : sb_req ? sb_data[sb_h] : (own_req && hd_req) ? hd_req_wdata : 32'd0;
     assign dbus_req_wstrb = held ? held_wstrb : sb_req ? sb_strb[sb_h] : (own_req && hd_req) ? hd_req_wstrb : 4'd0;
     assign dbus_req_ptw   = dbus_req_valid && req_who == B_PTW;
+    assign mp_lock_req    = 1'b0;
     wire        bus_fire  = dq_valid && dq_ready;
     wire        hd_fire   = bus_fire && req_who == B_HEAD;
     wire        ptw_fire  = bus_fire && req_who == B_PTW;

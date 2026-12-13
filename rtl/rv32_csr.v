@@ -30,7 +30,8 @@
 module rv32_csr #(
     parameter HAS_PMP = 1,      // pmpcfg0-3 and pmpaddr0-15 exist (they live in rv32_pmp.v)
     parameter RVC = 1,          // the C extension: misa.C, and mepc may be 2 mod 4
-    parameter SUPERVISOR = 0    // supervisor and user modes
+    parameter SUPERVISOR = 0,   // supervisor and user modes
+    parameter [31:0] HARTID = 32'd0     // what mhartid reads
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -251,7 +252,8 @@ module rv32_csr #(
             MCYCLEH, CYCLEH:   rdata = mcycle[63:32];
             MINSTRET, INSTRET: rdata = minstret[31:0];
             MINSTRETH, INSTRETH: rdata = minstret[63:32];
-            default:           rdata = 32'd0;   // mstatush, ids, triggers
+            MHARTID:           rdata = HARTID;
+            default:           rdata = 32'd0;   // mstatush, the other ids, triggers
         endcase
         if (S) begin
             case (addr)

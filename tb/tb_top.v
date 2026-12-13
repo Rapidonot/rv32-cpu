@@ -71,6 +71,9 @@ module tb_top (
     wire [31:0] rvfi_rs1_rdata, rvfi_rs2_rdata;
     wire [3:0]  rvfi_mem_rmask, rvfi_mem_wmask;
     wire        dbus_req_ptw;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire        mp_lock_req;        // nothing to ask: there is one core here
+    /* verilator lint_on UNUSEDSIGNAL */
     wire [29:0] rvfi_mem_pword1, rvfi_mem_pword2;
 
     reg         msip, extirq;
@@ -96,6 +99,10 @@ module tb_top (
         .dbus_rsp_err   (dbus_rsp_err),
         .dbus_rsp_rdata (dbus_rsp_rdata),
         .dbus_req_ptw   (dbus_req_ptw),
+        .mp_lock_req    (mp_lock_req),      // one core: the lock is always its own
+        .mp_lock_grant  (1'b1),
+        .mp_snoop_valid (1'b0),
+        .mp_snoop_word  (30'd0),
         .rvfi_mem_pword1 (rvfi_mem_pword1),
         .rvfi_mem_pword2 (rvfi_mem_pword2),
         .irq_software   (msip),

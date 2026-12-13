@@ -180,8 +180,14 @@ module rv32_soc #(
         .rvfi_mem_wdata (), .rvfi_rs1_addr  (), .rvfi_rs2_addr  (), .rvfi_rs1_rdata (),
         .rvfi_rs2_rdata (),
         // (The page-table walker's reads are ordinary reads here.)
-        .dbus_req_ptw   (), .rvfi_mem_pword1 (), .rvfi_mem_pword2 ()
+        .dbus_req_ptw   (), .rvfi_mem_pword1 (), .rvfi_mem_pword2 (),
+        // One core: the lock on the data bus is always its own, and no
+        // other core stores.
+        .mp_lock_req    (),
         /* verilator lint_on PINCONNECTEMPTY */
+        .mp_lock_grant  (1'b1),
+        .mp_snoop_valid (1'b0),
+        .mp_snoop_word  (30'd0)
     );
 
     // ------------------------------------------------------ address decode
