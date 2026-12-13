@@ -542,6 +542,32 @@ halves to lines nothing has touched, behind a divide and not, and to a
 line where no memory is; a load on a mispredicted path whose line the
 right path stores into). Ten injected bugs (`fl_*`): 8 caught, 2 survive ("The prefetcher").
 
+**Eight buffers, tried and not kept as the default** *(thirty-fourth
+run, 2026-12-13; on the branch `claude/wip-ooo-fill8`, not merged and
+not through the gate).* With the window of 64 ("A larger window") four
+buffers looked few. The branch widens the buffers' masks and indices so
+that `OOO_DC_FILLS` may be up to 8 (the default is still 4; it
+lints at 1, 4 and 8, and the six injected bugs whose text it changes
+are rewritten and apply). Cycles with 4, 6 and 8 buffers, every answer
+of the memory that many cycles later (`sim-soc` built with
+`-DOOO_MEM_LAT=<n> -DOOO_DC_FILLS=<n>`, `scripts/bench.py --sim-dir`):
+
+| | next cycle: 4 | 6 | 8 | after 3: 4 | 8 | after 9: 4 | 6 | 8 | after 29: 4 | 6 | 8 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `memcpy` | 8,648 | 8,591 | 8,594 | 8,735 | 8,637 | 9,114 | 8,706 | 8,721 | 18,753 | 18,353 | 18,101 |
+| `vvadd` | 972 | 989 | 986 | 989 | 993 | 1,075 | 1,041 | 1,049 | 2,195 | 2,157 | 2,132 |
+| `rsort` | 48,183 | 48,276 | 48,273 | 48,844 | 48,887 | 51,284 | 51,512 | 51,178 | 81,940 | 82,182 | 82,033 |
+| `qsort` | 66,950 | 66,950 | 66,950 | 67,053 | 67,053 | 67,371 | 67,371 | 67,371 | 69,283 | 69,164 | 69,164 |
+
+Dhrystone, CoreMark (one cycle in 127,616 at 29) and the seven other
+small benchmarks are the same with 4 and with 8 at all four memories.
+So eight buffers gain 3 to 4% of `memcpy` and 2 to 3% of `vvadd` on a
+slow memory, 1% of `memcpy` on a fast one, and cost `vvadd` 1.4% (14
+cycles) and `rsort` 0.2% on a fast one: a trade, not an improvement
+everywhere, and the programs the README's headline figures come from do
+not move. The default stays 4. Six is no better than eight. Left for
+whoever wants it: the branch, to be gated and merged as a switch.
+
 ### The prefetcher
 
 *(Twenty-second run, on a branch and without tests; its tests, injected
