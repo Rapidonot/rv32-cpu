@@ -3154,6 +3154,39 @@ Things learnt in the sixteenth run that bind all of this:
   `always @*`; a block's results assigned once; late signals (`flush`)
   kept out of blocks that feed much logic.
 
+## Each technique taken out of the finished core
+
+The table of "X4: the plan and what each step gained" has every step
+measured when it was added, on the core of that day, and most of its
+early rows with one memory only. The owner's ruling asks for every
+figure at the ideal memory and at 4, 10 and 30 cycles, and the note of
+2026-12-13 for the table "as the core stands". Neither can be had from
+the old rows, so `scripts/ooo_ablate.py` (`make ooo-ablate`, begun in
+the thirty-seventh run) measures the other way round: the core as it
+is, and the same core with one technique switched off by its switch,
+21 configurations at 5 memories, 105 builds of the SoC, each run
+through `scripts/bench.py` (which verifies every program's output, so
+a combination of switches that computes something wrong would be
+reported as such and not measured). The figures go to
+`docs/ooo_ablation.txt` with a hash of the sources they were measured
+on; `make ooo-ablate-table` prints the two tables (Dhrystone, cycles a
+run; CoreMark, cycles an iteration; the difference to the full core in
+percent) and says how many figures are missing. It is hours of
+simulation and not in `make check`; it takes up where the file stops.
+
+What such a table says and does not say: a row is what the finished
+core loses without that one technique, with every other still there.
+That is not what the technique gained when it was added (the first
+table), and the rows do not add up: two techniques that cover for each
+other each look cheap alone. Three rows take more than one switch out
+because the others cannot work without it (no data cache: no store
+buffer, no second store, no second load; no store buffer: no second
+store). The switches' other combinations are not built by `make ooo`
+and have no tests of their own beyond the benchmarks' checks of their
+own output in this script; `make ooo` builds `ooo-small` (the window),
+`ooo-nomdp`, `ooo-noload2`, `ooo-nost2` and `ooo-late` and puts them
+through the tests.
+
 ## Where X4 stops
 
 The owner's note of 2026-12-13 in `ROADMAP.md`: no more techniques are
