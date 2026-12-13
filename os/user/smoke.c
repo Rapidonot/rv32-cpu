@@ -20,8 +20,11 @@ int main(void) {
         exit(97);
     }
     close(fds[1]);
-    n = read(fds[0], buf, sizeof buf - 1);
-    buf[n > 0 ? n : 0] = 0;
+    /* (Until the pipe ends: a read returns what is there, and with
+     * several processors that can be part of what the child is writing.) */
+    n = 0;
+    for (int r; (r = read(fds[0], buf + n, sizeof buf - 1 - n)) > 0; ) n += r;
+    buf[n] = 0;
     wait(pid, &st, 0);
     printf("child %d said: %s", pid, buf);
     printf("its status: %d\n", st);

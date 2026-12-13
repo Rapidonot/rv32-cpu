@@ -14,10 +14,23 @@ _kernel_entry:
 2:      call kmain
 3:      j 3b
 
+# The harts after the first (smp_init has the firmware start them here):
+# supervisor mode, paging off, interrupts off, a0 = the hart's number. Each
+# has a page of stack for its scheduler in cpu_stacks.
+        .globl _kernel_entry2
+_kernel_entry2:
+        la sp, cpu_stacks
+        addi t0, a0, 1
+        slli t0, t0, 12
+        add sp, sp, t0
+        call kmain2
+4:      j 4b
+
         .text
         .equ TF_SIZE, 144
         .equ TF_SEPC, 124
         .equ TF_SSTATUS, 128
+        .equ TF_CPU, 132
 
 # All traps, from user mode and from the kernel. sscratch holds the top of
 # the running process's kernel stack while user code runs and zero while
@@ -68,9 +81,13 @@ trap_entry:
         # (sstatus.SPP = 0), else this stack before the frame was pushed.
         csrrw t0, sscratch, zero    # zero: the kernel runs now
         andi t1, t1, 0x100
-        beqz t1, 2f
-        addi t0, sp, TF_SIZE
-2:      sw t0, 4(sp)
+        bnez t1, 2f
+        # From user mode: tp was the program's (saved above); the kernel's
+        # is this hart's struct cpu, which trap_return left in the frame.
+        lw tp, TF_CPU(sp)
+        j 3f
+2:      addi t0, sp, TF_SIZE
+3:      sw t0, 4(sp)
         mv a0, sp
         call trap
         # falls through
@@ -86,6 +103,7 @@ trap_return:
         bnez t0, 1f
         addi t1, sp, TF_SIZE        # to user mode: the next trap starts with
         csrw sscratch, t1           # an empty kernel stack
+        sw tp, TF_CPU(sp)           # and finds the hart it is on
 1:      lw ra,    0(sp)
         lw gp,    8(sp)
         lw tp,   12(sp)
@@ -118,6 +136,24 @@ trap_return:
         lw t6,  120(sp)
         lw sp,    4(sp)
         sret
+
+# void idle_wait(uint32_t n): a scheduler with nothing to run waits here,
+# interrupts on, until one arrives (trap() ends the loop by putting 1 into
+# the saved a0 when it finds sepc between the two labels) or n rounds have
+# passed. Interrupts go on with the first instruction of the range and one
+# that was pending is taken behind it, so none can arrive before the loop
+# and be missed. WFI is a no-op on this core; the reference model with one
+# hart moves its clock to the next event there.
+        .globl idle_wait
+        .globl idle_wait_end
+idle_wait:
+        csrsi sstatus, 2            # SIE
+1:      wfi
+        addi a0, a0, -1
+        bnez a0, 1b
+idle_wait_end:
+        csrci sstatus, 2
+        ret
 
 # void swtch(struct context *from, struct context *to)
         .globl swtch

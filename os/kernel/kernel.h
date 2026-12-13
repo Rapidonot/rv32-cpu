@@ -52,6 +52,7 @@ typedef pte_t *pagetable_t;                 /* a page of 1024 entries */
 #define SSTATUS_SIE   0x002u
 #define SSTATUS_SPIE  0x020u
 #define SSTATUS_SPP   0x100u
+#define SIE_SSIE      0x002u
 #define SIE_STIE      0x020u
 #define SIE_SEIE      0x200u
 
@@ -87,7 +88,8 @@ struct trapframe {
     uint32_t s2, s3, s4, s5, s6, s7, s8, s9, s10, s11;
     uint32_t t3, t4, t5, t6;
     uint32_t sepc, sstatus;
-    uint32_t pad[3];                        /* keeps the stack 16-byte aligned */
+    uint32_t cpu;                           /* while in user mode: the hart's struct cpu, for trap_entry */
+    uint32_t pad[2];                        /* keeps the stack 16-byte aligned */
 };
 
 /* What swtch saves: the registers a C function may rely on across a call. */
@@ -118,6 +120,37 @@ struct proc {
     char           name[16];
 };
 
+/* ---- processors ------------------------------------------------------------- */
+/* The machine may have several harts (docs/MP.md). The kernel is one
+ * critical section: a hart takes the kernel lock (klock) when it enters
+ * from user mode and gives it back when it returns there, or when its
+ * scheduler finds nothing to run and waits; a process that gives the
+ * processor away inside the kernel hands the lock to the scheduler it
+ * switches to. So kernel code still runs as if there were one processor,
+ * and what several harts buy is user code running at the same time.
+ *
+ * What a hart has for itself is its struct cpu, and tp points to it
+ * whenever the kernel runs (trap_entry reloads it on the way in from user
+ * mode, from the word above the trap frame, where trap_return left it). */
+#define NCPU 8
+struct cpu {
+    struct proc   *proc;                    /* the process running here, 0 in the scheduler */
+    struct context sched_ctx;               /* this hart's scheduler */
+    uint32_t       hart;
+    uint64_t       next_tick;               /* when its next timer interrupt is due */
+    int            idle;                    /* waiting in the scheduler with nothing to run */
+};
+extern struct cpu cpus[NCPU];
+extern int ncpu;                            /* harts the kernel runs on */
+register struct cpu *thiscpu __asm__("tp");
+#define cur (thiscpu->proc)                 /* the running process, 0 in the scheduler */
+void klock(void);
+void kunlock(void);
+void smp_count(void);                       /* find the other harts */
+void smp_init(void);                        /* and start them */
+void kick(void);                            /* wake a hart that has nothing to run */
+#define MSIP(h)     ((volatile uint32_t *)(DEV_BASE + 4 * (h)))
+
 /* ---- files ------------------------------------------------------------------ */
 enum filetype { FD_NONE, FD_CONSOLE, FD_PIPE, FD_INODE };
 struct pipe;
@@ -142,6 +175,9 @@ struct inode {
 /* ---- functions ---------------------------------------------------------------- */
 /* entry.S */
 void swtch(struct context *from, struct context *to);
+void idle_wait(uint32_t n);                 /* wait for an interrupt, n rounds at most */
+extern char idle_wait_end[];
+void _kernel_entry2(void);                  /* where the firmware starts the harts after the first */
 void trap_return(void);                     /* sp = the trap frame to return through */
 void trap_entry(void);
 
@@ -192,7 +228,6 @@ int         copyin(struct proc *p, void *dst, uint32_t uva, uint32_t n);
 int         copyinstr(struct proc *p, char *dst, uint32_t uva, uint32_t max);
 
 /* proc.c */
-extern struct proc *cur;                    /* the running process, 0 in the scheduler */
 extern struct proc  procs[NPROC];
 void proc_init(void);
 void scheduler(void) __attribute__((noreturn));
@@ -212,7 +247,7 @@ int  exec(struct proc *p, const char *path, char *args, int argc, int envc, uint
 
 /* trap.c */
 extern uint32_t ticks;
-void trap_init(void);
+void trap_init(void);                       /* for the hart that calls it */
 int  kprobe(volatile uint32_t *addr, uint32_t *value);
 
 /* syscall.c */

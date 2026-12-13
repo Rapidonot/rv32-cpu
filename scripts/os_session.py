@@ -150,7 +150,8 @@ def run_session(name, hexf, disk, on, update=False, verbose=False, tests=None, r
         if screens(output):
             expscr.write_text(scr)
     else:
-        problems += [shorten(p, shown, exp.read_text()) for p in run_os.compare(shown, exp.read_text())]
+        want = run_os.expected_text(exp.read_text())
+        problems += [shorten(p, shown, want) for p in run_os.compare(shown, want)]
         if expscr.exists() and scr != expscr.read_text():
             got, want = scr.splitlines(), expscr.read_text().splitlines()
             at = next((i for i, (g, w) in enumerate(zip(got, want)) if g != w), min(len(got), len(want)))

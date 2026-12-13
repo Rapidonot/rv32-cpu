@@ -1,22 +1,66 @@
 /* proc.c - processes and the scheduler.
  *
- * One processor, and the kernel is never interrupted while it works for a
- * process (supervisor interrupts are off from trap entry to the return to
- * user mode; only the idle loop below lets them in). So kernel code runs
- * until it gives the processor away itself, by sleep_on, yield or exit,
- * and needs no locks. What keeps user programs from holding the processor
+ * The kernel is never interrupted while it works for a process (supervisor
+ * interrupts are off from trap entry to the return to user mode; only the
+ * idle loop below lets them in), and with several harts only one is in
+ * the kernel at a time: the kernel lock (kernel.h, "processors"). So
+ * kernel code runs until it gives the processor away itself, by sleep_on,
+ * yield or exit, and needs no other locks. What keeps user programs from
+ * holding a processor
  * is the timer interrupt, which arrives in user mode and ends in yield()
  * (trap.c).
  *
- * Each process has a page of kernel stack. The scheduler has its own stack
- * and its own context; switching between processes always goes through it.
+ * Each process has a page of kernel stack. Each hart's scheduler has its
+ * own stack and its own context; switching between processes always goes
+ * through it. A process may run on another hart each time.
  */
 #include "kernel.h"
 
 struct proc  procs[NPROC];
-struct proc *cur;
-static struct context sched_ctx;
+struct cpu   cpus[NCPU];
+int          ncpu = 1;
+char         cpu_stacks[NCPU][PGSIZE] __attribute__((aligned(16)));    /* the schedulers' of harts 1 and up (entry.S); hart 0's is the boot stack */
 static int   next_pid = 1;
+
+/* The kernel lock (kernel.h, "processors"): 0 free, 1 held. */
+static volatile uint32_t biglock;
+
+void klock(void) {
+    while (__atomic_exchange_n(&biglock, 1, __ATOMIC_ACQUIRE)) { }
+}
+
+void kunlock(void) {
+    __atomic_store_n(&biglock, 0, __ATOMIC_RELEASE);
+}
+
+/* Find the other harts: a hart exists if it has an msip register in the
+ * timer block (a read of the first one that does not is a bus error). */
+void smp_count(void) {
+    uint32_t v;
+    while (ncpu < NCPU && kprobe(MSIP(ncpu), &v)) {
+        cpus[ncpu].hart = (uint32_t)ncpu;
+        ncpu++;
+    }
+    if (ncpu > 1) kprintf("rv32 kernel: %d processors\n", ncpu);
+}
+
+/* Start them. Each begins in entry.S and ends in its scheduler, waiting
+ * for the kernel lock, which the caller holds. */
+void smp_init(void) {
+    for (int i = 1; i < ncpu; i++)
+        if (sbi_call(SBI_HART_START, (uint32_t)i, (uint32_t)_kernel_entry2) != 0) panic("smp_init");
+}
+
+/* Something became runnable: if a hart is waiting with nothing to run,
+ * interrupt it (one of them; it finds the process when it has the lock). */
+void kick(void) {
+    for (int i = 0; i < ncpu; i++)
+        if (cpus[i].idle && &cpus[i] != thiscpu) {
+            cpus[i].idle = 0;               /* one kick is enough until it has looked */
+            sbi_call(SBI_IPI, cpus[i].hart, 0);
+            return;
+        }
+}
 
 static void forkret(void);
 
@@ -40,7 +84,9 @@ static struct proc *proc_alloc(void) {
 }
 
 static void forkret(void) {
-    __asm__ volatile("mv sp, %0; j trap_return" : : "r"(cur->tf));
+    struct trapframe *tf = cur->tf;
+    kunlock();                              /* the scheduler's: this goes to user mode */
+    __asm__ volatile("mv sp, %0; j trap_return" : : "r"(tf));
     __builtin_unreachable();
 }
 
@@ -62,32 +108,39 @@ void proc_init(void) {
     p->state = RUNNABLE;
 }
 
+/* Every hart runs this, with the kernel lock held whenever it looks at
+ * the table. A process it switches to runs with that lock until it leaves
+ * the kernel, and comes back here holding it. */
 void scheduler(void) {
+    struct cpu *c = thiscpu;
     for (;;) {
         int ran = 0;
         for (struct proc *p = procs; p < procs + NPROC; p++) {
             if (p->state != RUNNABLE) continue;
             p->state = RUNNING;
-            cur = p;
+            c->proc = p;
             uvm_switch(p->pagetable);
-            swtch(&sched_ctx, &p->ctx);
+            swtch(&c->sched_ctx, &p->ctx);
             kvm_switch();
-            cur = 0;
+            c->proc = 0;
             ran = 1;
         }
         if (!ran) {
-            /* Nothing to run: wait for an interrupt. This is the only
-             * place where the kernel itself can be interrupted. */
-            csr_set(sstatus, SSTATUS_SIE);
-            __asm__ volatile("wfi");
-            csr_clear(sstatus, SSTATUS_SIE);
+            /* Nothing to run: wait for an interrupt, without the lock.
+             * This is the only place where the kernel itself can be
+             * interrupted. */
+            c->idle = 1;
+            kunlock();
+            idle_wait(0x7fffffffu);
+            klock();
+            c->idle = 0;
         }
     }
 }
 
 /* Back to the scheduler; the caller has set cur->state. */
 static void sched(void) {
-    swtch(&cur->ctx, &sched_ctx);
+    swtch(&cur->ctx, &thiscpu->sched_ctx);
 }
 
 void yield(void) {
@@ -106,7 +159,7 @@ void sleep_on(const void *chan) {
 
 void wakeup(const void *chan) {
     for (struct proc *p = procs; p < procs + NPROC; p++)
-        if (p->state == SLEEPING && p->chan == chan) p->state = RUNNABLE;
+        if (p->state == SLEEPING && p->chan == chan) { p->state = RUNNABLE; kick(); }
 }
 
 /* The child shares the parent's pages until one of them writes (vm.c), so
@@ -137,6 +190,7 @@ int proc_fork(void) {
     if (p->cwd) c->cwd = idup(p->cwd);
     memcpy(c->name, p->name, sizeof c->name);
     c->state = RUNNABLE;
+    kick();
     return c->pid;
 }
 
@@ -198,7 +252,7 @@ int proc_wait(int pid, uint32_t ustatus, int options) {
 static void deliver(struct proc *p, int sig) {
     if (sig && !p->killed && !(p->sigign & (1u << sig))) {
         p->killed = sig;
-        if (p->state == SLEEPING) p->state = RUNNABLE;
+        if (p->state == SLEEPING) { p->state = RUNNABLE; kick(); }
     }
 }
 

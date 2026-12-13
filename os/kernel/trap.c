@@ -6,11 +6,13 @@
  * there) are served, and everything else ends the process with the
  * signal Unix would send. A trap from the kernel can only be an interrupt
  * in the idle loop; anything else is a bug in the kernel and stops it.
+ *
+ * With several harts the kernel lock (proc.c) is taken here on the way in
+ * from user mode and given back on the way out.
  */
 #include "kernel.h"
 
 uint32_t ticks;
-static uint64_t next_tick;
 
 static uint64_t now(void) {
     uint32_t hi, lo;
@@ -35,22 +37,34 @@ int kprobe(volatile uint32_t *addr, uint32_t *value) {
 }
 
 void trap_init(void) {
+    struct cpu *c = thiscpu;
     csr_write(stvec, (uint32_t)trap_entry);
     csr_write(sscratch, 0);
-    next_tick = now() + TICK_CYCLES;
-    sbi_call(SBI_SET_TIMER, (uint32_t)next_tick, (uint32_t)(next_tick >> 32));
-    csr_write(sie, SIE_STIE | SIE_SEIE);
+    c->next_tick = now() + TICK_CYCLES;
+    sbi_call(SBI_SET_TIMER, (uint32_t)c->next_tick, (uint32_t)(c->next_tick >> 32));
+    csr_write(sie, SIE_STIE | SIE_SEIE | SIE_SSIE);
 }
 
 /* Returns 1 for a timer tick. */
 static int interrupt(uint32_t cause) {
     if (cause == 0x80000005u) {
-        ticks++;
-        next_tick += TICK_CYCLES;
-        if (next_tick <= now()) next_tick = now() + TICK_CYCLES;    /* fell behind */
-        sbi_call(SBI_SET_TIMER, (uint32_t)next_tick, (uint32_t)(next_tick >> 32));
-        wakeup(&ticks);
+        /* Every hart has its timer, for its time slices; the time of day
+         * is counted by hart 0's. */
+        struct cpu *c = thiscpu;
+        c->next_tick += TICK_CYCLES;
+        if (c->next_tick <= now()) c->next_tick = now() + TICK_CYCLES;      /* fell behind */
+        sbi_call(SBI_SET_TIMER, (uint32_t)c->next_tick, (uint32_t)(c->next_tick >> 32));
+        if (c->hart == 0) {
+            ticks++;
+            wakeup(&ticks);
+        }
         return 1;
+    }
+    if (cause == 0x80000001u) {
+        /* Another hart's kick(): there may be something to run. Coming
+         * out of the scheduler's wait is all it is for. */
+        csr_clear(sip, SIE_SSIE);
+        return 0;
     }
     if (cause == 0x80000009u) {
         console_intr();
@@ -64,12 +78,22 @@ void trap(struct trapframe *tf) {
     uint32_t cause = csr_read(scause), tval = csr_read(stval);
 
     if (tf->sstatus & SSTATUS_SPP) {
-        if (cause & 0x80000000u) { interrupt(cause); return; }
+        /* An interrupt arrives in the kernel only while the scheduler
+         * waits, and it waits without the kernel lock. */
+        if (cause & 0x80000000u) {
+            klock();
+            interrupt(cause);
+            kunlock();
+            /* Whatever it was, the scheduler should look again. */
+            if (tf->sepc >= (uint32_t)idle_wait && tf->sepc < (uint32_t)idle_wait_end) tf->a0 = 1;
+            return;
+        }
         if (cause == 5 && probing) { probing = 2; tf->sepc += 4; return; }
         kprintf("scause=%p sepc=%p stval=%p\n", cause, tf->sepc, tval);
         panic("trap in the kernel");
     }
 
+    klock();
     struct proc *p = cur;
     int tick = 0;
     if (cause & 0x80000000u) {
@@ -102,4 +126,5 @@ void trap(struct trapframe *tf) {
         yield();
         if (p->killed) proc_exit(p->killed);
     }
+    kunlock();                              /* back to user mode */
 }

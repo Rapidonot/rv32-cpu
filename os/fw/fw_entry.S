@@ -9,10 +9,18 @@
         .section .text.init
         .globl _start
 _start:
+        # Every hart starts here. Hart h has the 1 KiB of stack below
+        # _fw_stack_top - 1024*h. Hart 0 sets the machine up and starts the
+        # kernel; the others wait in fw_secondary until the kernel asks
+        # for them (SBI_HART_START).
+        csrr a0, mhartid
         la sp, _fw_stack_top
+        slli t0, a0, 10
+        sub sp, sp, t0
         la t0, fw_trap_entry
         csrw mtvec, t0
         csrw mscratch, sp           # the firmware's stack, for traps
+        bnez a0, 3f
         la t0, _fw_bss_start
         la t1, _fw_bss_end
 1:      bgeu t0, t1, 2f
@@ -23,6 +31,10 @@ _start:
         call fw_init                # returns the kernel's entry address
         csrw mepc, a0
         li a0, 0                    # hart 0
+        mret
+3:      call fw_secondary           # a0 = hart; returns where it is to start
+        csrw mepc, a0
+        csrr a0, mhartid
         mret
 
 # Every trap from supervisor or user mode that is not delegated. Machine

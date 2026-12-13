@@ -37,6 +37,11 @@ import run_soc  # noqa: E402
 # OS_OUT: where to build it and keep its disks (default build/os).
 OS = Path(os.environ.get("OS_ROOT", isa.ROOT / "os")).resolve()
 OUTDIR = Path(os.environ.get("OS_OUT", isa.BUILD / "os")).resolve()
+# OS_HARTS: run on a machine with that many harts (docs/MP.md): the model
+# with +harts, the RTL of the SoC compiled with SOC_MP. OS_INTERLEAVE: a
+# seed for the model's order of the harts' steps (default: in turns).
+HARTS = int(os.environ.get("OS_HARTS", "1"))
+INTERLEAVE = os.environ.get("OS_INTERLEAVE", "")
 FW_SIZE = 0x4000
 DEFAULT_RAM = 4 << 20
 CFLAGS = ["-march=rv32imac_zicsr", "-mabi=ilp32", "-O2", "-Wall", "-Wextra", "-Werror",
@@ -196,8 +201,13 @@ def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None, disk_cut=0, 
         if not video:
             args.append("+video=0")     # a machine without the video device (the testbench always has it)
         cmd = [str(isa.BUILD / "ref/rv32_ref"), "+soc=1", "+smode=1", f"+ram={ram}"] + args
+        if HARTS > 1:
+            cmd.append(f"+harts={HARTS}")
+            if INTERLEAVE:
+                cmd.append(f"+interleave={INTERLEAVE}")
     elif on == "verilator":
-        cmd = [str(isa.BUILD / "os/sim_soc/Vtb_soc")] + args
+        # (Several cores: `make BUILD=build/os VEXTRA="$(OS_VEXTRA)" sim-mp-soc`.)
+        cmd = [str(isa.BUILD / ("os/sim_soc" if HARTS == 1 else f"os/mp/soc{HARTS}") / "Vtb_soc")] + args
     else:
         cmd = ["vvp", "-n", str(isa.BUILD / "os/sim_soc_iverilog/tb.vvp")] + args
     r = subprocess.run(cmd, capture_output=True, timeout=timeout)
@@ -224,6 +234,15 @@ def compare(output, expected):
         return [f"{len(got)} lines of output, expected {len(want)}; first difference: " +
                 (f"extra {got[n]!r}" if len(got) > n else f"missing {want[n]!r}")]
     return []
+
+
+def expected_text(text):
+    """The expected console output on the machine of OS_HARTS: with several
+    harts the kernel says so in its second line; nothing else may differ."""
+    if HARTS == 1:
+        return text
+    first, _, rest = text.partition("\n")
+    return f"{first}\nrv32 kernel: {HARTS} processors\n{rest}"
 
 
 def main():
@@ -259,7 +278,7 @@ def main():
     if not result.startswith("RESULT EXIT"):
         problems.append(f"the system did not shut down: {result}")
     expect = Path(a.expect) if a.expect else OS / "tests" / f"{a.init}.expected"
-    problems += compare(output, expect.read_text())
+    problems += compare(output, expected_text(expect.read_text()))
     what = {"ref": "reference model", "verilator": "RTL, Verilator", "iverilog": "RTL, Icarus"}[a.on]
     cycles = result.split("cycles=")[-1] if "cycles=" in result else "?"
     if problems:

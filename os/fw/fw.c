@@ -15,6 +15,17 @@
  *   everything else is open, and dividing that is the kernel's business
  *   (page tables).
  *
+ * - Several harts. Each has its own timer compare register, and the
+ *   firmware of each hart serves that hart's timer. The UART interrupts
+ *   hart 0 only (the others leave mie.MEIE off), so the received bytes
+ *   and the supervisor's external interrupt are hart 0's. The harts
+ *   other than 0 wait here after reset until the kernel starts them
+ *   (SBI_HART_START). One hart interrupts another through its msip
+ *   (SBI_IPI), which arrives there as the supervisor's software interrupt.
+ *   The firmware has no lock: its state is per hart, or written by one
+ *   hart only (the receive buffer: hart 0 puts, and takes when the kernel
+ *   on hart 0 asks), and the kernel sends one byte at a time.
+ *
  * Everything that can be delegated is: page faults, illegal instructions,
  * misaligned and failed accesses, ECALL from user mode, breakpoints. Only
  * ECALL from supervisor mode comes here.
@@ -23,8 +34,9 @@
 #include "sbi.h"
 
 #define REG32(addr)   (*(volatile uint32_t *)(addr))
-#define MTIMECMP_LO   REG32(0x02004000)
-#define MTIMECMP_HI   REG32(0x02004004)
+#define MSIP(h)        REG32(0x02000000 + 4 * (h))
+#define MTIMECMP_LO(h) REG32(0x02004000 + 8 * (h))
+#define MTIMECMP_HI(h) REG32(0x02004004 + 8 * (h))
 #define UART_TXDATA   REG32(0x10000000)
 #define UART_RXDATA   REG32(0x10000004)
 #define UART_CTRL     REG32(0x1000000c)
@@ -34,6 +46,7 @@
 #define MIP_SSIP 0x002u
 #define MIP_STIP 0x020u
 #define MIP_SEIP 0x200u
+#define MIE_MSIE 0x008u
 #define MIE_MTIE 0x080u
 #define MIE_MEIE 0x800u
 
@@ -73,8 +86,16 @@ static void shutdown(void) {
     for (;;) __asm__ volatile("wfi");
 }
 
-/* Called once from reset; returns where the kernel starts. */
-uint32_t fw_init(void) {
+/* The harts the firmware has room for (fw.ld: a stack each). */
+#define FW_NHARTS 8
+/* Where hart h is to start, once the kernel has said; 0 before. */
+static volatile uint32_t hart_entry[FW_NHARTS];
+/* Set by hart 0 when the firmware's memory is ready. In .data: the others
+ * read it while hart 0 is still clearing .bss. */
+static volatile uint32_t fw_ready __attribute__((section(".data"))) = 0;
+
+/* What every hart sets up for itself. */
+static void hart_setup(void) {
     /* PMP, lowest entry first: devices (below RAM) read/write; the
      * firmware nothing; the rest of the address space everything.
      * pmpaddr holds address bits 33:2; each entry is top-of-range (TOR,
@@ -88,14 +109,32 @@ uint32_t fw_init(void) {
     csr_write(medeleg, 0xb1ff);
     csr_write(mideleg, MIP_SSIP | MIP_STIP | MIP_SEIP);
     csr_write(mcounteren, 7);
-
-    UART_CTRL = 1;                              /* interrupt on a received byte */
-    csr_write(mie, MIE_MEIE);
-
     /* mret will enter supervisor mode (MPP = 1) with interrupts as the
      * kernel left them: off. */
     csr_write(mstatus, (csr_read(mstatus) & ~0x1800u) | 0x0800u);
+}
+
+/* Called once from reset, on hart 0; returns where the kernel starts. */
+uint32_t fw_init(void) {
+    hart_setup();
+    UART_CTRL = 1;                              /* interrupt on a received byte */
+    csr_write(mie, MIE_MEIE | MIE_MSIE);
+    fw_ready = 1;
     return (uint32_t)_kernel_entry;
+}
+
+/* The other harts, from reset: wait until the kernel wants this one, and
+ * return where it is to start. (Machine mode has its interrupts off, so
+ * nothing is taken while it waits.) */
+uint32_t fw_secondary(uint32_t hart) {
+    uint32_t entry;
+    while (!fw_ready) { }
+    if (hart >= FW_NHARTS)
+        for (;;) __asm__ volatile("wfi");       /* no room for it: it stays here */
+    hart_setup();
+    csr_write(mie, MIE_MSIE);
+    while (!(entry = hart_entry[hart])) { }
+    return entry;
 }
 
 /* regs: the registers saved by fw_trap_entry (ra t0-t2 a0-a7 t3-t6). */
@@ -104,6 +143,12 @@ enum { R_A0 = 4, R_A1 = 5, R_A7 = 11 };
 void fw_trap(uint32_t *regs) {
     uint32_t cause = csr_read(mcause);
 
+    uint32_t hart = csr_read(mhartid);
+    if (cause == 0x80000003u) {                 /* another hart's SBI_IPI */
+        MSIP(hart) = 0;
+        csr_set(mip, MIP_SSIP);
+        return;
+    }
     if (cause == 0x80000007u) {                 /* machine timer */
         csr_clear(mie, MIE_MTIE);
         csr_set(mip, MIP_STIP);
@@ -122,9 +167,9 @@ void fw_trap(uint32_t *regs) {
         case SBI_SET_TIMER:
             /* High word first to all ones, so that no value in between
              * is in the past. */
-            MTIMECMP_HI = 0xffffffffu;
-            MTIMECMP_LO = regs[R_A0];
-            MTIMECMP_HI = regs[R_A1];
+            MTIMECMP_HI(hart) = 0xffffffffu;
+            MTIMECMP_LO(hart) = regs[R_A0];
+            MTIMECMP_HI(hart) = regs[R_A1];
             csr_clear(mip, MIP_STIP);
             csr_set(mie, MIE_MTIE);
             regs[R_A0] = 0;
@@ -143,6 +188,20 @@ void fw_trap(uint32_t *regs) {
             return;
         case SBI_SHUTDOWN:
             shutdown();
+        case SBI_HART_START:
+            if (regs[R_A0] == 0 || regs[R_A0] >= FW_NHARTS || hart_entry[regs[R_A0]] || !regs[R_A1]) {
+                regs[R_A0] = (uint32_t)-1;
+            } else {
+                hart_entry[regs[R_A0]] = regs[R_A1];
+                regs[R_A0] = 0;
+            }
+            return;
+        case SBI_IPI:
+            /* (A hart the machine does not have is the kernel's mistake:
+             * the write is a bus error, which stops the machine below.) */
+            MSIP(regs[R_A0] % FW_NHARTS) = 1;
+            regs[R_A0] = 0;
+            return;
         default:
             regs[R_A0] = (uint32_t)-2;          /* not supported */
             return;
