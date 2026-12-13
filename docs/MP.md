@@ -1,14 +1,18 @@
 # Several cores (roadmap X5)
 
-State: **begun, not done.** What exists is the reference model with several
-harts and its test programs (on `claude/dev`, `make mp-ref`), and, **on the
-branch `claude/wip-mp` only, not merged and not through the gate**, 1, 2 or 4
-pipelines (`rtl/rv32_core.v`) on one data bus in a testbench, every run
-compared with the model. Everything below from "Several pipelines on one
-data bus" on, the program `fair` and the random programs describe that
-branch. There is no SoC
-with several cores yet, the operating system knows one processor, and
-nothing has been measured. The out-of-order core is always alone.
+State (thirty-ninth run, 2026-12-13): **on `claude/dev` there is only the
+reference model with several harts and its test programs (`make mp-ref`).
+Everything else is on the branch `claude/wip-mp`, where this file is the
+full description**: 1, 2 or 4 pipelines (`rtl/rv32_core.v`) on one data bus,
+every run compared with the model; the SoC with 2 or 4 cores; the operating
+system on it, its kernel tests and sessions passing with 2 and 4 processors
+on the model and on the RTL; a parallel workload 3.81 times as fast with
+four cores as with one. It passes its own checks there (`make mp`) and has
+not been through the whole gate, which is why it is not here.
+`PROGRESS.md`, thirty-ninth run, has what was found on the way and what is
+left. Below, from "Several pipelines on one data bus" on, is the
+thirty-eighth run's text, which the branch's copy replaces. The
+out-of-order core is always alone.
 
 ## The reference model
 
