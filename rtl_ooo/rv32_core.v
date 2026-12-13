@@ -1753,8 +1753,21 @@ module rv32_core #(
     /* verilator lint_off WIDTHTRUNC */
     wire [SBB+1:0] xs_hold_n = ST2_HOLD;
     /* verilator lint_on WIDTHTRUNC */
-    wire          xs_hold_rf = (ST2_HOLD_LD != 0) ? (DC_REFILL != 0) && (rf_has_todo & ~rf_st) != 4'd0 : rf_req;
-    wire          xs_hold = (ST2_HOLD != 0) && xs_hold_rf && sb_n_h >= xs_hold_n;
+    wire          xs_hold_rf = (DC_REFILL != 0) &&
+                               ((ST2_HOLD_LD == 1) ? (rf_has_todo & ~rf_st) != 4'd0 :
+                                (ST2_HOLD_LD == 2) ? (rf_has_todo & rf_st) != 4'd0 :
+                                (ST2_HOLD_LD == 3) ? (rf_has_todo & rf_st & rf_fresh) != 4'd0 :
+                                (ST2_HOLD_LD == 4) ? (rf_has_todo & rf_fresh) != 4'd0 :
+                                                     rf_has_todo != 4'd0);
+    // How long a refill's read has been kept off the bus.
+    reg  [2:0]    rf_w;
+    always @(posedge clk)
+        if (rst || !rf_req || (bus_fire && req_who == B_RF)) rf_w <= 3'd0;
+        else if (rf_w != 3'd7) rf_w <= rf_w + 3'd1;
+`ifndef OOO_ST2_HOLD_W
+`define OOO_ST2_HOLD_W 0
+`endif
+    wire          xs_hold = (ST2_HOLD != 0) && xs_hold_rf && sb_n_h >= xs_hold_n && rf_w >= `OOO_ST2_HOLD_W;
     wire          xs_ok  = !r_trap[xs_idx] && !r_sc[xs_idx] && r_cap[xs_idx] && r_sknown[xs_idx] &&
                            dc_xs_here && sb_n_h < SBN[SBB+1:0] && !xs_hold;
     wire          sb_push2 = x_st;
