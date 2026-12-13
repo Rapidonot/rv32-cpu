@@ -724,7 +724,10 @@ core's.
   (65 caught, the one survivor now caught by a budget). **Thirty-fifth
   run (2026-12-13):** nothing added; 23 more injected bugs tried on
   the larger window, all caught (89 of 244; the caveat about the
-  baseline is in `PROGRESS.md`).
+  baseline is in `PROGRESS.md`). **Thirty-sixth run
+  (2026-12-13):** nothing added; 52 more tried with the baseline
+  finished, 51 caught, `o_wide_store_sent_for_wrong` survives (141 of
+  244 tried, 104 not; the survivor is an open hole: `PROGRESS.md`).
 
   *Owner, 2026-12-13: X4 stops here; X5 next.* Add no more techniques
   to the out-of-order core. Finish X4 in this order, then begin X5:

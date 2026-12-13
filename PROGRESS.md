@@ -4,6 +4,103 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-13 - thirty-sixth scheduled run: the gate green on `claude/dev` as it arrived (all five pieces at the first attempt); **52 more injected bugs tried on the larger window with the baseline finished and passing: 51 caught, one survives (`o_wide_store_sent_for_wrong`, which only costs cycles and was last caught by a budget before the second store a cycle)**; the runner's `--beside` proved on its failing path; **104 still not tried**; nothing in the design changed
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
+done; this run added no technique to it.** `REQUESTS.md` is empty
+(nothing was in it). **Nothing has been on a board or a monitor.**
+Nothing under `rtl/`, `rtl_ooo/`, `soc/`, `gpu/`, `fpga/`, `tests/` or
+`scripts/` changed: only `README.md`, `ROADMAP.md` and this file.
+
+**1. The gate.** Every target of `make check` passed on commit
+`adce252` (`claude/dev` as it arrived plus the run lock), in the same
+five pieces in five copies of the tree (`/home/user/g1` to `g5`, empty
+build directories but for `build/formal` copied and `build/fpga-venv`
+linked), started 09:16 UTC, each started detached (`setsid nohup`) so
+that no task limit of the session could cut it off, **each at the
+first attempt**:
+- `lint mutants-apply`, `make ooo`'s first two lines: passed 10:15.
+- `make ooo`'s `smode`: passed 11:18.
+- `ooo-rob64` to `ooo-os`: passed 10:51.
+- `isa-ref` to `gpu-soc-test`: passed 11:20.
+- `os-check web-test linux-boot board-demo chip chip-layout-selftest
+  cc-test cc-rtl`: passed 11:08.
+**Not alone on the machine:** the runner of item 3 ran beside it from
+09:17 at `nice -n 19` with four workers, and item 2 for three minutes.
+The gate took 2 h 4 min like that (1 h 50 min alone in earlier runs).
+The logs are not kept in the repo.
+
+**2. `--beside` on its failing path** (the thirty-fifth run left this
+unproved). In a throwaway copy of the tree (`/home/user/g6`, not
+committed) the bug `o_rat_not_updated` was put into
+`rtl_ooo/rv32_core.v` itself, so that the "unchanged" core is a broken
+one, and `scripts/run_mutants.py --ooo --first --beside -j 2 --match
+'^o_old_mapping_lost$'` run there. It printed the bug's line (`CAUGHT
+... by isa`), then `error: the unchanged RTL does not pass in the
+mutant machinery: CAUGHT by isa ... DISCARD every result printed
+above`, and exited with 1; `results.log` has both lines. The passing
+path is item 3.
+
+**3. The runner on the larger window**, `--ooo --first --beside -j 4`
+over the 156 names the thirty-fifth run left (everything from
+"prediction" on in `tests/ooo_mutants.txt` without `st2_*`, `stf_*`
+and the 23 of that run), 09:17 to 12:10 UTC, the first two hours
+beside the gate and at the lowest priority, then alone; stopped by me
+to end the run. **The baseline finished and passed all thirteen
+checks** (`results.log`: `SURVIVED baseline_unchanged`; the runner
+printed "baseline: the unchanged RTL passes every check here"), so
+there is no caveat this time. **52 judged: 51 caught, 1 survived, none
+broken** (from `results.log`; a check that runs into a time limit on a
+loaded machine is reported as broken, not as a catch, and none was):
+- caught by the official tests 21, directed tests 17, the benchmarks'
+  budgets 5 (`o_alu2_stays_queued`, `g_two_branches`,
+  `g_never_past_branch`, `f_jump_word_not_kept`,
+  `st_address_waits_for_data`), the memory model's own testbench 4,
+  the tests with bus wait states 3, the supervisor build 1
+  (`f_cache_any_mode`).
+- **Survived: `o_wide_store_sent_for_wrong`** (the store sent to the
+  bus a cycle ahead is always the one right behind the head). It
+  changes no result, only cycles; `docs/OOO.md`, "Injected bugs", says
+  the budget of `rsort` caught it by hand when stores retired one a
+  cycle (78,552 cycles against 70,917). On today's core (a store
+  buffer, a second store a cycle, the larger window) no budget notices
+  it. **That is a hole in the checks and it is open.** I have not
+  measured what the bug costs now on any benchmark; it may be that
+  with the store buffer taking nearly every store the path is hardly
+  used, in which case the honest outcomes are a benchmark that uses it
+  (stores to lines the cache does not have, or to devices) or, if no
+  program can tell, saying so beside the bug. Not looked into in this
+  run: there was no time left.
+- That is **141 of 244 tried on this window: 140 caught, 1 survivor;
+  103 or 104 not tried** (104 by the list: the three skipped above,
+  `ml_data_bus_not_delayed`, `ml_fetch_not_delayed`,
+  `sb_answer_taken_for_another`, were under way when the runner was
+  stopped, and everything from `sb_sent_ahead_too` on in the file,
+  without `st2_*` and `stf_*`). The thirty-fifth run's 23 are not
+  affected by this run and keep their caveat.
+
+**4. Not done:** the size of the larger core; `claude/wip-ooo-fill8`;
+two predictions a cycle; anything new in the core.
+
+### Next
+
+1. `o_wide_store_sent_for_wrong`: `scripts/bench.py --config ooo` on a
+   copy with the bug at the five memories, against the unchanged
+   core's cycles; then a budget or a benchmark that catches it, or the
+   finding that nothing can. A survivor is a hole: before more
+   features.
+2. The runner over the remaining 104, the same way: started straight
+   after the gate's pieces at `nice -n 19 ... --beside -j 4`, detached,
+   stopped at the end of the run; it cost the gate a quarter of an
+   hour and judged 52. Names: `ml_data_bus_not_delayed`,
+   `ml_fetch_not_delayed`, `sb_answer_taken_for_another`, and from
+   `sb_sent_ahead_too` to the end of the file without `st2_*` and
+   `stf_*`. Two more runs. Before the 20th.
+3. The thirty-fourth run's 2 (the size, or say in the README that it
+   cannot be had here) and 3 (`claude/wip-ooo-fill8`).
+4. From 2026-12-20 no new features (CLAUDE.md).
+
+
 ## 2026-12-13 - thirty-fifth scheduled run: the gate green on `claude/dev` as it arrived (one piece cut off by my own time limit and its last two targets run again: passed); the runner got a `--beside` and a `results.log`; **23 more injected bugs tried on the larger window, 23 caught** (with a caveat about the baseline, below); **156 still not tried**; nothing in the design changed
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
