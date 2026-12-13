@@ -882,6 +882,33 @@ rules hold: the backup builder lays out, tests and builds around the design
 but does not change `rtl/`, `rtl_ooo/`, `gpu/`, `soc/` or the OS kernel;
 what it needs changed there goes in `REQUESTS.md`.
 
+- [ ] **N1 - A neural engine.** *(Owner, 2026-12-13: this comes first,
+  before what is left of X6 and the items below it.)* An accelerator for
+  small neural networks, in a directory of its own, `npu/`: a grid of
+  multiply-accumulate units (a systolic array; int8 inputs, 32-bit sums;
+  its size a parameter, 8x8 by default) with its own memory for weights
+  and activations, a DMA that reads and writes main memory, and
+  memory-mapped registers to start it and to say it is done, on the same
+  bus as the GPU's. Its own unit testbench with a reference in C or
+  Python, random matrices of every shape against it, and injected bugs
+  that its tests catch, as for the rest of the repo. A top of its own in
+  `npu/` that joins the pipeline core (`rtl/`, read only) and the
+  engine, the way X6 joined the CPU and the GPU, with no change to
+  `soc/`: a bare-metal demo on it that recognises handwritten digits
+  with a small network (for example two layers, int8), timed on the
+  CPU alone and on the engine, both answers checked against the
+  reference, the speed-up stated. The network is trained on the host
+  with the tools already installed, on digits the repo makes itself
+  (drawn from a few fonts with noise and shifts; say how accurate it is
+  on a held-out set); no dataset is downloaded. Joining it to the
+  main SoC, the reference model and the OS (a driver and a program
+  that uses it) needs the design changed: put that in `REQUESTS.md`
+  for the main builder with the engine's interface written down.
+  *Done when:* the engine's tests and injected bugs pass in a make
+  target in the gate, the demo runs on the RTL with its speed-up and
+  accuracy in the README, and `docs/NPU.md` says what it is, with a
+  diagram. Its region on a chip is for later (with X7 or X8).
+
 - [ ] **X6 - A chip with the CPU and the GPU.** Lay out a larger SoC on
   GF180 with the pipeline core and the GPU side by side (the GPU as the
   simulation SoC connects it), each placed in a region of its own so that
