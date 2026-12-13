@@ -16,7 +16,10 @@
 # Makefile: --status compares the lists and says so if they differ.
 #
 # GATE_PIECES="2 3" starts only those pieces (after a restart of the
-# machine, say; the others' .rc files are left as they are).
+# machine, say; the others' .rc files are left as they are), and
+# GATE_FROM4=<target> or GATE_FROM5=<target> starts piece 4 or 5 at that
+# target of its list instead of the first (what came before it must have
+# passed in the same worktree: the log is overwritten, so keep it).
 #
 # Run nothing else beside it above the lowest priority (PROGRESS.md,
 # thirty-seventh and thirty-eighth runs: a loaded machine made the smode
@@ -79,7 +82,24 @@ piece() {  # number, then the commands as one string
     else
         git -C "$wt" checkout -q --detach "$COMMIT" || exit 2
     fi
+    # What scripts/setup.sh installed under build/ of the main checkout
+    # (riscv-formal, the FPGA tools' environment, the chip tools) is
+    # found there by the checks; a worktree has its own build/.
+    mkdir -p "$wt/build/formal"
+    for d in formal/riscv-formal fpga-venv eda; do
+        [ -e "$REPO/build/$d" ] && [ ! -e "$wt/build/$d" ] && ln -s "$REPO/build/$d" "$wt/build/$d"
+    done
     setsid nohup sh -c "cd '$wt' && { $2 ; } ; echo \$? > '$DIR/g$n.rc'" > "$DIR/g$n.log" 2>&1 < /dev/null &
+}
+
+# The targets of a list from one of them on (all of them if none is named).
+from() {
+    out=""; seen=1; [ -n "$2" ] && seen=0
+    for t in $1; do
+        [ "$t" = "$2" ] && seen=1
+        [ $seen = 1 ] && out="$out $t"
+    done
+    echo "$out"
 }
 
 ooo_cmds() {
@@ -93,6 +113,6 @@ ooo_cmds() {
 piece 1 "make $P1 && $(ooo_cmds "$P1O")"
 piece 2 "$(ooo_cmds "$P2O")"
 piece 3 "$(ooo_cmds "$P3O")"
-piece 4 "make $P4"
-piece 5 "make $P5"
+piece 4 "make $(from "$P4" "${GATE_FROM4:-}")"
+piece 5 "make $(from "$P5" "${GATE_FROM5:-}")"
 echo "gate started on $COMMIT in $DIR; scripts/gate.sh --status $DIR"
