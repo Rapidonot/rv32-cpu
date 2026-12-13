@@ -130,9 +130,9 @@ void scheduler(void) {
              * This is the only place where the kernel itself can be
              * interrupted. */
             c->idle = 1;
-            kunlock();
+            kunlock();                      /* the others may work meanwhile */
             idle_wait(0x7fffffffu);
-            klock();
+            klock();                        /* to look again */
             c->idle = 0;
         }
     }
@@ -252,7 +252,8 @@ int proc_wait(int pid, uint32_t ustatus, int options) {
 static void deliver(struct proc *p, int sig) {
     if (sig && !p->killed && !(p->sigign & (1u << sig))) {
         p->killed = sig;
-        if (p->state == SLEEPING) { p->state = RUNNABLE; kick(); }
+        if (p->state == SLEEPING) p->state = RUNNABLE;
+        kick();
     }
 }
 

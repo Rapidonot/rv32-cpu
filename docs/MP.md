@@ -1,14 +1,14 @@
 # Several cores (roadmap X5)
 
-State: **begun, not done.** What exists is the reference model with several
-harts and its test programs (on `claude/dev`, `make mp-ref`), and, **on the
-branch `claude/wip-mp` only, not merged and not through the gate**, 1, 2 or 4
-pipelines (`rtl/rv32_core.v`) on one data bus in a testbench, every run
-compared with the model. Everything below from "Several pipelines on one
-data bus" on, the program `fair` and the random programs describe that
-branch. There is no SoC
-with several cores yet, the operating system knows one processor, and
-nothing has been measured. The out-of-order core is always alone.
+State (thirty-ninth run, 2026-12-13): **everything below is on the branch
+`claude/wip-mp`, passes its own checks there, and has not been through the
+whole gate or been merged**; on `claude/dev` are the reference model with
+several harts and its test programs (`make mp-ref`). On the branch: 1, 2 or
+4 pipelines (`rtl/rv32_core.v`) on one data bus in a testbench, every run
+compared with the model; the SoC with 2 or 4 of them; the operating system
+on it, its kernel tests and sessions passing on 2 and 4 processors on the
+model and on the RTL; and a parallel workload with a measured speed-up. The
+out-of-order core is always alone.
 
 ## The reference model
 
@@ -145,9 +145,130 @@ What it does not cover:
   shared bus's order.
 - `mtime` and everything that depends on the exact time, as with one core.
 
+## The SoC with several cores
+
+`soc/rv32_soc.v` compiled with the macro `SOC_MP` defined as a number of two
+or more (as the GPU is a macro: without it the file reads as it did, and the
+board builds cannot come out differently). Then:
+
+- `rtl_mp/mp_cores.v`: that many pipelines and `mp_bus.v`, with the ports
+  one core has towards the SoC: one data bus, an instruction port per core.
+- `rtl_mp/mp_ram.v`: the SoC's RAM with an instruction port for each core.
+  **A memory for simulation**: a block RAM has two ports, and on an FPGA
+  this would be as many copies of the memory as there are cores, written
+  together. Nothing here has built that.
+- `rtl_mp/mp_timer.v`: the timer block with an `msip` and an `mtimecmp` per
+  hart, at the model's addresses.
+- The UART's interrupt goes to every core; whichever has it enabled takes
+  it (the firmware enables it on hart 0 only).
+- No boot ROM (only hart 0's fetches would reach it); the GPU and the disk
+  as with one core. Every device still answers in the next cycle.
+
+`sw/mpsoc` (`make mp-soc`; `scripts/run_mp_soc.py`) is a bare program for it:
+every hart with its own stack, 2,000 `amoadd` per hart to one counter, 500
+additions with LR/SC, 300 updates of a pair of words under a lock built from
+`amoswap`, a line printed by every hart in turn, hart 0 interrupting each
+other hart through its `msip`, and every hart's own timer interrupt, which
+must arrive in the order of the times asked for. Its output does not depend
+on the interleaving and must be the same on the RTL with 2 and 4 cores
+(Verilator; 2 on Icarus Verilog), on the SoC with one core, which has no
+`SOC_MP` at all, and on the model with 1, 2 and 4 harts in turns and under
+ten random interleavings.
+
+**It found a fault in `mp_bus.v`** the first time it ran with four cores:
+it never ended. A core holding the program's lock was never served. Two
+cores trying to take that lock, an `amoswap` in a loop each, hand the bus
+lock to each other; the one cycle between two holders is the only one in
+which a plain request is served; and the round began again behind the core
+served last, which was always one of those two, so the turn fell to hart 0,
+reading in a loop, every time, and never to the core that wanted to store
+and release. Requests served under the bus lock no longer take a turn in
+the round. `tests/mp/starve.S` is that case for `tb/tb_mp.v`: on the bus as
+it was, with four cores, `RESULT TIMEOUT`; the random programs and `fair`
+had not found it (with two cores it cannot happen, and a random mask on the
+cores breaks the pattern).
+
+## The operating system on several processors
+
+The kernel (`os/kernel`) is one critical section. A hart takes the kernel
+lock when it enters from user mode and gives it back when it returns there,
+or when its scheduler finds nothing to run; a process that gives the
+processor away inside the kernel hands the lock to the scheduler it switches
+to. Kernel code therefore still runs as on one processor, and what several
+harts buy is user code running at the same time. This is the simplest design
+that is correct, and its limit is plain: programs that spend their time in
+the kernel gain nothing.
+
+- **Per hart**: a `struct cpu` (the running process, the scheduler's
+  context, the next timer tick), reached through `tp`. User programs may use
+  `tp` for themselves; `trap_entry` reloads the kernel's from a word of the
+  trap frame, where `trap_return` leaves it on the way out.
+- **Schedulers**: every hart runs the same loop over the one process table.
+  A process may run on another hart each time it is scheduled; each switch
+  writes `satp` and flushes that hart's TLB, as it did, so no hart keeps
+  translations of a process that ran elsewhere in between.
+- **Waiting**: WFI is a no-op on this core, so a scheduler with nothing to
+  run counts down in registers with interrupts on (`idle_wait`, no loads or
+  stores: the idle harts leave the bus to the others), and any interrupt
+  ends the wait. When a process becomes runnable, a hart that waits is sent
+  an inter-processor interrupt.
+- **Time**: every hart has its own timer for its time slices; the time of
+  day is counted by hart 0's.
+- **The firmware** (`os/fw`): a stack per hart; harts other than 0 wait in
+  it after reset until the kernel starts them (`SBI_HART_START`; the kernel
+  finds out how many there are by reading the `msip` registers until one is
+  a bus error); `SBI_IPI` sets another hart's `msip`, which arrives there as
+  the supervisor's software interrupt. The console's interrupt is hart 0's.
+
+With one hart the console output of every test is what it was.
+
+Two tests assumed one processor and were corrected, neither made weaker on
+one: `os/user/smoke.c` took one `read` from a pipe for the whole of what a
+child writes in two pieces (it reads to the end now), and `ktest.c` required
+of the process that waits for the test that it be sleeping or runnable,
+which with several processors can also be running.
+
+`make os-mp`: with 2 and with 4 processors, the kernel's test suite (21
+tests) and the short session on the model, the harts in turns and in a
+random order, and on the RTL; the seven sessions at the shell on the model
+and on the RTL; and the workload below. `OS_HARTS=<n>` in the environment
+makes `scripts/run_os.py` and `scripts/os_session.py` use such a machine.
+
+### The speed-up
+
+`os/user/par.c` (`scripts/os_par.py`): four processes do the same piece of
+work and send their results through a pipe, once with work that stays in
+registers (600,000 steps of a generator each) and once with work that loads
+and stores in every step (a table of 4,096 words). The results must be the
+same on any number of processors (they are also what a few lines of Python
+compute). The time is the kernel's own count of timer ticks, 100,000 clock
+cycles each, from before the first fork to after the last wait. On the RTL
+(Verilator, the SoC of the operating system, every device answering in the
+next cycle):
+
+| processors | compute, ticks | memory, ticks | the whole run, clock cycles |
+|---|---|---|---|
+| 1 | 221 | 247 | 47,061,806 |
+| 2 | 112 (1.97 times as fast) | 126 (1.96) | 24,026,043 |
+| 4 | 58 (3.81) | 68 (3.63) | 12,862,917 |
+
+What this is and is not: four processes that share nothing, on a kernel they
+hardly enter, on cores whose data accesses all go through one bus that
+serves one request a cycle. The work with a load and a store in every step
+is where that bus shows (3.63 against 3.81). A workload that lives in the
+kernel would show the one lock instead; none was measured. `make os-mp`
+fails if the four-core figures fall below 3.5 and 3.3.
+
 ## Not done
 
-In order: a SoC with several cores
-(`soc_timer.v` has one `msip` and one `mtimecmp`; block RAM has two ports,
-so the instruction ports of more than one core need thought); the kernel
-made safe for several processors; a parallel workload and its speed-up.
+- **None of this is merged**: the whole gate on the branch, the January
+  kit's bitstreams rebuilt (`rtl/`, `soc/` and `os/` changed), `make bench`
+  to see the pipeline's cycle counts unchanged, then the merge.
+- The out-of-order core in a system of several (its caches would have to be
+  kept coherent; it has the ports and ignores them).
+- An FPGA build with several cores (the memory, above).
+- The kernel's graphics, filesystem and Lua tests on several processors
+  (the kernel tests and the seven sessions were run; nothing suggests they
+  would differ, and nothing shows they do not).
+- Linux on several cores.
+- Finer locks in the kernel, and any workload that would need them.

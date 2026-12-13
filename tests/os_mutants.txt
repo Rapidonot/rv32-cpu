@@ -1256,3 +1256,65 @@
 @os/libc/malloc.c
 -    b->size = (SIZE(b) + SIZE(more)) | USED;
 +    b->size = SIZE(more) | USED;
+
+# ----------------------------------------------------------- several harts
+# (docs/MP.md: the kernel lock, a struct cpu per hart, the firmware's part.
+# Judged by the kernel tests on the model with two and with four harts.)
+== mp_trap_without_lock: a trap from user mode does not take the kernel lock
+@os/kernel/trap.c
+-klock();                                /* in from user mode */
++;
+
+== mp_forkret_keeps_lock: a new process goes to user mode with the kernel lock
+@os/kernel/proc.c
+-kunlock();                              /* the scheduler's: this goes to user mode */
++;
+
+== mp_idle_keeps_lock: a scheduler with nothing to run waits with the kernel lock
+@os/kernel/proc.c
+-kunlock();                      /* the others may work meanwhile */
++;
+-klock();                        /* to look again */
++;
+
+== mp_tp_not_reloaded: the kernel runs with the program's tp
+@os/kernel/entry.S
+-lw tp, TF_CPU(sp)
++nop
+
+== mp_runs_running: a scheduler takes a process another hart is running
+@os/kernel/proc.c
+-if (p->state != RUNNABLE) continue;
++if (p->state != RUNNABLE && p->state != RUNNING) continue;
+
+== mp_second_hart_unpaged: the harts after the first do not turn paging on
+@os/kernel/main.c
+-kvm_switch();
++;
+
+== mp_one_scheduler_stack: the harts after the first share one stack
+@os/kernel/entry.S
+-addi t0, a0, 1
++li t0, 1
+
+== mp_fw_one_stack: the firmware's stack is the same for every hart
+@os/fw/fw_entry.S
+-slli t0, a0, 10
++slli t0, a0, 0
+
+== mp_fw_timer_hart0: every hart's timer call sets hart 0's compare register
+@os/fw/fw.c
+-MTIMECMP_LO(hart) = regs[R_A0];
++MTIMECMP_LO(0) = regs[R_A0];
+-MTIMECMP_HI(hart) = regs[R_A1];
++MTIMECMP_HI(0) = regs[R_A1];
+
+== mp_fw_ipi_to_self: an inter-processor interrupt goes to the hart that asked
+@os/fw/fw.c
+-MSIP(regs[R_A0] % FW_NHARTS) = 1;
++MSIP(hart) = 1;
+
+== mp_ticks_on_every_hart: every hart's timer counts the time of day
+@os/kernel/trap.c
+-if (c->hart == 0) {
++if (c->hart < NCPU) {

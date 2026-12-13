@@ -462,8 +462,10 @@ static int t_groups(void) {
     char c;
     CHECK(info_of(me, &pi) >= 0 && pi.ppid == runner_pid && pi.pgid == runner_pid && pi.state == 2);
     CHECK(pi.pages > 3 && strcmp(pi.name, "init") == 0);
-    /* The runner waits for us (or is about to again: an orphan's end wakes it). */
-    CHECK(info_of(runner_pid, &pi) >= 0 && pi.ppid == 0 && (pi.state == 3 || pi.state == 1));
+    /* The runner waits for us (or is about to again: an orphan's end wakes
+     * it; with several processors it can be running on another one then,
+     * state 2, which with one processor only this process can be). */
+    CHECK(info_of(runner_pid, &pi) >= 0 && pi.ppid == 0 && (pi.state == 3 || pi.state == 1 || pi.state == 2));
     CHECK(info_of(12345, &pi) == -1);
     CHECK(procinfo(-1, &pi) == -1 && procinfo(32, &pi) == -1 && procinfo(1000000, &pi) == -1);
     CHECK(procinfo(0, (struct procinfo *)0x80004000u) == -1 && procinfo(0, (struct procinfo *)8) == -1);

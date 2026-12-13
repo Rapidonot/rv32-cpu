@@ -10,7 +10,9 @@ os/tests/ktest.input typed. A mutant whose name starts with fs_ is judged by the
 instead (scripts/os_fs_test.py: reboot, stress, power loss), run on the
 copy, one whose name starts with u_ by the sessions at the shell
 (scripts/os_session.py), one whose name starts with g_ by the pictures
-(scripts/os_gfx.py), and one whose name starts with l_ by files of
+(scripts/os_gfx.py), one whose name starts with mp_ (several harts,
+docs/MP.md) by the kernel test suite on the model with two and with four
+harts, in turns and in a random order, and one whose name starts with l_ by files of
 Lua's own test suite run inside the system (scripts/os_lua_test.py). The mutant is caught if the console output
 differs from os/tests/ktest.expected or the system does not shut down
 within the instruction limit; one that does not compile is an error in the
@@ -39,6 +41,7 @@ BASELINE = "baseline_unchanged"
 MAX_INSNS = 150_000_000      # the unchanged suite takes about 25 million
 FS_CUTS = 12                 # power cuts tried on each filesystem mutant
 # What judges an l_ mutant: the quicker files of Lua's suite, and its sessions.
+MP_MACHINES = [(2, ""), (4, ""), (2, "1"), (4, "1")]    # harts, the model's +interleave
 LUA_FILES = "strings,math,literals,pm,sort,files,tpack,attrib,events,first,program"
 
 
@@ -105,10 +108,20 @@ def try_mutant(m):
     except os_build.BuildError as e:
         return m["name"], "error", "does not build: " + str(e)[-400:]
     typed = (ROOT / "os/tests/ktest.input").read_text().strip()
-    result, output = os_build.run(hexf, "ref", typed, MAX_INSNS, os_build.DEFAULT_RAM)
-    problems = os_build.compare(output, (ROOT / "os/tests/ktest.expected").read_text())
-    if not result.startswith("RESULT EXIT"):
-        problems.insert(0, result)
+    problems = []
+    # mp_: what the kernel and the firmware do for several harts
+    # (docs/MP.md). The same suite on machines of two and of four, the
+    # harts in turns and in a random order; the first that differs is
+    # enough.
+    for harts, seed in MP_MACHINES if m["name"].startswith("mp_") else [(1, "")]:
+        result, output = os_build.run(hexf, "ref", typed, MAX_INSNS * harts, os_build.DEFAULT_RAM,
+                                      harts=harts, interleave=seed)
+        problems = os_build.compare(output, os_build.expected_text((ROOT / "os/tests/ktest.expected").read_text(), harts))
+        if not result.startswith("RESULT EXIT"):
+            problems.insert(0, result)
+        if problems:
+            problems[0] = (f"{harts} harts{', order ' + seed if seed else ''}: " if harts > 1 else "") + problems[0]
+            break
     shutil.rmtree(work, ignore_errors=True)
     return m["name"], ("caught" if problems else "survived"), (problems[0] if problems else "")
 
@@ -143,6 +156,10 @@ def main():
         name, verdict, detail = try_mutant({"name": "l_" + BASELINE, "file": "os/bin/sh.c"})
         if verdict != "survived":
             sys.exit(f"error: the unchanged system does not pass Lua's tests in the mutant machinery: {detail}")
+    if any(m["name"].startswith("mp_") for m in mutants):
+        name, verdict, detail = try_mutant({"name": "mp_" + BASELINE, "file": "os/kernel/proc.c"})
+        if verdict != "survived":
+            sys.exit(f"error: the unchanged system does not pass on several harts in the mutant machinery: {detail}")
     if any(m["name"].startswith("u_") for m in mutants):
         name, verdict, detail = try_mutant({"name": "u_" + BASELINE, "file": "os/bin/sh.c"})
         if verdict != "survived":

@@ -93,7 +93,7 @@ void trap(struct trapframe *tf) {
         panic("trap in the kernel");
     }
 
-    klock();
+    klock();                                /* in from user mode */
     struct proc *p = cur;
     int tick = 0;
     if (cause & 0x80000000u) {

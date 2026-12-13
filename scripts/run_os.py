@@ -159,10 +159,12 @@ def build_disk(hexf, blocks=2048, extra=None, tests=True):
 
 
 def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None, disk_cut=0, cut_block=None, idle=0,
-        prompts="$", idle_unasked=0, timeout=3000, frames=None, video=True):
+        prompts="$", idle_unasked=0, timeout=3000, frames=None, video=True, harts=None, interleave=None):
     """idle: type the lines of typed the other way (tb/tb_soc.v, +uart_idle):
     when the last thing printed was one of prompts and nothing for idle
     cycles."""
+    harts = HARTS if harts is None else harts
+    interleave = INTERLEAVE if interleave is None else interleave
     args = [f"+hex={hexf}", f"+max_cycles={max_cycles}"]
     if idle:
         args += [f"+uart_idle={idle}", f"+uart_prompt={prompts}", f"+uart_idle_unasked={idle_unasked or idle}"]
@@ -201,13 +203,13 @@ def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None, disk_cut=0, 
         if not video:
             args.append("+video=0")     # a machine without the video device (the testbench always has it)
         cmd = [str(isa.BUILD / "ref/rv32_ref"), "+soc=1", "+smode=1", f"+ram={ram}"] + args
-        if HARTS > 1:
-            cmd.append(f"+harts={HARTS}")
-            if INTERLEAVE:
-                cmd.append(f"+interleave={INTERLEAVE}")
+        if harts > 1:
+            cmd.append(f"+harts={harts}")
+            if interleave:
+                cmd.append(f"+interleave={interleave}")
     elif on == "verilator":
         # (Several cores: `make BUILD=build/os VEXTRA="$(OS_VEXTRA)" sim-mp-soc`.)
-        cmd = [str(isa.BUILD / ("os/sim_soc" if HARTS == 1 else f"os/mp/soc{HARTS}") / "Vtb_soc")] + args
+        cmd = [str(isa.BUILD / ("os/sim_soc" if harts == 1 else f"os/mp/soc{harts}") / "Vtb_soc")] + args
     else:
         cmd = ["vvp", "-n", str(isa.BUILD / "os/sim_soc_iverilog/tb.vvp")] + args
     r = subprocess.run(cmd, capture_output=True, timeout=timeout)
@@ -236,13 +238,14 @@ def compare(output, expected):
     return []
 
 
-def expected_text(text):
+def expected_text(text, harts=None):
     """The expected console output on the machine of OS_HARTS: with several
     harts the kernel says so in its second line; nothing else may differ."""
-    if HARTS == 1:
+    harts = HARTS if harts is None else harts
+    if harts == 1:
         return text
     first, _, rest = text.partition("\n")
-    return f"{first}\nrv32 kernel: {HARTS} processors\n{rest}"
+    return f"{first}\nrv32 kernel: {harts} processors\n{rest}"
 
 
 def main():

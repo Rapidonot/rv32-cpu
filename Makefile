@@ -161,12 +161,12 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-bench-lat ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-bench-lat ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
 
-check: lint mutants-apply ooo isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test linux-boot board-demo chip chip-layout-selftest cc-test cc-rtl
+check: lint mutants-apply mp ooo isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test linux-boot board-demo chip chip-layout-selftest cc-test cc-rtl
 	@echo "CHECK PASSED"
 
 lint: $(OOO_CSR)
@@ -533,7 +533,28 @@ mp-soc: sim-soc sim-mp-soc sim-mp-soc-iverilog ref
 	python3 scripts/run_mp_soc.py --sim verilator
 	python3 scripts/run_mp_soc.py --sim iverilog --harts 2
 
-mp: mp-verilator mp-iverilog
+# The operating system on 2 and 4 processors (docs/MP.md): the kernel's
+# test suite and the short session on the model (the harts in turns and in
+# a random order) and on the RTL, the seven sessions at the shell on both,
+# and the parallel workload, whose speed-up on four cores must not fall
+# below what was measured less a margin (3.81 and 3.63 in the thirty-ninth
+# run).
+OS_MP_N := 2 4
+os-mp: ref
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc sim-mp-soc
+	set -e; for n in $(OS_MP_N); do \
+	  OS_HARTS=$$n python3 scripts/run_os.py --on ref; \
+	  OS_HARTS=$$n OS_INTERLEAVE=1 python3 scripts/run_os.py --on ref; \
+	  OS_HARTS=$$n python3 scripts/run_os.py --on ref --init smoke; \
+	  OS_HARTS=$$n python3 scripts/os_session.py; \
+	  OS_HARTS=$$n python3 scripts/run_os.py --on verilator --max-cycles $(OS_MAX_CYCLES); \
+	  OS_HARTS=$$n python3 scripts/run_os.py --on verilator --init smoke; \
+	  OS_HARTS=$$n python3 scripts/os_session.py --on verilator; \
+	done
+	python3 scripts/os_par.py --on ref
+	python3 scripts/os_par.py --min-compute 3.5 --min-memory 3.3
+
+mp: mp-verilator mp-iverilog mp-soc os-mp
 mp-verilator: sim-mp ref
 	python3 scripts/run_mp.py --sim verilator --random 0:30
 mp-iverilog: sim-mp sim-mp-iverilog ref
