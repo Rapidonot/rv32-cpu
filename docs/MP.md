@@ -299,8 +299,22 @@ without bound**. A bus that served the plain requests already waiting
 before it gave the lock to the next core would bound the wait; it was not
 built.
 
+## Injected bugs in the bus and the SoC
+
+`tests/mutants.txt`, names `mp_...`: 18 from the thirty-eighth run (the
+lock, the snoop and `mhartid` in the core, `mp_bus.v`), 14 of them judged
+by the runner then and caught; `mp_bus_locked_takes_turn`, which is the
+bus as it was before the fault above was mended; and five in what the SoC
+adds (`mp_soc_...`, judged by `make mp-soc`). In the thirty-ninth run the
+runner (`scripts/run_mutants.py --first --match ...`, after its baseline)
+judged four and caught four: `mp_bus_answer_misrouted`, `mp_bus_lock_kept`,
+`mp_bus_lock_two` and `mp_bus_locked_takes_turn`. **Not judged yet:
+`mp_bus_wdata_core0` and the five `mp_soc_...`**, which have never been
+tried at all.
+
 ## Not done
 
+- The six injected bugs above that no check has been asked about.
 - **None of this is merged**: the whole gate on the branch, the January
   kit's bitstreams rebuilt (`rtl/`, `soc/` and `os/` changed), `make bench`
   to see the pipeline's cycle counts unchanged, then the merge.
