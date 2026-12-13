@@ -65,10 +65,7 @@ def model(hexf, tohost, n, extra):
     return lines[-1] if lines else f"NO RESULT (exit {r.returncode})"
 
 
-def rtl(sim, hexf, tohost, n, mix):
-    """One run on n cores, then the model in the same order. Returns None or what is wrong."""
-    base = hexf.with_suffix(f".{sim}")
-    t_rtl, t_ref, irq = (Path(str(base) + e) for e in (".trace", ".ref.trace", ".irq"))
+def simulate(sim, hexf, tohost, n, mix, t_rtl, irq):
     args = [f"+hex={hexf}", f"+tohost={tohost}", f"+max_cycles={MAX}", f"+trace={t_rtl}", f"+irqlog={irq}",
             f"+mix={mix}"]
     if sim == "verilator":
@@ -77,7 +74,19 @@ def rtl(sim, hexf, tohost, n, mix):
         cmd = ["vvp", "-n", str(isa.BUILD / f"mp/sim{n}_iverilog/tb.vvp")] + args
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     lines = [l for l in r.stdout.splitlines() if l.startswith("RESULT")]
-    res = lines[-1] if lines else f"NO RESULT (exit {r.returncode})"
+    return lines[-1] if lines else f"NO RESULT (exit {r.returncode})"
+
+
+def rtl(sim, hexf, tohost, n, mix, same_as=None):
+    """One run on n cores, then the model in the same order. Returns None or what is wrong."""
+    base = hexf.with_suffix(f".{sim}")
+    t_rtl, t_ref, irq = (Path(str(base) + e) for e in (".trace", ".ref.trace", ".irq"))
+    res = simulate(sim, hexf, tohost, n, mix, t_rtl, irq)
+    if same_as:
+        t2, irq2 = Path(str(base) + ".other.trace"), Path(str(base) + ".other.irq")
+        res2 = simulate(same_as, hexf, tohost, n, mix, t2, irq2)
+        if res2 != res or t2.read_bytes() != t_rtl.read_bytes() or irq2.read_bytes() != irq.read_bytes():
+            return f"{same_as} does not do the same: '{res2}' against '{res}', or another trace"
     if not res.startswith("RESULT PASS"):
         return f"'{res}'"
     ref = model(hexf, tohost, n, [f"+order={t_rtl}", f"+irqlog={irq}", f"+trace={t_ref}"])
@@ -98,6 +107,9 @@ def rtl(sim, hexf, tohost, n, mix):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sim", default="ref", choices=["ref", "verilator", "iverilog"])
+    ap.add_argument("--same-as", choices=["verilator", "iverilog"],
+                    help="every run is also made on this simulator, which must give the same RESULT line "
+                         "(the same number of cycles) and the same trace")
     ap.add_argument("--harts", default="1,2,4")
     ap.add_argument("--seeds", default="0:20", help="first:end, the end not included")
     ap.add_argument("--only", default="")
@@ -120,7 +132,7 @@ def main():
             if a.sim != "ref":
                 for mix in [0] + [s + 1 for s in range(lo, hi)]:
                     runs += 1
-                    why = rtl(a.sim, hexf, tohost, n, mix)
+                    why = rtl(a.sim, hexf, tohost, n, mix, a.same_as)
                     if why:
                         failed.append(f"mix {mix}: {why}")
                 if failed:
@@ -154,7 +166,8 @@ def main():
         print(f"Tests of several harts (reference model; harts {a.harts}; in turns and seeds {lo} to {hi - 1}): "
               f"{len(srcs)} programs, {runs} runs, {bad} programs failed")
     else:
-        print(f"Tests of several harts ({a.sim} vs ref, traces compared; cores {a.harts}; unmixed and mixes {lo + 1} to {hi}): "
+        same = f", and {a.same_as} cycle for cycle" if a.same_as else ""
+        print(f"Tests of several harts ({a.sim} vs ref{same}, traces compared; cores {a.harts}; unmixed and mixes {lo + 1} to {hi}): "
               f"{len(srcs)} programs, {runs} runs, {bad} programs failed")
     sys.exit(1 if bad else 0)
 
