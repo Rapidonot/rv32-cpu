@@ -15,6 +15,9 @@
 # pieces must stay in step with the `check` and `ooo` targets of the
 # Makefile: --status compares the lists and says so if they differ.
 #
+# GATE_PIECES="2 3" starts only those pieces (after a restart of the
+# machine, say; the others' .rc files are left as they are).
+#
 # Run nothing else beside it above the lowest priority (PROGRESS.md,
 # thirty-seventh and thirty-eighth runs: a loaded machine made the smode
 # piece fail on a time limit).
@@ -68,6 +71,7 @@ grep -q '^OOO_MAKE *= *\$(MAKE) --no-print-directory OOO=1 BUILD=\$(BUILD)/ooo *
 
 piece() {  # number, then the commands as one string
     n=$1
+    case " ${GATE_PIECES:-1 2 3 4 5} " in *" $n "*) ;; *) return 0;; esac
     wt="$DIR/g$n"
     rm -f "$DIR/g$n.rc"
     if [ ! -d "$wt" ]; then
@@ -75,11 +79,16 @@ piece() {  # number, then the commands as one string
     else
         git -C "$wt" checkout -q --detach "$COMMIT" || exit 2
     fi
-    # third_party submodules or fetched sources are found through the main tree
     setsid nohup sh -c "cd '$wt' && { $2 ; } ; echo \$? > '$DIR/g$n.rc'" > "$DIR/g$n.log" 2>&1 < /dev/null &
 }
 
-ooo_cmds() { echo "$1" | tr '|' '\n' | sed "s/^/$OOO /" | paste -sd'&' | sed 's/&/ \&\& /g'; }
+ooo_cmds() {
+    out=""
+    oldifs=$IFS; IFS='|'
+    for c in $1; do out="${out:+$out && }$OOO $c"; done
+    IFS=$oldifs
+    echo "$out"
+}
 
 piece 1 "make $P1 && $(ooo_cmds "$P1O")"
 piece 2 "$(ooo_cmds "$P2O")"
