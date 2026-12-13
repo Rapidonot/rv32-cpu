@@ -734,7 +734,10 @@ core's.
   off at the five memories, 144 of 210 figures so far
   (`docs/ooo_ablation.txt`), the README's table from it is owed;
   `docs/OOO.md`, "Where X4 stops", is written (the note's item 3);
-  the runner judged nothing (104 still not tried).
+  the runner judged nothing (104 still not tried). **Thirty-eighth run
+  (2026-12-13):** nothing of X4 moved (the runner judged nothing
+  again, the ablation was not run); X5 was begun beside the gate
+  instead, see there.
 
   *Owner, 2026-12-13: X4 stops here; X5 next.* Add no more techniques
   to the out-of-order core. Finish X4 in this order, then begin X5:
@@ -760,6 +763,18 @@ core's.
   *Done when:* the multi-hart tests pass against the reference model, the
   OS boots on 2 and 4 cores and its tests pass, and a parallel workload
   shows a measured speed-up, given in the README.
+  *Begun 2026-12-13 (thirty-eighth run), not done* (`docs/MP.md`). On
+  `claude/dev`: the reference model with several harts (`+harts`, an
+  order of steps given from outside) and six programs for them (`make
+  mp-ref`, in the gate; nine bugs injected into the model, all caught).
+  On `claude/wip-mp`, not merged, not through the gate: the pipeline
+  with a hart number, a lock on the data bus for LR, SC and the AMOs
+  and a snoop of the other cores' writes; `rtl_mp/mp_bus.v`;
+  `tb/tb_mp.v`, where 1, 2 and 4 cores pass seven programs and thirty
+  random ones with traces identical to the model's, on both simulators;
+  18 injected bugs in `tests/mutants.txt` there, 14 judged by the
+  runner and caught, 4 not judged. Not begun: a SoC with several cores,
+  the kernel, a workload, any figure.
 
 Owner's ruling on memory latency (2026-12-09): every benchmark figure of
 the out-of-order core is reported as a table over the ideal memory and

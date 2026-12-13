@@ -141,7 +141,13 @@ def run(sim, hexf, tohost, max_cycles, trace=None, stall=0, irq=0, irqlog=None):
     else:
         cmd = ["vvp", "-n", str(BUILD / "sim_iverilog/tb.vvp")] + args
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        # What bounds a test is +max_cycles. This limit is only against a
+        # simulator that hangs, and must be far above what the longest test
+        # takes on a busy machine: at 300 seconds rv32ui-v/st_ld under
+        # Icarus on the out-of-order core (36,280 cycles, two minutes on a
+        # free machine) ran into it in the thirty-seventh and thirty-eighth
+        # runs with nothing wrong, and failed the gate.
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1200)
     except subprocess.TimeoutExpired:
         return "HOST_TIMEOUT"
     for line in r.stdout.splitlines():

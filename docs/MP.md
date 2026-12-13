@@ -1,8 +1,12 @@
 # Several cores (roadmap X5)
 
 State: **begun, not done.** What exists is the reference model with several
-harts, six test programs, and 1, 2 or 4 pipelines (`rtl/rv32_core.v`) on one
-data bus in a testbench, every run compared with the model. There is no SoC
+harts and its test programs (on `claude/dev`, `make mp-ref`), and, **on the
+branch `claude/wip-mp` only, not merged and not through the gate**, 1, 2 or 4
+pipelines (`rtl/rv32_core.v`) on one data bus in a testbench, every run
+compared with the model. Everything below from "Several pipelines on one
+data bus" on, the program `fair` and the random programs describe that
+branch. There is no SoC
 with several cores yet, the operating system knows one processor, and
 nothing has been measured. The out-of-order core is always alone.
 
