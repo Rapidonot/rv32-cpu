@@ -4,6 +4,103 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-13 - thirty-fourth scheduled run: the gate green on `claude/dev` as it arrived (all of it, first attempt); eight fill buffers built on a branch and measured: **a trade, not kept as the default, not merged**; the size of the larger core **still not measured** (a native yosys 0.71 finishes `synth` on it, 475,265 flip-flops and 2,629,715 simple gates, and runs out of memory in the LUT mapping); **the runner judged no injected bug in this run**: 178 of 244 still not tried on the larger window
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
+done; this run added no technique to it.** `REQUESTS.md` is empty
+(nothing was in it). **Nothing has been on a board or a monitor.**
+Nothing under `rtl/`, `rtl_ooo/`, `soc/`, `gpu/`, `fpga/` or `tests/`
+changed on `claude/dev` in this run: only `docs/OOO.md`, `README.md`
+and this file.
+
+**1. The gate.** Every target of `make check` passed on commit
+`341d48c` (`claude/dev` as it arrived plus the run lock), in five
+pieces in five checkouts (`/home/user/g1` to `g5`), empty build
+directories but for `build/formal` copied and `build/fpga-venv`
+linked, started 03:16 UTC, **each piece at the first attempt**:
+`lint mutants-apply` and `make ooo`'s first two lines passed 04:08;
+`make ooo`'s `smode` 04:33; `ooo-rob64` to `ooo-os` 04:55; `isa-ref`
+to `gpu-soc-test` 04:46; `os-check` to `cc-rtl` 05:06. **Not alone on
+the machine:** the measurements of item 2 and the first attempt of
+item 3 ran beside it at `nice -n 19`; nothing failed. The logs are not
+kept in the repo. Nothing was gated after that and nothing needs to
+be: this run's commits on `claude/dev` are documents.
+
+**2. Eight fill buffers** (the thirty-third run's "Next" 3). Branch
+`claude/wip-ooo-fill8`, one commit: the buffers' masks and indices in
+`rtl_ooo/rv32_core.v` widened so that `OOO_DC_FILLS` may be up to 8;
+the default is still 4. With 4 the branch gives the cycles the gate's
+`make ooo-bench` printed for `claude/dev` (`rsort`, `vvadd`, `memcpy`
+compared at latencies 0, 3 and 9; the other rows not compared line by
+line). It lints at 1, 4 and 8 (and 8 with the supervisor build, the
+second level and latency 9); six injected bugs whose text it changes
+are rewritten and all 244 apply. **It has been through nothing else:
+no test was run on it but the benchmarks, whose results are
+verified.** Measured with 4, 6 and 8 at latencies 0, 3, 9 and 29 (6
+not at 3); the table is in `docs/OOO.md`, "Several refills at a time".
+Eight: `memcpy` 0.6%, 1.1%, 4.3%, 3.5% fewer cycles; `vvadd` 1.4% and
+0.4% **more** at 0 and 3, 2.4% and 2.9% fewer at 9 and 29; `rsort`
+within 0.2% either way; `qsort` 0.2% fewer at 29; Dhrystone, CoreMark
+and the rest the same. Not an improvement at every memory, and the
+programs the headline figures come from do not move: **the default
+stays 4 and the branch is not merged.** Merging it as a switch (default
+4) would be harmless if the gate passes on it; I did not have the
+hour and a half for a second gate.
+
+**3. The size of the core with the larger window: not
+measured, but further than before.** A native yosys 0.71 from
+conda-forge (micromamba as `scripts/chip_tools.py` fetches it, then
+`micromamba create -c https://conda.anaconda.org/conda-forge yosys`,
+into `/home/user/oss`, outside the repo; `scripts/setup.sh` does not
+install it) with `make ooo-synth-stat YOSYS=<that>/bin/yosys`: the
+pipeline as before (10,605 LUT6 cells, 2,806 flip-flops). The
+out-of-order core: with `ulimit -v` at 9 GB, beside the gate, it ended
+with `std::bad_alloc` in the `abc` pass inside `synth` after 41
+minutes; with 12 GB, beside the runner, **`synth -flatten` finished**
+(its last `stat`: 3,105,031 cells, of them **475,265 flip-flops and
+2,629,715 simple gates**, every memory as flip-flops: the two caches
+of 512 lines of eight words are 262,144 of those flip-flops by
+themselves) and it ended with `std::bad_alloc` in the `abc -lut 6`
+that follows, 54 minutes after it started. **So there is no LUT6
+count, and the README's "Size" is still the smaller core's.** Those two
+numbers are yosys's count of gates before mapping, from one log that
+is not kept; they are not comparable with the LUT6 figures. I capped
+the memory so that it could not take the gate or the runner with it;
+without a cap and alone on the machine (15 GB) it may or may not
+finish. `make ooo-synth-stat` is not in the gate.**
+
+**4. The runner on the larger window: nothing judged.** Started at
+05:07 on the gated tree (`scripts/run_mutants.py --ooo --first -j 4
+--match '^(o_(history|trained|return|wide|group|alu2)|g_|f_|d_|st_)'`,
+62 bugs), stopped by `timeout` after 45 minutes with only "baseline:
+the unchanged RTL passes every check here" printed: with the size run
+beside it the unchanged core took nearly all of that, and the bugs
+under way when it was stopped are not reported. **That was a
+misjudgment of mine** (the thirty-third run wrote that the baseline
+alone is half an hour); an hour alone on the machine was needed. So it
+is still 66 of 244 tried on this window, **178 not**.
+
+**5. Not done:** two predictions a cycle; anything new in the core.
+
+### Next
+
+1. The runner over the rest of `tests/ooo_mutants.txt` (178 bugs),
+   **first thing after the gate, alone on the machine, for as long as
+   the run has** (the baseline is about half an hour before the first
+   bug is judged; do not run anything beside it). Before the 20th.
+2. `make ooo-synth-stat` for the larger core with the native yosys
+   of item 3, alone on the machine and without a cap, if a run can
+   spare the hour; or a count with the caches' and predictor's
+   memories left as memories (`synth` without `memory_map`, which is a
+   different and more honest figure for a core this size). Else say in
+   the README's "Size" that it cannot be had here.
+3. `claude/wip-ooo-fill8`: gate it and merge it as a switch with the
+   default at 4, or leave it; it is recorded either way.
+4. Two predictions a cycle; a read of a line no buffered store writes
+   before the buffer's writes.
+5. From 2026-12-20 no new features (CLAUDE.md).
+
+
 ## 2026-12-13 - thirty-third scheduled run: the gate green on `claude/dev` as it arrived (all of it, first attempt); nine forms of the second store's hold measured, **none better at every memory, nothing in the design changed**; the size of the larger core **could not be measured** (both yosys fail on it); the runner on the larger window: 49 more bugs tried, 49 caught, **178 of 244 still not tried**
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
