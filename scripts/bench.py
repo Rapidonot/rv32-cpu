@@ -127,8 +127,10 @@ def main():
         budget(name, cycles)
     # This project's own: sw/calls (calls and returns around branches that
     # cannot be predicted) and sw/returns (short calls whose returns only a
-    # return stack predicts); their sources say why they exist.
-    for name in ("calls", "returns", "aliases"):
+    # return stack predicts); their sources say why they exist. Likewise
+    # sw/aliases (loads that go ahead of a store to their word) and
+    # sw/devstores (stores to a device, one instruction apart).
+    for name in ("calls", "returns", "aliases", "devstores"):
         result, output, _, problems = run_soc.run_program(
             name, "verilator", max_cycles=50_000_000,
             sim_dir=Path(a.sim_dir) if a.sim_dir else None, march=a.march)

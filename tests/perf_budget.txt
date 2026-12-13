@@ -89,6 +89,7 @@ ooo      spmv          274576   # measured 269193 with the larger window and a s
 ooo      calls         169030   # measured 165716 with the larger window and a store's one word fetched (thirty-first run); 172349 before
 ooo      returns        122506   # measured 121896 with the multiplier of three cycles (twenty-sixth run); +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it
 ooo      aliases        98095   # measured 96172 with the larger window and a store's one word fetched (thirty-first run); 96180 before
+ooo      devstores     16355   # measured 16035 (thirty-seventh run): 12,000 stores to a device, one instruction apart; the injected bug o_wide_store_sent_for_wrong takes 28030 and nothing else notices it
 
 ooo-fast dhrystone      76504   # measured 75004 with the larger window and a store's one word fetched (thirty-first run); 77459 before
 ooo-fast coremark    12991962   # measured 12737218 with the larger window and a store's one word fetched (thirty-first run); 12789427 before
@@ -103,6 +104,7 @@ ooo-fast spmv          304566   # measured 298595 with the larger window and a s
 ooo-fast calls         169030   # measured 165716 with the larger window and a store's one word fetched (thirty-first run); 172349 before
 ooo-fast returns        116226   # measured 113948
 ooo-fast aliases        81777   # measured 80174 with the larger window and a store's one word fetched (thirty-first run); 80181 before
+ooo-fast devstores     16355   # measured 16035
 
 # The out-of-order core with the memory model at 3: every answer on both
 # buses three cycles later than the SoC's memory gives it (rtl_ooo/ooo_memlat.v;
@@ -120,6 +122,7 @@ ooo-lat3 spmv          276116   # measured 270702 with the larger window and a s
 ooo-lat3 calls         169052   # measured 165738 with the larger window and a store's one word fetched (thirty-first run); 172369 before
 ooo-lat3 returns        122530   # measured 121920 with the multiplier of three cycles (twenty-sixth run); +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it
 ooo-lat3 aliases        98134   # measured 96210 with the larger window and a store's one word fetched (thirty-first run); 96218 before
+ooo-lat3 devstores     53078   # measured 52038 (the bus takes one request at a time: 4.3 cycles a store); o_wide_store_sent_for_wrong takes 64035
 
 # The out-of-order core with the memory model at 9 (every answer nine
 # cycles later). Thirty-second run. One budget only: it is here for the
@@ -145,6 +148,7 @@ ooo-l2   spmv          305175   # measured 299192 with the larger window and a s
 ooo-l2   calls         169630   # measured 166304 with the larger window and a store's one word fetched (thirty-first run); 172920 before
 ooo-l2   returns        124779   # measured 122332 with the multiplier of three cycles (twenty-sixth run)
 ooo-l2   aliases        98629   # measured 96696 with the larger window and a store's one word fetched (thirty-first run); 96744 before
+ooo-l2   devstores    371396   # measured 364114 (a device is not behind the second level: 30 cycles a store); o_wide_store_sent_for_wrong takes 376113, 3.3%
 
 # The out-of-order core without its own multiplier (OOO_MULP=0), with the
 # SoC's iterative one, one multiplication or division at a time: the
@@ -162,3 +166,4 @@ ooo-iter spmv          499891   # measured 490090 with the larger window and a s
 ooo-iter calls         169030   # measured 165716 with the larger window and a store's one word fetched (thirty-first run); 172349 before
 ooo-iter returns       162374   # measured 161567 with the larger window and a store's one word fetched (thirty-first run); +0.5%, not 2: the injected bug o_return_stack_not_restored costs 1.1% here and nothing else notices it; 162211 before
 ooo-iter aliases       147046   # measured 144163 with the larger window and a store's one word fetched (thirty-first run); 144181 before
+ooo-iter devstores     16355   # measured 16035

@@ -2390,6 +2390,28 @@ memory model).
   I wrote for it (a loop of stores) did not tell the two cores apart
   and is not in the tree: such a loop takes three cycles an iteration
   here for want of a branch target buffer, whatever the stores do.
+  **Thirty-sixth and thirty-seventh run (2026-12-13):** on the core
+  with the store buffer, the second store and the larger window the
+  runner found it surviving again, and measured it is nothing a budget
+  of the benchmarks then in the tree could notice: with the bug, at
+  the five memories (the SoC's, answers after 4, 10 and 30 cycles, 30
+  behind the second level), Dhrystone, CoreMark and nine of the small
+  benchmarks take exactly the cycles they take without it; `rsort`
+  takes 48,157 against 48,183 (the bug is 26 cycles *faster* there),
+  48,879 against 48,844, 51,322 against 51,284, 81,977 against 81,940
+  and 80,415 against 80,319 (0.12% at most); `qsort` 29 and 3 cycles
+  fewer at thirty cycles, `spmv` 4 to 8 more. The reason: a store to
+  memory hardly ever takes this way now (its word is fetched when its
+  address is known, so the cache has its line and it retires into the
+  store buffer). What still takes it is a store to a device. So
+  `sw/devstores` was written (12,000 stores to the timer's compare
+  register, one instruction apart, in `make bench` and `make
+  ooo-bench` with budgets): 16,035 cycles on the unchanged core and
+  28,030 with the bug on the SoC's memory, 52,038 and 64,035 after
+  four cycles, 364,114 and 376,113 (3.3%) behind the second level;
+  `scripts/bench.py --config` fails on all three with the bug (by
+  hand, on a copy), and the runner catches it by the budgets
+  (`PROGRESS.md`, thirty-seventh run).
 - **A new survivor: `o_early_load_survives`** (a speculative read that
   is on the bus when a mispredicted branch drops its load still
   delivers). On the wide core with the data cache it passed the
@@ -3131,6 +3153,35 @@ Things learnt in the sixteenth run that bind all of this:
   Verilog"): per-slot logic as continuous assignments, not loops in
   `always @*`; a block's results assigned once; late signals (`flush`)
   kept out of blocks that feed much logic.
+
+## Where X4 stops
+
+The owner's note of 2026-12-13 in `ROADMAP.md`: no more techniques are
+added to this core; X4 is finished as it stands and X5 (several cores)
+is next. So the following were **left by the owner's choice, not
+tried**, and nothing here says what they would gain or cost:
+
+- **Two predictions a cycle** (and two trainings): there is one, so the
+  group renamed in a cycle ends at its second branch or jump.
+- **Store sets**: which store a load depends on. The table of "Loads
+  past stores" only knows that a load was wrong before and makes it
+  wait for every older store's address.
+- **Move elimination** and any other renaming trick.
+- **More memory ports**: a second load that can go to the bus, a
+  second TLB port, a second store address a cycle, more than one store
+  behind the head retiring with it.
+- **Eight fill buffers**: `claude/wip-ooo-fill8` has one commit that
+  widens `OOO_DC_FILLS` to 8 (the default still 4). It lints at 1, 4
+  and 8 and was never measured, never through `make ooo`; it is not
+  merged and will not be.
+
+Also left, not by that note but for want of a tool: the size of the
+core with the larger window ("Size" has the smaller one's;
+`make ooo-synth-stat` does not finish on this one: `PROGRESS.md`,
+thirty-third run).
+
+"Ideas not tried", below, is the older list of smaller things; they are
+left in the same way.
 
 ## Ideas not tried
 

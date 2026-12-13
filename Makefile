@@ -161,7 +161,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-bench-lat ooo-where ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-bench-lat ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -738,6 +738,19 @@ L2  ?= 0
 ooo-bench-lat:
 	$(OOO_MAKE)/soc_lat$(LAT)_l2$(L2) VEXTRA="-DOOO_MEM_LAT=$(LAT) -DOOO_L2=$(L2)" sim-soc
 	python3 scripts/bench.py --sim-dir $(BUILD)/ooo/soc_lat$(LAT)_l2$(L2)/sim_soc --label "out-of-order core, multiplier of three cycles, every memory answer $(LAT) cycles later, second level: $(L2)"
+
+# Not in check (hours of simulation: 105 builds of the SoC): the
+# benchmarks with one technique of the out-of-order core switched off at
+# a time, at each of the five memories (scripts/ooo_ablate.py; roadmap
+# X4's table). It measures what docs/ooo_ablation.txt does not have for
+# the tree as it is, so it can be stopped and started again.
+#   make ooo-ablate            measure what is missing (ABLATE_J at a time)
+#   make ooo-ablate-table      print the table from the file
+ABLATE_J ?= 1
+ooo-ablate:
+	python3 scripts/ooo_ablate.py -j $(ABLATE_J)
+ooo-ablate-table:
+	python3 scripts/ooo_ablate.py --table
 
 # Not in check (minutes of simulation, no budgets): where the
 # out-of-order core's cycles go on PROG (tb/ooo_where.vh, counters in the

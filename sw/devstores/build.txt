@@ -1,0 +1,2 @@
+# run() must stay a loop of its own (devstores.c says why).
+cflags -O2 -Wall -Wextra -Werror
