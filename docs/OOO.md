@@ -3174,6 +3174,39 @@ run; CoreMark, cycles an iteration; the difference to the full core in
 percent) and says how many figures are missing. It is hours of
 simulation and not in `make check`; it takes up where the file stops.
 
+**Complete since the thirty-ninth run (2026-12-13): 210 of 210 figures,
+all of one tree (the hash `3b5aafd7b0e8`), and the two tables are in the
+README.** One cell has no figure: without a data cache, at thirty
+cycles, CoreMark's hundred iterations did not end within the 200,000,000
+clock cycles the script allows (`RESULT TIMEOUT`, no wrong output); the
+file has `FAILED` there and the table says "no figure". The hash covers
+`rtl/`, `rtl_ooo/`, `soc/`, `gpu/rtl/`, `tb/`, the benchmarks' sources
+and `scripts/run_soc.py`: after any change to those `--table` counts
+these lines as another tree's and prints nothing from them, so the
+README's copy then is of commit `1fe1925`'s tree and says so here.
+What stands out (Dhrystone, then CoreMark; cycles more without it):
+the width most of all (one renamed and retired a cycle: +188% and
++146%; two: +49% and +28%; one ALU: +96% and +86%); the data cache with
+what hangs on it +49% and +26% even with the SoC's memory and many
+times that with a slow one; TAGE +15% on both at every memory; the
+multiplier's pipeline +32.5% on CoreMark and nothing on Dhrystone but
+2% at thirty cycles; the second load +7.9% and +4.4%; the group going
+on behind a branch +4.7% and +0.9%; the larger window +3.9% (6.2% at
+thirty cycles) and +0.4%; the store buffer nothing with the SoC's
+memory and +115% to +1,123% on Dhrystone with a slower one. **Two
+techniques cost on these two programs:** without the branch target
+buffer Dhrystone takes 0.7% fewer cycles (CoreMark 0.4% more), and
+without loads going ahead of stores both take 0.1 to 0.5% fewer; they
+were kept for what they gain elsewhere ("The branch target buffer",
+"Loads past stores"), and this table is the place that says what they
+cost here. The return stack, the indirect predictor, the refill of
+whole lines, several refills at a time, the store's word and the
+prefetcher move Dhrystone by 0.2% at most and CoreMark by 0.5% at most
+(the indirect predictor), at any memory: both programs live inside the
+caches, and one technique covers for another.
+The small benchmarks' cycles are in the file for whoever
+wants those rows.
+
 What such a table says and does not say: a row is what the finished
 core loses without that one technique, with every other still there.
 That is not what the technique gained when it was added (the first

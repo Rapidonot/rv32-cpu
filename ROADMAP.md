@@ -737,7 +737,13 @@ core's.
   the runner judged nothing (104 still not tried). **Thirty-eighth run
   (2026-12-13):** nothing of X4 moved (the runner judged nothing
   again, the ablation was not run); X5 was begun beside the gate
-  instead, see there.
+  instead, see there. **Thirty-ninth run (2026-12-13):** **the
+  ablation is complete (210 of 210 figures) and its two tables are in
+  the README**, every technique switched off in turn at the five
+  memories (the note's item 2; item 3 was done in the thirty-seventh
+  run). The runner judged nothing again (its baseline ran into a host
+  time limit beside the gate): 104 still not tried, and that alone
+  keeps the box open.
 
   *Owner, 2026-12-13: X4 stops here; X5 next.* Add no more techniques
   to the out-of-order core. Finish X4 in this order, then begin X5:
@@ -775,6 +781,23 @@ core's.
   18 injected bugs in `tests/mutants.txt` there, 14 judged by the
   runner and caught, 4 not judged. Not begun: a SoC with several cores,
   the kernel, a workload, any figure.
+  **Thirty-ninth run (2026-12-13), all of it on `claude/wip-mp`, not
+  merged: the whole gate has not run on the branch.** The SoC with 2
+  and 4 cores (`SOC_MP`; a memory with a port per core, simulation
+  only) and a bare program on it (`make mp-soc`), which found a core
+  that could wait for the bus for ever with four (mended;
+  `tests/mp/starve.S`); the kernel and the firmware for several harts
+  (one kernel lock, a scheduler per hart, inter-processor interrupts);
+  the kernel's 21 tests and the seven sessions at the shell passing
+  with 2 and 4 processors on the model and on the RTL (`make os-mp`;
+  on the RTL with four only after the kernel stopped waiting for its
+  lock with atomic instructions, which had starved the bus until typed
+  characters were lost); a parallel workload: 1.99 times as fast with
+  two cores and 3.81 with four (3.80 for work that loads and stores in
+  every step), measured in the kernel's ticks on the RTL; 17 more
+  injected bugs. Every clause of *Done when* is met there. Left before
+  the box: the gate on the branch, the January kit rebuilt, the merge,
+  the README's figures (`PROGRESS.md`, thirty-ninth run, "Next").
 
 Owner's ruling on memory latency (2026-12-09): every benchmark figure of
 the out-of-order core is reported as a table over the ideal memory and

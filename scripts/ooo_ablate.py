@@ -140,7 +140,7 @@ def table(hash_):
             missing += 1
             return "not measured"
         if v == "FAILED":
-            return "wrong output"
+            return "no figure"
         base = got.get(("full", m, b))
         n = int(v)
         s = f"{n / DHRY_RUNS:.1f}" if b == "dhrystone" else f"{n / 100:,.0f}"
