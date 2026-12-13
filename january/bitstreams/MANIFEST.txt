@@ -1,15 +1,15 @@
 # Bitstreams for the Sipeed Tang Nano 9K (GW1NR-LV9QN88PC6/I5). Written by
 # scripts/january.py collect; 'make january' rebuilds everything here.
-# Built from commit a5485906fdcd68c28a2f8b2a8580ba75eaf52967
+# Built from commit 939c7d8762fb88ef6456ad003eb7d8975b30c38e
 # Tools: Yosys 0.71 (git sha1 b4c586fd3, Release, Clang /workspace/YoWASP/yosys/wasi-sdk-33.0-x86_64-linux/share/cmake/../..//bin/clang++ 22.1.0); nextpnr-himbaechel (yowasp); gowin_pack: Apycula 0.32
 #
 # sha256  file  what nextpnr reported
 a4666174bae41e5156ee5d663718f40fec5f893d04330a49b7c7372277de4298  step1_blink.fs  28 LUT sites, 25 flip-flops, 0 block RAMs, fmax 238.83 MHz
 0ac388b57ae83c18b6b6361c5c80dce5b502e6dc21df64dd1209a9bc75da48d2  step2_uart.fs  201 LUT sites, 120 flip-flops, 0 block RAMs, fmax 150.65 MHz
 10c6bfd311dc5e093470f2178549ce4e6f76a309fe0c0698a8998f0119ed2b3c  step3_bram.fs  1376 LUT sites, 301 flip-flops, 23 block RAMs, fmax 68.69 MHz
-14d687415fc5e777f16b10de2342dd908759bea510b8a8ca8b3be499bc9fe554  step4_soc.fs  6168 LUT sites, 1487 flip-flops, 18 block RAMs, fmax 31.17 MHz
-6412efbe21c1f60a5e23f9924169448229d5f9917a8ff8fc913048a4c08698ef  step5_video.fs  6751 LUT sites, 1670 flip-flops, 23 block RAMs, fmax 33.37 MHz
-6144854568b0e3321735b23810186e74739f8763501525c4cd74c8d509f458f3  fallback_banks.fs  6416 LUT sites, 1491 flip-flops, 18 block RAMs, fmax 30.04 MHz
-9e349ed63db79664e065b9bdc6ef5b44b2c98062986e8baf6f7ad0d54e09f761  fallback_lut.fs  7856 LUT sites, 2350 flip-flops, 0 block RAMs, fmax 28.62 MHz
-f11e4e05c4229d58c2a64833b30d853eb63596c49fdefaad86fbb45c95013d9c  fallback_slow.fs  6149 LUT sites, 1488 flip-flops, 18 block RAMs, fmax 37.84 MHz
-a907e06c87767e366939fed3234cdc386067b8e818ba136c4d0ffd67b1d27ff8  step6_demo.fs  6179 LUT sites, 1487 flip-flops, 16 block RAMs, fmax 30.53 MHz
+4a97085453bb29c38b53efaca6f6eadb29e969e5bd1e29c46a1451e9c11e878a  step4_soc.fs  6170 LUT sites, 1487 flip-flops, 18 block RAMs, fmax 39.33 MHz
+f90a014431fdf539f1f1f2e3ecb601b1c9ba5726313b1515a6e8960e3412abaa  step5_video.fs  6758 LUT sites, 1670 flip-flops, 23 block RAMs, fmax 39.82 MHz
+1ef883062ca1c9d97ce858d814adc126fe8b2c5ea6322df0bec90fa40a5e6476  fallback_banks.fs  6335 LUT sites, 1491 flip-flops, 18 block RAMs, fmax 29.85 MHz
+cec47d3675a13e038b1c56f6d93e7be8b119f4e7ee43d81efbbbbb0df6b6e6b7  fallback_lut.fs  7838 LUT sites, 2350 flip-flops, 0 block RAMs, fmax 37.59 MHz
+865cb3104a18aa4a3df0635c91283b90cb0162efb0e7d30a99dd5abd5bffb5be  fallback_slow.fs  6163 LUT sites, 1488 flip-flops, 18 block RAMs, fmax 31.12 MHz
+e318c5f711d239b32f0780112c04c33d40cacb27183939668580746592843e24  step6_demo.fs  6144 LUT sites, 1487 flip-flops, 16 block RAMs, fmax 33.46 MHz
