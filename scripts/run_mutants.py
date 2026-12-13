@@ -169,7 +169,8 @@ def main():
         if m["name"].startswith("s_"):
             # Logic that exists only with SUPERVISOR = 1: no other build has it.
             checks = [("smode", "smode-verilator")]
-        if m["name"].startswith("mp_"):
+        if m["name"].startswith("mp_") and not a.ooo:
+            # (The out-of-order core's mp_ entries are its multiplier's.)
             # Several cores on one bus (docs/MP.md): a core that is alone
             # has none of this, so only the testbench of several can tell.
             checks = [("mp", "mp-verilator")]
@@ -234,7 +235,7 @@ def main():
     # their one check and no other.)
     gpu_only = bool(mutants) and all(m["name"].startswith("socgpu_") for m in mutants)
     # (And the same for mp_ mutants and theirs.)
-    mp_only = bool(mutants) and all(m["name"].startswith("mp_") for m in mutants)
+    mp_only = not a.ooo and bool(mutants) and all(m["name"].startswith("mp_") for m in mutants)
     base_m = {"name": "socgpu_" + BASELINE if gpu_only else "mp_" + BASELINE if mp_only else BASELINE,
               "desc": "the RTL as it is",
               "file": "rtl_ooo/rv32_core.v" if a.ooo else "rtl/rv32_core.v"}
