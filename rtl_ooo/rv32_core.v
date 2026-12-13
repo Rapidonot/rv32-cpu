@@ -134,6 +134,17 @@
 `ifndef OOO_ST2
 `define OOO_ST2 1
 `endif
+// When the second store is held back for a refill that has a read to
+// put on the bus (docs/OOO.md, "The second store's hold"): with this
+// many stores in the store buffer or more (1: with any, as it was at
+// first; 0: never held).
+`ifndef OOO_ST2_HOLD
+`define OOO_ST2_HOLD 1
+`endif
+// 1: only a refill begun for a load holds it; 0: any refill.
+`ifndef OOO_ST2_HOLD_LD
+`define OOO_ST2_HOLD_LD 0
+`endif
 // 1: a load that misses the data cache brings the rest of its line of
 // eight words behind it (docs/OOO.md, "The refill of a line"); 0: only
 // its own word, as before.
@@ -285,6 +296,8 @@ module rv32_core #(
     parameter        SB = `OOO_SB,
     // A second store a cycle into it, from behind the head (needs SB).
     parameter        ST2 = `OOO_ST2,
+    parameter        ST2_HOLD = `OOO_ST2_HOLD,
+    parameter        ST2_HOLD_LD = `OOO_ST2_HOLD_LD,
     parameter        DC_REFILL = `OOO_DC_REFILL,
     parameter        DC_FILLS = `OOO_DC_FILLS,
     parameter        DC_STFILL = `OOO_DC_STFILL,
@@ -1737,7 +1750,11 @@ module rv32_core #(
     // and one more of them now is one more cycle before that read (with
     // a memory that answers late, `memcpy` was up to 4.5% slower without
     // this: docs/OOO.md).
-    wire          xs_hold = rf_req && sb_n_h != {(SBB+2){1'b0}};
+    /* verilator lint_off WIDTHTRUNC */
+    wire [SBB+1:0] xs_hold_n = ST2_HOLD;
+    /* verilator lint_on WIDTHTRUNC */
+    wire          xs_hold_rf = (ST2_HOLD_LD != 0) ? (DC_REFILL != 0) && (rf_has_todo & ~rf_st) != 4'd0 : rf_req;
+    wire          xs_hold = (ST2_HOLD != 0) && xs_hold_rf && sb_n_h >= xs_hold_n;
     wire          xs_ok  = !r_trap[xs_idx] && !r_sc[xs_idx] && r_cap[xs_idx] && r_sknown[xs_idx] &&
                            dc_xs_here && sb_n_h < SBN[SBB+1:0] && !xs_hold;
     wire          sb_push2 = x_st;
