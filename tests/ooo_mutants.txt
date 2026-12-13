@@ -650,12 +650,12 @@
 +    wire [2:0]  pick     = (sb_req && !rf_req) ? B_SB : !own_req ? B_RF : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
 
 == rf_never: no line is ever refilled
--    wire        rf_req   = (DC_REFILL != 0) && rf_has_todo != 4'd0;
-+    wire        rf_req   = 1'b0 && rf_has_todo != 4'd0;
+-    wire        rf_req   = (DC_REFILL != 0) && rf_has_todo != 8'd0;
++    wire        rf_req   = 1'b0 && rf_has_todo != 8'd0;
 
 == rf_asked_twice: a load asks the bus for a word that is on its way with a refill
--    wire          rf_coming = (rf_dm[0] && rf_keep[0][d_pword[2:0]]) || (rf_dm[1] && rf_keep[1][d_pword[2:0]]) ||
-+    wire          rf_coming = 1'b0 && (rf_dm[0] && rf_keep[0][d_pword[2:0]]) || 1'b0 && (rf_dm[1] && rf_keep[1][d_pword[2:0]]) ||
+-    wire          rf_coming = rf_dkeep != 8'd0;
++    wire          rf_coming = 1'b0 && rf_dkeep != 8'd0;
 
 # ------------------------------- the fetch unit's requests one behind the other
 # (docs/OOO.md, "The refill of a line"; twenty-second run.) fp_never
@@ -716,12 +716,12 @@
 # and fl_one change no result and are the budgets' to catch.
 
 == fl_wrong_buffer: a refill's answer is taken for the buffer that asks next, not its own
--    wire [1:0]  rf_rsp_fb  = oq_fb[oq_h];
-+    wire [1:0]  rf_rsp_fb  = rf_sel;
+-    wire [2:0]  rf_rsp_fb  = oq_fb[oq_h];
++    wire [2:0]  rf_rsp_fb  = rf_sel;
 
 == fl_reuses_busy: a fill buffer whose reads are still on their way is given to another line
--    wire [3:0]  rf_idle  = ~rf_busy & ((4'd1 << NF) - 4'd1);
-+    wire [3:0]  rf_idle  = ~rf_has_todo & ((4'd1 << NF) - 4'd1);
+-    wire [7:0]  rf_idle  = ~rf_busy & (8'hff >> (8 - NF));
++    wire [7:0]  rf_idle  = ~rf_has_todo & (8'hff >> (8 - NF));
 
 == fl_parked_forever: a load is set aside in the cycle the last thing that would wake it happens
 -    wire m_park   = m_miss && (rf_coming || rf_start_all) && !rf_wake;
@@ -740,8 +740,8 @@
 +    assign rf_start_st  = rf_ok && (DC_STFILL != 0) && (SB != 0) && m_store && dc_lwv == 8'd0;
 
 == fl_store_waits_forever: a store waits for its line although nothing of it is on its way any more
--    wire [3:0]  rf_busy     = rf_has_todo | {rf_out[3] != 4'd0, rf_out[2] != 4'd0, rf_out[1] != 4'd0, rf_out[0] != 4'd0};
-+    wire [3:0]  rf_busy     = rf_has_todo | {rf_out[3] != 4'd0, rf_out[2] != 4'd0, rf_out[1] != 4'd0, rf_out[0] != 4'd0} | rf_fresh;
+-            assign rf_busy[gf]     = rf_has_todo[gf] || rf_out[gf] != 4'd0;
++            assign rf_busy[gf]     = rf_has_todo[gf] || rf_out[gf] != 4'd0 || rf_fresh[gf];
 
 == fl_no_store_fill: no line is fetched for a store
 -    assign rf_start_st  = rf_ok && (DC_STFILL != 0) && (SB != 0) && m_store && m_easy && dc_lwv == 8'd0;
@@ -752,7 +752,7 @@
 +    wire        h_rf_wait = 1'b0 && h_memop && h_known && `RF_HAS(r_pword[head][29:3]);
 
 == fl_one: one line is refilled at a time
--    localparam NF = (DC_FILLS < 1) ? 1 : (DC_FILLS > 4) ? 4 : DC_FILLS;
+-    localparam NF = (DC_FILLS < 1) ? 1 : (DC_FILLS > 8) ? 8 : DC_FILLS;
 +    localparam NF = 1;
 # (Twenty-second run.) A fault that was in the data cache since the
 # eighteenth run, found by `rsort` on a branch: tests/directed/ooo_refill.S,

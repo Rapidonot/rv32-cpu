@@ -1371,7 +1371,7 @@ module rv32_core #(
     reg  [2:0]  held_who;
     reg  [31:0] held_addr, held_wdata;
     reg  [3:0]  held_wstrb;
-    reg  [1:0]  held_fb;                // (a refill's read: of which fill buffer)
+    reg  [2:0]  held_fb;                // (a refill's read: of which fill buffer)
     // The store buffer (docs/OOO.md, "The store buffer"): stores that
     // have retired, oldest first, on their way to the bus. One is put on
     // the bus whenever the bus takes a request, without waiting for the
@@ -1398,7 +1398,7 @@ module rv32_core #(
     reg  [OQ-1:0] oq_sb;                // nobody waits for it: a store buffer's write, or a refill's read
     reg  [OQ-1:0] oq_rf;                // a refill's read
     reg  [2:0]  oq_off [0:OQ-1];        // ... of this word of the line
-    reg  [1:0]  oq_fb  [0:OQ-1];        // ... for this fill buffer
+    reg  [2:0]  oq_fb  [0:OQ-1];        // ... for this fill buffer
     reg  [3:0]  oq_h, oq_t;
     reg  [4:0]  oq_n;
     reg         p_wait;                 // the bus has accepted a request and not answered it
@@ -1418,16 +1418,29 @@ module rv32_core #(
     // nobody waits for, one whenever the bus takes a request and nothing
     // else wants it, their answers in the order of the requests (the
     // memory model takes a request a cycle). NF lines at a time.
-    localparam NF = (DC_FILLS < 1) ? 1 : (DC_FILLS > 4) ? 4 : DC_FILLS;
-    reg  [26:0] rf_line [0:3];          // the line (a word address without its last three bits)
-    reg  [2:0]  rf_base [0:3];          // the word asked for first; the others in order behind it
-    reg  [7:0]  rf_todo [0:3];          // words still to be asked for
-    reg  [7:0]  rf_keep [0:3];          // words whose answer is still to come and will be kept
-    reg  [3:0]  rf_out  [0:3];          // reads offered to the bus and not answered
-    reg  [3:0]  rf_fresh;               // nothing of this line has been asked for yet
-    reg  [3:0]  rf_st;                  // it was begun for a store: nobody waits for more than its first word
-    wire [3:0]  rf_has_todo = {rf_todo[3] != 8'd0, rf_todo[2] != 8'd0, rf_todo[1] != 8'd0, rf_todo[0] != 8'd0};
-    wire [3:0]  rf_busy     = rf_has_todo | {rf_out[3] != 4'd0, rf_out[2] != 4'd0, rf_out[1] != 4'd0, rf_out[0] != 4'd0};
+    localparam NF = (DC_FILLS < 1) ? 1 : (DC_FILLS > 8) ? 8 : DC_FILLS;
+    reg  [26:0] rf_line [0:7];          // the line (a word address without its last three bits)
+    reg  [2:0]  rf_base [0:7];          // the word asked for first; the others in order behind it
+    reg  [7:0]  rf_todo [0:7];          // words still to be asked for
+    reg  [7:0]  rf_keep [0:7];          // words whose answer is still to come and will be kept
+    reg  [3:0]  rf_out  [0:7];          // reads offered to the bus and not answered
+    reg  [7:0]  rf_fresh;               // nothing of this line has been asked for yet
+    reg  [7:0]  rf_st;                  // it was begun for a store: nobody waits for more than its first word
+    wire [7:0]  rf_has_todo, rf_busy;
+    genvar      gf;
+    generate
+        for (gf = 0; gf < 8; gf = gf + 1) begin : g_rf
+            assign rf_has_todo[gf] = rf_todo[gf] != 8'd0;
+            assign rf_busy[gf]     = rf_has_todo[gf] || rf_out[gf] != 4'd0;
+        end
+    endgenerate
+    function [2:0] rf_low;              // the lowest bit that is set (0 if none is)
+        input [7:0] m;
+        begin
+            rf_low = m[0] ? 3'd0 : m[1] ? 3'd1 : m[2] ? 3'd2 : m[3] ? 3'd3 :
+                     m[4] ? 3'd4 : m[5] ? 3'd5 : m[6] ? 3'd6 : {3{m[7]}};
+        end
+    endfunction
     function [2:0] rf_first;            // the first word to ask for: from `base` on, and round
         input [2:0] base;
         input [7:0] todo;
@@ -1447,16 +1460,16 @@ module rv32_core #(
     // load; a line begun for a store last (its stores, as they retire,
     // take the words they write off the list, and the bus has enough
     // to carry without reads of words about to be overwritten).
-    wire [3:0]  rf_ft    = rf_has_todo & rf_fresh;
-    wire [3:0]  rf_lt    = rf_has_todo & ~rf_st;
-    wire [3:0]  rf_cand  = (rf_ft != 4'd0) ? rf_ft : (rf_lt != 4'd0) ? rf_lt : rf_has_todo;
-    wire [1:0]  rf_sel   = rf_cand[0] ? 2'd0 : rf_cand[1] ? 2'd1 : rf_cand[2] ? 2'd2 : {2{rf_cand[3]}};
+    wire [7:0]  rf_ft    = rf_has_todo & rf_fresh;
+    wire [7:0]  rf_lt    = rf_has_todo & ~rf_st;
+    wire [7:0]  rf_cand  = (rf_ft != 8'd0) ? rf_ft : (rf_lt != 8'd0) ? rf_lt : rf_has_todo;
+    wire [2:0]  rf_sel   = rf_low(rf_cand);
     wire [2:0]  rf_next  = rf_first(rf_base[rf_sel], rf_todo[rf_sel]);
-    wire        rf_req   = (DC_REFILL != 0) && rf_has_todo != 4'd0;
+    wire        rf_req   = (DC_REFILL != 0) && rf_has_todo != 8'd0;
     // A buffer that is free.
-    wire [3:0]  rf_idle  = ~rf_busy & ((4'd1 << NF) - 4'd1);
-    wire        rf_free  = rf_idle != 4'd0;
-    wire [1:0]  rf_new   = rf_idle[0] ? 2'd0 : rf_idle[1] ? 2'd1 : rf_idle[2] ? 2'd2 : {2{rf_idle[3]}};
+    wire [7:0]  rf_idle  = ~rf_busy & (8'hff >> (8 - NF));
+    wire        rf_free  = rf_idle != 8'd0;
+    wire [2:0]  rf_new   = rf_low(rf_idle);
     wire        any_req  = hd_req || mmu_req_valid || sp_req;
     wire        own_req  = bus_free && any_req;         // one whose answer is waited for
     wire [2:0]  pick     = sb_req ? B_SB : !own_req ? B_RF : hd_req ? B_HEAD : mmu_req_valid ? B_PTW : B_SPEC;
@@ -1478,20 +1491,21 @@ module rv32_core #(
     wire        sb_pop    = dq_valid && req_who == B_SB && !held;
     // (So does a refill's read leave rf_todo.)
     wire        rf_offer  = dq_valid && req_who == B_RF && !held;
-    wire [1:0]  rf_sel_q  = held ? held_fb : rf_sel;    // the buffer of the request on the bus
+    wire [2:0]  rf_sel_q  = held ? held_fb : rf_sel;    // the buffer of the request on the bus
     wire        rf_rsp    = da_rsp_valid && oq_rf[oq_h];
     wire [2:0]  rf_rsp_off = oq_off[oq_h];
-    wire [1:0]  rf_rsp_fb  = oq_fb[oq_h];
+    wire [2:0]  rf_rsp_fb  = oq_fb[oq_h];
     // Is line `l` being fetched, and is its word `w` still to come?
     function rf_has;
         input [26:0] l;
-        input [3:0]  busy;
-        input [26:0] l0, l1, l2, l3;
+        input [7:0]  busy;
+        input [26:0] l0, l1, l2, l3, l4, l5, l6, l7;
         begin
-            rf_has = (busy[0] && l0 == l) || (busy[1] && l1 == l) || (busy[2] && l2 == l) || (busy[3] && l3 == l);
+            rf_has = (busy[0] && l0 == l) || (busy[1] && l1 == l) || (busy[2] && l2 == l) || (busy[3] && l3 == l) ||
+                     (busy[4] && l4 == l) || (busy[5] && l5 == l) || (busy[6] && l6 == l) || (busy[7] && l7 == l);
         end
     endfunction
-    `define RF_HAS(l) rf_has(l, rf_busy, rf_line[0], rf_line[1], rf_line[2], rf_line[3])
+    `define RF_HAS(l) rf_has(l, rf_busy, rf_line[0], rf_line[1], rf_line[2], rf_line[3], rf_line[4], rf_line[5], rf_line[6], rf_line[7])
     wire        hd_rsp    = bus_wait && rsp_n && bus_owner == B_HEAD;
     wire        ptw_rsp   = bus_wait && rsp_n && bus_owner == B_PTW;
     wire        sp_rsp    = bus_wait && rsp_n && bus_owner == B_SPEC;
@@ -2034,11 +2048,15 @@ module rv32_core #(
     // fetched, and is the word on its way? A load whose word is on its
     // way does not ask for it a second time: it is set aside in the
     // issue queue (q_pk) until something of a refill arrives.
-    wire [3:0]    rf_dm    = {rf_line[3] == d_pword[29:3], rf_line[2] == d_pword[29:3],
-                              rf_line[1] == d_pword[29:3], rf_line[0] == d_pword[29:3]};
-    wire          rf_dhas  = (rf_dm & rf_busy) != 4'd0;
-    wire          rf_coming = (rf_dm[0] && rf_keep[0][d_pword[2:0]]) || (rf_dm[1] && rf_keep[1][d_pword[2:0]]) ||
-                              (rf_dm[2] && rf_keep[2][d_pword[2:0]]) || (rf_dm[3] && rf_keep[3][d_pword[2:0]]);
+    wire [7:0]    rf_dm, rf_dkeep;
+    generate
+        for (gf = 0; gf < 8; gf = gf + 1) begin : g_rf_d
+            assign rf_dm[gf]    = rf_line[gf] == d_pword[29:3];
+            assign rf_dkeep[gf] = rf_dm[gf] && rf_keep[gf][d_pword[2:0]];
+        end
+    endgenerate
+    wire          rf_dhas  = (rf_dm & rf_busy) != 8'd0;
+    wire          rf_coming = rf_dkeep != 8'd0;
     // The words of that line the cache has not, less one written now.
     wire [7:0]    rf_want  = ~dc_lwv &
                              ~((dcw_en && dcw_word[29:3] == d_pword[29:3]) ? (8'd1 << dcw_word[2:0]) : 8'd0) &
@@ -2116,12 +2134,12 @@ module rv32_core #(
     wire [2:0]    pf_base  = pf_ok3 ? pfq_base : pf_use2 ? pf2_base : pf_ahead[4:2];
     // (Ahead of a load the whole line; ahead of a store one word.)
     wire          pf_all   = pf_ok3 ? pfq_all : (pf_use2 || m_is_ld);
-    wire [3:0]    rf_idle2 = rf_idle & (rf_idle - 4'd1);        // two free buffers at least
+    wire [7:0]    rf_idle2 = rf_idle & (rf_idle - 8'd1);        // two free buffers at least
     wire [7:0]    pf_mask  = (pf_all ? 8'hff : (8'd1 << pf_base)) &
                              ~((dcw_en && dcw_word[29:3] == pf_line) ? (8'd1 << dcw_word[2:0]) : 8'd0) &
                              ~((dcw2_en && dcw2_word[29:3] == pf_line) ? (8'd1 << dcw2_word[2:0]) : 8'd0);
     wire          rf_start_pf = (pf_ok1 || pf_ok2 || pf_ok3) &&
-                                (DC_REFILL != 0) && (DCACHE != 0) && rf_idle2 != 4'd0 && !rf_start;
+                                (DC_REFILL != 0) && (DCACHE != 0) && rf_idle2 != 8'd0 && !rf_start;
     // What is left over of this cycle's two, and whether it can be kept.
     wire          pf_left1 = pf_ok1 && !(rf_start_pf && !pf_ok3);
     wire          pf_left2 = pf_ok2 && !(rf_start_pf && pf_use2);
@@ -2653,12 +2671,12 @@ module rv32_core #(
             oq_h     <= 4'd0;
             oq_t     <= 4'd0;
             oq_n     <= 5'd0;
-            for (i = 0; i < 4; i = i + 1) begin
+            for (i = 0; i < 8; i = i + 1) begin
                 rf_todo[i] <= 8'd0;
                 rf_keep[i] <= 8'd0;
                 rf_out[i]  <= 4'd0;
             end
-            rf_fresh <= 4'd0;
+            rf_fresh <= 8'd0;
             pf_v     <= {PFN{1'b0}};
             pfq_v    <= 1'b0;
             sb_h     <= {SBB{1'b0}};
@@ -2706,18 +2724,18 @@ module rv32_core #(
             // is on its way.)
             if (bus_fire)
                 oq_fb[oq_t] <= rf_sel_q;
-            for (i = 0; i < 4; i = i + 1) begin
+            for (i = 0; i < 8; i = i + 1) begin
                 // (Counted from when it is offered: a buffer whose last
                 // read is offered and not yet accepted is not free.)
-                rf_out[i] <= rf_out[i] + {3'd0, rf_offer && rf_sel == i[1:0]} - {3'd0, rf_rsp && rf_rsp_fb == i[1:0]};
-                if (rf_start && rf_new == i[1:0]) begin
+                rf_out[i] <= rf_out[i] + {3'd0, rf_offer && rf_sel == i[2:0]} - {3'd0, rf_rsp && rf_rsp_fb == i[2:0]};
+                if (rf_start && rf_new == i[2:0]) begin
                     rf_line[i]  <= d_pword[29:3];
                     rf_base[i]  <= d_pword[2:0];
                     rf_todo[i]  <= rf_start_ld ? rf_want & ~(8'd1 << d_pword[2:0]) : rf_st_one ? (8'd1 << d_pword[2:0]) : rf_want;
                     rf_keep[i]  <= rf_start_ld ? rf_want & ~(8'd1 << d_pword[2:0]) : rf_st_one ? (8'd1 << d_pword[2:0]) : rf_want;
                     rf_fresh[i] <= 1'b1;
                     rf_st[i]    <= rf_start_st;
-                end else if (rf_start_pf && rf_new == i[1:0]) begin
+                end else if (rf_start_pf && rf_new == i[2:0]) begin
                     // (Nobody waits for any of it. Ahead of a store, one
                     // word is enough: it shows the line is memory, which
                     // is all a store needs to go into the store buffer.)
@@ -2738,11 +2756,11 @@ module rv32_core #(
                     end
                     if (h_rf_wait && rf_busy[i] && rf_line[i] == r_pword[head][29:3])
                         rf_st[i]    <= 1'b0;
-                    if (rf_offer && rf_sel == i[1:0]) begin
+                    if (rf_offer && rf_sel == i[2:0]) begin
                         rf_todo[i][rf_next] <= 1'b0;
                         rf_fresh[i]         <= 1'b0;
                     end
-                    if (rf_rsp && rf_rsp_fb == i[1:0])
+                    if (rf_rsp && rf_rsp_fb == i[2:0])
                         rf_keep[i][rf_rsp_off] <= 1'b0;
                     if (dcw_en && dcw_word[29:3] == rf_line[i]) begin
                         rf_todo[i][dcw_word[2:0]] <= 1'b0;
