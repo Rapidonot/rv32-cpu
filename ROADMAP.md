@@ -721,7 +721,10 @@ core's.
   window"); the size of the core with the larger window could not be
   measured (`make ooo-synth-stat` fails on it: `PROGRESS.md`); the
   runner on the larger window has tried 66 of the 244 injected bugs
-  (65 caught, the one survivor now caught by a budget).
+  (65 caught, the one survivor now caught by a budget). **Thirty-fifth
+  run (2026-12-13):** nothing added; 23 more injected bugs tried on
+  the larger window, all caught (89 of 244; the caveat about the
+  baseline is in `PROGRESS.md`).
 
 - [ ] **X5 - Multi-core.** Several cores (a parameter; test with 2 and 4)
   sharing memory: an interrupt controller with inter-processor interrupts,

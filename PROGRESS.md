@@ -4,6 +4,110 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-13 - thirty-fifth scheduled run: the gate green on `claude/dev` as it arrived (one piece cut off by my own time limit and its last two targets run again: passed); the runner got a `--beside` and a `results.log`; **23 more injected bugs tried on the larger window, 23 caught** (with a caveat about the baseline, below); **156 still not tried**; nothing in the design changed
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
+done; this run added no technique to it.** `REQUESTS.md` is empty
+(nothing was in it). **Nothing has been on a board or a monitor.**
+Nothing under `rtl/`, `rtl_ooo/`, `soc/`, `gpu/`, `fpga/` or `tests/`
+changed: only `scripts/run_mutants.py`, `README.md`, `ROADMAP.md` and
+this file.
+
+**1. The gate.** Every target of `make check` passed on commit
+`4132946` (`claude/dev` as it arrived plus the run lock; it differs
+from the thirty-fourth run's gated tree in documents only), in the
+same five pieces in five checkouts (`/home/user/g1` to `g5`), started
+06:21 UTC, **nothing else running on the machine**:
+- `lint mutants-apply`, `make ooo`'s first two lines: passed 07:06.
+- `make ooo`'s `smode`: passed 07:38.
+- `ooo-rob64` to `ooo-os`: passed 08:05.
+- `isa-ref` to `gpu-soc-test`: passed 07:56.
+- `os-check web-test linux-boot board-demo chip chip-layout-selftest`
+  passed; **`cc-test` was then killed at 08:16 ("Terminated") by the
+  two-hour limit of the session's background task I had started all
+  five under, not by anything in the repo.** `make cc-test cc-rtl` run
+  again in the same checkout: passed 08:26 (the runner of item 3 had
+  started beside it). So every target passed, one of them at the
+  second start. The pieces were slower than in the last runs (2 h 5 min
+  against about 1 h 50 min). The logs are not kept in the repo.
+  *For the next run:* start each piece as its own background task, or
+  put the longest piece's limit above two hours.
+
+**2. `scripts/run_mutants.py`** (the only change of this run that is
+not a document):
+- `--beside`: the unchanged core goes through the checks beside the
+  first bugs instead of before them (first in the queue, one of the
+  `-j` workers). The verdict is the same and is printed when it is
+  known; if it fails the runner stops and says to discard what was
+  printed. Without the option nothing is different.
+- every result is appended to `build/mutants*/results.log` the moment
+  it is known. The printed lines keep the file's order, so one slow bug
+  held back the lines of quick ones behind it and a run that was cut
+  off lost them (the thirty-fourth run's 45 minutes).
+- **Not proved the way new test infrastructure should be:** the path
+  where the baseline fails with `--beside` has not been made to happen
+  (it would need a check broken on purpose and half an hour). The
+  path where it passes has not happened either: see item 3. What ran:
+  `--check` (244 of 244 apply, also in the gate's `mutants-apply`,
+  which ran before this change; run again by hand after it), and item
+  3's 47 minutes.
+
+**3. The runner on the larger window** (`--ooo --first --beside -j 3`
+over the 179 bugs from "prediction" on in `tests/ooo_mutants.txt`
+without `st2_*` and `stf_*`; the earlier entries say 178, by my count
+of the file it is 179), 08:17 to 09:04, stopped by `timeout`, the
+first nine minutes beside `cc-rtl`. **23 judged, 23 caught** (from
+`results.log`): the official tests 14, directed tests 3, the budgets
+3 (`o_history_not_restored`, `o_trained_backwards`,
+`o_return_stack_not_restored`), random programs 2, the build with 64
+physical registers 1 (`o_group_no_free_check`, the one that build is
+for). So `o_returns_not_predicted` (a directed test) and
+`o_return_stack_not_restored` (a budget), which the twenty-first run
+left "for the runner to say", are both caught on this window.
+- **The caveat.** The baseline had not finished when the runner was
+  stopped, so its line was never printed, and by the option's own rule
+  the results are to be discarded. I count them all the same, for this
+  reason, which anyone can weigh: the baseline's logs
+  (`build/mutants_ooo/baseline_unchanged/*.log`, read by hand, not
+  kept) show it had **passed twelve of its thirteen checks** in this
+  machinery (`isa directed random stall mulslow norvc smode rob64 late
+  mulp memlat bench`; no `***`, no `OVER BUDGET`, no `FAIL` in any) and
+  was in the last, `soc-test`; every check that caught one of the 23
+  is among the twelve. And the gate of item 1 passed `soc-test` with
+  `OOO=1` on the same tree an hour before. If that is not enough, the
+  count is 66 and these 23 are to be run again.
+- Beside three bugs the baseline took more than 47 minutes (alone it
+  is about 30). The three bugs caught only by a budget took 20 to 25
+  minutes each, since the budgets come after eleven other checks.
+- That is **89 of 244 tried on this window (88 caught, the one
+  survivor of the thirty-second run now caught by a budget); 155 or
+  156 not** (156 by my count of the list). The next to try is
+  `o_wide_store_sent_for_wrong` (it was under way).
+
+**4. Not done:** the size of the larger core (not tried in this run:
+it needs the machine for an hour); `claude/wip-ooo-fill8`; two
+predictions a cycle; anything new in the core.
+
+### Next
+
+1. The runner over the remaining 156, alone on the machine, **in a
+   background task of its own with a limit of the whole run, no
+   `timeout` shorter than that**, `--beside -j 4`; `results.log` keeps
+   what is judged. Names: from `o_wide_store_sent_for_wrong` on,
+   without the 22 others above (`--match` with the names not in
+   `results.log` of this entry: all `o_wide_*` but that one, all
+   `o_group_*`, `o_alu2_not_woken`, the four of prediction but
+   `o_wrong_target...` which is done too). To have time for it, the
+   gate could be started with the runner **not** beside it and the
+   runner straight after; at two hours of gate there is one hour left,
+   so this needs two or three runs. Before the 20th.
+2. The thirty-fourth run's 2 (the size, or say in the README that it
+   cannot be had here) and 3 (`claude/wip-ooo-fill8`).
+3. Two predictions a cycle; a read of a line no buffered store writes
+   before the buffer's writes.
+4. From 2026-12-20 no new features (CLAUDE.md).
+
+
 ## 2026-12-13 - thirty-fourth scheduled run: the gate green on `claude/dev` as it arrived (all of it, first attempt); eight fill buffers built on a branch and measured: **a trade, not kept as the default, not merged**; the size of the larger core **still not measured** (a native yosys 0.71 finishes `synth` on it, 475,265 flip-flops and 2,629,715 simple gates, and runs out of memory in the LUT mapping); **the runner judged no injected bug in this run**: 178 of 244 still not tried on the larger window
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
