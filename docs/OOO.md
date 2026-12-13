@@ -1703,6 +1703,42 @@ every answer nine cycles later and one budget (`ooo-lat9 memcpy`,
 9,296): the core passes with 9,114, the injected bug fails with 9,389
 (both run).
 
+**Thirty-third run: such a rule looked for, and not found.** Nine
+forms of the hold were built (on the branch `claude/wip-ooo-hold`,
+switches `OOO_ST2_HOLD`, `OOO_ST2_HOLD_LD`, `OOO_ST2_HOLD_W`; **not
+merged**) and `rsort` and `memcpy` measured at the five memories
+(cycles; the first column is the core as it is, the second the rule
+taken out):
+
+| the memory answers after | | as it is | never | with 2 stores in the buffer or more | only for a refill begun for a load | ... for a store | ... for a store, nothing asked for yet | ... for anyone, nothing asked for yet | the read kept off the bus 2 cycles | ... 4 cycles |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 cycle | `rsort` | 48,183 | 47,385 | 47,682 | 47,962 | 47,749 | 47,435 | **47,319** | 47,401 | 47,362 |
+| | `memcpy` | 8,648 | **8,571** | 8,571 | 8,571 | 8,648 | 8,571 | 8,571 | 8,571 | 8,571 |
+| 4 cycles | `rsort` | 48,844 | 48,303 | 48,545 | 48,835 | 48,453 | 48,283 | 48,358 | 48,418 | **48,268** |
+| | `memcpy` | 8,735 | 8,638 | 8,638 | 8,672 | 8,735 | **8,637** | 8,660 | 8,665 | 8,666 |
+| 10 cycles | `rsort` | 51,284 | 50,982 | 51,018 | 51,162 | 51,489 | **50,959** | 51,070 | 51,133 | **50,959** |
+| | `memcpy` | **9,114** | 9,389 | 9,389 | 9,360 | 9,226 | 9,364 | 9,346 | 9,245 | 9,382 |
+| 30 cycles | `rsort` | 81,940 | 82,113 | not run | not run | 82,187 | 82,076 | **81,527** | 82,251 | 81,887 |
+| | `memcpy` | **18,753** | 18,838 | not run | not run | 18,763 | 18,939 | 18,822 | 18,913 | 18,776 |
+| 30 cycles, behind the second level | `rsort` | 80,319 | 79,887 | not run | not run | 80,306 | **79,823** | 79,947 | 79,973 | 80,065 |
+| | `memcpy` | 18,797 | 18,835 | not run | not run | 18,760 | 18,862 | 18,819 | 18,811 | **18,685** |
+
+(Thresholds of 3, 4 and 6 stores and a wait of one cycle were also run
+at one, four and ten cycles: like "never" within 0.6%, and `memcpy`
+at ten cycles 9,382 to 9,389 with all of them.) Dhrystone, `qsort`,
+`towers`, `vvadd` and `median` are the same with every form at one,
+four and ten cycles; CoreMark was not run. What it shows: `memcpy`
+after ten cycles has its 3% only with the whole rule (the nearest,
+holding for a store's refill only, keeps 1.8% of it and gives back
+none of the cost on a fast memory); every form that gives `rsort` and
+`memcpy` their 1 to 2% on a fast memory loses that. Counting stores in
+the buffer does not separate the cases (the hold that matters is with
+one store in it), and nor does how long the read has waited. **No form
+is better than the rule at every memory, so the rule stays as it is and
+nothing in `rtl_ooo/` changed.** Not tried: a rule that knows how late
+the memory answers (a count of the cycles between a request and its
+answer), which is what the table says the right choice depends on.
+
 ## Renaming several
 
 Roadmap X4 (sixteenth run). Up to `DISPATCH_W` (4) instructions are
