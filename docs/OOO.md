@@ -2395,7 +2395,7 @@ memory model).
   runner found it surviving again, and measured it is nothing a budget
   of the benchmarks then in the tree could notice: with the bug, at
   the five memories (the SoC's, answers after 4, 10 and 30 cycles, 30
-  behind the second level), Dhrystone, CoreMark and nine of the small
+  behind the second level), Dhrystone, CoreMark and eight of the small
   benchmarks take exactly the cycles they take without it; `rsort`
   takes 48,157 against 48,183 (the bug is 26 cycles *faster* there),
   48,879 against 48,844, 51,322 against 51,284, 81,977 against 81,940

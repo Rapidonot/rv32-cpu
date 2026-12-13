@@ -4,6 +4,193 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-13 - thirty-seventh scheduled run: the gate green on `claude/dev` as it arrived, **but two of its five pieces only on a rerun, both for reasons of this run's making** (a test's 300-second limit hit twice on a machine I had overloaded; the kit's check of its commits run in a copy of the tree without git); **the survivor `o_wide_store_sent_for_wrong` is closed: measured at five memories it moves no benchmark that was in the tree by more than 0.12%, so `sw/devstores` was written (stores to a device) and its budgets catch it, by hand and through the runner**; `make ooo-ablate` (X4's table on the core as it stands: each technique switched off, five memories) written and **144 of its 210 figures measured**; `docs/OOO.md` says where X4 stops; **the runner over the 104 untried bugs judged nothing usable** (I overloaded the machine); nothing in the design changed
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is being
+finished to the owner's note of 2026-12-13, not done; X5 not begun.**
+`REQUESTS.md` is empty (nothing was in it). **Nothing has been on a
+board or a monitor.** Nothing under `rtl/`, `rtl_ooo/`, `soc/`, `gpu/`
+or `fpga/` changed. Changed: `sw/devstores/` (new), `scripts/bench.py`
+(one name), `tests/perf_budget.txt` (five budgets added, none
+changed), `scripts/ooo_ablate.py` and `docs/ooo_ablation.txt` (new),
+`Makefile` (`ooo-ablate`, `ooo-ablate-table`, not in `check`),
+`docs/OOO.md`, `README.md`, `ROADMAP.md`, this file.
+
+**1. The gate.** On commit `46339c6` (`claude/dev` as it arrived plus
+the run lock), the same five pieces in five copies of the tree
+(`/home/user/g1` to `g5`), all started 12:16 UTC, detached:
+- `lint mutants-apply`, `make ooo`'s first two lines: passed 13:42.
+- `ooo-rob64` to `ooo-os`: passed 14:26.
+- `os-check web-test linux-boot board-demo chip chip-layout-selftest
+  cc-test cc-rtl`: passed 14:43.
+- `make ooo`'s `smode`: **failed at 13:01 and at 13:46, passed at the
+  third start (13:46 to 15:07)**; below.
+- `isa-ref` to `gpu-soc-test`: every target up to and including `board-gate` and
+  `january-test`'s simulations passed; then `scripts/january.py
+  verify` **failed at 14:57: "the commit in
+  january/bitstreams/MANIFEST.txt is not an ancestor of HEAD"**. The
+  copies of the tree were made without `.git` (the earlier runs used
+  checkouts), so there was no history to ask. With the repository's
+  history put into that copy at `46339c6`, `make january-test gpu-test
+  gpu-soc-test` passed (15:00; "9 bitstreams ... and 7 programs ...
+  match their manifests, and nothing they are built from has changed
+  since"). The same check passes on the tree as this run leaves it.
+So every target of `make check` passed on `46339c6`, three pieces at
+the first attempt, one at the third, one in two parts.
+**The machine was overloaded by me**: beside the five pieces ran the
+runner of item 4 (four workers, `nice 19`), the two comparisons of
+item 2 and the benchmark runs of item 2 (`nice 5` to 15), the
+ablation of item 3 (`nice 19`), and a second runner for one bug; the
+load average stood at 35 on four processors for the first hour and a
+half. That is what the two failures of the `smode` piece were:
+`scripts/run_isa_tests.py` gives a test 300 seconds, and
+`rv32ui-v/st_ld` under Icarus Verilog (36,280 cycles, the longest of
+the 146) did not finish in them, at 13:01 and again at 13:46
+(`HOST_TIMEOUT`; the 145 others passed both times, and nothing in a
+trace differed). The gate took 2 h 51 min (12:16 to 15:07) against 2 h 4 min in the
+thirty-sixth run. The logs are not kept in the repo.
+*For the next run:* nothing beside the gate at a priority above 19,
+and no more than one such job.
+
+**2. `o_wide_store_sent_for_wrong`** (the store sent to the bus a
+cycle ahead is the entry right behind the head, whatever else retires
+in that cycle; the thirty-sixth run's survivor and its first "Next").
+- *What the bug is on today's core.* When other instructions retire
+  beside the head, the entry right behind the head is one of them and
+  not a store (the only store that retires behind the head goes into
+  the store buffer, and then nothing is sent ahead), so the bug sends
+  nothing ahead in such a cycle and the store goes to the bus a cycle
+  later, from the head. No result changes.
+- *Measured* (`scripts/bench.py --measure` on two copies of the tree,
+  one with the bug, at the SoC's memory, answers after 4, 10 and 30
+  cycles, and 30 behind the second level): Dhrystone, CoreMark and
+  eight of the small benchmarks take exactly the same cycles at all
+  five. `rsort`: 48,157 with the bug against 48,183 without (26
+  *fewer*), 48,879 against 48,844, 51,322 against 51,284, 81,977
+  against 81,940, 80,415 against 80,319 (+0.12%, the most).
+  `qsort`: 29 and 3 fewer at thirty cycles. `spmv`: 4, 8 and 7 more
+  from ten cycles on. No budget of 2% could notice, and none of half a
+  percent either. The reason is the thirty-first run's change: a
+  store's word is fetched when its address is known, so the cache has
+  its line when it reaches the head and it retires into the store
+  buffer; the way ahead to the bus is left to stores the cache can
+  never hold, which are stores to devices.
+- *`sw/devstores`* (new; in `make bench` and `make ooo-bench` through
+  `scripts/bench.py`): 12,000 stores to the timer's compare register
+  (no interrupt enabled), one instruction apart, the result and the
+  register's last contents checked against the host build's. A first
+  form with three or four instructions between the stores did **not**
+  tell the two cores apart (16,037 cycles both): with that much
+  between them a store is alone behind the head when its turn comes.
+  As committed: **16,035 cycles on the unchanged core, 28,030 with the
+  bug** on the SoC's memory; 52,038 and 64,035 after four cycles;
+  364,114 and 376,113 (3.3%) after thirty behind the second level.
+  Budgets at the measured value + 2% for `ooo`, `ooo-fast`,
+  `ooo-iter`, `ooo-lat3` and `ooo-l2`. The pipeline takes 40,020
+  cycles (no budget).
+- *Proved that it can fail:* on the copy with the bug,
+  `scripts/bench.py --config ooo`, `--config ooo-lat3` and `--config
+  ooo-l2` each exit with 1 and print `OVER BUDGET ... devstores`
+  (28030 against 16355, 64035 against 53078, 376113 against 371396).
+  **Through the runner** (`scripts/run_mutants.py --ooo --first
+  --beside -j 2 --match '^o_wide_store_sent_for_wrong$'`, a copy of
+  the tree at commit `3ddad82`, 12:51 to 14:38): `CAUGHT
+  o_wide_store_sent_for_wrong by bench`, "baseline: the unchanged RTL
+  passes every check here", "1 of 1 caught". So of the 141 tried on
+  the larger window before this run, all 141 are now caught.
+- On the unchanged tree `make bench` and `make ooo-bench` pass with
+  the new program and budgets (a copy of the tree, 12:40 to 12:51).
+  They are the only targets of the gate that the change reaches;
+  **the whole gate has not been run on the tree with it.**
+- `docs/OOO.md`, "Injected bugs", has the figures beside the bug.
+
+**3. X4's table, as the core stands** (the owner's note, item 2).
+The README's table has each step as measured on the day it was added,
+most early rows at one memory. That cannot be measured again at four
+memories, so `scripts/ooo_ablate.py` (`make ooo-ablate`) measures the
+finished core with one technique switched off at a time: 21
+configurations (the core as it is; without TAGE, the return stack,
+the indirect targets, the branch target buffer, the group going on
+behind a branch; two wide and one wide; one ALU; the fetch unit's
+requests one at a time; the iterative multiplier; without the data
+cache, the store buffer, the second store, whole-line refills, several
+refills, the store's word fetched, the prefetcher, loads past stores,
+the second load; the smaller window) at the five memories = 105
+builds, each through `scripts/bench.py`, which verifies every
+program's output. The cycles go to `docs/ooo_ablation.txt` with a hash
+of the sources; a run measures what the file lacks, so it can be
+stopped (`make ooo-ablate-table` prints the tables and the number
+missing). `docs/OOO.md`, "Each technique taken out of the finished
+core", says what such a table does not say.
+- **Measured in this run: 72 of the 105 builds (144 of 210 figures):**
+  all 21 at the SoC's memory and after four cycles, 19 after ten, 11
+  after thirty, none behind the second level. No configuration gave a
+  wrong output. Run at `nice 19` beside the gate, so it says nothing
+  about how long the rest takes on a free machine (about three minutes
+  a build as it was).
+- The core as it stands reproduces the README's last row: Dhrystone
+  150.0, 150.3, (151.0 after ten,) 154.1 cycles a run; CoreMark
+  127,372, 127,387, (127,419,) 127,616 cycles an iteration.
+- A few of the figures, SoC's memory unless said (all in the file):
+  without TAGE Dhrystone +15.3%, CoreMark +15.4%; two wide +49.1% and
+  +28.4%; one ALU +96.0% and +86.1%; the iterative multiplier 0.0% and
+  +32.5%; without the second load +7.9% and +4.4%; the smaller window
+  +3.9% and +0.4%; **without the branch target buffer Dhrystone is
+  0.7% *faster*** (149.0 against 150.0; CoreMark 0.4% slower) and
+  without loads past stores both are 0.1% faster; without the store
+  buffer nothing at the SoC's memory and Dhrystone +115% after four
+  cycles; without the data cache Dhrystone +49% at the SoC's memory,
+  +289% after four cycles, +800% after ten.
+- **Not in the README yet**: a table with a third of its cells empty
+  is not a result. The README's status says where the figures are.
+
+**4. The runner over the 104 not yet tried: nothing usable.** Started
+12:17 as the thirty-sixth run did (`--ooo --first --beside -j 4`,
+`nice 19`, a sixth copy of the tree), stopped by me at 14:16 to give
+the gate the machine. In two hours it had printed three lines
+(`sb_answer_taken_for_another`, `ml_data_bus_not_delayed`,
+`ml_fetch_not_delayed`: each `CAUGHT ... by memlat`) and **its
+baseline had not finished, so by the runner's own rule they count for
+nothing** and the three stay on the list. **104 still not tried**
+(the names: the thirty-sixth run's "Next", item 2).
+
+**5. `docs/OOO.md`, "Where X4 stops"** (the owner's note, item 3):
+two predictions a cycle, store sets, move elimination, more memory
+ports and eight fill buffers (`claude/wip-ooo-fill8`, one commit,
+never measured, not to be merged) are marked as left by the owner's
+choice, not tried; the size of the larger core as left for want of a
+tool.
+
+**6. Not done:** the runner (item 4); the rest of the ablation and
+the README's table from it; X4's box; X5.
+
+### Next
+
+1. **The gate alone first** (it has not seen `sw/devstores` as a
+   whole gate), nothing beside it but one job at `nice 19`.
+2. The runner over the 104, as that one job (`--beside -j 4`), and on
+   after the gate until the run ends. Survivors dealt with as usual.
+3. `make ooo-ablate ABLATE_J=2` once the gate is through (33 builds
+   left: two after ten cycles, ten after thirty, all 21 behind the
+   second level); then `make ooo-ablate-table` into the README beside
+   the table of steps, the latencies as its columns; commit
+   `docs/ooo_ablation.txt` as it grows.
+4. Then mark X4 as far as its *Done when* is met, saying what is left
+   (the runner's remainder if any), and begin X5. For X5, found while
+   waiting in this run: `mhartid` reads 0 in `rtl/rv32_csr.v` with no
+   parameter, the reservation of LR/SC is inside each core
+   (`resv_valid` in `rtl/rv32_core.v`) with no way for another core's
+   store to end it, `soc/soc_timer.v` has one `msip` and one
+   `mtimecmp`, and `ref/rv32_ref.c` is one hart. The pipeline needs
+   two ports' worth of change in `rtl/` for that (which means the
+   January kit's bitstreams are rebuilt, half an hour: "Things learnt
+   in the sixteenth run"); the out-of-order core can be changed
+   freely. The reference model with several harts and an interleaving
+   the testbench dictates comes first: nothing can be tested without
+   it.
+5. From 2026-12-20 no new features (CLAUDE.md).
+
+
 ## 2026-12-13 - thirty-sixth scheduled run: the gate green on `claude/dev` as it arrived (all five pieces at the first attempt); **52 more injected bugs tried on the larger window with the baseline finished and passing: 51 caught, one survives (`o_wide_store_sent_for_wrong`, which only costs cycles and was last caught by a budget before the second store a cycle)**; the runner's `--beside` proved on its failing path; **104 still not tried**; nothing in the design changed
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not

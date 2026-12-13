@@ -727,7 +727,14 @@ core's.
   baseline is in `PROGRESS.md`). **Thirty-sixth run
   (2026-12-13):** nothing added; 52 more tried with the baseline
   finished, 51 caught, `o_wide_store_sent_for_wrong` survives (141 of
-  244 tried, 104 not; the survivor is an open hole: `PROGRESS.md`).
+  244 tried, 104 not; the survivor is an open hole: `PROGRESS.md`). **Thirty-seventh run (2026-12-13):** nothing added to the core;
+  the survivor is closed (`sw/devstores`, a benchmark of stores to a
+  device with budgets, catches it: 28,030 cycles against 16,035);
+  `make ooo-ablate` measures the core with each technique switched
+  off at the five memories, 144 of 210 figures so far
+  (`docs/ooo_ablation.txt`), the README's table from it is owed;
+  `docs/OOO.md`, "Where X4 stops", is written (the note's item 3);
+  the runner judged nothing (104 still not tried).
 
   *Owner, 2026-12-13: X4 stops here; X5 next.* Add no more techniques
   to the out-of-order core. Finish X4 in this order, then begin X5:
