@@ -13,7 +13,10 @@ speed-up: the ticks with one core over the ticks with n. The run fails if
 the output is wrong anywhere, or if the speed-up of either kind of work on
 the largest number of cores is below --min-compute or --min-memory (the
 Makefile gives the measured figures less a margin: a change that makes
-several cores slower than they were is caught here).
+several cores slower than they were is caught here), or if, with several
+processors, one of the forty short-lived children of the program's last
+part had not ended when its parent looked (par.c, prompt(): a processor
+with nothing to run takes a new process up at once).
 
 --on ref: the reference model, for the output only. Its "ticks" count
 instructions of all harts together and say nothing about speed.
@@ -53,9 +56,17 @@ def main():
             print(f"par on {n} processor{'s' if n > 1 else ''} ({a.on}): FAILED\n  " + "\n  ".join(problems))
             continue
         t = dict(re.findall(r"^(\w+) took (\d+) ticks$", output, re.M))
+        ended = int(re.search(r"^prompt: (\d+) of 40", output, re.M).group(1))
+        if n > 1 and ended != 40:
+            # (With one processor the figure means nothing: the child can
+            # only run when a tick takes the processor from the parent.)
+            failed = True
+            print(f"par on {n} processors ({a.on}): FAILED\n  only {ended} of 40 new processes were taken up "
+                  f"at once by a processor that had nothing to run")
+            continue
         ticks[n] = (int(t["compute"]), int(t["memory"]), result.split("cycles=")[-1])
         print(f"par on {n} processor{'s' if n > 1 else ''} ({a.on}): output as expected; compute {t['compute']} ticks, "
-              f"memory {t['memory']} ticks; the whole run {ticks[n][2]} "
+              f"memory {t['memory']} ticks; {ended} of 40 children prompt; the whole run {ticks[n][2]} "
               f"{'instructions' if a.on == 'ref' else 'clock cycles'}")
     if a.on == "verilator" and 1 in ticks and not failed:
         for n in harts:

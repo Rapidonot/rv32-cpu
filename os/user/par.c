@@ -9,7 +9,8 @@
  *            a load and a store in every round of the loop, all of them
  *            through that one bus.
  * The results are the same on any number of processors; the ticks are what
- * is measured (a tick is 100,000 clock cycles on the RTL).
+ * is measured (a tick is 100,000 clock cycles on the RTL). Then prompt(),
+ * below.
  * Expected output: os/tests/par.expected. */
 #include "ulib.h"
 
@@ -81,9 +82,46 @@ static void run(const char *name, uint32_t (*work)(uint32_t)) {
     printf("\n%s took %d ticks\n", name, t1 - t0);
 }
 
+/* A processor that has nothing to run must take up a process that becomes
+ * runnable at once, not at its next timer tick: the kernel interrupts it.
+ * TRIES times a child waits for a byte from a pipe; the parent sends it (a
+ * short call into the kernel, which wakes the child), goes on working for
+ * a third of a tick or so without entering the kernel, and then asks,
+ * without waiting, whether the child has ended. With one processor it
+ * cannot have, unless a tick fell into the work. With several and one of
+ * them free it always has. With the interrupt missing it has only when a
+ * free processor's own tick happened to fall into the work. */
+#define TRIES 40
+#define WORK  10000u
+
+static void prompt(void) {
+    int ended = 0;
+    for (int t = 0; t < TRIES; t++) {
+        int fds[2], st;
+        char c = 'x';
+        if (pipe(fds) != 0) exit(7);
+        int pid = fork();
+        if (pid < 0) exit(7);
+        if (pid == 0) {
+            close(fds[1]);
+            read(fds[0], &c, 1);
+            exit(0);
+        }
+        close(fds[0]);
+        sleep(2);                           /* the child is in its read by now */
+        if (write(fds[1], &c, 1) != 1) exit(8);
+        for (uint32_t i = 0; i < WORK; i++) __asm__ volatile("");
+        if (wait(pid, &st, WNOHANG) == pid) ended++;
+        else if (wait(pid, &st, 0) != pid) exit(9);
+        close(fds[1]);
+    }
+    printf("prompt: %d of %d children had ended when the parent looked\n", ended, TRIES);
+}
+
 int main(void) {
     printf("par: %d workers\n", WORKERS);
     run("compute", compute);
     run("memory", memory);
+    prompt();
     return 0;
 }

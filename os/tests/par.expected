@@ -4,4 +4,5 @@ compute: 20672fbe 1f85cbdb 938b6ede 2428ff26
 compute took <n> ticks
 memory: a2a00f0 9bb743c0 550ea5d0 7d85360
 memory took <n> ticks
+prompt: <n> of 40 children had ended when the parent looked
 init exited, status 0: stopping

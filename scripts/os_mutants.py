@@ -12,7 +12,9 @@ copy, one whose name starts with u_ by the sessions at the shell
 (scripts/os_session.py), one whose name starts with g_ by the pictures
 (scripts/os_gfx.py), one whose name starts with mp_ (several harts,
 docs/MP.md) by the kernel test suite on the model with two and with four
-harts, in turns and in a random order, and one whose name starts with l_ by files of
+harts, in turns and in a random order, and then by the parallel workload
+on two (os/user/par.c: a process that is woken must be taken up at once),
+and one whose name starts with l_ by files of
 Lua's own test suite run inside the system (scripts/os_lua_test.py). The mutant is caught if the console output
 differs from os/tests/ktest.expected or the system does not shut down
 within the instruction limit; one that does not compile is an error in the
@@ -122,6 +124,21 @@ def try_mutant(m):
         if problems:
             problems[0] = (f"{harts} harts{', order ' + seed if seed else ''}: " if harts > 1 else "") + problems[0]
             break
+    if m["name"].startswith("mp_") and not problems:
+        # And the parallel workload (os/user/par.c) on two harts: its
+        # results, and that a hart with nothing to run takes up a process
+        # that is woken at once (a bug there costs only time, which the
+        # kernel tests do not measure).
+        try:
+            hexf, _ = os_build.build("par", os_build.DEFAULT_RAM, OS=work / "os", out=work / "build")
+        except os_build.BuildError as e:
+            return m["name"], "error", "does not build: " + str(e)[-400:]
+        result, output = os_build.run(hexf, "ref", None, MAX_INSNS * 2, os_build.DEFAULT_RAM, harts=2)
+        problems = os_build.compare(output, os_build.expected_text((ROOT / "os/tests/par.expected").read_text(), 2))
+        if not result.startswith("RESULT EXIT"):
+            problems.insert(0, result)
+        if not problems and "prompt: 40 of 40 " not in output:
+            problems = ["par, 2 harts: " + next(l for l in output.splitlines() if l.startswith("prompt:"))]
     shutil.rmtree(work, ignore_errors=True)
     return m["name"], ("caught" if problems else "survived"), (problems[0] if problems else "")
 

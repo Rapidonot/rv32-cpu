@@ -25,8 +25,18 @@ static int   next_pid = 1;
 /* The kernel lock (kernel.h, "processors"): 0 free, 1 held. */
 static volatile uint32_t biglock;
 
+/* A hart that waits for it looks with a plain load, and not in every
+ * cycle: an AMOSWAP takes the bus the harts share for itself (its lock,
+ * docs/MP.md), and harts that tried in a loop left the others one plain
+ * request in five cycles between them. With four cores, two of them
+ * waiting like that, hart 0's firmware could not take a received byte
+ * from the UART before the next one arrived, and typed characters were
+ * lost (thirty-ninth run: three of the seven sessions on the RTL). */
 void klock(void) {
-    while (__atomic_exchange_n(&biglock, 1, __ATOMIC_ACQUIRE)) { }
+    for (;;) {
+        if (!biglock && !__atomic_exchange_n(&biglock, 1, __ATOMIC_ACQUIRE)) return;
+        for (int i = 0; i < 16; i++) __asm__ volatile("");      /* in registers */
+    }
 }
 
 void kunlock(void) {
