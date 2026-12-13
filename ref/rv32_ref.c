@@ -27,6 +27,10 @@
  *                      the n-th word written to the disk
  *   +disk_cut_block=<b> count only words written to the disk's 1 KiB block b,
  *                      for +disk_cut and for the disk_writes the run reports
+ *   +harts=<n>        several harts (1 to 8) sharing the memory and the
+ *                      devices: see "Several harts" below
+ *   +order=<file>      with +harts: which hart executes each trace line
+ *   +interleave=<seed> with +harts and no +order: a random interleaving
  *
  * Deliberately written as a direct transcription of the ISA manual, sharing
  * no code or structure with the RTL. Extend it with every new core feature.
@@ -95,6 +99,36 @@
  * the RTL's UART takes 2,340 clock cycles). The transmitter is never busy. This is a
  * model of what the machine computes, not of how long it takes: programs
  * whose output depends on the exact time are not comparable with the RTL.
+ *
+ * Several harts. With +harts=<n> there are n harts, each with its own
+ * registers, CSRs, privilege mode, PMP and reservation, all starting at
+ * RAM_BASE; mhartid tells them apart. They share the memory and the
+ * devices. Each has its own software interrupt (msip at MSIP_ADDR + 4*hart),
+ * its own timer compare (MTIMECMP_ADDR + 8*hart) and, in the testbench's
+ * devices, its own external request (EXTIRQ_ADDR + 4*hart), all of them
+ * readable and writable by every hart: writing another hart's msip is the
+ * inter-processor interrupt. One instruction (or one interrupt taken) is
+ * one step of one hart, and the model is a sequence of such steps: every
+ * step sees the memory as all earlier steps left it, so LR/SC and the AMOs
+ * are atomic by construction. A store of any kind by one hart to a word
+ * ends every other hart's reservation of that word (the physical word; a
+ * hart's own stores do not end its own, as before). Which hart makes each
+ * step:
+ *   - +order=<file>: the first field of each line of the file is the hart
+ *     of that trace line (the rest of the line is ignored, so a trace
+ *     written with +harts is such a file). This is how a testbench
+ *     dictates the interleaving it observed. The run is an ERROR if the
+ *     file ends before the run does.
+ *   - +interleave=<seed>: pseudo-random, in runs of 1 to 16 steps of one
+ *     hart (seed 0 is as good as any other).
+ *   - neither: the harts take turns, one step each.
+ * With +harts=<n>, n > 1, every trace line begins with the hart's number
+ * and a space; the interrupt log's n counts lines of the whole trace, a
+ * T line is for the hart that makes that step, and an R line has a fourth
+ * field, the hart whose request is raised. An interrupt that is due must be
+ * taken within IRQ_MAX_LATENCY of that hart's own lines. With +soc=1 mtime
+ * advances once every n steps, and WFI does not skip time.
+ * With one hart nothing here applies and nothing differs.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -112,6 +146,9 @@ static uint32_t ram_bytes = RAM_BYTES;  /* +ram= */
 static uint8_t *ram;
 static int      soc = 0;            /* the SoC's devices (+soc=) */
 static uint32_t x[32];
+#define MAX_HARTS 8
+static int      nharts = 1;         /* +harts= */
+static int      cur;                /* the hart whose state the variables below hold */
 
 /* ---- privilege and CSR state ------------------------------------------- */
 enum { PRV_U = 0, PRV_S = 1, PRV_M = 3 };
@@ -222,6 +259,7 @@ enum { CAUSE_FETCH_MISALIGNED = 0, CAUSE_FETCH_ACCESS = 1, CAUSE_ILLEGAL = 2,
  * allows all of that; this is the choice the core makes. */
 static int      resv_valid;
 static uint32_t resv_addr;
+static uint32_t resv_pa;            /* the physical word, for the other harts' stores */
 
 /* mip: the machine bits follow the devices, the supervisor bits are
  * registers. */
@@ -428,7 +466,8 @@ static int csr_read(uint32_t addr, uint32_t *v) {
     case 0xb80: case 0xc80: *v = (uint32_t)(mcycle >> 32); return 1;
     case 0xb02: case 0xc02: *v = (uint32_t)minstret; return 1;
     case 0xb82: case 0xc82: *v = (uint32_t)(minstret >> 32); return 1;
-    case 0xf11: case 0xf12: case 0xf13: case 0xf14: case 0xf15: *v = 0; return 1;
+    case 0xf14: *v = (uint32_t)cur; return 1;           /* mhartid */
+    case 0xf11: case 0xf12: case 0xf13: case 0xf15: *v = 0; return 1;
     default:
         if (addr >= 0x3b0 && addr <= 0x3bf) { *v = pmpaddr[addr - 0x3b0]; return 1; }
         return 0;
@@ -496,7 +535,12 @@ static void csr_write(uint32_t addr, uint32_t v) {
 static int in_ram(uint32_t addr) { return (uint32_t)(addr - RAM_BASE) < ram_bytes; }
 
 /* The word of a device register, or NULL. addr is word-aligned. */
+static uint32_t *other_hart_word(uint32_t addr);
 static uint32_t *dev_word(uint32_t addr) {
+    if (nharts > 1) {
+        uint32_t *w = other_hart_word(addr);
+        if (w) return w;
+    }
     switch (addr) {
     case MSIP_ADDR:         return &msip;
     case EXTIRQ_ADDR:       return soc ? NULL : &extirq;
@@ -634,6 +678,72 @@ static uint32_t irq_takeable(uint32_t pend) {
     return m | s;
 }
 
+/* ---- several harts --------------------------------------------------------- */
+/* The variables above are the state of hart `cur`; the others' are kept
+ * here and exchanged when another hart makes a step. */
+static int irq_missed;                  /* this hart's lines on which a due interrupt was not taken */
+#define HART_STATE(F) \
+    F(x) F(priv) F(mstatus) F(mie) F(mtvec) F(mscratch) F(mepc) F(mcause) F(mtval) \
+    F(medeleg) F(mideleg) F(mip_s) F(stvec) F(sscratch) F(sepc) F(scause) F(stval) F(satp) \
+    F(scounteren) F(mcounteren) F(mcycle) F(minstret) F(msip) F(extirq) F(mtimecmp) \
+    F(pmpcfg) F(pmpaddr) F(resv_valid) F(resv_addr) F(resv_pa) F(pc) F(irq_missed)
+static struct hart {
+    uint32_t x[32], priv, mstatus, mie, mtvec, mscratch, mepc, mcause, mtval;
+    uint32_t medeleg, mideleg, mip_s, stvec, sscratch, sepc, scause, stval, satp;
+    uint32_t scounteren, mcounteren;
+    uint64_t mcycle, minstret;
+    uint32_t msip, extirq, mtimecmp[2];
+    uint8_t  pmpcfg[16];
+    uint32_t pmpaddr[16];
+    int      resv_valid;
+    uint32_t resv_addr, resv_pa, pc;
+    int      irq_missed;
+} harts[MAX_HARTS];
+static void hart_save(int k) {
+#define F(f) memcpy(&harts[k].f, &f, sizeof f);
+    HART_STATE(F)
+#undef F
+}
+static void hart_switch(int k) {
+    if (k == cur) return;
+    hart_save(cur);
+#define F(f) memcpy(&f, &harts[k].f, sizeof f);
+    HART_STATE(F)
+#undef F
+    cur = k;
+}
+/* The per-hart device registers of a hart other than `cur` (its own are
+ * the variables, at the same addresses as with one hart plus its number
+ * times the register's size), or NULL. */
+static uint32_t *hart_word(uint32_t addr, int *hart) {
+    uint32_t h;
+    if ((h = (addr - MSIP_ADDR) / 4) < (uint32_t)nharts) { *hart = (int)h; return &harts[h].msip; }
+    if ((h = (addr - MTIMECMP_ADDR) / 8) < (uint32_t)nharts) {
+        *hart = (int)h; return &harts[h].mtimecmp[((addr - MTIMECMP_ADDR) / 4) & 1];
+    }
+    if (!soc && (h = (addr - EXTIRQ_ADDR) / 4) < (uint32_t)nharts) { *hart = (int)h; return &harts[h].extirq; }
+    return NULL;
+}
+static uint32_t *other_hart_word(uint32_t addr) {
+    int h = 0;
+    uint32_t *w = hart_word(addr, &h);
+    if (!w) return NULL;
+    if (h != cur) return w;
+    /* This hart's own: the variables. */
+    if (w == &harts[h].msip) return &msip;
+    if (w == &harts[h].extirq) return &extirq;
+    return &mtimecmp[w - harts[h].mtimecmp];
+}
+static void other_harts_one_bit(void) {
+    for (int h = 0; h < nharts; h++) { harts[h].msip &= 1; harts[h].extirq &= 1; }
+}
+/* A store by this hart to RAM ends the other harts' reservations of the word. */
+static void end_reservations(uint32_t pa) {
+    for (int h = 0; h < nharts; h++)
+        if (h != cur && harts[h].resv_valid && ((harts[h].resv_pa ^ pa) & ~3u) == 0)
+            harts[h].resv_valid = 0;
+}
+
 static uint32_t read_byte(uint32_t addr) {          /* addr is physical and mapped */
     if (in_ram(addr)) return ram[addr - RAM_BASE];
     if (in_disk(addr)) return disk[addr - DISK_ADDR];
@@ -676,7 +786,11 @@ static uint32_t read_byte(uint32_t addr) {          /* addr is physical and mapp
 }
 
 static void write_byte(uint32_t addr, uint32_t v) { /* addr is mapped */
-    if (in_ram(addr)) { ram[addr - RAM_BASE] = (uint8_t)v; return; }
+    if (in_ram(addr)) {
+        ram[addr - RAM_BASE] = (uint8_t)v;
+        if (nharts > 1) end_reservations(addr);
+        return;
+    }
     if (in_disk(addr)) {
         disk[addr - DISK_ADDR] = (uint8_t)v;
         if ((addr & 3) == 0 && (disk_cut_block < 0 || (long)((addr - DISK_ADDR) >> 10) == disk_cut_block))
@@ -713,6 +827,7 @@ static void write_byte(uint32_t addr, uint32_t v) { /* addr is mapped */
     if (w == &mtime[0] || w == &mtime[1]) mtime_written = 1;
     *w = (*w & ~(0xffu << sh)) | ((v & 0xff) << sh);
     msip &= 1; extirq &= 1;                         /* one-bit registers */
+    if (nharts > 1) other_harts_one_bit();
     uart_div &= 0xffff; uart_ctrl &= 1; gpio_out &= 0x3f;
 }
 
@@ -873,6 +988,18 @@ int main(int argc, char **argv) {
     if (ram_bytes == 0 || ram_bytes > (1u << 30) || !(ram = calloc(ram_bytes, 1))) {
         printf("RESULT ERROR bad +ram\n"); return 0;
     }
+    const char *hartsarg = arg_val(argc, argv, "+harts=");
+    const char *ordername = arg_val(argc, argv, "+order=");
+    const char *ilarg = arg_val(argc, argv, "+interleave=");
+    FILE *order = NULL;
+    uint64_t il_state = 0x9e3779b97f4a7c15ull ^ (ilarg ? strtoull(ilarg, NULL, 0) * 0xbf58476d1ce4e5b9ull : 0);
+    int il_left = 0, il_hart = 0;
+    if (hartsarg) nharts = atoi(hartsarg);
+    if (nharts < 1 || nharts > MAX_HARTS) { printf("RESULT ERROR bad +harts\n"); return 0; }
+    if (nharts > 1 && ordername && !(order = fopen(ordername, "r"))) {
+        printf("RESULT ERROR cannot open order %s\n", ordername); return 0;
+    }
+    for (int k = 0; k < nharts; k++) hart_save(k);  /* every hart starts as the one does */
     uint32_t tohost = th ? (uint32_t)strtoul(th, NULL, 16) : 0xffffffffu;
     uint64_t max_insns = mc ? strtoull(mc, NULL, 10) : 2000000ull;
     mtime_limit = max_insns;
@@ -895,29 +1022,53 @@ int main(int argc, char **argv) {
     }
 
     /* The interrupt log, in file order (which is time order). */
-    struct irq_event { char kind; uint64_t n; int line; } *ev = NULL;
+    struct irq_event { char kind; uint64_t n; int line, hart; } *ev = NULL;
     size_t ev_n = 0, ev_i = 0;
     if (irqname) {
         FILE *lf = fopen(irqname, "r");
         char kind; unsigned long long cnt; size_t cap = 0;
         if (!lf) { printf("RESULT ERROR cannot open interrupt log %s\n", irqname); return 0; }
         while (fscanf(lf, " %c %llu", &kind, &cnt) == 2) {
-            int line = 0;
+            int line = 0, hart = 0;
             if (kind == 'R' && fscanf(lf, "%d", &line) != 1) break;
+            if (kind == 'R' && nharts > 1 && (fscanf(lf, "%d", &hart) != 1 || hart < 0 || hart >= nharts)) break;
             if (ev_n == cap) {
                 cap = cap ? 2 * cap : 256;
                 ev = realloc(ev, cap * sizeof *ev);
                 if (!ev) { printf("RESULT ERROR out of memory\n"); return 0; }
             }
-            ev[ev_n].kind = kind; ev[ev_n].n = cnt; ev[ev_n].line = line; ev_n++;
+            ev[ev_n].kind = kind; ev[ev_n].n = cnt; ev[ev_n].line = line; ev[ev_n].hart = hart; ev_n++;
         }
         fclose(lf);
     }
-    int irq_missed = 0;                   /* lines on which a due interrupt was not taken */
     const char *irq_error = NULL;
 
     uint64_t n = 0;                       /* trace lines so far (retired + trapped) */
     for (;; n++) {
+        /* Which hart makes this step. */
+        if (nharts > 1) {
+            int k;
+            if (order) {
+                int ch;
+                if (fscanf(order, "%d", &k) != 1 || k < 0 || k >= nharts) {
+                    printf("RESULT ERROR the order ends or is not a hart at trace line %llu\n",
+                           (unsigned long long)n + 1);
+                    break;
+                }
+                while ((ch = fgetc(order)) != EOF && ch != '\n') ;
+            } else if (ilarg) {
+                if (il_left == 0) {
+                    il_state ^= il_state << 13; il_state ^= il_state >> 7; il_state ^= il_state << 17;
+                    il_hart = (int)((il_state >> 20) % (uint64_t)nharts);
+                    il_left = 1 + (int)((il_state >> 40) & 15);
+                }
+                il_left--;
+                k = il_hart;
+            } else {
+                k = (int)(n % (uint64_t)nharts);
+            }
+            hart_switch(k);
+        }
         /* Fetch. pc is even; without C it is a multiple of four (misaligned
          * targets trap at the jump). The instruction is one 16-bit parcel,
          * or two if the low bits of the first are 11; the second may lie in
@@ -962,7 +1113,7 @@ int main(int argc, char **argv) {
         uint32_t csr_addr = 0, csr_wdata = 0;
 
         mcycle++;                       /* not comparable with the RTL: it counts instructions here */
-        if (++mtime[0] == 0) mtime[1]++;  /* nor is this */
+        if ((!soc || n % (uint64_t)nharts == 0) && ++mtime[0] == 0) mtime[1]++;  /* nor is this */
         minstret_written = 0;
         if (soc) {
             uart_tick();
@@ -984,7 +1135,13 @@ int main(int argc, char **argv) {
             int take = 0;
             while (ev_i < ev_n && ev[ev_i].n <= n) {
                 if (ev[ev_i].kind == 'R') {
-                    if (ev[ev_i].line == 0) msip = 1;
+                    if (ev[ev_i].hart != cur) {
+                        struct hart *h = &harts[ev[ev_i].hart];
+                        if (ev[ev_i].line == 0) h->msip = 1;
+                        else if (ev[ev_i].line == 1) h->mtimecmp[0] = h->mtimecmp[1] = 0;
+                        else h->extirq = 1;
+                    }
+                    else if (ev[ev_i].line == 0) msip = 1;
                     else if (ev[ev_i].line == 1) mtimecmp[0] = mtimecmp[1] = 0;
                     else extirq = 1;
                     ev_i++;
@@ -1015,6 +1172,7 @@ int main(int argc, char **argv) {
                                                   : "interrupt taken while interrupts are disabled";
                 if (!irq_error) {
                     npc = take_trap(cause, 1, 0);
+                    if (tr && nharts > 1) fprintf(tr, "%d ", cur);
                     if (tr)
                         fprintf(tr, "%08x 00000000 00 00000000 00000000 0 0 00000000 00000000 %08x 1 %08x 00000000 0 000 00000000\n",
                                 pc, npc, 0x80000000u | cause);
@@ -1168,7 +1326,7 @@ int main(int argc, char **argv) {
             if (is_lr) {
                 if ((c = xlate_span(addr, 4, ACC_LOAD, pa, &bad, &sec)) >= 0) { TRAP(c, bad); break; }
                 for (int i = 0; i < 4; i++) old |= read_byte(pa[i]) << (8 * i);
-                resv_valid = 1; resv_addr = addr;
+                resv_valid = 1; resv_addr = addr; resv_pa = pa[0];
                 maddr = addr; rmask = 0xf; mrdata = old;
                 rdv = old; wr_rd = 1;
                 break;
@@ -1233,7 +1391,7 @@ int main(int argc, char **argv) {
                     /* ... that user mode may not execute, nor supervisor
                      * mode when mstatus.TW is set. */
                     if (priv == PRV_U || (priv == PRV_S && (mstatus & ST_TW))) ILLEGAL();
-                    else if (soc && !(mip_value() & mie)) {
+                    else if (soc && nharts == 1 && !(mip_value() & mie)) {
                         /* Nothing to wake it: skip the time until the timer
                          * or the next typed character, whichever is first. */
                         uint64_t t = (uint64_t)mtimecmp[1] << 32 | mtimecmp[0];
@@ -1275,6 +1433,7 @@ int main(int argc, char **argv) {
         if (trap >= 0) {
             /* Take the exception: nothing the instruction did is kept. */
             npc = take_trap((uint32_t)trap, 0, tval);
+            if (tr && nharts > 1) fprintf(tr, "%d ", cur);
             if (tr)
                 fprintf(tr, "%08x %08x 00 00000000 00000000 0 0 00000000 00000000 %08x 1 %08x %08x 0 000 00000000\n",
                         pc, raw, npc, (uint32_t)trap, tval);
@@ -1285,6 +1444,7 @@ int main(int argc, char **argv) {
         if (!minstret_written) minstret++;
 
         if (wr_rd && rd != 0) x[rd] = rdv; else { rd = 0; rdv = 0; }
+        if (tr && nharts > 1) fprintf(tr, "%d ", cur);
         if (tr)
             fprintf(tr, "%08x %08x %02x %08x %08x %x %x %08x %08x %08x 0 00000000 00000000 %x %03x %08x\n",
                     pc, raw, rd, rdv, maddr, rmask, wmask, mrdata, mwdata, npc,
@@ -1302,6 +1462,7 @@ int main(int argc, char **argv) {
         pc = npc;
     }
     if (tr) fclose(tr);
+    if (order) fclose(order);
     free(ev);
     if (diskout && disk) {
         FILE *df = fopen(diskout, "wb");

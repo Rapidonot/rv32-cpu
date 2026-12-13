@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Run the tests of several harts in tests/mp/ on the reference model.
+
+Usage: scripts/run_mp.py [--harts 1,2,4] [--seeds 0:20] [--only SUBSTR] [-v]
+
+Each tests/mp/*.S is assembled with -DNHARTS=<n> for every n asked for and
+run on the model with +harts=<n>: once with the harts taking turns, and once
+for every seed with a random interleaving (+interleave=<seed>). Every run
+must end with RESULT PASS. With one hart the tests are the same programs
+with nobody to share with, and must pass too.
+
+For the first seed the run is made again with +order=<the trace it wrote>:
+the model, told the interleaving it has just used, must write the same
+trace and RESULT. That is the way a testbench will dictate the order in
+which the cores' instructions took effect; this checks that the model
+follows it.
+
+The model only: no core has several harts yet (ROADMAP.md, X5).
+"""
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import run_isa_tests as isa  # noqa: E402
+import run_directed  # noqa: E402
+
+SRC = isa.ROOT / "tests/mp"
+REF = isa.BUILD / "ref/rv32_ref"
+MAX = 2000000
+
+
+def build(prefix, src, n):
+    out = isa.BUILD / "mp" / str(n)
+    out.mkdir(parents=True, exist_ok=True)
+    elf, binf, hexf = (out / (src.stem + ext) for ext in (".elf", ".bin", ".hex"))
+    r = subprocess.run([prefix + "gcc", "-march=rv32ima_zicsr_zifencei", "-mabi=ilp32", "-static",
+                        "-nostdlib", "-nostartfiles", f"-DNHARTS={n}", f"-I{SRC}", f"-T{isa.LINK}",
+                        str(src), "-o", str(elf)], capture_output=True, text=True)
+    if r.returncode != 0:
+        return None, None, "BUILD_ERROR " + r.stderr.strip()[-300:]
+    subprocess.run([prefix + "objcopy", "-O", "binary", str(elf), str(binf)], check=True)
+    data = binf.read_bytes()
+    data += b"\0" * (-len(data) % 4)
+    hexf.write_text("".join(f"{int.from_bytes(data[i:i + 4], 'little'):08x}\n" for i in range(0, len(data), 4)))
+    nm = subprocess.run([prefix + "nm", str(elf)], capture_output=True, text=True, check=True)
+    tohost = next(l.split()[0] for l in nm.stdout.splitlines() if l.endswith(" tohost"))
+    return hexf, tohost[-8:], None
+
+
+def model(hexf, tohost, n, extra):
+    r = subprocess.run([str(REF), f"+hex={hexf}", f"+tohost={tohost}", f"+max_cycles={MAX}",
+                        f"+harts={n}"] + extra, capture_output=True, text=True, timeout=300)
+    lines = [l for l in r.stdout.splitlines() if l.startswith("RESULT")]
+    return lines[-1] if lines else f"NO RESULT (exit {r.returncode})"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--harts", default="1,2,4")
+    ap.add_argument("--seeds", default="0:20", help="first:end, the end not included")
+    ap.add_argument("--only", default="")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    a = ap.parse_args()
+    lo, hi = (int(v) for v in a.seeds.split(":"))
+    prefix = isa.find_prefix()
+    srcs = [s for s in sorted(SRC.glob("*.S")) if a.only in s.stem]
+    if not srcs:
+        sys.exit("error: no tests selected")
+    runs = bad = 0
+    for n in (int(v) for v in a.harts.split(",")):
+        for src in srcs:
+            hexf, tohost, err = build(prefix, src, n)
+            if err:
+                print(f"  FAIL {src.stem} ({n} harts): {err}")
+                bad += 1
+                continue
+            ways = [("in turns", [])] + [(f"seed {s}", [f"+interleave={s}"]) for s in range(lo, hi)]
+            failed = []
+            for name, extra in ways:
+                runs += 1
+                res = model(hexf, tohost, n, extra)
+                if not res.startswith("RESULT PASS"):
+                    failed.append(f"{name}: '{res}'")
+            # The model follows an order it is given: its own, from a trace.
+            if n > 1 and lo < hi:
+                runs += 1
+                t1, t2 = hexf.with_suffix(".trace"), hexf.with_suffix(".trace2")
+                r1 = model(hexf, tohost, n, [f"+interleave={lo}", f"+trace={t1}"])
+                r2 = model(hexf, tohost, n, [f"+order={t1}", f"+trace={t2}"])
+                if r1 != r2 or t1.read_bytes() != t2.read_bytes():
+                    failed.append(f"told the order of seed {lo}, the model did not repeat the run: '{r1}' then '{r2}'")
+                elif len({l.split()[0] for l in t1.read_text().splitlines()}) != n:
+                    failed.append(f"seed {lo}: not every hart is in the trace")
+            if failed:
+                bad += 1
+                print(f"  FAIL {src.stem} ({n} harts): {failed[0]}" + (f" (and {len(failed) - 1} more)" if len(failed) > 1 else ""))
+            elif a.verbose:
+                print(f"  OK   {src.stem} ({n} harts)")
+    print(f"Tests of several harts (reference model; harts {a.harts}; in turns and seeds {lo} to {hi - 1}): "
+          f"{len(srcs)} programs, {runs} runs, {bad} programs failed")
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()
