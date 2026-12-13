@@ -715,7 +715,13 @@ core's.
   two predictions a cycle, store sets (which store a load depends
   on), move elimination, loads over two words from the cache (tried
   on `claude/wip-ooo-ld2`, gained nothing on these benchmarks, not
-  kept).
+  kept). **Thirty-third run (2026-12-13):** nothing added. Nine forms
+  of the second store's hold measured at five memories, none better
+  everywhere, the rule unchanged (`docs/OOO.md`, end of "A larger
+  window"); the size of the core with the larger window could not be
+  measured (`make ooo-synth-stat` fails on it: `PROGRESS.md`); the
+  runner on the larger window has tried 66 of the 244 injected bugs
+  (65 caught, the one survivor now caught by a budget).
 
 - [ ] **X5 - Multi-core.** Several cores (a parameter; test with 2 and 4)
   sharing memory: an interrupt controller with inter-processor interrupts,

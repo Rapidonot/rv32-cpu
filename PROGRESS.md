@@ -4,6 +4,100 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-13 - thirty-third scheduled run: the gate green on `claude/dev` as it arrived (all of it, first attempt); nine forms of the second store's hold measured, **none better at every memory, nothing in the design changed**; the size of the larger core **could not be measured** (both yosys fail on it); the runner on the larger window: 49 more bugs tried, 49 caught, **178 of 244 still not tried**
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
+done; this run added no technique to it.** `REQUESTS.md` is empty
+(nothing was in it). **Nothing has been on a board or a monitor.**
+Nothing under `rtl/`, `rtl_ooo/`, `soc/`, `gpu/`, `fpga/` or `tests/`
+changed on `claude/dev` in this run: only `docs/OOO.md`, `README.md`,
+`ROADMAP.md` and this file.
+
+**1. The gate.** Every target of `make check` passed on commit
+`d9eb2b7` (`claude/dev` as it arrived plus the run lock), in five
+pieces in five checkouts (`/home/user/g1` to `g5`), empty build
+directories but for `build/formal` copied and `build/fpga-venv`
+linked, started 00:16:25 UTC, **each piece at the first attempt**:
+- `lint mutants-apply`, `make ooo`'s `isa isa-iverilog directed random
+  coverage stall`, `mulslow norvc`: passed 00:52.
+- `make ooo`'s `smode`: passed 01:17.
+- `ooo-rob64` to `ooo-os`, one after the other: passed 01:42.
+- `isa-ref` to `gpu-soc-test`: passed 01:33.
+- `os-check web-test linux-boot board-demo chip chip-layout-selftest
+  cc-test cc-rtl`: passed 01:53.
+That includes the thirty-second run's last commit (the build with
+every answer nine cycles later and its budget), which had only been
+through `make ooo-bench`. **From 01:17 on, with two pieces done, I ran
+item 2's builds and measurements beside the remaining three at
+`nice -n 19`** (the thirty-first run lost a piece that way; nothing
+failed this time). The logs are not kept in the repo. **Nothing was
+gated after that, and nothing after it needs to be:** the commits of
+this run on `claude/dev` are documents.
+
+**2. The second store's hold** (the thirty-second run's "Next" 1).
+Built as switches on the branch `claude/wip-ooo-hold` (two commits;
+with the defaults the core is as it is, and `rsort` and `memcpy` gave
+the same cycles as `claude/dev` at all five memories): held only with
+N stores or more in the buffer (2, 3, 4, 6); only for a refill begun
+for a load, or for a store, or one that has asked for nothing yet;
+only when the refill's read has been kept off the bus for 1, 2 or 4
+cycles. `rsort` and `memcpy` at five memories, Dhrystone and four more
+small benchmarks at three: the table is in `docs/OOO.md`, at the end
+of "A larger window". **None is better than the rule at every
+memory.** `memcpy` after ten cycles keeps its 3% only with the whole
+rule; every form that gives back the 1 to 2% the rule costs on a fast
+memory loses it. The rule stays; **the branch is not for merging**
+(it lints with the four sets of switches I tried, and has been through
+nothing else). CoreMark was not run with any form. Not tried: a rule
+that knows how late the memory answers.
+
+**3. The size of the core with the larger window: not measured, and
+why.** `make ooo-synth-stat` gives the pipeline's figure (10,605 LUT6
+cells, 2,806 flip-flops, as before) and **fails on the out-of-order
+core**: the packaged yosys (`build/fpga-venv/bin/yowasp-yosys`) ends
+with "thrown Wasm exception" in an `opt` pass after some tens of
+minutes, which looks like the 4 GB a WebAssembly program may have (I
+did not prove that). The system's yosys 0.33 by `YOSYS=/usr/bin/yosys`
+stopped in the `share` pass after seven minutes with no message; with
+`synth -noshare`, by hand, it was killed by the machine (exit 137, out
+of 15 GB) within half an hour, with the runner of item 4 beside it.
+**So the README's "Size" of the out-of-order core is still the smaller
+core's, and `make ooo-synth-stat` is at present broken for this
+core.** `make ooo-synth-stat` is not in the gate.
+
+**4. The runner on the larger window** (`scripts/run_mutants.py --ooo
+--first -j 4`, the whole file in its order, stopped by `timeout` after
+an hour, 01:54 to 02:54; the unchanged core alone takes about half of
+that): the unchanged core passes every check; **the first 49 bugs of
+the file (`o_rat_not_updated` to `o_wrong_target_unnoticed`): 49
+caught, none survived.** Caught by: the official tests 31, directed
+tests 8, wait states 4, the supervisor build 4, random programs 1, the
+memory with a latency 1. With the thirty-second run's 17 that is 66 of
+244 tried on this window; **178 are not** (everything from "prediction"
+on in `tests/ooo_mutants.txt` but `st2_*` and `stf_*`, and those are
+the ones a larger window is likeliest to hide, being about cycles).
+
+**5. Not done:** more fill buffers; two predictions a cycle; anything
+new in the core.
+
+### Next
+
+1. The runner over the rest of `tests/ooo_mutants.txt` (178 bugs; at
+   this run's rate about four hours with `-j 4 --first`, alone on the
+   machine). Skip the first 49 with `--match`, or use `--sooner` for
+   the ones about cycles. Before the 20th.
+2. `make ooo-synth-stat` for the larger core: try `make ooo-small`'s
+   switches first to see that the tool still does the core of before,
+   then a newer native yosys (the oss-cad-suite tarball), alone on the
+   machine. If it cannot be had, say so in the README's "Size".
+3. Four fill buffers are few for a window of 64: eight (the buffers'
+   masks are four bits wide throughout: `rf_*` in `rv32_core.v`), or
+   the prefetcher starting a store's one word with one buffer free.
+4. Two predictions a cycle; a read of a line no buffered store writes
+   before the buffer's writes.
+5. From 2026-12-20 no new features (CLAUDE.md).
+
+
 ## 2026-12-12 - thirty-second scheduled run: the larger window (reorder buffer 64, 128 physical registers, issue queue 32, a store's one word fetched) went through the whole gate at the first attempt and is merged into `claude/dev`: Dhrystone 3.650 DMIPS/MHz to 3.794; the runner over the second store's and the one word's injected bugs: 16 of 17 caught, **1 survived**, and measuring it showed that the rule it removes is now a trade (costs 1 to 1.7% on a fast memory, gains 3% of `memcpy` at ten cycles); a budget added that catches it; **after that addition only `make ooo-bench` was run, not the whole gate**
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 is begun and not
