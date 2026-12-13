@@ -228,6 +228,13 @@ child writes in two pieces (it reads to the end now), and `ktest.c` required
 of the process that waits for the test that it be sleeping or runnable,
 which with several processors can also be running.
 
+Eleven bugs injected into the kernel's and the firmware's part of this
+(`tests/os_mutants.txt`, names `mp_...`; `scripts/os_mutants.py` judges
+them by the kernel tests on the model with two and four harts, in turns and
+in a random order, then by the workload below on two): **11 of 11 caught**,
+the last (`mp_fw_ipi_to_self`) only after the workload got its third part,
+because it had survived.
+
 `make os-mp`: with 2 and with 4 processors, the kernel's test suite (21
 tests) and the short session on the model, the harts in turns and in a
 random order, and on the RTL; the seven sessions at the shell on the model
@@ -248,16 +255,49 @@ next cycle):
 
 | processors | compute, ticks | memory, ticks | the whole run, clock cycles |
 |---|---|---|---|
-| 1 | 221 | 247 | 47,061,806 |
-| 2 | 112 (1.97 times as fast) | 126 (1.96) | 24,026,043 |
-| 4 | 58 (3.81) | 68 (3.63) | 12,862,917 |
+| 1 | 221 | 247 | 59,021,821 |
+| 2 | 111 (1.99 times as fast) | 126 (1.96) | 31,901,877 |
+| 4 | 58 (3.81) | 65 (3.80) | 20,706,495 |
+
+(The whole run includes the boot and the program's last part, which
+sleeps eighty ticks whatever the machine.)
 
 What this is and is not: four processes that share nothing, on a kernel they
 hardly enter, on cores whose data accesses all go through one bus that
 serves one request a cycle. The work with a load and a store in every step
-is where that bus shows (3.63 against 3.81). A workload that lives in the
-kernel would show the one lock instead; none was measured. `make os-mp`
-fails if the four-core figures fall below 3.5 and 3.3.
+was where that bus showed while harts waited for the kernel lock with
+`amoswap` (3.63 against 3.81, measured before the lock was changed; below).
+A workload that lives in the kernel would show the one lock instead; none
+was measured. `make os-mp` fails if either four-core figure falls below
+3.5.
+
+The program's last part asks something else: forty times a child waits in
+a `read`, the parent sends it a byte, works for a third of a tick without
+entering the kernel, and then asks without waiting whether the child has
+ended. With several processors and one of them free it must have, all
+forty times: the kernel sends the free one an inter-processor interrupt.
+(With that interrupt sent to the wrong hart: none of forty, on the model.)
+
+### Waiting for the kernel lock, and the bus
+
+The first kernel waited for its lock with `amoswap` in a loop. On the RTL
+with four cores three of the seven sessions then lost typed characters
+(`sort-r` for `sort -r`), which the model, having no time, could not show.
+An atomic instruction takes the shared bus for itself; two harts waiting
+like that pass the bus lock between them and leave every other hart one
+plain request in about five cycles, to share. Hart 0's firmware, entering
+its trap handler with sixteen stores, did not reach the UART's receive
+register before the next character arrived (the testbench types ten times
+as fast as the board's 115,200 baud allows). The kernel now looks at the
+lock with a plain load, tries `amoswap` only when it reads free, and waits
+sixteen rounds in registers between looks; the sessions pass with four
+cores.
+
+That is the kernel being polite to a bus that can be hogged, and the bus
+is still what it is: **`mp_bus.v` gives atomic instructions priority
+without bound**. A bus that served the plain requests already waiting
+before it gave the lock to the next core would bound the wait; it was not
+built.
 
 ## Not done
 

@@ -537,7 +537,7 @@ mp-soc: sim-soc sim-mp-soc sim-mp-soc-iverilog ref
 # test suite and the short session on the model (the harts in turns and in
 # a random order) and on the RTL, the seven sessions at the shell on both,
 # and the parallel workload, whose speed-up on four cores must not fall
-# below what was measured less a margin (3.81 and 3.63 in the thirty-ninth
+# below what was measured less a margin (3.81 and 3.80 in the thirty-ninth
 # run).
 OS_MP_N := 2 4
 os-mp: ref
@@ -552,7 +552,7 @@ os-mp: ref
 	  OS_HARTS=$$n python3 scripts/os_session.py --on verilator; \
 	done
 	python3 scripts/os_par.py --on ref
-	python3 scripts/os_par.py --min-compute 3.5 --min-memory 3.3
+	python3 scripts/os_par.py --min-compute 3.5 --min-memory 3.5
 
 mp: mp-verilator mp-iverilog mp-soc os-mp
 mp-verilator: sim-mp ref
