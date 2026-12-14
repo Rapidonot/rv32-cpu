@@ -2170,6 +2170,52 @@ the cache's fault) for the misses; for the bus, caches that own their
 lines (above, "What the caches' protocol is, and is not") or a bus that
 takes more than a word a cycle.
 
+### The table over the memories
+
+`make OOO=1 BUILD=build/ooo ooo-mp-table` (not in `make check`: three
+builds of the operating system's SoC and three runs of `par` for each
+memory; the forty-third run, beside the gate at the lowest priority,
+about twenty-five minutes a memory). Ticks of 100,000 cycles; in
+brackets the speed-up over one core on the same memory.
+
+| every answer | cores | compute | memory | the whole run, clock cycles |
+|---|---|---|---|---|
+| the next cycle | 1 | 146 | 62 | 29,007,382 |
+| | 2 | 73 (2.00) | 38 (1.63) | 19,196,814 |
+| | 4 | 37 (3.95) | 46 (1.35) | 16,397,146 |
+| after 4 cycles | 1 | 146 | 62 | 29,012,679 |
+| | 2 | 73 (2.00) | 41 (1.51) | 19,702,283 |
+| | 4 | 37 (3.95) | 41 (1.51) | 15,903,236 |
+| after 10 cycles | 1 | 148 | 63 | 29,324,422 |
+| | 2 | 74 (2.00) | 37 (1.70) | 19,315,059 |
+| | 4 | 38 (3.89) | 43 (1.47) | 16,214,905 |
+| after 30 cycles | 1 | 152 | 73 | 30,806,145 |
+| | 2 | **failed, below** | | |
+| | 4 | not run | | |
+| after 30, a second level for each core after 4 | 1, 2, 4 | not run | | |
+
+**The table is not complete, and the run that stopped it is a failure
+I have not explained.** With every answer after 30 cycles and two
+cores, `par` printed what it should and `os_par.py` failed it: "only 0
+of 40 new processes were taken up at once by a processor that had
+nothing to run" (`os/user/par.c`, `prompt()`: the parent wakes a child
+that waits on a pipe, works for 10,000 empty rounds of a loop and asks
+whether the child has ended; on every other memory above it is 40 of
+40). Either the idle core's way from the interrupt to the child's exit
+is longer than the parent's 10,000 rounds when every miss costs 30
+cycles, and the test's measure of "at once" was set for memories that
+answer sooner, or an interrupt between the cores is late on this
+memory. I have not looked which. The job was then stopped by the two
+hours I had given it, in the run on four cores, so the rest of that
+row and the row behind the second level were not run.
+
+What the rows that exist say: the compute part doubles with the cores
+on every memory. The memory part does not move with the memory at all
+on one core (its loads hit; its stores go through the store buffer),
+and on two and four it moves by which pages the processes happen to
+get ("Where the bus's cycles go"), not by the memory's latency: 46, 41
+and 43 ticks on four cores.
+
 ### Injected bugs
 
 In `tests/ooo_mutants.txt`: thirteen in the core and the data cache
@@ -2209,11 +2255,12 @@ the bug with it.
 
 ### Not done
 
-- **Nothing of this has been through `make check`.** `make ooo-mp` is
-  in `make ooo` and in `scripts/gate.sh`'s first piece on the branch;
-  the gate has not run there.
-- **X9's table over the memories**, and a bound on the speed-up in a
-  check.
+- **X9's table over the memories is not complete** ("The table over
+  the memories": `par`'s check of a prompt wake-up fails on two cores
+  with answers after 30 cycles, not explained), and there is no bound
+  on the speed-up in a check.
+- What "Where the bus's cycles go" found is measured and not mended:
+  the direct-mapped data cache, and the bus of one request a cycle.
 - The second level with several cores, since the caches compare
   addresses; and whether a second level shared by the cores would pay
   (the roadmap asks for a measurement; there is none).

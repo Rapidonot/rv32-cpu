@@ -117,6 +117,12 @@
 // the head use anyway). `make ooo` has a build with 0: only there does an
 // instruction that retires normally drop instructions that are behind it
 // in the buffer, already executed.
+// Lines of the data cache, as a power of two (docs/OOO.md, "The data
+// cache"; 9: 16 KiB, what every figure of this core was measured with
+// unless it says otherwise).
+`ifndef OOO_DC_BITS
+`define OOO_DC_BITS 9
+`endif
 // Cycles the memory model adds to every answer on the instruction and
 // data buses (docs/OOO.md, "A memory with a latency"). Every figure of
 // this core says which value it was measured with.
@@ -274,7 +280,7 @@ module rv32_core #(
     // The data cache (docs/OOO.md, "The data cache"): 2^DC_BITS lines of
     // 32 bytes, or none.
     parameter        DCACHE = `OOO_DCACHE,
-    parameter        DC_BITS = 9,
+    parameter        DC_BITS = `OOO_DC_BITS,
     // The memory model: every answer on either bus reaches the core this
     // many cycles later than the bus gives it (rtl_ooo/ooo_memlat.v). 0: a
     // memory that answers in the cycle after the request, as the SoC's
