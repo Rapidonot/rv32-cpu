@@ -85,12 +85,8 @@ module ooo_dcache #(
     // Another core's write to this word was accepted by the shared bus
     // (several cores: rtl_mp/mp_bus.v): whatever is here of it is not
     // memory's word any more, and neither is what this cycle brings.
-    // (The place in the line is emptied whatever address the line has:
-    // at worst a word of another address is fetched again.)
     input  wire        x_en,
-    /* verilator lint_off UNUSEDSIGNAL */
     input  wire [29:0] x_word
-    /* verilator lint_on UNUSEDSIGNAL */
 );
     localparam NL = 1 << DC_BITS;
     localparam TW = 27 - DC_BITS;       // a tag: the rest of the word address
@@ -184,6 +180,19 @@ module ooo_dcache #(
     wire               w2_upd  = w2_en && w2_here && !w2_gone && !w2_taken;
     wire               w2_new  = w2_new_c && !w2_here;
 
+    // Another core's write: the word's place is emptied if the line is
+    // that address's, or if this cycle puts that very word there (an
+    // answer from memory that is older than the write; this core's own
+    // store of the whole word, for which emptying is more than is
+    // needed and never wrong). The address is compared, not only the
+    // place: until this was so, four processes each walking a table of
+    // its own, with the tables at the same places of the cache, emptied
+    // each other's lines with every store (docs/OOO.md, "Several of
+    // this core": the workload was slower on four cores than on two).
+    wire               x_gone = x_en && (dc_tag[x_word[DC_BITS+2:3]] == x_word[29:DC_BITS+3] ||
+                                         (f_do && f_word == x_word) || (w_new && w_word == x_word) ||
+                                         (w2_new && w2_word == x_word));
+
     always @(posedge clk) begin
         if (rst || clear) begin
             dc_wv <= {(8*NL){1'b0}};
@@ -212,7 +221,7 @@ module ooo_dcache #(
                 dc_wv[w2_word[DC_BITS+2:0]]   <= 1'b1;
             end
             // (Last: whatever the statements above put there.)
-            if (x_en)
+            if (x_gone)
                 dc_wv[x_word[DC_BITS+2:0]] <= 1'b0;
         end
     end

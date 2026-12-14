@@ -175,9 +175,9 @@ module ooo_l2 #(
             end
             // (Last, so that an answer for that word which arrives in
             // this very cycle, and is older than the write, does not
-            // stay; and whatever address the line has: at worst a word
-            // of another address is fetched again.)
-            if (x_en)
+            // stay. The address is compared, as in the data cache.)
+            if (x_en && (c_tag[x_word[LB+2:3]] == x_word[29:LB+3] ||
+                         (df_do && dx_word == x_word) || (if_do && ix_word == x_word)))
                 c_wv[x_word[LB+2:3]][x_word[2:0]] <= 1'b0;
         end
     end

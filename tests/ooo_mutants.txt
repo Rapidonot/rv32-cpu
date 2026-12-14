@@ -1241,6 +1241,11 @@
 -                c_wv[x_word[LB+2:3]][x_word[2:0]] <= 1'b0;
 +                c_wv[x_word[LB+2:3]][x_word[2:0]] <= c_wv[x_word[LB+2:3]][x_word[2:0]];
 
+== l2_other_core_answer_of_the_cycle_kept: an answer that arrives at the second level in the cycle of another core's write to its word stays there
+@rtl_ooo/ooo_l2.v
+-                         (df_do && dx_word == x_word) || (if_do && ix_word == x_word)))
++                         1'b0))
+
 == l2_other_core_answer_kept: an answer on its way to the second level is kept though another core has written its word
 @rtl_ooo/ooo_l2_side.v
 -            if (k_en)
@@ -1254,3 +1259,13 @@
 == xmp_fence_does_not_wait: FENCE retires with stores still in the store buffer
 -    wire h_simple_go = h_simple && !((r_fencei[head] || r_fence[head]) && !sb_quiet);
 +    wire h_simple_go = h_simple && !(r_fencei[head] && !sb_quiet);
+
+== xmp_answer_of_the_cycle_cached: a word that memory's answer brings in the cycle of another core's write to it stays in the data cache
+@rtl_ooo/ooo_dcache.v
+-                                         (f_do && f_word == x_word) || (w_new && w_word == x_word) ||
++                                         (w_new && w_word == x_word) ||
+
+== xmp_cache_place_emptied: another core's write empties the data cache's place for its word whatever address is there (only the speed-up can tell: the parallel workload's memory part on four cores)
+@rtl_ooo/ooo_dcache.v
+-    wire               x_gone = x_en && (dc_tag[x_word[DC_BITS+2:3]] == x_word[29:DC_BITS+3] ||
++    wire               x_gone = x_en && (1'b1 ||
