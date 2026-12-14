@@ -4,6 +4,19 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-14 - forty-first scheduled run (entry begun while the run goes on; rewritten at its end)
+
+**The gate on `claude/dev` as it arrived: passed, five pieces, each at the
+first attempt.** Commit `713c1ee` (the fortieth run's end plus the run
+lock), `scripts/gate.sh`, started 02:16 UTC; piece 1 ended 02:56, piece 3
+03:27, piece 5 03:44, piece 4 03:54, piece 2 03:55; `scripts/gate.sh
+--status`: "GATE PASSED (five pieces)". As each piece ended, the same
+piece of the gate on `claude/wip-mp` (commit `2c8f777`: the branch with
+`claude/dev` merged) was started in its place, so that no more than five
+pieces ran at once. That second gate is still running as this is
+written.
+
+
 ## 2026-12-13/14 - fortieth scheduled run: **the gate green on `claude/dev` as it arrived, all five pieces at the first attempt, with nothing beside it above the lowest priority**; **the runner over the untried bugs of the out-of-order core judged something at last: its baseline passed, 14 of the 104 tried, 14 caught, 90 not tried**; `claude/wip-mp` (X5) has `claude/dev` merged into it, the January kit rebuilt, `make bench` and `make mp` passing on the merged tree and its README figures written, **and is still not merged: the whole gate has not run on it**
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 not marked done**
