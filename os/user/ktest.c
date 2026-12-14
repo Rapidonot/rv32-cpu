@@ -930,9 +930,22 @@ static int t_npu(void) {
     c[1].cmd = NPU_STORE_A; c[1].addr = KERNEL_DATA; c[1].len = 1;
     CHECK(npu(c, 2) == -1);
     CHECK(same(n_back, n_abuf, 8));
-    /* The longest product allowed ends. */
+    /* The longest product allowed ends; a list with two of them is more
+     * than the kernel will wait for and stops before the second, and so
+     * does one whose copies add up to too much. */
+    memset(c, 0, sizeof c);
     c[0].cmd = NPU_MATMUL; c[0].nt = NPU_MAX_TILES; c[0].k = NPU_MAX_K;
     CHECK(npu(c, 1) == 1);
+    c[1] = c[0];
+    CHECK(npu(c, 2) == -1);
+    for (int i = 0; i < 8; i++) { c[i].cmd = NPU_LOAD_W; c[i].addr = (uint32_t)n_abuf; c[i].len = 2048; c[i].nt = 0; c[i].k = 0; }
+    CHECK(npu(c, 8) == 8);                                  /* 8 * 2048 * 5 cycles: 81,920 */
+    for (int i = 0; i < 20; i++) many[i] = c[0];
+    CHECK(npu(many, 19) == 19 && npu(many, 20) == -1);      /* 19 * 10,240 fits, 20 does not... */
+    many[19].cmd = NPU_STORE_A; many[19].addr = (uint32_t)n_back; many[19].len = 1040; many[19].laddr = 0;
+    CHECK(npu(many, 20) == 20);                             /* ... and 194,560 + 5,200 just does */
+    many[19].len = 1089;
+    CHECK(npu(many, 20) == -1);
     return 0;
 }
 

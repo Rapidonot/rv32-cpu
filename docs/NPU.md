@@ -234,11 +234,11 @@ from the program's memory itself.
   (`scripts/npu_demo.py --on soc|ref`).
 - The kernel test "the neural engine" (`os/user/ktest.c`: two products
   against the same sums made by the program, a copy of two pages there
-  and back, and fifty-odd lists the kernel must refuse) and the session
+  and back, and fifty-odd lists the kernel must refuse, among them the ones that would take the engine too long) and the session
   `npu` (`os/bin/digits.c`: the 64 digits through the system call), with
   the operating system's other tests.
 - Injected bugs: 16 in how the engine sits in the SoC (`socnpu_` in
-  `tests/mutants.txt`, judged by `make npu-soc-test`) and 13 in the driver
+  `tests/mutants.txt`, judged by `make npu-soc-test`) and 16 in the driver
   (`npu_` in `tests/os_mutants.txt`, judged by the kernel test on the
   model).
 

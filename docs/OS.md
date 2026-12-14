@@ -448,8 +448,11 @@ which wrap.
 
 The kernel waits for the engine with its lock held, so what a list can
 ask for is bounded: 64 commands, a copy of 4,096 words, a product of 64
-tiles of 2,048 inputs (about 133,000 clock cycles, a little over a tick).
-Anything else is refused: -1, with the commands before it done.
+tiles of 2,048 inputs (about 133,000 clock cycles, a little over a tick),
+and a whole list of 200,000 of the engine's clock cycles by its formulas
+(tiles times inputs plus 27 for a product, 5 for a word copied): two
+ticks. The command that would pass a bound is refused: -1, with the
+commands before it done.
 
 The engine's memories belong to no process. They are one device, like
 the screen: what one program loads another can read back or compute

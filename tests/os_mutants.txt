@@ -980,6 +980,21 @@
 -        } else if (c.cmd == NPU_MATMUL && c.nt <= NPU_MAX_TILES && c.k <= NPU_MAX_K) {
 +        } else if (c.cmd == NPU_MATMUL && c.nt <= NPU_MAX_TILES) {
 
+== npu_products_unbounded: the products of a list may take the engine any time together
+@os/kernel/npu.c
+-            if ((cost += c.nt * (c.k + 27)) > NPU_MAX_COST) { r = -1; break; }
++            cost += c.nt * (c.k + 27);
+
+== npu_copies_unbounded: the copies of a list may take the engine any time together
+@os/kernel/npu.c
+-    if ((*cost += 5 * c->len) > NPU_MAX_COST) return -1;
++    *cost += 5 * c->len;
+
+== npu_copy_cost_per_byte: a copy is counted by its bytes
+@os/kernel/npu.c
+-    if ((*cost += 5 * c->len) > NPU_MAX_COST) return -1;
++    if ((*cost += 20 * c->len) > NPU_MAX_COST) return -1;
+
 == npu_list_unbounded: a list may have any number of commands
 @os/kernel/npu.c
 -    if (!npu_present() || n > NPU_MAX_CMDS) return -1;

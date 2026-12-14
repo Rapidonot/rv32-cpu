@@ -105,7 +105,10 @@
  * engine"). Returns n; -1 without the engine, for more than NPU_MAX_CMDS
  * commands, or at the first command that is refused (an address that is
  * not the caller's, a len above NPU_MAX_WORDS, nt above NPU_MAX_TILES, k
- * above NPU_MAX_K, an unknown cmd), the commands before it done. */
+ * above NPU_MAX_K, an unknown cmd, or the command with which the list
+ * would take the engine more than NPU_MAX_COST clock cycles: tiles *
+ * (k + 27) for a product, 5 for a word copied), the commands before it
+ * done. */
 struct npu_cmd {
     uint32_t cmd;
     uint32_t addr, laddr, len;                          /* copies */
@@ -125,6 +128,7 @@ struct npu_cmd {
 #define NPU_MAX_WORDS 4096u
 #define NPU_MAX_TILES 64u
 #define NPU_MAX_K     2048u
+#define NPU_MAX_COST  200000u   /* the engine's clock cycles for a whole list */
 
 /* procinfo(slot, &info): one entry of the process table, for ps. Returns
  * -1 past the end of the table, 0 for a free slot, 1 with info filled in. */
