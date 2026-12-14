@@ -829,6 +829,33 @@ core's.
   and Lua tests on several processors; the out-of-order core in a
   system of several (X9).
 
+#### The gate made shorter (owner, 2026-12-14) - do this first, before X9's merge
+
+The whole of `make check` now takes over two hours and no longer fits in a
+run with work beside it. Split it, measuring rather than guessing:
+
+1. Time every target of `make check` on the run's machine (four processors,
+   nothing beside it) and write the table in `docs/GATE.md`.
+2. `make check` becomes the quick gate: **at most 45 minutes** of wall-clock
+   time with `scripts/gate.sh`'s pieces side by side. It keeps every kind of
+   check (official tests, directed, formal, a share of the random programs,
+   the OS and the out-of-order core's smoke runs, 2 cores of each kind,
+   the browser test) in a shorter form where the full one is long: fewer
+   random seeds, shorter sessions, 2 cores instead of 4.
+3. Everything else goes in `make check-long` (Linux boots, 4 out-of-order
+   cores, the long random sweeps, the full OS sessions on every core, the
+   ablation): nothing is dropped, only moved. It runs on `claude/dev` at least
+   once a day (about every eighth run, in a run of its own if needed) and
+   before any milestone's box is ticked; its result and commit go in
+   `PROGRESS.md`. A red `make check-long` is fixed first, like a red gate.
+4. Merging needs `make check` green on the merge's tree, and `make
+   check-long` green on that tree or on a `claude/dev` commit of the last day
+   whose difference does not touch what the failing part would test (say
+   which).
+5. The rule of CLAUDE.md, "`claude/dev` must always pass `make check`", is
+   kept for the quick gate; the injected bugs must still be caught by
+   `make check` or `make check-long` (say which, per class).
+
 #### Fable track, next list (owner, 2026-12-14)
 
 After X5, in this order. The owner's idea: the out-of-order core made
