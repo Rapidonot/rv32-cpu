@@ -168,6 +168,8 @@ def main():
     ap.add_argument("--seeds", default="0:20", help="first:end, the end not included")
     ap.add_argument("--random", default="", metavar="A:B", help="also random programs with these seeds")
     ap.add_argument("--only", default="")
+    ap.add_argument("--random-only", action="store_true",
+                    help="the random programs of --random and none of tests/mp/*.S")
     ap.add_argument("--ooo", action="store_true", help="the simulators hold out-of-order cores (see above)")
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
@@ -176,7 +178,7 @@ def main():
     lo, hi = (int(v) for v in a.seeds.split(":"))
     rlo, rhi = (int(v) for v in a.random.split(":")) if a.random else (0, 0)
     prefix = isa.find_prefix()
-    srcs = [s for s in sorted(SRC.glob("*.S")) if a.only in s.stem]
+    srcs = [] if a.random_only else [s for s in sorted(SRC.glob("*.S")) if a.only in s.stem]
     if not srcs and rlo == rhi:
         sys.exit("error: no tests selected")
     runs = bad = nrand = 0

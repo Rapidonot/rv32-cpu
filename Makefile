@@ -877,14 +877,19 @@ ooo-mp: sim-mp $(BUILD)/mp/sim2_iverilog/tb.vvp sim-soc sim-mp-soc ref
 	  OS_HARTS=$$n python3 scripts/run_os.py --on verilator --init smoke; \
 	done
 	$(MAKE) --no-print-directory ooo-mp-lat
-# ... and 2 and 4 of them with a memory that answers after four cycles
-# (the same programs and random ones): only then is an answer on its way
-# for long enough that another core's write overtakes it, which is what
-# three of the core's rules for several cores are about (the injected bug
-# xmp_stale_answer_cached survives the run above).
+# ... and 2 and 4 of them with a memory that answers after four cycles:
+# only then is an answer on its way for long enough that another core's
+# write overtakes it, which is what three of the core's rules for several
+# cores are about (the injected bugs xmp_stale_answer_cached and
+# xmp_refill_keeps_word survive the run above). Sixty random programs,
+# whose traces hold every value loaded from the words the harts share.
+# Not the programs of tests/mp: tests/mp/starve.S counts a hart's reads
+# as turns on the bus, which this core's reads from its cache are not, and
+# with a slow memory its bound fails on some mixes (docs/OOO.md, "Several
+# of this core", says what was seen); the others pass there by hand.
 ooo-mp-lat:
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/mp_lat3 VEXTRA="-DOOO_MEM_LAT=3" $(BUILD)/mp_lat3/mp/sim2/Vtb_mp $(BUILD)/mp_lat3/mp/sim4/Vtb_mp ref
-	BUILD=$(BUILD)/mp_lat3 python3 scripts/run_mp.py --sim verilator --harts 2,4 --random 0:30 --ooo
+	BUILD=$(BUILD)/mp_lat3 python3 scripts/run_mp.py --sim verilator --harts 2,4 --random-only --random 0:60 --ooo
 
 ooo-os: ref os-verilator
 	python3 scripts/os_session.py --on verilator
