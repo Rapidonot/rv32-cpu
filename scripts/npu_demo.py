@@ -2,6 +2,8 @@
 """The neural engine's demo on the RTL (sw/npudemo on npu/npu_soc.v).
 
 Usage: scripts/npu_demo.py [--sim verilator|iverilog|both] [--rtl DIR]
+       scripts/npu_demo.py --on soc [--sim verilator|iverilog]
+       scripts/npu_demo.py --on ref
 
 Builds sw/npudemo for the pipeline core, runs it on the core with the
 engine beside it, and compares what it prints with sw/npudemo/expected.txt
@@ -11,6 +13,12 @@ engine's outputs equal. The lines with cycle counts are not compared; they
 are printed, and the speed-up must be above 1.
 
 --rtl takes the core from another directory (a mutant's copy).
+
+--on soc runs the same program on the simulation SoC (soc/rv32_soc.v with
+SOC_NPU, tb/tb_soc.v; `make sim-soc sim-soc-iverilog` builds it, and with
+BUILD and OOO as the Makefile passes them it is the out-of-order core's),
+--on ref on the reference model's SoC, whose engine is ref/rv32_ref.c's
+(roadmap X14). Judged the same way.
 """
 import argparse
 import re
@@ -79,11 +87,32 @@ def main():
     ap.add_argument("--sim", default="verilator", choices=["verilator", "iverilog", "both"])
     ap.add_argument("--rtl", default=str(ROOT / "rtl"))
     ap.add_argument("--npu", default=str(ROOT / "npu/npu.v"))
+    ap.add_argument("--on", default="npu_soc", choices=["npu_soc", "soc", "ref"])
     a = ap.parse_args()
     r = sh([sys.executable, "scripts/npu_train.py", "--check"])
     if r.returncode:
         print(r.stdout)
         return 1
+    if a.on != "npu_soc":
+        hexf, size = run_soc.build(isa.find_prefix(), "npudemo", "rv32imac")
+        if a.on == "ref":
+            what = "reference model"
+            cmd = [str(isa.BUILD / "ref/rv32_ref"), "+soc=1", f"+ram={run_soc.RAM_BYTES}"]
+        elif a.sim == "iverilog":
+            what, cmd = "SoC, iverilog", ["vvp", "-n", str(isa.BUILD / "sim_soc_iverilog/tb.vvp")]
+        else:
+            what, cmd = "SoC, verilator", [str(isa.BUILD / "sim_soc/Vtb_soc")]
+        out = sh(cmd + [f"+hex={hexf}", "+max_cycles=20000000"], timeout=3600).stdout
+        ok, msg, fig = judge(out)
+        if not ok:
+            print(f"npudemo ({what}): FAIL: {msg}")
+            return 1
+        cpu, npu, load, busy, speed = fig
+        right = re.search(r"right: (\d+ of \d+)", out)[1]
+        print(f"npudemo ({what}): PASS ({size} bytes): digits read right: {right}; cpu {cpu} "
+              f"{'instructions' if a.on == 'ref' else 'cycles'}, engine {npu} (+{load} to load the weights; "
+              f"engine busy {busy}); {speed}")
+        return 0
     hexf, size = run_soc.build(isa.find_prefix(), "npudemo", "rv32imac", RAM_WORDS * 4)
     sims = ["verilator", "iverilog"] if a.sim == "both" else [a.sim]
     bad = 0
