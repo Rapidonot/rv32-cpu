@@ -864,6 +864,12 @@ branch; the quick gate's first run: three pieces passed in 28, 30 and 32
 minutes, the fourth was in its last command at 35. Left: trim `q-os` and `q-ooo-smode`, a
 whole passing run inside 45 minutes, an injected bug it catches, the merge.
 
+*Forty-sixth run (2026-12-14): done and merged* (`afeec40`). The quick
+gate passed whole in 22 min 46 s with nothing beside it and stopped on
+two injected bugs (one of each core); `make check-long` passed the same
+day on `claude/dev` (`69c2c1f`, 2 h 01 min). The times of that run are in
+`PROGRESS.md`, not yet in `docs/GATE.md`.
+
 #### Less time lost (owner, 2026-12-14) - for both builders, from now on
 
 1. **Nothing heavy beside the gate.** While `make check` (or `make
@@ -973,6 +979,13 @@ few runs, its time stated.
   leaves its request in `REQUESTS.md`, before the next of these: the
   engine on the SoC's bus, the reference model's device, an OS driver
   and a program that uses it, checked as N1's demo is.
+  *Begun 2026-12-14 (forty-sixth run), on `claude/wip-npu-soc`, not
+  merged:* all four parts written (`SOC_NPU`, the model's device, the
+  system call `npu`, `os/bin/digits`), with `sw/nputest` and 32 injected
+  bugs listed. Passes on the model and on the pipeline's RTL on both
+  simulators (`make npu-soc-test`, the kernel's tests, the session), on
+  the out-of-order core in Verilator so far. Left: the rest on that
+  core, the injected bugs, `make january`, the gates.
 
 Owner's ruling on memory latency (2026-12-09): every benchmark figure of
 the out-of-order core is reported as a table over the ideal memory and
