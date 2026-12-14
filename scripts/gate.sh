@@ -11,7 +11,12 @@
 #   scripts/gate.sh --status [directory]     what has finished, and how
 #
 # Each piece writes <directory>/gN.log and, when it ends, <directory>/gN.rc
-# with its exit status. The gate has passed when all five .rc hold 0. The
+# with its exit status, and after every target a line in <directory>/gN.times:
+# seconds of wall-clock time, of processor time (user and system, the
+# target's children included), and the command (docs/GATE.md is made from
+# those; the wall-clock time is with the other pieces beside it, the
+# processor time is what the target costs). The gate has passed when all
+# five .rc hold 0. The
 # pieces must stay in step with the `check` and `ooo` targets of the
 # Makefile: --status compares the lists and says so if they differ.
 #
@@ -89,7 +94,11 @@ piece() {  # number, then the commands as one string
     for d in formal/riscv-formal fpga-venv eda; do
         [ -e "$REPO/build/$d" ] && [ ! -e "$wt/build/$d" ] && ln -s "$REPO/build/$d" "$wt/build/$d"
     done
-    setsid nohup sh -c "cd '$wt' && { $2 ; } ; echo \$? > '$DIR/g$n.rc'" > "$DIR/g$n.log" 2>&1 < /dev/null &
+    rm -f "$DIR/g$n.times"
+    # t <command>: run it, then write its times (bash's TIMEFORMAT; the
+    # status is the command's).
+    tdef="t() { TIMEFORMAT=\"%0R %0U %0S \$*\"; { time \"\$@\" 2>&3 ; } 3>&2 2>> '$DIR/g$n.times'; }"
+    setsid nohup bash -c "$tdef; cd '$wt' && { $2 ; } ; echo \$? > '$DIR/g$n.rc'" > "$DIR/g$n.log" 2>&1 < /dev/null &
 }
 
 # The targets of a list from one of them on (all of them if none is named).
@@ -105,14 +114,21 @@ from() {
 ooo_cmds() {
     out=""
     oldifs=$IFS; IFS='|'
-    for c in $1; do out="${out:+$out && }$OOO $c"; done
+    for c in $1; do out="${out:+$out && }t $OOO $c"; done
     IFS=$oldifs
     echo "$out"
 }
 
-piece 1 "make $P1 && $(ooo_cmds "$P1O")"
+# One make for each target of a list, so that each is timed.
+make_cmds() {
+    out=""
+    for c in $1; do out="${out:+$out && }t make --no-print-directory $c"; done
+    echo "$out"
+}
+
+piece 1 "$(make_cmds "$P1") && $(ooo_cmds "$P1O")"
 piece 2 "$(ooo_cmds "$P2O")"
 piece 3 "$(ooo_cmds "$P3O")"
-piece 4 "make $(from "$P4" "${GATE_FROM4:-}")"
-piece 5 "make $(from "$P5" "${GATE_FROM5:-}")"
+piece 4 "$(make_cmds "$(from "$P4" "${GATE_FROM4:-}")")"
+piece 5 "$(make_cmds "$(from "$P5" "${GATE_FROM5:-}")")"
 echo "gate started on $COMMIT in $DIR; scripts/gate.sh --status $DIR"
