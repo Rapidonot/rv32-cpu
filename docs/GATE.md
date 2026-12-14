@@ -12,7 +12,7 @@ of the reference model ran beside it: the processor times stand, the
 wall-clock times are longer than they would be alone. Targets that had not
 ended are missing: `mp`, `smode` (out-of-order core), `os-check` and all
 that follow them in their pieces. The whole gate, on the commit before,
-took 1 h 59 min (pieces ended after 90, 117, 110, 117 and 119 minutes).
+took 1 h 59 min (pieces 1 to 5 ended after 119, 117, 90, 117 and 110 minutes).
 
 | piece | wall s | user s | system s | command |
 |---|---|---|---|---|
