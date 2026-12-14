@@ -9,7 +9,7 @@ testing sort
 sorting 5000 random elements in 711.11 msec.
 re-sorting 5000 sorted elements in 577.78 msec.
 Invert-sorting other 5000 elements in 1674.07 msec., with 68735 comparisons
-sorting 5000 equal elements in 1125.93 msec.
+sorting 5000 equal elements in 1129.63 msec.
 OK
 status 0
 $ exit
