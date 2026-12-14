@@ -166,7 +166,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: npu-soc-test npu-test npu-mutants npu-demo npu-train cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-table ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-table ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -189,7 +189,7 @@ check-long: $(CHECK_LONG)
 # the quick gate where it runs a share (check-long: SEEDS, PSEEDS).
 QSEEDS  ?= 0:40
 QPSEEDS ?= 0:30
-CHECK_QUICK := lint mutants-apply isa-ref mp-ref q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-builds q-ooo-soc q-ooo-mp npu-test npu-soc-test
+CHECK_QUICK := lint mutants-apply isa-ref mp-ref q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-builds q-ooo-soc q-ooo-mp npu-test q-npu-soc
 check: $(CHECK_QUICK)
 	@echo "CHECK PASSED"
 
@@ -327,11 +327,12 @@ q-ooo-builds:
 # memory and with memory after thirty cycles behind the second level (the
 # injected bugs that only cost cycles are caught by budgets); and the
 # operating system's kernel tests and short session; and the neural
-# engine beside this core (npu-soc-test, whole). Left to check-long:
+# engine beside this core (q-npu-soc). Left to check-long: its demo on
+# Icarus Verilog,
 # the budgets of the other five builds (ooo-bench), the sessions at the
 # shell and the pictures on this core (ooo-os).
 q-ooo-soc:
-	$(OOO_MAKE) q-soc-test q-ooo-bench os-verilator npu-soc-test
+	$(OOO_MAKE) q-soc-test q-ooo-bench os-verilator q-npu-soc
 q-ooo-bench: sim-soc
 	python3 scripts/bench.py --config ooo --label "out-of-order core, multiplier of three cycles"
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/soc_l2 VEXTRA="-DOOO_MEM_LAT=29 -DOOO_L2=1" sim-soc
@@ -563,13 +564,18 @@ npu-test:
 # simulation SoC on both simulators and on the reference model, whose
 # device is written from docs/NPU.md. With OOO=1 the out-of-order core reads what the engine
 # wrote to RAM past its caches.
-npu-soc-test: ref sim-soc sim-soc-iverilog
+# q-npu-soc is the quick gate's share, and what judges the injected bugs
+# whose names begin with socnpu_ (scripts/run_mutants.py). Left to
+# check-long: the demo on Icarus Verilog (a quarter of an hour on the
+# pipeline, more than half an hour on the out-of-order core).
+npu-soc-test: q-npu-soc
+	python3 scripts/npu_demo.py --on soc --sim iverilog
+q-npu-soc: ref sim-soc sim-soc-iverilog
 	python3 scripts/run_soc.py nputest --march rv32imac --sim ref
 	python3 scripts/run_soc.py nputest --march rv32imac --sim verilator
 	python3 scripts/run_soc.py nputest --march rv32imac --sim iverilog
 	python3 scripts/npu_demo.py --on ref
 	python3 scripts/npu_demo.py --on soc --sim verilator
-	python3 scripts/npu_demo.py --on soc --sim iverilog
 
 npu-mutants:
 	python3 scripts/npu_test.py --mutants

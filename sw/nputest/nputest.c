@@ -30,6 +30,8 @@ static uint32_t src[AWORDS], back[AWORDS];
 static uint8_t  pic[64 * 64];
 static uint32_t words[16];
 static gpu_list list = {words, 0, 16};
+static uint32_t words2[8];
+static gpu_list list2 = {words2, 0, 8};
 static int failed;
 
 uint32_t trap_handler(uint32_t mcause, uint32_t mepc, uint32_t mtval) {
@@ -75,12 +77,13 @@ int main(void) {
            (unsigned)(info >> 8 & 0xff), (unsigned)(info >> 16 & 0xff), (unsigned)(info >> 24));
     ok = NPU(CTRL) == 0;
     for (unsigned r = CMD; r <= BBASE; r++) NPU(r) = 0xa5a50000u + 0x1111u * r + 7;
-    for (unsigned r = CMD; r <= BBASE; r++) {
-        uint32_t want = 0xa5a50000u + 0x1111u * r + 7;
-        if (r == CMD) want &= 7;
-        if (r == FLAGS) want &= 0x1f07;
-        ok &= NPU(r) == want;
-    }
+    for (unsigned twice = 0; twice < 2; twice++)                    /* (a read changes nothing) */
+        for (unsigned r = CMD; r <= BBASE; r++) {
+            uint32_t want = 0xa5a50000u + 0x1111u * r + 7;
+            if (r == CMD) want &= 7;
+            if (r == FLAGS) want &= 0x1f07;
+            ok &= NPU(r) == want;
+        }
     ok &= NPU(14) == 0 && NPU(15) == 0 && NPU(CTRL) == 0;
     check(ok, "registers read as written, nothing starts by itself");
 
@@ -103,8 +106,12 @@ int main(void) {
     for (unsigned i = 0; i < 16; i++) words[i] = 0;
     ok &= wait() == 2;
     check(ok && same(src, back, AWORDS), "2048 words to the engine and back beside the processor's own work");
+    {
+        uint32_t c1 = NPU(CYCLES), c2 = NPU(CYCLES);                /* counted, and not cleared by a read */
+        ok = c1 != 0 && c1 == c2;
+    }
     NPU(CYCLES) = 0;
-    check(NPU(CYCLES) == 0 && run(LOAD_A, src, 0, 0) == 2 && NPU(CYCLES) == 0, "a copy of nothing is done at once");
+    check(ok && NPU(CYCLES) == 0 && run(LOAD_A, src, 0, 0) == 2 && NPU(CYCLES) == 0, "a copy of nothing is done at once");
 
     /* 3. What the engine wrote is what the processor reads next, whatever
      * it read or wrote there before. */
@@ -136,6 +143,12 @@ int main(void) {
         ok &= got == src[0] && run(STORE_A, w + 1, 4, 1) == 2;
         __asm__ volatile("sc.w %0, %2, (%1)" : "=&r"(sc) : "r"(w), "r"(333));
         ok &= sc == 0 && w[0] == 333 && w[1] == src[1];
+        /* The engine's read of the word is not a write of it. */
+        __asm__ volatile("lr.w %0, (%1)" : "=&r"(got) : "r"(w));
+        ok &= got == 333 && run(LOAD_A, w, 4096, 1) == 2;
+        __asm__ volatile("sc.w %0, %2, (%1)" : "=&r"(sc) : "r"(w), "r"(444));
+        ok &= sc == 0 && w[0] == 444;
+        ok &= run(LOAD_A, src, 0, AWORDS) == 2;                     /* A as it was */
     }
     check(ok, "the engine's write ends a reservation of that word and of no other");
 
@@ -143,6 +156,17 @@ int main(void) {
     ok = run(LOAD_A, (void *)0x10000000u, 0, 4) == 6;               /* the UART is not memory to the engine */
     ok &= run(STORE_A, (void *)0x20000000u, 0, 4) == 6;             /* nor are the pixels */
     ok &= run(STORE_O, (void *)(RAM_BASE - 4), 0, 1) == 6;
+    {
+        /* ... and such a write lands nowhere: not in the word of RAM that
+         * has the same low address bits either. The engine itself reads
+         * that word back (the processor's own read of it could be its
+         * cache's, which is not told of a write outside RAM). */
+        uint32_t *t = back + 200;
+        for (unsigned i = 0; i < 4; i++) t[i] = 0x7e570000u + i;
+        ok &= run(STORE_A, (void *)((uint32_t)t - RAM_BASE + 0x40000000u), 0, 4) == 6;
+        ok &= run(LOAD_A, t, 4096, 4) == 2 && run(STORE_A, back + 300, 4096, 4) == 2;
+        for (unsigned i = 0; i < 4; i++) ok &= back[300 + i] == 0x7e570000u + i && t[i] == 0x7e570000u + i;
+    }
     ok &= run(LOAD_A, back, 0, AWORDS) == 2;                        /* and the next command is whole */
     ok &= run(LOAD_A, src, 0, AWORDS) == 2;
     check(ok, "addresses outside RAM are the engine's bus error");
@@ -178,6 +202,15 @@ int main(void) {
     GPU_CTRL = 1;
     start(LOAD_A, src, 0, AWORDS);
     ok = wait() == 2;
+    /* (That list begins by filling the screen, which takes the GPU longer
+     * than the engine's copy and reads no memory: its reads of the picture
+     * came after the engine was done. This one only copies the picture, to
+     * another place, so the GPU reads RAM while the engine writes it.) */
+    gpu_blit(&list2, (uint32_t)pic, 80, 40, 64, 64, -1);
+    gpu_end(&list2);
+    while (GPU_CTRL & 1) { }
+    uint32_t drew = GPU_COUNT;
+    GPU_LIST = (uint32_t)words2;
     GPU_CTRL = 1;                                                   /* the picture again, */
     start(STORE_A, back, 0, AWORDS);                                /* beside the engine's writes */
     ok &= wait() == 2;
@@ -186,11 +219,20 @@ int main(void) {
         uint32_t sum = 0, want = 0;
         for (unsigned y = 0; y < 64; y++)
             for (unsigned x = 0; x < 64; x++) {
+                sum = sum * 31 + VIDEO_PIXEL((40 + y) * 160 + 80 + x);
+                want = want * 31 + pic[y * 64 + x];
+            }
+        ok &= sum == want;
+    }
+    {
+        uint32_t sum = 0, want = 0;
+        for (unsigned y = 0; y < 64; y++)
+            for (unsigned x = 0; x < 64; x++) {
                 sum = sum * 31 + VIDEO_PIXEL((20 + y) * 160 + 10 + x);
                 want = want * 31 + pic[y * 64 + x];
             }
         ok &= sum == want && GPU_CTRL == 0 && VIDEO_PIXEL(0) == 0;
-        printf("the GPU drew %u pixels\n", (unsigned)GPU_COUNT);
+        printf("the GPU drew %u pixels, then %u\n", (unsigned)drew, (unsigned)GPU_COUNT);
     }
     check(ok && same(src, back, AWORDS), "the GPU's picture and the engine's copies at once");
 

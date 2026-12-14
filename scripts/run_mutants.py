@@ -28,7 +28,8 @@ SoC. A mutant whose name starts with socgpu_ is in how the GPU sits in the
 SoC and is tried on `make gpu-soc-test` alone (the GPU by itself has its own
 mutants: tests/gpu_mutants.txt, `make gpu-mutants`), and one whose name starts
 with socnpu_ is in how the neural engine sits there and is tried on `make
-npu-soc-test` alone, with --ooo on the out-of-order core. Prints which caught it. Exits
+q-npu-soc` alone (npu-soc-test without its last, long command), with --ooo
+on the out-of-order core. Prints which caught it. Exits
 non-zero if a mutant survives them all,
 or if a mutant no longer applies (the RTL changed; update tests/mutants.txt).
 rtl/ itself is never modified.
@@ -117,6 +118,11 @@ def main():
     a = ap.parse_args()
     listed = (parse(ROOT / "tests/ooo_mutants.txt", "rtl_ooo/rv32_core.v") if a.ooo
               else parse(ROOT / "tests/mutants.txt"))
+    if a.ooo:
+        # How the neural engine sits in the SoC is the same text for either
+        # core (soc/rv32_soc.v), and what it must do for this core's caches
+        # only this core shows: those mutants of the pipeline's list too.
+        listed += [m for m in parse(ROOT / "tests/mutants.txt") if m["name"].startswith("socnpu_")]
     mutants = [m for m in listed if a.only in m["name"] and re.search(a.match, m["name"])]
     if a.sooner:
         mutants.sort(key=lambda m: not re.search(a.sooner, m["name"]))  # stable: file order within each half
@@ -211,7 +217,7 @@ def main():
         if m["name"].startswith("socnpu_"):
             # How the neural engine sits in the SoC (roadmap X14): only
             # this check has an engine at work, on either core.
-            checks = [("npusoc", "npu-soc-test")]
+            checks = [("npusoc", "q-npu-soc")]
         if a.os:
             checks = [("os", "os-verilator")]
         if a.lua:

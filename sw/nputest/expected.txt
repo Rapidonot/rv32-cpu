@@ -8,7 +8,7 @@ ok   the engine's write ends a reservation of that word and of no other
 ok   addresses outside RAM are the engine's bus error
 ok   a copy over the end of RAM stops there
 ok   unknown commands end with the error bit
-the GPU drew 23296 pixels
+the GPU drew 23296 pixels, then 4096
 ok   the GPU's picture and the engine's copies at once
 0 failed
 [exit 0]
