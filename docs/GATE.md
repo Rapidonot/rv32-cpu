@@ -32,12 +32,13 @@ not the Makefile's lists.
 | `q-formal` | the 5 consistency checks and 12 of the 62 instruction checks, each with its proof of not being empty | the other 50 instructions |
 | `q-gpu` | `gpu-test`, `gpu-soc-test` whole | nothing |
 | `npu-test` | whole (the neural engine, merged 2026-12-14) | nothing |
+| `q-npu-soc` (and in `q-ooo-soc`: the same on the out-of-order core) | the engine in the SoC (X14): `sw/nputest` on the model and on both simulators, the demo on the model and on Verilator | the demo on Icarus Verilog (`npu-soc-test`) |
 | `q-os` | the kernel's tests on the model and the RTL, the short session on both simulators, the filesystem's tests with 6 power cuts restarted and 12 checked on the host (`Q_FS_CUTS`, `Q_FS_QUICK_CUTS`; the long gate: 24 and 40) and the shell sessions on the model, one shell session and two picture sessions on the RTL | the other power cuts on the model, the filesystem and the other sessions on the RTL, the other picture sessions, Lua |
 | `q-web` | `web-test` whole | Linux's boots (`linux-boot`) |
 | `q-cc` | rcc's own tests and its bootstrap | the operating system's sessions with rcc's programs, on the model and on the RTL (`cc-rtl`) |
 | `q-mp` | 1 and 2 pipelines: `tests/mp` and 10 random programs (a few on Icarus Verilog), the bare program on the SoC, the kernel's tests and the short session on 2 processors on the model and the RTL, the parallel workload on 1 and 2 (at least 1.8 times as fast) | 4 cores everywhere, the other random programs, the shell's sessions on several processors |
 | `q-ooo-builds` | four of the out-of-order core's nine other builds (`ooo-small`, `ooo-late`, `ooo-memlat`, `ooo-l2`), with 40 random programs | `ooo-rob64`, `ooo-mulp`, `ooo-nomdp`, `ooo-noload2`, `ooo-nost2`, `ooo-smode-memlat`, the other seeds |
-| `q-ooo-soc` | the out-of-order core in the SoC: the programs as `q-soc`, the benchmarks' budgets on the core as it is and at 30 cycles behind the second level, the kernel's tests and the short session | the budgets of the other five builds, the shell's sessions and the pictures on it (`ooo-os`) |
+| `q-ooo-soc` | the out-of-order core in the SoC: the programs as `q-soc`, the benchmarks' budgets on the core as it is and at 30 cycles behind the second level, the kernel's tests and the short session, `q-npu-soc` | the budgets of the other five builds, the shell's sessions and the pictures on it (`ooo-os`) |
 | `q-ooo-mp` | 2 out-of-order cores: `tests/mp` and 10 random programs, the bare program on the SoC, the kernel's tests and short session, 20 random programs with a memory after four cycles | 4 cores, the other random programs |
 
 **The injected bugs, by class** (which gate must catch them; the lists

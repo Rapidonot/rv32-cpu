@@ -1,7 +1,7 @@
 # Programs for the Tang Nano 9K designs of steps 4 and 5: raw binaries linked at
 # 0x80000000 for 32 KiB of RAM, to be sent with scripts/upload.py PORT --bin FILE.
 # Written by scripts/january.py collect.
-# Built from commit 939c7d8762fb88ef6456ad003eb7d8975b30c38e
+# Built from commit 1d17fbb899ed5e2cc3a4e9de66516185ce5214e6
 # Compiler: riscv64-unknown-elf-gcc (13.2.0-11ubuntu1+12) 13.2.0
 #
 # sha256  file  bytes  what
