@@ -36,7 +36,15 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   stopped with it by the tool's two-hour limit on a background command
   (mine, my mistake: the flow should have been detached). Next run: DRC
   detached, alone.
-- **LVS_RESULT**
+- **X6, LVS: established — the netlists match.** On this layout (the deck's
+  extraction 1,220 s, the Python preparation seconds, Netgen 1,056 s):
+  every one of the 133 cells matched, the top's instance counts equal for
+  every cell, "Result: Circuits match uniquely", cell pin lists
+  equivalent, no "(no matching pin)"; `scripts/chip_lvs.py --comparer
+  netgen` printed "LVS: netlists match" (build/chip2_layout/lvs/, not
+  committed: build output). As before, what is compared is every
+  transistor and diode, its size and every connection; that the wells
+  and substrate are tied to the supplies is not (docs/CHIP.md).
 - **The out-of-order core's untried injected bugs** (`run_mutants.py --ooo
   --first --beside -j 1`, a worktree of b811bf9; the 75 names: the 104 of
   the thirty-ninth run's list less the fortieth's 14 and the thirteenth
@@ -59,9 +67,13 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   (`gf180mcu_fd_io`: LEF, Liberty at the 5 V corners, Verilog, GDS, CDL,
   SPICE), all present in the package already approved; for X7. Committed
   untried (the layout was reading the PDK); the default is unchanged.
-- **Next:** DRC on this layout (detached); if LVS matched, X6's Done-when
-  is met but for DRC: then the gate on the branch and the merge. Then X7
-  with the pad ring.
+- **Next:** DRC on this layout (detached, alone; on a new machine the
+  layout must be rebuilt first, about 1 h 10 min). X6's Done-when then
+  lacks nothing else (timing met at every corner at 13.89 MHz, the routed
+  netlist's test, LVS, the labelled picture): close it, run the gate on
+  the branch and merge. Then X7 with the pad ring. 51 of the untried bugs
+  remain for the owner's hour.
+- **Blocked:** nothing.
 
 ## 2026-12-14, thirteenth backup run (17:44 UTC): X6 nearer (timing met at 13.89 MHz, Netgen as a second LVS comparer); LVS's slow step found; 16 of the out-of-order core's 90 untried bugs judged, one survives
 

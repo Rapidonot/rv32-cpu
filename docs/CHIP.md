@@ -519,7 +519,12 @@ in a comparison. So the earlier runs' "comparison that did not finish" was
 very likely this step. Skipping the purge for Netgen was tried and is
 wrong: Netgen then does not match even the self-test's clean block, so it
 was taken back. *Fourteenth backup run:* the preparation is now done on
-the SPICE text in Python (`scripts/lvs_prepare.py`, above), not in KLayout.
+the SPICE text in Python (`scripts/lvs_prepare.py`, above), not in KLayout. On a
+fresh layout of the same netlist (router clean, the same timing) the
+deck's extraction took 1,220 s, the preparation seconds and Netgen 1,056
+s: **LVS matches** (every cell, then the top: "Circuits match uniquely",
+pin lists equivalent). Design rules on this layout: not yet run to the
+end (stopped after 48 minutes with the run).
 
 ### Layout figures (2026-12-11, `scripts/chip_layout.py --chip chip2 run`, built for 20 MHz)
 

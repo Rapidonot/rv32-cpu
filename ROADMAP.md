@@ -1189,6 +1189,10 @@ what it needs changed there goes in `REQUESTS.md`.
   LVS comparer, tested in `make chip-layout-selftest`. LVS still not
   established: the slow step is KLayout's `purge_nets()` in the netlists'
   preparation, not the comparison (docs/CHIP.md).
+  *Fourteenth backup run (2026-12-14):* the preparation moved into Python
+  (`scripts/lvs_prepare.py`, with tests of its own); laid out again,
+  **LVS matches** (Netgen, 1,056 s). Left: DRC on this layout, then the
+  gate and the merge.
 - [ ] **X7 - A chip ready to be made.** Take the X6 chip (or X3's, if X6
   could not be finished) to what an open shuttle for GF180 would accept:
   an I/O ring with the PDK's pad cells, the antenna, fan-out and load
