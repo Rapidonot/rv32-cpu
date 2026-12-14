@@ -1012,8 +1012,8 @@
 
 == npu_stops_at_nothing: a list goes on after a command that failed
 @os/kernel/npu.c
--            if (dma(p, page, &c) < 0) { r = -1; break; }
-+            if (dma(p, page, &c) < 0) { r = -1; }
+-            if (dma(p, page, &c, &cost) < 0) { r = -1; break; }
++            if (dma(p, page, &c, &cost) < 0) { r = -1; }
 
 # The GPU's driver (G1; fourteenth run): os/kernel/gpu.c, judged by the
 # session os/tests/gfx/gpu (os/bin/gputest.c) and, for a machine without
