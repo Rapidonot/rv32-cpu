@@ -1261,11 +1261,13 @@ chip2: ref
 # The layout flow's self-test (in the gate, about 2 minutes): asic/selftest.v,
 # a small block, through the same synthesis steps, asic/layout.tcl, the GDS,
 # the design-rule check and LVS, which must pass; then faults put into the
-# GDS and the schematic, which they must catch (scripts/chip_selftest.py).
+# GDS and the schematic, which they must catch (scripts/chip_selftest.py);
+# and the Netgen netlists' preparation on small netlists (scripts/lvs_prepare_test.py).
 chip-layout-selftest:
 	python3 scripts/chip_pdk.py --signoff
 	python3 scripts/chip_tools.py
 	python3 scripts/chip_selftest.py
+	python3 scripts/lvs_prepare_test.py
 
 # The chip's layout (roadmap X3, docs/CHIP.md): OpenROAD from conda
 # (scripts/chip_tools.py) on the netlist of `make chip`; then the GDS, the

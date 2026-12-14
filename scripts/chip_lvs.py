@@ -160,7 +160,7 @@ def main():
     ap.add_argument("--comparer", choices=("klayout", "netgen"), default="klayout",
                     help="what compares the two netlists once the deck has extracted the layout's: "
                          "KLayout's comparer (asic/lvs_compare.py) or Netgen (apt's netgen-lvs) on the "
-                         "same netlists as asic/lvs_compare.py prepares them")
+                         "netlists prepared as asic/lvs_compare.py prepares them, by scripts/lvs_prepare.py")
     ap.add_argument("--reuse-extraction", action="store_true",
                     help="do not run the deck again: use the extracted netlist and schematic already in --out")
     ap.add_argument("--netgen-selftest", action="store_true",
@@ -292,7 +292,7 @@ NETGEN_SETUP = """# Written by scripts/chip_lvs.py. A transistor's source and dr
 # own tolerance is exact on a 0.5 nm grid; this only absorbs rounding in
 # the SPICE text). Areas and perimeters of the diffusion are not compared
 # (the CDL has none). Parallel devices were combined before the netlists
-# were written (asic/lvs_compare.py), so none are combined here.
+# were written (scripts/lvs_prepare.py), so none are combined here.
 foreach dev [list {devs}] {{
     foreach c [list 1 2] {{
         catch {{permute "-circuit$c $dev" drain source}}
@@ -322,13 +322,16 @@ def netgen_run(lay, sch, top, setup, report):
 
 
 def netgen_compare(extracted, sch, top, sub, nd):
-    """Netgen on the two netlists as asic/lvs_compare.py prepares them (written
+    """Netgen on the two netlists as scripts/lvs_prepare.py prepares them (written
     into nd). Returns (matched, summary lines, seconds, the files and top name)."""
     import time
     nd.mkdir(parents=True, exist_ok=True)
-    r = subprocess.run(["klayout", "-b", "-r", str(Path(__file__).resolve().parent.parent / "asic/lvs_compare.py"),
-                        "-rd", f"layout={extracted}", "-rd", f"schematic={sch}", "-rd", f"top={top}",
-                        "-rd", f"sub={sub}", "-rd", f"dump={nd}"], capture_output=True, text=True)
+    # Prepared in Python (scripts/lvs_prepare.py): asic/lvs_compare.py's
+    # preparation in KLayout did not finish on the second chip (its
+    # purge_nets() ran for more than 40 minutes).
+    r = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "lvs_prepare.py"),
+                        str(extracted), str(sch), top, str(nd)], capture_output=True, text=True)
+    print(r.stdout, end="")
     if r.returncode != 0:
         print(r.stdout[-2000:], r.stderr[-2000:])
         sys.exit("LVS: could not prepare the netlists for Netgen")
@@ -345,7 +348,7 @@ def netgen_compare(extracted, sch, top, sub, nd):
 
 
 def netgen(a, out, extracted, sch, top):
-    """The comparison by Netgen, on the netlists as asic/lvs_compare.py prepares them."""
+    """The comparison by Netgen, on the netlists as scripts/lvs_prepare.py prepares them."""
     nd = out / "netgen"
     ok, final, took, (lay, schn, top, setup) = netgen_compare(extracted, sch, top, a.sub, nd)
     (out / "compare.log").write_text("\n".join(final) + f"\nlvs_compare: Netgen, {took:.0f} s: "
