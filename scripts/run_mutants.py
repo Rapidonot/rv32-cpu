@@ -26,7 +26,9 @@ A mutant of a file under soc/ is tried on those last two and on the video
 device's test (`make video-test`) only: the other checks do not contain the
 SoC. A mutant whose name starts with socgpu_ is in how the GPU sits in the
 SoC and is tried on `make gpu-soc-test` alone (the GPU by itself has its own
-mutants: tests/gpu_mutants.txt, `make gpu-mutants`). Prints which caught it. Exits
+mutants: tests/gpu_mutants.txt, `make gpu-mutants`), and one whose name starts
+with socnpu_ is in how the neural engine sits there and is tried on `make
+npu-soc-test` alone, with --ooo on the out-of-order core. Prints which caught it. Exits
 non-zero if a mutant survives them all,
 or if a mutant no longer applies (the RTL changed; update tests/mutants.txt).
 rtl/ itself is never modified.
@@ -206,6 +208,10 @@ def main():
                 # ... and with a memory that takes its time: only then are
                 # several fetches under way together (Makefile).
                 checks = [("smode", "smode-verilator"), ("smode-memlat", "ooo-smode-memlat")]
+        if m["name"].startswith("socnpu_"):
+            # How the neural engine sits in the SoC (roadmap X14): only
+            # this check has an engine at work, on either core.
+            checks = [("npusoc", "npu-soc-test")]
         if a.os:
             checks = [("os", "os-verilator")]
         if a.lua:
@@ -252,7 +258,9 @@ def main():
     mp_only = not a.ooo and bool(mutants) and all(m["name"].startswith("mp_") for m in mutants)
     # (And for the out-of-order core's xmp_ mutants: several of that core.)
     xmp_only = a.ooo and bool(mutants) and all(m["name"].startswith("xmp_") for m in mutants)
-    base_m = {"name": "socgpu_" + BASELINE if gpu_only else "mp_" + BASELINE if mp_only else
+    npu_only = bool(mutants) and all(m["name"].startswith("socnpu_") for m in mutants)
+    base_m = {"name": "socnpu_" + BASELINE if npu_only else
+                      "socgpu_" + BASELINE if gpu_only else "mp_" + BASELINE if mp_only else
                       "xmp_" + BASELINE if xmp_only else BASELINE,
               "desc": "the RTL as it is",
               "file": "rtl_ooo/rv32_core.v" if a.ooo else "rtl/rv32_core.v"}

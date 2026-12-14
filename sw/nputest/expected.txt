@@ -1,0 +1,14 @@
+nputest: the neural engine in the SoC
+grid 8, memories of 2^10, 2^11 and 2^6 words
+ok   registers read as written, nothing starts by itself
+ok   2048 words to the engine and back beside the processor's own work
+ok   a copy of nothing is done at once
+ok   the processor reads what the engine wrote
+ok   the engine's write ends a reservation of that word and of no other
+ok   addresses outside RAM are the engine's bus error
+ok   a copy over the end of RAM stops there
+ok   unknown commands end with the error bit
+the GPU drew 23296 pixels
+ok   the GPU's picture and the engine's copies at once
+0 failed
+[exit 0]

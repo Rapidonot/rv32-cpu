@@ -368,24 +368,23 @@ module rv32_soc #(
     reg         n_ready, n_err;
     wire [29:0] n_word   = n_addr[31:2] - RAM_BASE[31:2];
     wire        n_in_ram = n_word < RAM_WORDS;
- `undef SOC_RAM_B_EN
- `undef SOC_RAM_B_ADDR
- `undef SOC_RAM_B_WSTRB
  `ifdef SOC_GPU
     wire        n_gnt    = n_valid && !n_ready && !d_fire && !g_gnt;
-  `define SOC_RAM_B_EN    ((d_fire && d_in_ram) || (g_gnt && g_in_ram) || (n_gnt && n_in_ram))
-  `define SOC_RAM_B_ADDR  (g_gnt ? g_word[RAM_AW-1:0] : n_gnt ? n_word[RAM_AW-1:0] : d_word[RAM_AW-1:0])
-  `define SOC_RAM_B_WSTRB (g_gnt ? 4'b0000 : n_gnt ? {4{n_we}} : dbus_req_wstrb)
  `else
     wire        n_gnt    = n_valid && !n_ready && !d_fire;
-  `define SOC_RAM_B_EN    ((d_fire && d_in_ram) || (n_gnt && n_in_ram))
-  `define SOC_RAM_B_ADDR  (n_gnt ? n_word[RAM_AW-1:0] : d_word[RAM_AW-1:0])
-  `define SOC_RAM_B_WSTRB (n_gnt ? {4{n_we}} : dbus_req_wstrb)
  `endif
- `define SOC_RAM_B_WDATA (n_gnt ? n_wdata : dbus_req_wdata)
+    // The RAM's data port is the engine's when it is granted, and else
+    // whose it was without the engine.
+ `define SOC_RAM_B_EN2    ((`SOC_RAM_B_EN) || (n_gnt && n_in_ram))
+ `define SOC_RAM_B_ADDR2  (n_gnt ? n_word[RAM_AW-1:0] : `SOC_RAM_B_ADDR)
+ `define SOC_RAM_B_WSTRB2 (n_gnt ? {4{n_we}} : `SOC_RAM_B_WSTRB)
+ `define SOC_RAM_B_WDATA  (n_gnt ? n_wdata : dbus_req_wdata)
     assign      n_wr     = n_gnt && n_we && n_in_ram;
 `else
- `define SOC_RAM_B_WDATA dbus_req_wdata
+ `define SOC_RAM_B_EN2    `SOC_RAM_B_EN
+ `define SOC_RAM_B_ADDR2  `SOC_RAM_B_ADDR
+ `define SOC_RAM_B_WSTRB2 `SOC_RAM_B_WSTRB
+ `define SOC_RAM_B_WDATA  dbus_req_wdata
 `endif
 
     // -------------------------------------------------------------- devices
@@ -399,9 +398,9 @@ module rv32_soc #(
                 .clk     (clk),
                 .a_addr  ({ix_word, i_word[RAM_AW-1:0]}),
                 .a_rdata ({ix_rsp_rdata, ibus_ram_rdata}),
-                .b_en    (`SOC_RAM_B_EN),
-                .b_addr  (`SOC_RAM_B_ADDR),
-                .b_wstrb (`SOC_RAM_B_WSTRB),
+                .b_en    (`SOC_RAM_B_EN2),
+                .b_addr  (`SOC_RAM_B_ADDR2),
+                .b_wstrb (`SOC_RAM_B_WSTRB2),
                 .b_wdata (`SOC_RAM_B_WDATA),
                 .b_rdata (dbus_ram_rdata)
             );
@@ -412,9 +411,9 @@ module rv32_soc #(
                 .clk     (clk),
                 .a_addr  (i_word[RAM_AW-1:0]),
                 .a_rdata (ibus_ram_rdata),
-                .b_en    (`SOC_RAM_B_EN),
-                .b_addr  (`SOC_RAM_B_ADDR),
-                .b_wstrb (`SOC_RAM_B_WSTRB),
+                .b_en    (`SOC_RAM_B_EN2),
+                .b_addr  (`SOC_RAM_B_ADDR2),
+                .b_wstrb (`SOC_RAM_B_WSTRB2),
                 .b_wdata (`SOC_RAM_B_WDATA),
                 .b_rdata (dbus_ram_rdata)
             );
@@ -423,9 +422,9 @@ module rv32_soc #(
                 .clk     (clk),
                 .a_addr  (i_word[RAM_AW-1:0]),
                 .a_rdata (ibus_ram_rdata),
-                .b_en    (`SOC_RAM_B_EN),
-                .b_addr  (`SOC_RAM_B_ADDR),
-                .b_wstrb (`SOC_RAM_B_WSTRB),
+                .b_en    (`SOC_RAM_B_EN2),
+                .b_addr  (`SOC_RAM_B_ADDR2),
+                .b_wstrb (`SOC_RAM_B_WSTRB2),
                 .b_wdata (`SOC_RAM_B_WDATA),
                 .b_rdata (dbus_ram_rdata)
             );
@@ -434,9 +433,9 @@ module rv32_soc #(
                 .clk     (clk),
                 .a_addr  (i_word[RAM_AW-1:0]),
                 .a_rdata (ibus_ram_rdata),
-                .b_en    (`SOC_RAM_B_EN),
-                .b_addr  (`SOC_RAM_B_ADDR),
-                .b_wstrb (`SOC_RAM_B_WSTRB),
+                .b_en    (`SOC_RAM_B_EN2),
+                .b_addr  (`SOC_RAM_B_ADDR2),
+                .b_wstrb (`SOC_RAM_B_WSTRB2),
                 .b_wdata (`SOC_RAM_B_WDATA),
                 .b_rdata (dbus_ram_rdata)
             );
@@ -673,4 +672,7 @@ endmodule
 `undef SOC_RAM_B_ADDR
 `undef SOC_RAM_B_WSTRB
 `undef SOC_RAM_B_WDATA
+`undef SOC_RAM_B_EN2
+`undef SOC_RAM_B_ADDR2
+`undef SOC_RAM_B_WSTRB2
 `default_nettype wire

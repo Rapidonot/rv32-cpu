@@ -373,11 +373,16 @@ npu-test:
 	python3 scripts/npu_test.py --mutants
 	python3 scripts/npu_demo.py --sim verilator
 
-# The engine in the SoC (roadmap X14): the demo on the simulation SoC on
-# both simulators and on the reference model, whose device is written
-# from docs/NPU.md. With OOO=1 the out-of-order core reads what the engine
+# The engine in the SoC (roadmap X14): sw/nputest (its registers, its
+# copies beside the processor and the GPU, its bus errors, its writes
+# against the processor's reads and reservations) and the demo, on the
+# simulation SoC on both simulators and on the reference model, whose
+# device is written from docs/NPU.md. With OOO=1 the out-of-order core reads what the engine
 # wrote to RAM past its caches.
 npu-soc-test: ref sim-soc sim-soc-iverilog
+	python3 scripts/run_soc.py nputest --march rv32imac --sim ref
+	python3 scripts/run_soc.py nputest --march rv32imac --sim verilator
+	python3 scripts/run_soc.py nputest --march rv32imac --sim iverilog
 	python3 scripts/npu_demo.py --on ref
 	python3 scripts/npu_demo.py --on soc --sim verilator
 	python3 scripts/npu_demo.py --on soc --sim iverilog
