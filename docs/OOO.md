@@ -1846,9 +1846,10 @@ replaces. Everything else in the CSR file remains the pipeline's.
 ## Several of this core
 
 *(Roadmap X9, begun in the forty-second run, 2026-12-14, on the branch
-`claude/wip-ooo-mp`. The state of it is at the end of this section;
-none of it has been through `make check` yet: the forty-third run's
-gate on the branch did not end inside the run.)*
+`claude/wip-ooo-mp`. The state of it is at the end of this section.
+Through the forty-third run none of it had been through `make check`;
+the forty-fourth run put the branch through the gate, and `PROGRESS.md`
+(forty-fourth run) says how that ended and whether it was merged.)*
 
 Two or four of these cores on the shared data bus of `rtl_mp/mp_bus.v`
 (docs/MP.md), as the pipelines are: one request accepted a cycle, a lock
@@ -1990,8 +1991,9 @@ three signals it reads inside each core to say which request is whose
 ### What has been run (forty-second run)
 
 All of it by hand on the branch `claude/wip-ooo-mp`, on Verilator unless
-said, beside the gate on `claude/dev`; **none of it has been through
-`make check` as a whole** (below).
+said, beside the gate on `claude/dev`; **in that run none of it went
+through `make check` as a whole** (below; the gate on it is the
+forty-fourth run's, `PROGRESS.md`).
 
 - **The programs and the random ones.** `make OOO=1 BUILD=build/ooo
   mp-verilator` (`scripts/run_mp.py --sim verilator --random 0:30
