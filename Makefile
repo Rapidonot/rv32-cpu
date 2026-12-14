@@ -176,7 +176,7 @@ $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 # about two hours as five pieces side by side (scripts/gate.sh --long). It
 # runs on claude/dev at least once a day and before a milestone's box is
 # ticked.
-CHECK_LONG := lint mutants-apply mp ooo isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test linux-boot board-demo chip chip-layout-selftest cc-test cc-rtl npu-test
+CHECK_LONG := lint mutants-apply mp ooo isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test linux-boot board-demo chip chip-layout-selftest cc-test cc-rtl npu-test npu-soc-test
 check-long: $(CHECK_LONG)
 	@echo "CHECK-LONG PASSED"
 
@@ -189,7 +189,7 @@ check-long: $(CHECK_LONG)
 # the quick gate where it runs a share (check-long: SEEDS, PSEEDS).
 QSEEDS  ?= 0:40
 QPSEEDS ?= 0:30
-CHECK_QUICK := lint mutants-apply isa-ref mp-ref q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-builds q-ooo-soc q-ooo-mp npu-test
+CHECK_QUICK := lint mutants-apply isa-ref mp-ref q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-builds q-ooo-soc q-ooo-mp npu-test npu-soc-test
 check: $(CHECK_QUICK)
 	@echo "CHECK PASSED"
 
@@ -326,11 +326,12 @@ q-ooo-builds:
 # benchmarks against their budgets on the core as it is, with the SoC's
 # memory and with memory after thirty cycles behind the second level (the
 # injected bugs that only cost cycles are caught by budgets); and the
-# operating system's kernel tests and short session. Left to check-long:
+# operating system's kernel tests and short session; and the neural
+# engine beside this core (npu-soc-test, whole). Left to check-long:
 # the budgets of the other five builds (ooo-bench), the sessions at the
 # shell and the pictures on this core (ooo-os).
 q-ooo-soc:
-	$(OOO_MAKE) q-soc-test q-ooo-bench os-verilator
+	$(OOO_MAKE) q-soc-test q-ooo-bench os-verilator npu-soc-test
 q-ooo-bench: sim-soc
 	python3 scripts/bench.py --config ooo --label "out-of-order core, multiplier of three cycles"
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/soc_l2 VEXTRA="-DOOO_MEM_LAT=29 -DOOO_L2=1" sim-soc
@@ -901,6 +902,7 @@ ooo:
 	$(OOO_MAKE) soc-test
 	$(OOO_MAKE) ooo-bench
 	$(OOO_MAKE) ooo-os
+	$(OOO_MAKE) npu-soc-test
 
 # Not in check (five minutes of yosys): how large the two cores are in
 # six-input LUTs and flip-flops, mapped the same way (scripts/synth_lut6.py

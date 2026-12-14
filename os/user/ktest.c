@@ -930,6 +930,16 @@ static int t_npu(void) {
     c[1].cmd = NPU_STORE_A; c[1].addr = KERNEL_DATA; c[1].len = 1;
     CHECK(npu(c, 2) == -1);
     CHECK(same(n_back, n_abuf, 8));
+    /* ... and nothing that comes after: a third command that would load
+     * other bytes over the same two words of A has not been carried out. */
+    memset(n_back, 0, 8);
+    c[2].cmd = NPU_LOAD_A; c[2].addr = (uint32_t)n_abuf + 64; c[2].len = 2; c[2].laddr = 8 * 100;
+    CHECK(!same(n_abuf + 64, n_abuf, 8));
+    CHECK(npu(c, 3) == -1);
+    CHECK(same(n_back, n_abuf, 8));
+    memset(n_back, 0, 8);
+    CHECK(npu(c, 1) == 1);
+    CHECK(same(n_back, n_abuf, 8));
     /* The longest product allowed ends; a list with two of them is more
      * than the kernel will wait for and stops before the second, and so
      * does one whose copies add up to too much. */

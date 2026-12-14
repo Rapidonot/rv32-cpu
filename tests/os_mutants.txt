@@ -943,17 +943,20 @@
 == npu_laddr_not_advanced: every page of a long copy goes to the same place in the engine
 @os/kernel/npu.c
 -        NPU_REG[R_LADDR] = c->laddr + per * done;
-+        NPU_REG[R_LADDR] = c->laddr;
++        NPU_REG[R_LADDR] = c->laddr + per * 0;
 
 == npu_load_first_page_again: every page of a long load is the caller's first
 @os/kernel/npu.c
 -        if (!store && copyin(p, page, c->addr + 4 * done, 4 * n) < 0) return -1;
 +        if (!store && copyin(p, page, c->addr, 4 * n) < 0) return -1;
 
-== npu_o_elements_as_bytes: a copy of 32-bit sums moves on four elements a word
-@os/kernel/npu.c
--    uint32_t per = c->cmd == NPU_LOAD_O || c->cmd == NPU_STORE_O ? 1 : 4;
-+    uint32_t per = 4;
+# Not in this list (forty-seventh run): "a copy of 32-bit sums moves on four
+# elements a word" (`per` always 4 in dma). It was listed, run and survived,
+# and no test can catch it with this engine: `per` matters only from a
+# copy's second page on, a page is 1024 words, the engine's O memory has
+# 512 elements and its indices wrap (docs/NPU.md), so 1024 and 4096
+# elements further on are the same element. The line stays as it is: it is
+# what an engine with a larger O memory would need.
 
 == npu_store_failure_ignored: a store to memory that is not the caller's is reported done
 @os/kernel/npu.c
