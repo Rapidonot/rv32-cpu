@@ -148,7 +148,12 @@ int main(void) {
     check(ok, "addresses outside RAM are the engine's bus error");
     {
         /* A copy that runs off the end of RAM did what came before the end. */
-        uint32_t *end = (uint32_t *)(RAM_END - 8), e0 = end[0], e1 = end[1];
+        /* The last two words of RAM are where main saved registers it
+         * will never take back (it leaves through exit); one of them was
+         * never written before, which a simulator with unknown values
+         * shows. They are given values here. */
+        uint32_t *end = (uint32_t *)(RAM_END - 8), e0 = 0x600df00du, e1 = 0x0badcafeu;
+        end[0] = e0; end[1] = e1;
         ok = run(LOAD_A, end, 800, 4) == 6;
         ok &= run(STORE_A, back, 800, 4) == 2;
         ok &= back[0] == e0 && back[1] == e1 && back[2] == src[202] && back[3] == src[203];
