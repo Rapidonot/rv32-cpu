@@ -134,11 +134,11 @@ was started again from `chip` at 18:13 (the script now tries four times).
 
 `scripts/gate.sh` on commit `7760769` (forty-fifth run, 18:31:16 UTC;
 piece 3 had started at 18:29:30 at the lowest priority beside the long
-gate's last target, so its first two minutes are not clean). **Pieces 1
-and 3 passed, after 27 min 31 s and 29 min 26 s. Pieces 2 and 4 had not
-ended when the run had to stop, 31 minutes in, with nothing failed in
-their logs**: piece 2 was in `q-cc` (with `q-mp` still to come), piece 4
-in `q-ooo-mp`. So the quick gate has not passed yet and is not merged.
+gate's last target, so its first two minutes are not clean). **Pieces 1,
+3 and 4 passed, after 27 min 31 s, 29 min 26 s and 31 min 37 s. Piece 2
+was in its last command (`q-mp`'s parallel workload) after 35 minutes
+when the run had to stop; nothing had failed in its log.** So the quick
+gate has not passed yet and is not merged.
 
 | piece | wall s | processor s | target |
 |---|---|---|---|
@@ -152,12 +152,13 @@ in `q-ooo-mp`. So the quick gate has not passed yet and is not merged.
 | 1 | 152 | 151 | `q-gpu` |
 | 2 | 1442 | 1129 | `q-os` |
 | 2 | 72 | 53 | `q-web` |
-| 2 | not ended | | `q-cc`, `q-mp` |
+| 2 | 370 | 366 | `q-cc` |
+| 2 | not ended (over 200) | | `q-mp` |
 | 3 | 887 | 940 | `q-ooo` |
 | 3 | 582 | 607 | `q-ooo-builds` |
 | 3 | 296 | 298 | `q-ooo-soc` |
 | 4 | 1264 | 1455 | `q-ooo-smode` |
-| 4 | not ended | | `q-ooo-mp` |
+| 4 | 632 | 726 | `q-ooo-mp` |
 
 To do before it is the gate: `q-os` is too long (24 minutes, most of it
 the filesystem's power cuts on the model: give `os_fs_test.py` fewer
