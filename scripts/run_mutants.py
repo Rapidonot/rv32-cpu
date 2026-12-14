@@ -199,7 +199,9 @@ def main():
             if m["name"].startswith("xmp_"):
                 # Several of this core on one bus (docs/OOO.md, "Several
                 # of this core"): a core that is alone has none of it.
-                checks = [("mp", "mp-verilator")]
+                # (Then with a memory that answers late: an answer that
+                # another core's write overtakes exists only there.)
+                checks = [("mp", "mp-verilator"), ("mplat", "ooo-mp-lat")]
             if m["name"].startswith("s_"):
                 # ... and with a memory that takes its time: only then are
                 # several fetches under way together (Makefile).
