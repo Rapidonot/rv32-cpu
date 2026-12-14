@@ -81,7 +81,16 @@ module ooo_dcache #(
     input  wire        w2_en,
     input  wire [29:0] w2_word,
     input  wire [3:0]  w2_strb,
-    input  wire [31:0] w2_data
+    input  wire [31:0] w2_data,
+    // Another core's write to this word was accepted by the shared bus
+    // (several cores: rtl_mp/mp_bus.v): whatever is here of it is not
+    // memory's word any more, and neither is what this cycle brings.
+    // (The place in the line is emptied whatever address the line has:
+    // at worst a word of another address is fetched again.)
+    input  wire        x_en,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  wire [29:0] x_word
+    /* verilator lint_on UNUSEDSIGNAL */
 );
     localparam NL = 1 << DC_BITS;
     localparam TW = 27 - DC_BITS;       // a tag: the rest of the word address
@@ -202,6 +211,9 @@ module ooo_dcache #(
                 dc_data[w2_word[DC_BITS+2:0]] <= w2_data;
                 dc_wv[w2_word[DC_BITS+2:0]]   <= 1'b1;
             end
+            // (Last: whatever the statements above put there.)
+            if (x_en)
+                dc_wv[x_word[DC_BITS+2:0]] <= 1'b0;
         end
     end
 endmodule

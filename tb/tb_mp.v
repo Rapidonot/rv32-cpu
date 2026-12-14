@@ -37,6 +37,39 @@
 //
 // The run ends when a store to tohost retires, on any hart: RESULT PASS,
 // or RESULT FAIL testnum=<n>; or with RESULT TIMEOUT.
+//
+// With -DTB_OOO the cores are out-of-order cores (rtl_ooo/rv32_core.v;
+// docs/OOO.md, "Several of this core"). They retire up to OOO_RETIRE_W
+// instructions a cycle (the trace gets a line for each, a hart's lines of
+// one cycle in program order), and the order of the lines is no longer
+// the order of the accesses: a store may retire into the core's store
+// buffer and be written later, a load retires with a value read long
+// before, and an instruction that uses the bus at the head of the reorder
+// buffer retires a varying number of cycles after its access. So this
+// testbench also writes the order itself (+order_out=<file>), for the
+// reference model with +tso=1 (ref/rv32_ref.c, "Store buffers"):
+//     <hart>      a step: an instruction, where it took effect
+//     <hart> s    a step: a store that retired into the store buffer
+//     <hart> w    the oldest store of that hart's buffer was written
+// and the interrupt log counts steps. Within a cycle: first the
+// instructions that retired in the cycle before, in the order of the
+// trace (an instruction that had its step earlier has none now); then, of
+// the cycle before, an access a core's second-level cache answered; then
+// the request the shared bus accepted: `w` if it is a store buffer's
+// write, a step if it is the first access of the instruction at the head
+// of that core's reorder buffer (a store written from there, LR, SC, a
+// load that could not be made early or is made again; for an AMO its
+// second access, the write), nothing
+// otherwise (a speculative read, a refill, a page-table walk). Why that
+// is the order in which things took effect: a load that retires with a
+// value read earlier would have been made again had another core's write
+// to its word been accepted in any cycle before the one it retires in
+// (the core's rule), so it read memory as it is when it retires, before
+// the write accepted in that same cycle; an instruction that reads or
+// writes at the head does so when the bus accepts its request.
+// When the store to tohost is written from the head of the buffer, its
+// step ends the model's run; the other harts' instructions that retire
+// between that access and the store's own retirement get no line.
 `default_nettype none
 
 module tb_mp (
@@ -66,6 +99,21 @@ module tb_mp (
     reg  [63:0]          mtime;
     wire [NHARTS-1:0]    mtip;
     wire [NHARTS-1:0]    d_changed;
+`ifdef TB_OOO
+`ifndef OOO_RETIRE_W
+`define OOO_RETIRE_W 4
+`endif
+    localparam XW = `OOO_RETIRE_W;
+    // The other instructions a core retires in a cycle (dut.wbx_*, slot
+    // s is the instruction s behind the first), and what its data bus's
+    // request is (inside the core: the bus cannot tell).
+    wire [XW*NHARTS-1:0]    x_valid, x_wen, x_ld, x_st;
+    wire [32*XW*NHARTS-1:0] x_pc, x_insn, x_npc, x_result, x_rs2v, x_addr, x_rdata;
+    wire [5*XW*NHARTS-1:0]  x_rd;
+    wire [4*XW*NHARTS-1:0]  x_mask;
+    wire [NHARTS-1:0]       r_sb;       // the first retires into the store buffer
+    wire [NHARTS-1:0]       f_any, f_sb, f_head, f_tohost;
+`endif
 
     genvar g;
     generate
@@ -147,6 +195,34 @@ module tb_mp (
                 .rvfi_mem_pword2 ()
             );
             /* verilator lint_on PINCONNECTEMPTY */
+`ifdef TB_OOO
+            assign x_valid[XW*g +: XW]        = core.wbx_valid & ~{{(XW-1){1'b0}}, 1'b1};
+            assign x_wen[XW*g +: XW]          = core.wbx_wen;
+            assign x_ld[XW*g +: XW]           = core.wbx_ld;
+            assign x_st[XW*g +: XW]           = core.wbx_st;
+            assign x_pc[32*XW*g +: 32*XW]     = core.wbx_pc;
+            assign x_insn[32*XW*g +: 32*XW]   = core.wbx_insn;
+            assign x_npc[32*XW*g +: 32*XW]    = core.wbx_npc;
+            assign x_result[32*XW*g +: 32*XW] = core.wbx_result;
+            assign x_rs2v[32*XW*g +: 32*XW]   = core.wbx_rs2v;
+            assign x_addr[32*XW*g +: 32*XW]   = core.wbx_addr;
+            assign x_rdata[32*XW*g +: 32*XW]  = core.wbx_rdata;
+            assign x_rd[5*XW*g +: 5*XW]       = core.wbx_rd;
+            assign x_mask[4*XW*g +: 4*XW]     = core.wbx_mask;
+            assign r_sb[g]     = core.wb_sb;
+            // A request of this core's was accepted in this cycle (by the
+            // bus or by the core's own second-level cache); it is a store
+            // buffer's write; it is the first request of the instruction
+            // at the head of the reorder buffer (also of the one that
+            // will be the head in the next cycle, whose write is sent a
+            // cycle early: p_req); it is the store that ends the run.
+            assign f_any[g]    = core.bus_fire;
+            assign f_sb[g]     = core.bus_fire && core.req_who == 3'd3;
+            // (An AMO takes effect with its write, its second request:
+            // until then the other cores' loads retire with the old word.)
+            assign f_head[g]   = core.hd_fire && (core.p_req ||
+                                                  (core.r_amo[core.head] ? core.hs == 2'd2 : core.hs == 2'd0));
+`endif
         end
     endgenerate
 
@@ -155,6 +231,15 @@ module tb_mp (
     reg [31:0]   tohost_addr, mix_seed, lfsr;
     reg [63:0]   max_cycles, cycles, lines;
     integer      trace_fd, irqlog_fd, i;
+`ifdef TB_OOO
+    reg [8191:0] order_file;
+    integer      order_fd;
+    reg [63:0]   steps;                 // steps written to the order
+    reg [NHARTS-1:0] e_any, e_sb, e_head, e_tohost, e_bus;  // the cycle before's f_*; e_bus: the shared bus's
+    reg [NHARTS-1:0] stepped;           // the instruction at the head has had its step
+    reg          closing;               // the store that ends the run has had its step ...
+    integer      closing_hart;          // ... on this hart
+`endif
     reg          done;
 
     initial begin
@@ -179,6 +264,21 @@ module tb_mp (
                 $finish;
             end
         end
+`ifdef TB_OOO
+        steps = 0;
+        e_any = 0; e_sb = 0; e_head = 0; e_tohost = 0; e_bus = 0;
+        stepped = 0;
+        closing = 0;
+        closing_hart = 0;
+        order_fd = 0;
+        if ($value$plusargs("order_out=%s", order_file)) begin
+            order_fd = $fopen(order_file, "w");
+            if (order_fd == 0) begin
+                $display("RESULT ERROR cannot open order file");
+                $finish;
+            end
+        end
+`endif
         irqlog_fd = 0;
         if ($value$plusargs("irqlog=%s", irqlog_file)) begin
             irqlog_fd = $fopen(irqlog_file, "w");
@@ -188,6 +288,15 @@ module tb_mp (
             end
         end
     end
+
+`ifdef TB_OOO
+    generate
+        for (g = 0; g < NHARTS; g = g + 1) begin : ends
+            assign f_tohost[g] = f_head[g] && c_req_wstrb[4*g +: 4] != 4'd0 &&
+                                 c_req_addr[32*g +: 32] == tohost_addr && c_req_wdata[32*g +: 32] != 32'd0;
+        end
+    endgenerate
+`endif
 
     // ------------------------------------------------------------ the bus
     // Which cores may be served in this cycle: all of them, or with +mix a
@@ -279,11 +388,24 @@ module tb_mp (
     reg [63:0]   n;             // lines written, with those of this cycle so far
     reg          stop;
     reg [31:0]   t_cause, t_insn, t_wdata;
+`ifdef TB_OOO
+    integer      xs, xb, pass;
+    reg [63:0]   sn;            // steps written, with those of this cycle so far
+    reg [31:0]   x_wd;
+    reg [3:0]    x_m;
+    reg [NHARTS-1:0] stepped_n;
+    reg          closing_n;
+`endif
     always @(posedge clk) begin
         if (!rst && !done) begin
             cycles <= cycles + 1;
             n    = lines;
             stop = 1'b0;
+`ifdef TB_OOO
+            sn        = steps;
+            stepped_n = stepped;
+            closing_n = closing;
+`endif
             if (d_changed != {NHARTS{1'b0}}) begin
                 stop = 1'b1;
                 done <= 1'b1;
@@ -291,13 +413,33 @@ module tb_mp (
                 $finish;
             end
             for (h = 0; h < NHARTS; h = h + 1) begin
+`ifdef TB_OOO
+                if (r_valid[h] && !stop && !(closing && h != closing_hart)) begin
+`else
                 if (r_valid[h] && !stop) begin
+`endif
                     t_cause = r_cause[32*h +: 32];
                     t_insn  = (r_trap[h] && (t_cause == 32'd1 || t_cause == 32'd12 || t_cause[31])) ?
                               32'd0 : r_insn[32*h +: 32];
                     t_wdata = r_mem_wdata[32*h +: 32];
+`ifdef TB_OOO
+                    // Its step: now, unless it had it when the bus
+                    // accepted its request.
+                    if (stepped_n[h]) begin
+                        stepped_n[h] = 1'b0;
+                    end else begin
+                        if (irqlog_fd != 0 && r_trap[h] && t_cause[31])
+                            $fwrite(irqlog_fd, "T %0d\n", sn);
+                        if (order_fd != 0 && r_sb[h])
+                            $fwrite(order_fd, "%0d s\n", h);
+                        else if (order_fd != 0)
+                            $fwrite(order_fd, "%0d\n", h);
+                        sn = sn + 64'd1;
+                    end
+`else
                     if (irqlog_fd != 0 && r_trap[h] && t_cause[31])
                         $fwrite(irqlog_fd, "T %0d\n", n);
+`endif
                     if (trace_fd != 0)
                         $fwrite(trace_fd, "%0d %08x %08x %02x %08x %08x %x %x %08x %08x %08x %x %08x %08x %x %03x %08x\n",
                                 h, r_pc[32*h +: 32], t_insn, r_rd_addr[5*h +: 5], r_rd_wdata[32*h +: 32],
@@ -316,8 +458,72 @@ module tb_mp (
                             $display("RESULT FAIL testnum=%0d cycles=%0d lines=%0d", t_wdata >> 1, cycles, n);
                         $finish;
                     end
+`ifdef TB_OOO
+                    // The others that retired with it, in order. A store
+                    // among them went into the store buffer.
+                    for (xs = 1; xs < XW; xs = xs + 1) begin
+                        xb = XW * h + xs;
+                        if (x_valid[xb] && !stop) begin
+                            x_m  = x_mask[4*xb +: 4];
+                            x_wd = x_rs2v[32*xb +: 32] & {{8{x_m[3]}}, {8{x_m[2]}}, {8{x_m[1]}}, {8{x_m[0]}}};
+                            if (order_fd != 0 && x_st[xb])
+                                $fwrite(order_fd, "%0d s\n", h);
+                            else if (order_fd != 0)
+                                $fwrite(order_fd, "%0d\n", h);
+                            sn = sn + 64'd1;
+                            if (trace_fd != 0)
+                                $fwrite(trace_fd, "%0d %08x %08x %02x %08x %08x %x %x %08x %08x %08x %x %08x %08x %x %03x %08x\n",
+                                        h, x_pc[32*xb +: 32], x_insn[32*xb +: 32],
+                                        x_wen[xb] ? x_rd[5*xb +: 5] : 5'd0, x_wen[xb] ? x_result[32*xb +: 32] : 32'd0,
+                                        (x_ld[xb] || x_st[xb]) ? x_addr[32*xb +: 32] : 32'd0,
+                                        x_ld[xb] ? x_m : 4'd0, x_st[xb] ? x_m : 4'd0,
+                                        x_ld[xb] ? x_rdata[32*xb +: 32] : 32'd0, x_st[xb] ? x_wd : 32'd0,
+                                        x_npc[32*xb +: 32], 1'b0, 32'd0, 32'd0, 1'b0, 12'd0, 32'd0);
+                            n = n + 64'd1;
+                            if (x_st[xb] && x_addr[32*xb +: 32] == tohost_addr && x_wd != 32'd0) begin
+                                stop = 1'b1;
+                                done <= 1'b1;
+                                if (x_wd == 32'd1)
+                                    $display("RESULT PASS cycles=%0d lines=%0d", cycles, n);
+                                else
+                                    $display("RESULT FAIL testnum=%0d cycles=%0d lines=%0d", x_wd >> 1, cycles, n);
+                                $finish;
+                            end
+                        end
+                    end
+`endif
                 end
             end
+`ifdef TB_OOO
+            // What was accepted in the cycle before: first what a core's
+            // second-level cache answered (it saw memory as it was before
+            // the bus's request of that cycle), then the bus's own.
+            for (pass = 0; pass < 2; pass = pass + 1) begin
+                for (h = 0; h < NHARTS; h = h + 1) begin
+                    if (e_any[h] && e_bus[h] == (pass == 1) && !stop && !closing_n) begin
+                        if (e_sb[h]) begin
+                            if (order_fd != 0) $fwrite(order_fd, "%0d w\n", h);
+                        end else if (e_head[h]) begin
+                            if (order_fd != 0) $fwrite(order_fd, "%0d\n", h);
+                            sn = sn + 64'd1;
+                            stepped_n[h] = 1'b1;
+                            if (e_tohost[h]) begin
+                                closing_n     = 1'b1;
+                                closing_hart <= h;
+                            end
+                        end
+                    end
+                end
+            end
+            steps    <= sn;
+            stepped  <= stepped_n;
+            closing  <= closing_n;
+            e_any    <= f_any;
+            e_sb     <= f_sb;
+            e_head   <= f_head;
+            e_tohost <= f_tohost;
+            e_bus    <= c_req_valid & c_req_ready;
+`endif
             lines <= n;
             if (!stop && cycles >= max_cycles) begin
                 done <= 1'b1;

@@ -307,7 +307,9 @@ module rv32_core #(
     // addresses a with (a & SPEC_MASK) == SPEC_BASE. That must be memory:
     // reading it changes nothing.
     parameter [31:0] SPEC_BASE = 32'h8000_0000,
-    parameter [31:0] SPEC_MASK = 32'hf000_0000
+    parameter [31:0] SPEC_MASK = 32'hf000_0000,
+    // What mhartid reads: this core's number in a system of several.
+    parameter [31:0] HARTID = 32'd0
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -329,15 +331,21 @@ module rv32_core #(
     input  wire [31:0] dbus_rsp_rdata,
     output wire        dbus_req_ptw,
     // Several cores on one data bus: the pipeline's ports (rtl/rv32_core.v,
-    // docs/MP.md), here so that the same testbench and SoC take either
-    // core. This core is only ever alone: it asks for no lock and looks at
-    // no other core's stores.
+    // docs/MP.md; for this core docs/OOO.md, "Several of this core"). A
+    // core that is alone has mp_lock_grant tied to 1 and mp_snoop_valid
+    // to 0 and is then, cycle for cycle, the core it was.
+    //  - mp_lock_req: LR, SC or an AMO is at the head of the reorder
+    //    buffer; none of its bus requests is made before mp_lock_grant,
+    //    which then stays until mp_lock_req falls (when it retires).
+    //  - mp_snoop_valid: in this cycle the bus accepted another core's
+    //    write to the physical word mp_snoop_word. What this core holds
+    //    of that word is no longer memory's: the data cache's copy, a
+    //    read of it that is on its way, the value a load that has not
+    //    retired was given, and the reservation.
     output wire        mp_lock_req,
-    /* verilator lint_off UNUSEDSIGNAL */
     input  wire        mp_lock_grant,
     input  wire        mp_snoop_valid,
     input  wire [29:0] mp_snoop_word,
-    /* verilator lint_on UNUSEDSIGNAL */
 
     input  wire        irq_software,
     input  wire        irq_timer,
@@ -1478,7 +1486,6 @@ module rv32_core #(
     assign dbus_req_wdata = held ? held_wdata : sb_req ? sb_data[sb_h] : (own_req && hd_req) ? hd_req_wdata : 32'd0;
     assign dbus_req_wstrb = held ? held_wstrb : sb_req ? sb_strb[sb_h] : (own_req && hd_req) ? hd_req_wstrb : 4'd0;
     assign dbus_req_ptw   = dbus_req_valid && req_who == B_PTW;
-    assign mp_lock_req    = 1'b0;
     wire        bus_fire  = dq_valid && dq_ready;
     wire        hd_fire   = bus_fire && req_who == B_HEAD;
     wire        ptw_fire  = bus_fire && req_who == B_PTW;
@@ -1612,6 +1619,7 @@ module rv32_core #(
     reg         walk_pf, walk_af;
     reg         resv_valid;
     reg  [29:0] resv_word;
+    reg  [29:0] resv_pword;             // the physical word, for the other cores' stores
 
     wire        h_store  = r_store[head] || r_sc[head];
     wire        h_loadop = r_load[head] || r_lr[head];
@@ -1693,7 +1701,16 @@ module rv32_core #(
     // after another retire one a cycle. It cannot be interrupted any more
     // then, so it is not sent ahead while an interrupt is waiting.
     wire        c_ok;
-    wire        a_req    = h_cand && !irq_now && !h_mem_exc && !h_miss && !mmu_busy;
+    // LR, SC and the AMOs make their requests with the bus lock held
+    // (rtl_mp/mp_bus.v): no other core's write is accepted between an
+    // AMO's read and its write, between SC's look at the reservation and
+    // its write, or between LR's read and the reservation it makes when
+    // it retires. The lock is asked for as long as such an instruction
+    // is at the head.
+    wire        h_atomic = h_v && !r_trap[head] && (r_lr[head] || r_sc[head] || r_amo[head]);
+    assign      mp_lock_req = h_atomic;
+    wire        a_req    = h_cand && !irq_now && !h_mem_exc && !h_miss && !mmu_busy &&
+                           (!h_atomic || mp_lock_grant);
     wire        dc_line_here;         // the cache has words of the line the head's store writes
     wire        dc_nx_here;           // ... and of the line the store behind what retires now writes
     // A known store whose line the data cache has words of goes into the
@@ -2016,7 +2033,10 @@ module rv32_core #(
                 .w2_en   (sb_push2),
                 .w2_word (r_pword[xs_idx]),
                 .w2_strb (r_lanes[xs_idx]),
-                .w2_data (r_mdata[xs_idx])
+                .w2_data (r_mdata[xs_idx]),
+                // Another core's write: the word here is memory's no more.
+                .x_en    (mp_snoop_valid),
+                .x_word  (mp_snoop_word)
             );
         end else begin : no_dcache
             assign dc_hit  = 1'b0;
@@ -2408,7 +2428,7 @@ module rv32_core #(
         .w_deny    (pmp_w_deny)
     );
 
-    rv32_csr #(.HAS_PMP(PMP_ENTRIES != 0), .RVC(RVC), .SUPERVISOR(SUPERVISOR)) csr (
+    rv32_csr #(.HAS_PMP(PMP_ENTRIES != 0), .RVC(RVC), .SUPERVISOR(SUPERVISOR), .HARTID(HARTID)) csr (
         .clk          (clk),
         .rst          (rst),
         .chk_addr     (id_dec[31:20]),
@@ -2767,6 +2787,15 @@ module rv32_core #(
                         rf_todo[i] <= 8'd0;
                         rf_keep[i] <= 8'd0;
                     end
+                    // Another core's write to a word of the line whose
+                    // read has been offered to the bus already: the
+                    // answer may be older than that write, and is not
+                    // kept. (A word still to be asked for is read after
+                    // the write.)
+                    if (mp_snoop_valid && mp_snoop_word[29:3] == rf_line[i] &&
+                        (!rf_todo[i][mp_snoop_word[2:0]] ||
+                         (rf_offer && rf_sel == i[1:0] && rf_next == mp_snoop_word[2:0])))
+                        rf_keep[i][mp_snoop_word[2:0]] <= 1'b0;
                 end
             end
             if (da_rsp_valid)
@@ -2972,6 +3001,38 @@ module rv32_core #(
                     end
                 end
             end
+            // ---------------- another core's write (docs/OOO.md, "Several
+            // of this core")
+            // A load that has its value and has not retired, or whose
+            // read is on its way, was given what memory held before that
+            // write. If it retired with it, a later load of this core's
+            // could be seen to read the word as it was before an earlier
+            // one read it. So it is made again when it is the head, by
+            // the bus, and what is behind it is dropped (the mechanism of
+            // a load that went past a store it should have waited for).
+            // Words are compared. A load that retires in this very cycle
+            // has read before the write.
+            // (After the statements above: of two assignments to
+            // ld_stale or ld_kill, this is the one that stays.)
+            if (mp_snoop_valid) begin
+                if (resv_pword == mp_snoop_word)
+                    resv_valid <= 1'b0;
+                if ((ld_state != LD_IDLE && ld_pword == mp_snoop_word) || (m_sent && d_pword == mp_snoop_word))
+                    ld_stale <= 1'b1;
+                for (i = 0; i < NR; i = i + 1) begin
+                    if ({1'b0, i[RB-1:0] - head} < count && r_load[i] && !r_lr[i] &&
+                        ((r_done[i] && r_pword[i] == mp_snoop_word) ||
+                         (ld_state != LD_IDLE && ld_rob == i[RB-1:0] && ld_pword == mp_snoop_word) ||
+                         (m_sent && m_rob == i[RB-1:0] && d_pword == mp_snoop_word) ||
+                         (m_fwd_go && m_rob == i[RB-1:0] && d_pword == mp_snoop_word) ||
+                         (go_m2 && m2_rob == i[RB-1:0] && m2_pword == mp_snoop_word))) begin
+                        r_slow[i]   <= 1'b1;
+                        r_replay[i] <= 1'b1;
+                        if ((ld_state != LD_IDLE && !sp_rsp && ld_rob == i[RB-1:0]) || (m_sent && m_rob == i[RB-1:0]))
+                            ld_kill <= 1'b1;
+                    end
+                end
+            end
 
             // ---------------- the issue queue
             // (n and keep are this loop's own counters, used nowhere else:
@@ -3174,6 +3235,7 @@ module rv32_core #(
                     if (r_lr[head]) begin
                         resv_valid <= 1'b1;
                         resv_word  <= h_addr[31:2];
+                        resv_pword <= req_pword;
                     end else if (r_sc[head]) begin
                         resv_valid <= 1'b0;
                     end

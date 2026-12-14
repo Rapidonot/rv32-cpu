@@ -499,18 +499,25 @@ mp-ref: ref
 # rtl_mp/mp_bus.v, on both simulators; the same programs, every trace
 # compared with the model's, which is told the order of its lines.
 MP_DIR ?= rtl_mp
-MP_SRC := tb/tb_mp.v $(MP_DIR)/mp_bus.v $(wildcard $(RTL_DIR)/*.v)
+MP_SRC := tb/tb_mp.v $(MP_DIR)/mp_bus.v $(RTL)
+# With OOO=1 the cores are out-of-order cores (docs/OOO.md, "Several of
+# this core"): the testbench is told, and writes the order of what took
+# effect for the model itself.
+MP_DEF :=
+ifeq ($(OOO),1)
+MP_DEF := -DTB_OOO
+endif
 MP_N   := 1 2 4
 sim-mp: $(foreach n,$(MP_N),$(BUILD)/mp/sim$(n)/Vtb_mp)
 $(BUILD)/mp/sim%/Vtb_mp: $(MP_SRC) tb/sim_mp.cpp
 	@mkdir -p $(BUILD)/mp/sim$*
-	verilator --cc --exe -O2 -Wall -Wno-fatal --top-module tb_mp -GNHARTS=$* -Mdir $(BUILD)/mp/sim$* -o Vtb_mp \
+	verilator --cc --exe -O2 -Wall -Wno-fatal $(MP_DEF) $(VEXTRA) --top-module tb_mp -GNHARTS=$* -Mdir $(BUILD)/mp/sim$* -o Vtb_mp \
 		$(MP_SRC) $(abspath tb/sim_mp.cpp) > $(BUILD)/mp/sim$*/verilate.log 2>&1 || (cat $(BUILD)/mp/sim$*/verilate.log; exit 1)
 	$(MAKE) -s -C $(BUILD)/mp/sim$* -f Vtb_mp.mk -j $(NPROC) > $(BUILD)/mp/sim$*/compile.log 2>&1 || (cat $(BUILD)/mp/sim$*/compile.log; exit 1)
 sim-mp-iverilog: $(foreach n,$(MP_N),$(BUILD)/mp/sim$(n)_iverilog/tb.vvp)
 $(BUILD)/mp/sim%_iverilog/tb.vvp: $(MP_SRC) tb/tb_mp_iverilog.v
 	@mkdir -p $(BUILD)/mp/sim$*_iverilog
-	iverilog -g2005 -Wall -s tb_mp_iverilog -Ptb_mp_iverilog.NHARTS=$* -o $@ tb/tb_mp_iverilog.v $(MP_SRC)
+	iverilog -g2005 -Wall $(MP_DEF) $(IVEXTRA) -s tb_mp_iverilog -Ptb_mp_iverilog.NHARTS=$* -o $@ tb/tb_mp_iverilog.v $(MP_SRC)
 # The SoC with several cores (soc/rv32_soc.v with SOC_MP; docs/MP.md):
 # tb/tb_soc.v as for one core, the pipeline always (the out-of-order core
 # is alone).
