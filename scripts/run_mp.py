@@ -32,8 +32,24 @@ and one random interleaving, on the cores unmixed and with one mix. They
 have no expected outcome but RESULT PASS at the end; what counts is the
 trace, which holds every value a hart loaded from the words they share and
 every SC's result.
+
+--ooo: the simulators in BUILD hold out-of-order cores (make OOO=1
+BUILD=build/ooo sim-mp; docs/OOO.md, "Several of this core"). Their stores
+retire into store buffers, so the order of the trace's lines is not the
+order in which things took effect: the testbench writes that order itself
+(+order_out), with every store's way into and out of its core's buffer, and
+the model follows it with a store buffer for every hart (+tso=1). The
+model's trace is then in the order of the steps; what is compared is every
+hart's own lines, all of them, in their order.
+
+A run's traces are deleted once they have been compared and found equal
+(those of a run that failed are kept). MP_FIRST=1 in the environment: stop
+at the first program that fails (scripts/run_mutants.py --first sets it: a
+core with an injected bug can take every program to its cycle limit, and
+the traces of that filled the disk once).
 """
 import argparse
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -72,9 +88,14 @@ def model(hexf, tohost, n, extra):
     return lines[-1] if lines else f"NO RESULT (exit {r.returncode})"
 
 
+OOO = False
+
+
 def simulate(sim, hexf, tohost, n, mix, t_rtl, irq):
     args = [f"+hex={hexf}", f"+tohost={tohost}", f"+max_cycles={MAX}", f"+trace={t_rtl}", f"+irqlog={irq}",
             f"+mix={mix}"]
+    if OOO:
+        args.append(f"+order_out={t_rtl}.order")
     if sim == "verilator":
         cmd = [str(isa.BUILD / f"mp/sim{n}/Vtb_mp")] + args
     else:
@@ -87,21 +108,47 @@ def simulate(sim, hexf, tohost, n, mix, t_rtl, irq):
 def rtl(sim, hexf, tohost, n, mix, same_as=None):
     """One run on n cores, then the model in the same order. Returns None or what is wrong."""
     base = hexf.with_suffix(f".{sim}")
+    why = rtl_run(sim, hexf, tohost, n, mix, same_as, base)
+    if why is None:
+        for f in base.parent.glob(base.name + ".*"):
+            f.unlink()
+    elif os.environ.get("MP_FIRST") == "1":
+        print(f"  FAIL {hexf.stem} ({n} harts): mix {mix}: {why}")
+        print("Tests of several harts: stopped at the first failure (MP_FIRST=1)")
+        sys.exit(1)
+    return why
+
+
+def rtl_run(sim, hexf, tohost, n, mix, same_as, base):
     t_rtl, t_ref, irq = (Path(str(base) + e) for e in (".trace", ".ref.trace", ".irq"))
     res = simulate(sim, hexf, tohost, n, mix, t_rtl, irq)
     if same_as:
         t2, irq2 = Path(str(base) + ".other.trace"), Path(str(base) + ".other.irq")
         res2 = simulate(same_as, hexf, tohost, n, mix, t2, irq2)
-        if res2 != res or t2.read_bytes() != t_rtl.read_bytes() or irq2.read_bytes() != irq.read_bytes():
+        if (res2 != res or t2.read_bytes() != t_rtl.read_bytes() or irq2.read_bytes() != irq.read_bytes() or
+                (OOO and Path(str(t2) + ".order").read_bytes() != Path(str(t_rtl) + ".order").read_bytes())):
             return f"{same_as} does not do the same: '{res2}' against '{res}', or another trace"
     if not res.startswith("RESULT PASS"):
         return f"'{res}'"
-    ref = model(hexf, tohost, n, [f"+order={t_rtl}", f"+irqlog={irq}", f"+trace={t_ref}"])
+    order = [f"+order={t_rtl}.order", "+tso=1"] if OOO and n > 1 else [f"+order={t_rtl}"]
+    ref = model(hexf, tohost, n, order + [f"+irqlog={irq}", f"+trace={t_ref}"])
     if not ref.startswith("RESULT PASS"):
         return f"the model in the same order: '{ref}'"
     a, b = t_rtl.read_text().splitlines(), t_ref.read_text().splitlines()
     if n == 1:      # the model with one hart writes its lines as it always has, without the hart
         a = [l[2:] for l in a]
+    elif OOO:
+        # Every hart's own lines, in their order (the two files are in
+        # different orders: the header says why).
+        if len(a) != len(b):
+            return f"the trace has {len(a)} lines and the model's {len(b)}"
+        for h in range(n):
+            ha, hb = ([l for l in x if l.startswith(f"{h} ")] for x in (a, b))
+            if ha != hb:
+                k = next((i for i, (x, y) in enumerate(zip(ha, hb)) if x != y), min(len(ha), len(hb)))
+                return (f"hart {h}'s trace differs from the model's at its line {k + 1}: "
+                        f"'{ha[k] if k < len(ha) else '(ends)'}' against '{hb[k] if k < len(hb) else '(ends)'}'")
+        b = a
     if a != b:
         k = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
         return (f"trace differs from the model's at line {k + 1}: "
@@ -121,12 +168,17 @@ def main():
     ap.add_argument("--seeds", default="0:20", help="first:end, the end not included")
     ap.add_argument("--random", default="", metavar="A:B", help="also random programs with these seeds")
     ap.add_argument("--only", default="")
+    ap.add_argument("--random-only", action="store_true",
+                    help="the random programs of --random and none of tests/mp/*.S")
+    ap.add_argument("--ooo", action="store_true", help="the simulators hold out-of-order cores (see above)")
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
+    global OOO
+    OOO = a.ooo
     lo, hi = (int(v) for v in a.seeds.split(":"))
     rlo, rhi = (int(v) for v in a.random.split(":")) if a.random else (0, 0)
     prefix = isa.find_prefix()
-    srcs = [s for s in sorted(SRC.glob("*.S")) if a.only in s.stem]
+    srcs = [] if a.random_only else [s for s in sorted(SRC.glob("*.S")) if a.only in s.stem]
     if not srcs and rlo == rhi:
         sys.exit("error: no tests selected")
     runs = bad = nrand = 0
@@ -201,7 +253,7 @@ def main():
               f"{len(srcs)} programs{rnd}, {runs} runs, {bad} programs failed")
     else:
         same = f", and {a.same_as} cycle for cycle" if a.same_as else ""
-        print(f"Tests of several harts ({a.sim} vs ref{same}, traces compared; cores {a.harts}; unmixed and mixes {lo + 1} to {hi}): "
+        print(f"Tests of several harts ({'out-of-order cores, ' if OOO else ''}{a.sim} vs ref{same}, traces compared; cores {a.harts}; unmixed and mixes {lo + 1} to {hi}): "
               f"{len(srcs)} programs{rnd}, {runs} runs, {bad} programs failed")
     sys.exit(1 if bad else 0)
 

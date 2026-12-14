@@ -152,6 +152,9 @@ def main():
             text = text.replace(old, new)
         target.write_text(text)
         env = dict(os.environ, BUILD=str(work / "build"))
+        if a.first:
+            # (scripts/run_mp.py: stop at the first program that fails.)
+            env["MP_FIRST"] = "1"
         caught = []
         try:
             return run_checks(m, work, env, caught)
@@ -193,6 +196,12 @@ def main():
                 # (the cache by itself and the core with it; then the
                 # benchmarks' budgets with it).
                 checks = [("l2", "ooo-l2"), ("bench", "ooo-bench")]
+            if m["name"].startswith("xmp_"):
+                # Several of this core on one bus (docs/OOO.md, "Several
+                # of this core"): a core that is alone has none of it.
+                # (Then with a memory that answers late: an answer that
+                # another core's write overtakes exists only there.)
+                checks = [("mp", "mp-verilator"), ("mplat", "ooo-mp-lat")]
             if m["name"].startswith("s_"):
                 # ... and with a memory that takes its time: only then are
                 # several fetches under way together (Makefile).
@@ -241,7 +250,10 @@ def main():
     gpu_only = bool(mutants) and all(m["name"].startswith("socgpu_") for m in mutants)
     # (And the same for mp_ mutants and theirs.)
     mp_only = not a.ooo and bool(mutants) and all(m["name"].startswith("mp_") for m in mutants)
-    base_m = {"name": "socgpu_" + BASELINE if gpu_only else "mp_" + BASELINE if mp_only else BASELINE,
+    # (And for the out-of-order core's xmp_ mutants: several of that core.)
+    xmp_only = a.ooo and bool(mutants) and all(m["name"].startswith("xmp_") for m in mutants)
+    base_m = {"name": "socgpu_" + BASELINE if gpu_only else "mp_" + BASELINE if mp_only else
+                      "xmp_" + BASELINE if xmp_only else BASELINE,
               "desc": "the RTL as it is",
               "file": "rtl_ooo/rv32_core.v" if a.ooo else "rtl/rv32_core.v"}
 

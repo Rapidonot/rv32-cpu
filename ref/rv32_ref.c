@@ -31,6 +31,9 @@
  *                      devices: see "Several harts" below
  *   +order=<file>      with +harts: which hart executes each trace line
  *   +interleave=<seed> with +harts and no +order: a random interleaving
+ *   +tso=1             with +harts and +order: every hart has a store
+ *                      buffer, and the order file says when each store
+ *                      goes into it and leaves it: see "Store buffers"
  *
  * Deliberately written as a direct transcription of the ISA manual, sharing
  * no code or structure with the RTL. Extend it with every new core feature.
@@ -129,6 +132,30 @@
  * taken within IRQ_MAX_LATENCY of that hart's own lines. With +soc=1 mtime
  * advances once every n steps, and WFI does not skip time.
  * With one hart nothing here applies and nothing differs.
+ *
+ * Store buffers (+tso=1, with +order). The model above is sequentially
+ * consistent: a store is in memory, for every hart, when its step is made.
+ * Cores that retire stores into a store buffer and write them to memory
+ * later (the out-of-order core, docs/OOO.md) are not: between a store's
+ * retirement and its write another hart still reads the old value, while
+ * the storing hart reads its own store. That is total store order (TSO),
+ * which RVWMO permits. With +tso=1 every hart has a buffer of stores, first
+ * in, first out, and a line of the order file is one of
+ *     <hart>       a step, as before: what it stores is in memory at once
+ *                  (an ERROR if this hart's buffer is not empty: the cores
+ *                  write nothing past their buffers)
+ *     <hart> s     a step that must be a store to RAM (an ERROR otherwise);
+ *                  its bytes go into the hart's buffer, not into memory
+ *     <hart> w     not a step and not a trace line: the oldest store in
+ *                  the hart's buffer is written to memory (and ends the
+ *                  other harts' reservations of its word, then)
+ * A read of RAM by a hart takes each byte from the youngest store in its
+ * own buffer that has it, else from memory. The interrupt log's n counts
+ * steps (the lines without w). Nothing here decides anything: the testbench
+ * says when each store was written, and the model says what every load
+ * must then have read. With +tso=1 the trace is in the order of the steps,
+ * which is not the order in which a testbench saw instructions retire (see
+ * tb/tb_mp.v): the lines of each hart are compared, not the whole file.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -737,6 +764,15 @@ static uint32_t *other_hart_word(uint32_t addr) {
 static void other_harts_one_bit(void) {
     for (int h = 0; h < nharts; h++) { harts[h].msip &= 1; harts[h].extirq &= 1; }
 }
+/* ---- store buffers (+tso=1) ------------------------------------------------ */
+#define TSO_BYTES 256                   /* bytes of stores a hart may have in its buffer */
+static int tso;                         /* +tso=1 */
+static int tso_push, tso_pushed;        /* this step's store goes into the buffer; it has */
+static const char *tso_error;
+static struct tso_byte { uint32_t addr; uint8_t v; uint64_t step; } tso_buf[MAX_HARTS][TSO_BYTES];
+static int tso_n[MAX_HARTS];            /* bytes in each hart's buffer, oldest first */
+static uint64_t tso_step;               /* a number for each step, to tell one store's bytes from the next's */
+
 /* A store by this hart to RAM ends the other harts' reservations of the word. */
 static void end_reservations(uint32_t pa) {
     for (int h = 0; h < nharts; h++)
@@ -745,7 +781,12 @@ static void end_reservations(uint32_t pa) {
 }
 
 static uint32_t read_byte(uint32_t addr) {          /* addr is physical and mapped */
-    if (in_ram(addr)) return ram[addr - RAM_BASE];
+    if (in_ram(addr)) {
+        /* The youngest store to this byte in the hart's own buffer, if any. */
+        for (int i = tso_n[cur] - 1; i >= 0; i--)
+            if (tso_buf[cur][i].addr == addr) return tso_buf[cur][i].v;
+        return ram[addr - RAM_BASE];
+    }
     if (in_disk(addr)) return disk[addr - DISK_ADDR];
     if (in_fb(addr)) return (addr & 3) ? 0 : fb_pix[(addr - FB_ADDR) >> 2];
     if (in_vreg(addr)) {
@@ -786,7 +827,18 @@ static uint32_t read_byte(uint32_t addr) {          /* addr is physical and mapp
 }
 
 static void write_byte(uint32_t addr, uint32_t v) { /* addr is mapped */
+    if (tso && tso_push && !in_ram(addr)) tso_error = "a store said to go into the store buffer is not to RAM";
     if (in_ram(addr)) {
+        if (tso && tso_push) {
+            if (tso_n[cur] == TSO_BYTES) { tso_error = "more stores in a store buffer than the model has room for"; return; }
+            tso_buf[cur][tso_n[cur]].addr = addr;
+            tso_buf[cur][tso_n[cur]].v = (uint8_t)v;
+            tso_buf[cur][tso_n[cur]].step = tso_step;
+            tso_n[cur]++;
+            tso_pushed = 1;
+            return;
+        }
+        if (tso && tso_n[cur] != 0) tso_error = "a store written to memory past the hart's store buffer";
         ram[addr - RAM_BASE] = (uint8_t)v;
         if (nharts > 1) end_reservations(addr);
         return;
@@ -999,6 +1051,9 @@ int main(int argc, char **argv) {
     if (nharts > 1 && ordername && !(order = fopen(ordername, "r"))) {
         printf("RESULT ERROR cannot open order %s\n", ordername); return 0;
     }
+    const char *tsoarg = arg_val(argc, argv, "+tso=");
+    tso = tsoarg && atoi(tsoarg) != 0;
+    if (tso && !order) { printf("RESULT ERROR +tso=1 needs +harts (2 or more) and +order\n"); return 0; }
     for (int k = 0; k < nharts; k++) hart_save(k);  /* every hart starts as the one does */
     uint32_t tohost = th ? (uint32_t)strtoul(th, NULL, 16) : 0xffffffffu;
     uint64_t max_insns = mc ? strtoull(mc, NULL, 10) : 2000000ull;
@@ -1049,13 +1104,40 @@ int main(int argc, char **argv) {
         if (nharts > 1) {
             int k;
             if (order) {
-                int ch;
-                if (fscanf(order, "%d", &k) != 1 || k < 0 || k >= nharts) {
-                    printf("RESULT ERROR the order ends or is not a hart at trace line %llu\n",
+                int ch, bad = 0;
+                if (tso && tso_push && !tso_pushed && !tso_error)
+                    tso_error = "a step said to put a store into the store buffer stored nothing";
+                if (tso_error) {
+                    printf("RESULT ERROR %s (before trace line %llu)\n", tso_error, (unsigned long long)n + 1);
+                    break;
+                }
+                tso_push = tso_pushed = 0;
+                tso_step++;
+                for (;;) {
+                    char what = 0;
+                    if (fscanf(order, "%d", &k) != 1 || k < 0 || k >= nharts) { bad = 1; break; }
+                    while ((ch = fgetc(order)) != EOF && ch != '\n')
+                        if (tso && (ch == 's' || ch == 'w')) what = (char)ch;
+                    if (what == 's') tso_push = 1;
+                    if (what != 'w') break;
+                    /* The oldest store of hart k's buffer is written. */
+                    if (tso_n[k] == 0) { bad = 2; break; }
+                    hart_switch(k);
+                    int cnt = 0;
+                    while (cnt < tso_n[k] && tso_buf[k][cnt].step == tso_buf[k][0].step) {
+                        ram[tso_buf[k][cnt].addr - RAM_BASE] = tso_buf[k][cnt].v;
+                        end_reservations(tso_buf[k][cnt].addr);
+                        cnt++;
+                    }
+                    memmove(&tso_buf[k][0], &tso_buf[k][cnt], (size_t)(tso_n[k] - cnt) * sizeof tso_buf[k][0]);
+                    tso_n[k] -= cnt;
+                }
+                if (bad) {
+                    printf(bad == 1 ? "RESULT ERROR the order ends or is not a hart at trace line %llu\n"
+                                    : "RESULT ERROR the order writes a store from an empty store buffer before trace line %llu\n",
                            (unsigned long long)n + 1);
                     break;
                 }
-                while ((ch = fgetc(order)) != EOF && ch != '\n') ;
             } else if (ilarg) {
                 if (il_left == 0) {
                     il_state ^= il_state << 13; il_state ^= il_state >> 7; il_state ^= il_state << 17;
@@ -1368,6 +1450,11 @@ int main(int argc, char **argv) {
             /* FENCE (f3=0) and FENCE.I (f3=1) are no-ops in this model; all
              * other fields are reserved and must be ignored. */
             if (f3 > 1) ILLEGAL();
+            /* With store buffers (+tso=1) a FENCE is a claim the model
+             * can hold the cores to: every store of this hart before it
+             * has been written. */
+            if (f3 == 0 && tso && tso_n[cur] != 0)
+                tso_error = "FENCE with stores still in the hart's store buffer";
             break;
         case 0x73:                                                      /* SYSTEM */
             if (f3 == 0) {
@@ -1450,6 +1537,10 @@ int main(int argc, char **argv) {
                     pc, raw, rd, rdv, maddr, rmask, wmask, mrdata, mwdata, npc,
                     csr_wen, csr_addr, csr_wdata);
 
+        if (tso_error) {
+            printf("RESULT ERROR %s (at trace line %llu)\n", tso_error, (unsigned long long)n + 1);
+            break;
+        }
         if (wmask && maddr == tohost && mwdata != 0) {
             if (mwdata == 1) printf("RESULT PASS cycles=%llu\n", (unsigned long long)n);
             else printf("RESULT FAIL testnum=%u cycles=%llu\n", mwdata >> 1, (unsigned long long)n);

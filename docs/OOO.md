@@ -1843,6 +1843,445 @@ CSR file from the pipeline's: `scripts/ooo_csr.py` replaces the one-bit
 fails if `rtl/rv32_csr.v` no longer has exactly the two fragments it
 replaces. Everything else in the CSR file remains the pipeline's.
 
+## Several of this core
+
+*(Roadmap X9, begun in the forty-second run, 2026-12-14, on the branch
+`claude/wip-ooo-mp`. The state of it is at the end of this section.
+Through the forty-third run none of it had been through `make check`;
+the forty-fourth run put the branch through the gate, and `PROGRESS.md`
+(forty-fourth run) says how that ended and whether it was merged.)*
+
+Two or four of these cores on the shared data bus of `rtl_mp/mp_bus.v`
+(docs/MP.md), as the pipelines are: one request accepted a cycle, a lock
+for the atomic instructions, and every core shown the word of every
+other core's write in the cycle the bus accepts it (`mp_snoop_valid`,
+`mp_snoop_word`). The pipeline needed that only for its reservation.
+This core keeps copies of memory and gives loads their values long
+before they retire, so it needs it for four things more.
+
+### What the caches' protocol is, and is not
+
+The roadmap asks for "a protocol of the MSI/MESI kind". **This is not
+one, and the reason is how this core's caches were built.** Both levels
+are copies and never the only place a value is: every store goes to the
+bus (write-through; "The data cache"). So no cache ever holds a word
+memory does not, there is no Modified state, and no core ever has to be
+asked for a word. What is left of a protocol is two states a word,
+valid and invalid:
+
+- a word becomes valid by a read of memory, or by this core's own store
+  of all four bytes;
+- **another core's write to it makes it invalid** (the snoop), in the
+  data cache and in the second level, and an answer that is on its way
+  for it (a load's read, a refill's, a prefetch's, a fetch through the
+  second level) is not kept: it may be older than the write;
+- this core's own write changes it in place, as before.
+
+What an MSI or MESI protocol would add is silence: a core that holds a
+line exclusively writes it without the bus. Here every store of every
+core is a request on the one bus, and with four cores storing that bus
+is what limits them. To get the silence the caches would have to become
+the place where a word lives (write-back), and everything that reads
+memory past them (the page-table walker, the fetch unit, the
+testbenches' comparison of memory) would have to ask them. That is a
+different cache, not an addition to this one; it was not begun. The
+speed-up table, when it exists, is the measure of what the simple
+protocol costs.
+
+The second level is **per core**, inside the core's module, because
+that is where it is. A second level shared by the cores would sit behind
+the shared bus; whether it would pay has not been measured.
+
+The instruction cache is not told of other cores' writes (through the
+second level its refills are, above). Code written by one core and run
+by another needs FENCE.I on the core that runs it, which is what the
+architecture says of FENCE.I anyway: it is one hart's.
+
+### Which memory model: total store order
+
+Each core has its store buffer ("The store buffer"). A store that has
+retired on core A and is still in A's buffer has happened for A (its
+loads find it in A's data cache) and has not happened for core B. That
+is not sequential consistency. It is **TSO**: every core's stores reach
+memory in program order (the buffer is first in, first out, and nothing
+else of the core's goes to the bus while it holds anything), a core
+reads its own buffered stores, and, by the rule below, a core's loads
+read memory in program order. RVWMO, which is all RISC-V asks, allows
+more than TSO; nothing here uses the difference. A program that needs a
+store seen by the others before it goes on uses an atomic instruction
+or FENCE ("FENCE", below).
+
+### Loads made again
+
+A load gets its value when it executes, perhaps sixty instructions
+before it retires. If another core writes the word in between, and the
+load retired with what it has, then an older load of the same core that
+executes later would read the newer value: two loads of one word, the
+younger one seeing the older state. No memory model permits that. So,
+in the cycle the bus accepts another core's write to a word, every load
+of this core that has not retired and
+
+- has its value (from the cache, from the bus, or from an older store
+  of its own), or
+- has a read on its way, or is answered in this very cycle,
+
+of that physical word is marked: it is made again when it is the head
+of the reorder buffer, by a request on the bus, and everything behind it
+is dropped then. That is the mechanism of a load that went past a store
+it should have waited for (`r_replay`, "Loads past stores"), with a
+second cause. Words are compared, not bytes. A load that retires in the
+cycle of the write is not made again: it read before the write.
+
+So a load that retires has read memory as it is in the cycle it
+retires, and a core's loads are in program order with respect to every
+other core's writes. That is the rule the comparison with the model
+rests on (below).
+
+### The atomic instructions
+
+LR, SC and the AMOs are made at the head of the reorder buffer. The core
+asks for the bus lock for as long as one of them is the head and makes
+none of its requests before it has the lock. Its own store buffer is
+written first (the buffer's writes go before everything else of the
+core's, lock or no lock), so the atomic instruction acts on memory as
+all the core's earlier stores left it. The reservation remembers the
+physical word and ends when another core's write to that word is
+accepted, as in the pipeline.
+
+### How it is compared with the model
+
+`tb/tb_mp.v` with `-DTB_OOO` (`make OOO=1 BUILD=build/ooo sim-mp`). The
+pipeline's argument, that the order of the trace's lines is the order of
+the accesses, does not hold here: a store is written after it retires, a
+load retires long after it read. So:
+
+- **The model has store buffers** (`ref/rv32_ref.c`, `+tso=1`): every
+  hart has a first-in-first-out buffer of stores; a read takes each byte
+  from the youngest store in the hart's own buffer that has it, else
+  from memory.
+- **The testbench writes the order** (`+order_out`), one line per event:
+  `<hart>` a step, `<hart> s` a step that is a store into the buffer,
+  `<hart> w` the oldest store of that hart's buffer is written. Within a
+  cycle: the instructions that retired in the cycle before, then the
+  request the bus accepted in the cycle before: `w` for a store buffer's
+  write; a step for the instruction at the head of that core's reorder
+  buffer when its access is accepted (a store written from the head, SC,
+  LR, a load made at the head; for an AMO its write). Such an
+  instruction has no step when it retires.
+- The model decides nothing about time and everything about values: it
+  is an ERROR if a step marked `s` is not a store to RAM, if a store is
+  written to memory while the hart's buffer holds one, or if a `w` finds
+  the buffer empty.
+- The model's trace is in the order of the steps, the testbench's in the
+  order of retirement: **every hart's own lines are compared**, all of
+  them, in order (`scripts/run_mp.py --ooo`).
+
+The first run of `ipi` showed the one thing I had wrong: I gave an AMO
+its step at its first access, the read. Between the read and the write
+the other cores are locked off the bus, but their loads that already
+have the old value go on retiring, rightly, and the model, having made
+the whole AMO at the read, said they should have read the new one. The
+step is at the write.
+
+What the comparison does not cover: accesses that span two words and
+code written by another core (as with the pipelines); and it trusts the
+three signals it reads inside each core to say which request is whose
+(`req_who`, `hd_fire`, `hs`).
+
+### What has been run (forty-second run)
+
+All of it by hand on the branch `claude/wip-ooo-mp`, on Verilator unless
+said, beside the gate on `claude/dev`; **in that run none of it went
+through `make check` as a whole** (below; the gate on it is the
+forty-fourth run's, `PROGRESS.md`).
+
+- **The programs and the random ones.** `make OOO=1 BUILD=build/ooo
+  mp-verilator` (`scripts/run_mp.py --sim verilator --random 0:30
+  --ooo`), the ideal memory, no second level: "cores 1,2,4; unmixed and
+  mixes 1 to 20: **9 programs and 90 random ones, 747 runs, 0 programs
+  failed**" (docs/MP.md has what the programs are; the ninth is
+  `tests/mp/peterson.S`, below; with `+mix` a random set of cores is
+  kept off the bus in every cycle).
+- **Icarus Verilog**, two cores: `hartid`, unmixed and one mix, the same
+  RESULT line, trace and order file as Verilator. That is all that was
+  run there; `make ooo-mp` asks for two random programs more.
+- **A memory that answers after four cycles** (`MEM_LAT` 3), 2 and 4
+  cores, the programs with mixes 1 to 5 and 60 random ones: 228 runs,
+  none failed. **With mix 6 and four cores `starve` fails there**
+  ("RESULT FAIL testnum=1"): its hart 0 counts its reads of a word while
+  hart 1 makes 256 stores, and must count fewer than 4,096. On the
+  pipeline every read is a turn on the bus and the count measures
+  fairness. Here the reads are answered from the cache, one a cycle, and
+  use no bus at all, while every one of hart 1's stores waits for
+  memory's answer to the one before and for a gap between two cores
+  that pass the bus lock to each other: 4,464 cycles on that mix. Hart 1
+  is not starved (the run ends); the bound is not this core's. The test
+  is as it was. `make ooo-mp-lat` is therefore sixty random programs
+  and none of `tests/mp`.
+- **The second level with memory after ten cycles** (`OOO_L2=1`,
+  `MEM_LAT` 9), 2 and 4 cores, the same 228 runs, **before the caches
+  compared addresses (below)**: all passed but `starve` on four cores,
+  every mix, for the reason above. Not run again since.
+- **The SoC with several of this core** (`SOC_MP` with `OOO=1`; `make
+  OOO=1 BUILD=build/ooo mp-soc`'s Verilator half): `sw/mpsoc` "harts
+  1,2,4: 26 runs, 0 failed (1: 42271 cycles; 2: 84811 cycles; 4: 169657
+  cycles)".
+- **The operating system** on that SoC: the kernel's 21 tests with 2 and
+  with 4 cores ("21 tests ok", 14,231,071 and 14,281,632 clock cycles),
+  the short session with both, and the seven sessions at the shell with
+  2 and with 4 (all "as expected"). These ran before the caches compared
+  addresses and were not run again after; the workload below was.
+
+### FENCE
+
+The pipeline's decoder calls FENCE a no-op, and for one hart that writes
+every store before the next instruction retires it is. This core
+retires stores into a buffer, and with a second core that is no longer
+nothing: `tests/mp/peterson.S` is Peterson's lock between harts 0 and
+1, plain stores and loads with `fence rw,rw` between them, around a
+counter that is read, incremented and written back; the lock is a lock
+only if each hart's two stores are in memory before it loads the
+other's flag. So FENCE now waits at the head of the reorder buffer
+until the store buffer has been written (as FENCE.I did already), and
+drops nothing. The loads behind it need no holding back: one that read
+early is made again if another core writes its word before it retires.
+The model is told (`+tso=1`): a FENCE step with stores still in the
+hart's buffer is an ERROR. The injected bug `xmp_fence_does_not_wait`
+is the core as it was.
+
+A FENCE is now also the first of its group at rename and retires alone,
+on one core too: a program that executes FENCE takes a cycle or two
+longer than before for each. None of the benchmarks has one; whether
+Linux's boot, which has, changes its cycle count I have not looked.
+
+### The speed-up, and what it found
+
+`os/user/par.c` (docs/MP.md, "The speed-up": four processes, once with
+work that stays in registers and once with work that loads and stores a
+table of 4,096 words in every step; the time in the kernel's ticks of
+100,000 cycles), on the SoC of the operating system with 1, 2 and 4 of
+this core, the ideal memory, no second level, `BUILD=build/ooo
+scripts/os_par.py`:
+
+As first measured (the caches emptying a place whatever address was
+there):
+
+| processors | compute, ticks | memory, ticks | the whole run, clock cycles |
+|---|---|---|---|
+| 1 | 146 | 62 | 29,007,382 |
+| 2 | 73 (2.00 times as fast) | 47 (1.32) | 20,097,111 |
+| 4 | 37 (3.95) | 50 (1.24) | 16,897,104 |
+
+As it is now (the caches comparing the address):
+
+| processors | compute, ticks | memory, ticks | the whole run, clock cycles |
+|---|---|---|---|
+| 1 | 146 | 62 | 29,007,382 |
+| 2 | 73 (2.00 times as fast) | 38 (1.63) | 19,196,814 |
+| 4 | 37 (3.95) | 46 (1.35) | 16,397,146 |
+
+(The pipelines, docs/MP.md: 221, 111 and 58 ticks of compute, 247, 126
+and 65 of memory. Four of this core do the memory part in 46 ticks where
+four pipelines take 65, and one of this core in 62.)
+
+**The first measurement was the upper table and it was a fault of
+mine.** For another core's write I had emptied the cache's place for
+that word whatever address was there ("at worst a word of another
+address is fetched again"). The four processes' tables are each 16 KiB,
+as large as the data cache, so every place of the cache is a place of
+every table, and each core's stores emptied the other cores' lines all
+the time: four cores were slower than two. Both caches now compare the
+address (`x_gone` in `ooo_dcache.v`; the same in `ooo_l2.v`). No test
+could have failed on it, since emptying a place is never wrong; the
+injected bug `xmp_cache_place_emptied` is the old behaviour and only a
+bound on this figure can catch it. **There is no such bound in any
+check yet.**
+
+**Four cores are slower than two on the memory part** (46 ticks
+against 38 for the same four processes). The forty-second run guessed
+at the reason; the forty-third counted, and the guess was half of it.
+
+### Where the bus's cycles go
+
+`tb/mp_where.vh` (in `tb/tb_soc.v` when `MP_WHERE` is defined, which no
+check does) counts for each core, in every million cycles, the reads
+and the writes the shared bus accepted from it, the cycles it asked and
+was not served, and its writes by bits 13:12 of the address. `make OOO=1
+BUILD=build/ooo ooo-mp-where` builds the operating system's SoC with it,
+runs `par` and prints the busiest million cycles. In the memory part,
+four cores, the ideal memory (the forty-third run, by hand, the same
+build and program):
+
+| core | reads | writes | cycles waiting | writes to pages of each quarter of the cache |
+|---|---|---|---|---|
+| 0 | 126,030 | 126,443 | 743,970 | 63,275 / 500 / 62,328 / 340 |
+| 1 | 125,728 | 125,929 | 744,692 | 62,494 / 432 / 62,635 / 368 |
+| 2 | 105,828 | 141,182 | 736,455 | 491 / 103,448 / 0 / 37,243 |
+| 3 | 85,008 | 163,718 | 739,450 | 39,969 / 391 / 42,650 / 80,708 |
+
+Two things, and the second is the one nobody had guessed:
+
+- **The bus is full.** 999,866 requests in the million cycles; each
+  core waits three cycles of four. Every store of every core is a
+  request (write-through), and the bus takes one a cycle. The work is
+  2,400,000 rounds of a load and a store, so with no reads at all the
+  four cores cannot do it in less than 24 ticks: **a speed-up of 2.6 is
+  the most this protocol can give this program**, on any number of
+  cores. That is the price of the two states, and it is what a protocol
+  with an exclusive state would remove.
+- **Half of what the bus carries is reads, and they are the loads of
+  the table missing the cache**: on cores 0 and 1 a read for every
+  write, every load a miss. The data cache is direct-mapped and 16 KiB,
+  so a page's place in it is given by bits 13:12 of its physical
+  address, four "colours". The kernel gives a forked process its pages
+  when it first writes them (copy-on-write), and four processes that
+  start together on four cores take their pages from the allocator in
+  turn: each gets every fourth page. The last column shows it: the
+  16 KiB table of the process on core 0 lies on pages of two colours
+  only, so its pages evict each other all the way round, where one
+  process alone, or four on one core one after another, get pages next
+  to each other, one of each colour, and never miss (one core's time
+  does not change with a memory that answers after four cycles: 62
+  ticks both ways). Core 3's process has three colours and misses half
+  the time. On two cores 38% of the loads miss (130,000 reads to 340,000
+  writes a core); two processes share each core there, so one
+  process's colours cannot be read from the core's counts, and that
+  they take every second page is my inference, not a count.
+
+To tell the two apart, the same run with a data cache of 64 KiB
+(`-DOOO_DC_BITS=11`, sixteen colours, so every fourth page has its own):
+
+| processors | memory, ticks, cache of 16 KiB | of 64 KiB |
+|---|---|---|
+| 1 | 62 | 62 |
+| 2 | 38 (1.63) | 33 (1.88) |
+| 4 | 46 (1.35) | 26 (2.38) |
+
+and the bus on four cores then carries 247,000 writes and between 500
+and 5,000 reads a core in a million cycles: nothing but the stores, one
+every cycle. (First in a copy of the tree, then from this branch:
+`make OOO=1 BUILD=build/ooo ooo-mp-where WHERE_V=-DOOO_DC_BITS=11`,
+the same figures.) **So of the 46 ticks, 20 are the direct-mapped cache
+meeting the kernel's allocator, and the rest is the bus, 2 ticks from
+its limit.** Which mix of colours the processes get depends on the
+cycle each one's first write falls in, so the figure moves with
+anything that moves that (with every answer three cycles later four
+cores take 41 ticks, less than on the ideal memory; "The table over the
+memories").
+
+What would mend each, neither begun: a data cache of two ways (or the
+kernel choosing pages by colour, which is the operating system hiding
+the cache's fault) for the misses; for the bus, caches that own their
+lines (above, "What the caches' protocol is, and is not") or a bus that
+takes more than a word a cycle.
+
+### The table over the memories
+
+`make OOO=1 BUILD=build/ooo ooo-mp-table` (not in `make check`: three
+builds of the operating system's SoC and three runs of `par` for each
+memory; the forty-third run, beside the gate at the lowest priority,
+about twenty-five minutes a memory). Ticks of 100,000 cycles; in
+brackets the speed-up over one core on the same memory.
+
+| every answer | cores | compute | memory | the whole run, clock cycles |
+|---|---|---|---|---|
+| the next cycle | 1 | 146 | 62 | 29,007,382 |
+| | 2 | 73 (2.00) | 38 (1.63) | 19,196,814 |
+| | 4 | 37 (3.95) | 46 (1.35) | 16,397,146 |
+| after 4 cycles | 1 | 146 | 62 | 29,012,679 |
+| | 2 | 73 (2.00) | 41 (1.51) | 19,702,283 |
+| | 4 | 37 (3.95) | 41 (1.51) | 15,903,236 |
+| after 10 cycles | 1 | 148 | 63 | 29,324,422 |
+| | 2 | 74 (2.00) | 37 (1.70) | 19,315,059 |
+| | 4 | 38 (3.89) | 43 (1.47) | 16,214,905 |
+| after 30 cycles | 1 | 152 | 73 | 30,806,145 |
+| | 2 | 77 (1.97) | 48 (1.52) | 20,696,669 |
+| | 4 | 40 (3.80) | 45 (1.62) | 16,792,130 |
+| after 30, a second level for each core after 4 | 1, 2, 4 | not run | | |
+
+**The table lacks its last row, and one row took a second attempt.**
+With every answer after 30 cycles and
+two cores, `par` printed what it should and `os_par.py` failed it:
+"only 0 of 40 new processes were taken up at once by a processor that
+had nothing to run" (`os/user/par.c`, `prompt()`: the parent wakes a
+child that waits on a pipe, works for 10,000 empty rounds of a loop and
+asks whether the child has ended; on every other memory above it is 40
+of 40). **It is the test's measure of "at once", not a late
+interrupt:** the same SoC with a `par` whose parent works for 30,000
+rounds (a copy outside the repository, by hand) gives 40 of 40, where
+an interrupt that did not come would leave it to the free core's own
+tick, three times in ten. 10,000 rounds were a third of a tick on the
+pipeline; this core does them in about a tenth, and the idle core's way
+from the interrupt to the child's exit is longer than that when every
+miss costs 30 cycles. That run also gave the figures the row lacks for
+two cores the ticks the table has. `par.c` is not changed. `make
+ooo-mp-table` now prints that count and does not judge it (`os_par.py
+--prompt-not-judged`; `make ooo-mp` and `make os-mp` judge it as
+before). The job was stopped by the two hours I had given it, in that
+row; the row is from `os_par.py --prompt-not-judged` on the SoCs the
+target had built (0 of 40 prompt on two cores, 36 of 40 on four). The
+row behind the second level was not run.
+
+What the rows that exist say: the compute part doubles with the cores
+on every memory. The memory part does not move with the memory at all
+on one core (its loads hit; its stores go through the store buffer),
+and on two and four it moves by which pages the processes happen to
+get ("Where the bus's cycles go"), not by the memory's latency: 46, 41,
+43 and 45 ticks on four cores.
+
+### Injected bugs
+
+In `tests/ooo_mutants.txt`: thirteen in the core and the data cache
+(names `xmp_`; the runner tries them on `make mp-verilator` with
+`OOO=1`, then on `make ooo-mp-lat`) and four in the second level
+(`l2_other_core_...`).
+
+**The runner, first pass** (`scripts/run_mutants.py --ooo --first
+--match '^xmp_'`, eleven bugs, the ideal memory only, its baseline
+passing): "9 of 11 caught, 2 survived". Caught by `mp-verilator`:
+`xmp_no_lock`, `xmp_lock_dropped`, `xmp_cache_keeps_word`,
+`xmp_load_not_made_again`, `xmp_read_under_way_kept`,
+`xmp_load_of_the_cycle_kept`, `xmp_resv_not_ended`, `xmp_hartid_zero`,
+`xmp_fence_does_not_wait`. Survived: `xmp_stale_answer_cached` and
+`xmp_refill_keeps_word`, and rightly: with a memory that answers in the
+next cycle an answer is never on its way while another core's write is
+accepted, except in the one cycle the cache's own rule covers. *(The
+RTL changed under this pass: the caches' comparison of the address went
+in while it ran, and each bug is applied to a copy made when its turn
+comes. The baseline was the RTL before that change. The catches stand
+as catches; the pass should be made again on the RTL as it is.)*
+
+**Second pass**, on the RTL as it is, with `make ooo-mp-lat` as the
+second check and the baseline passing both: `xmp_stale_answer_cached` and `xmp_refill_keeps_word` **caught, both
+by `ooo-mp-lat`** (and not by `mp-verilator`, again). `xmp_answer_of_the_cycle_cached`
+was third in the list and had not been judged when the run ended.
+
+`xmp_cache_place_emptied` was not tried: no check holds the speed-up to
+a bound.
+
+The second level's four against `tb/tb_l2.v` (which now has another
+core writing behind the cache's back, at least 500 times a case), by
+hand on the RTL as it is: all four fail it ("wrong word or error bit"),
+and the unchanged files pass. An earlier fourth changed nothing (a
+guard that the statement after it made redundant); the guard went and
+the bug with it.
+
+### Not done
+
+- **X9's table over the memories is not complete** ("The table over
+  the memories": the row behind the second level is to be run), and
+  there is no bound on the speed-up in a check.
+- What "Where the bus's cycles go" found is measured and not mended:
+  the direct-mapped data cache, and the bus of one request a cycle.
+- The second level with several cores, since the caches compare
+  addresses; and whether a second level shared by the cores would pay
+  (the roadmap asks for a measurement; there is none).
+- The operating system's graphics, filesystem and Lua tests on several
+  of this core.
+- Icarus Verilog beyond the one program above.
+- Whether the write-through protocol should give way to a real MESI.
+  The table above is the argument for it; it is a new data cache.
+
 ## Simulating it with Icarus Verilog
 
 Every check runs on Verilator and on Icarus Verilog, and the wide core

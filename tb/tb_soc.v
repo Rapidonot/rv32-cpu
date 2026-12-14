@@ -481,6 +481,14 @@ module tb_soc (
 `ifdef OOO_WHERE
 `include "ooo_where.vh"
 `endif
+    // What the shared bus of several cores carries (tb/mp_where.vh):
+    // counters that read the bus and drive nothing. Never defined in the
+    // gate.
+`ifdef MP_WHERE
+ `ifdef SOC_MP
+`include "mp_where.vh"
+ `endif
+`endif
 endmodule
 
 `default_nettype wire

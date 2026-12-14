@@ -161,7 +161,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: npu-test npu-mutants npu-demo npu-train cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-bench-lat ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: npu-test npu-mutants npu-demo npu-train cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-tableooo-bench-lat ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -525,23 +525,32 @@ mp-ref: ref
 # rtl_mp/mp_bus.v, on both simulators; the same programs, every trace
 # compared with the model's, which is told the order of its lines.
 MP_DIR ?= rtl_mp
-MP_SRC := tb/tb_mp.v $(MP_DIR)/mp_bus.v $(wildcard $(RTL_DIR)/*.v)
+MP_SRC := tb/tb_mp.v $(MP_DIR)/mp_bus.v $(RTL)
+# With OOO=1 the cores are out-of-order cores (docs/OOO.md, "Several of
+# this core"): the testbench is told, and writes the order of what took
+# effect for the model itself.
+MP_DEF :=
+MP_RUN :=
+ifeq ($(OOO),1)
+MP_DEF := -DTB_OOO
+MP_RUN := --ooo
+endif
 MP_N   := 1 2 4
 sim-mp: $(foreach n,$(MP_N),$(BUILD)/mp/sim$(n)/Vtb_mp)
 $(BUILD)/mp/sim%/Vtb_mp: $(MP_SRC) tb/sim_mp.cpp
 	@mkdir -p $(BUILD)/mp/sim$*
-	verilator --cc --exe -O2 -Wall -Wno-fatal --top-module tb_mp -GNHARTS=$* -Mdir $(BUILD)/mp/sim$* -o Vtb_mp \
+	verilator --cc --exe -O2 -Wall -Wno-fatal $(MP_DEF) $(VEXTRA) --top-module tb_mp -GNHARTS=$* -Mdir $(BUILD)/mp/sim$* -o Vtb_mp \
 		$(MP_SRC) $(abspath tb/sim_mp.cpp) > $(BUILD)/mp/sim$*/verilate.log 2>&1 || (cat $(BUILD)/mp/sim$*/verilate.log; exit 1)
 	$(MAKE) -s -C $(BUILD)/mp/sim$* -f Vtb_mp.mk -j $(NPROC) > $(BUILD)/mp/sim$*/compile.log 2>&1 || (cat $(BUILD)/mp/sim$*/compile.log; exit 1)
 sim-mp-iverilog: $(foreach n,$(MP_N),$(BUILD)/mp/sim$(n)_iverilog/tb.vvp)
 $(BUILD)/mp/sim%_iverilog/tb.vvp: $(MP_SRC) tb/tb_mp_iverilog.v
 	@mkdir -p $(BUILD)/mp/sim$*_iverilog
-	iverilog -g2005 -Wall -s tb_mp_iverilog -Ptb_mp_iverilog.NHARTS=$* -o $@ tb/tb_mp_iverilog.v $(MP_SRC)
+	iverilog -g2005 -Wall $(MP_DEF) $(IVEXTRA) -s tb_mp_iverilog -Ptb_mp_iverilog.NHARTS=$* -o $@ tb/tb_mp_iverilog.v $(MP_SRC)
 # The SoC with several cores (soc/rv32_soc.v with SOC_MP; docs/MP.md):
 # tb/tb_soc.v as for one core, the pipeline always (the out-of-order core
 # is alone).
 MPSOC_N   := 2 4
-MPSOC_RTL := $(MP_DIR)/mp_bus.v $(MP_DIR)/mp_cores.v $(MP_DIR)/mp_ram.v $(MP_DIR)/mp_timer.v $(wildcard $(RTL_DIR)/*.v)
+MPSOC_RTL := $(MP_DIR)/mp_bus.v $(MP_DIR)/mp_cores.v $(MP_DIR)/mp_ram.v $(MP_DIR)/mp_timer.v $(RTL)
 MPSOC_SRC := tb/tb_soc.v tb/video_capture.v $(SOC) $(GPU_RTL) $(MPSOC_RTL)
 sim-mp-soc: $(foreach n,$(MPSOC_N),$(BUILD)/mp/soc$(n)/Vtb_soc)
 $(BUILD)/mp/soc%/Vtb_soc: $(MPSOC_SRC) tb/sim_soc.cpp
@@ -582,9 +591,9 @@ os-mp: ref
 
 mp: mp-verilator mp-iverilog mp-soc os-mp
 mp-verilator: sim-mp ref
-	python3 scripts/run_mp.py --sim verilator --random 0:30
+	python3 scripts/run_mp.py --sim verilator --random 0:30 $(MP_RUN)
 mp-iverilog: sim-mp sim-mp-iverilog ref
-	python3 scripts/run_mp.py --sim iverilog --same-as verilator --seeds 0:3 --random 0:4
+	python3 scripts/run_mp.py --sim iverilog --same-as verilator --seeds 0:3 --random 0:4 $(MP_RUN)
 
 isa: sim ref
 	python3 scripts/run_isa_tests.py --sim verilator --diff
@@ -673,6 +682,7 @@ OOO_MAKE = $(MAKE) --no-print-directory OOO=1 BUILD=$(BUILD)/ooo
 ooo:
 	$(OOO_MAKE) isa isa-iverilog directed random coverage stall
 	$(OOO_MAKE) mulslow norvc
+	$(OOO_MAKE) ooo-mp
 	$(OOO_MAKE) smode
 	$(OOO_MAKE) ooo-rob64
 	$(OOO_MAKE) ooo-small
@@ -873,6 +883,68 @@ ooo-where:
 # into a copy of the out-of-order core, must make one of its checks fail.
 ooo-mutants:
 	python3 scripts/run_mutants.py --ooo --first
+
+# Several out-of-order cores (docs/OOO.md, "Several of this core"; called
+# with OOO=1, by the above). tb/tb_mp.v with 1, 2 and 4 of them on the
+# shared bus: the programs of tests/mp and thirty random ones, every
+# hart's trace compared with the model's, which follows the order the
+# testbench saw things take effect in and has a store buffer for each hart
+# (+tso=1); with two cores on Icarus Verilog too, cycle for cycle (a small
+# part: that simulator takes its time with this core). Then the SoC with 2
+# and 4 of them: sw/mpsoc, and the operating system's kernel tests and
+# short session.
+ooo-mp: sim-mp $(BUILD)/mp/sim2_iverilog/tb.vvp sim-soc sim-mp-soc ref
+	python3 scripts/run_mp.py --sim verilator --random 0:30 --ooo
+	python3 scripts/run_mp.py --sim iverilog --same-as verilator --harts 2 --seeds 0:1 --random 0:2 --ooo
+	python3 scripts/run_mp_soc.py --sim verilator
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc sim-mp-soc
+	set -e; for n in $(OS_MP_N); do \
+	  OS_HARTS=$$n python3 scripts/run_os.py --on verilator --max-cycles $(OS_MAX_CYCLES); \
+	  OS_HARTS=$$n python3 scripts/run_os.py --on verilator --init smoke; \
+	done
+	$(MAKE) --no-print-directory ooo-mp-lat
+# ... and 2 and 4 of them with a memory that answers after four cycles:
+# only then is an answer on its way for long enough that another core's
+# write overtakes it, which is what three of the core's rules for several
+# cores are about (the injected bugs xmp_stale_answer_cached and
+# xmp_refill_keeps_word survive the run above). Sixty random programs,
+# whose traces hold every value loaded from the words the harts share.
+# Not the programs of tests/mp: tests/mp/starve.S counts a hart's reads
+# as turns on the bus, which this core's reads from its cache are not, and
+# with a slow memory its bound fails on some mixes (docs/OOO.md, "Several
+# of this core", says what was seen); the others pass there by hand.
+ooo-mp-lat:
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/mp_lat3 VEXTRA="-DOOO_MEM_LAT=3" $(BUILD)/mp_lat3/mp/sim2/Vtb_mp $(BUILD)/mp_lat3/mp/sim4/Vtb_mp ref
+	BUILD=$(BUILD)/mp_lat3 python3 scripts/run_mp.py --sim verilator --harts 2,4 --random-only --random 0:60 --ooo
+
+# Not in check (fifteen builds of the operating system's SoC and the
+# parallel workload on each; the time is in docs/OOO.md): the speed-up
+# of 2 and 4 out-of-order cores over one, on each of the memories the
+# core's other figures are given for (every answer the next cycle, after
+# 4, after 10, after 30, and after 30 behind a second level that each
+# core has to itself). Prints what it measures; no bounds, and par's
+# check of a prompt wake-up is printed and not judged (its measure of
+# "at once" is too short for the slowest memory; docs/OOO.md).
+#   make OOO=1 BUILD=build/ooo ooo-mp-table
+OOO_MP_MEMS ?= m0: m3:-DOOO_MEM_LAT=3 m9:-DOOO_MEM_LAT=9 m29:-DOOO_MEM_LAT=29 m29l2:-DOOO_MEM_LAT=29,-DOOO_L2=1
+ooo-mp-table:
+	set -e; for m in $(OOO_MP_MEMS); do \
+	  d=$(BUILD)/par_$${m%%:*}; v=$$(echo "$${m#*:}" | tr ',' ' '); \
+	  $(MAKE) --no-print-directory BUILD=$$d/os VEXTRA="$(OS_VEXTRA) $$v" sim-soc sim-mp-soc; \
+	  echo "== memory $${m%%:*} ($$v)"; \
+	  BUILD=$$d python3 scripts/os_par.py --max-cycles 2000000000 --prompt-not-judged; \
+	done
+
+# Not in check (two builds and three runs; prints what it counts): what
+# the shared bus carries while the parallel workload runs on 2 and 4
+# out-of-order cores (tb/mp_where.vh; docs/OOO.md, "Where the bus's
+# cycles go"). WHERE_V: more switches for the build.
+#   make OOO=1 BUILD=build/ooo ooo-mp-where
+#   make OOO=1 BUILD=build/ooo ooo-mp-where WHERE_V=-DOOO_DC_BITS=11
+ooo-mp-where:
+	rm -f $(BUILD)/mpw/os/mp/soc2/Vtb_soc $(BUILD)/mpw/os/mp/soc4/Vtb_soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/mpw/os VEXTRA="$(OS_VEXTRA) -DMP_WHERE -Itb $(WHERE_V)" sim-soc sim-mp-soc
+	BUILD=$(BUILD)/mpw python3 scripts/os_par.py --where $(BUILD)/mpw/where
 
 ooo-os: ref os-verilator
 	python3 scripts/os_session.py --on verilator
