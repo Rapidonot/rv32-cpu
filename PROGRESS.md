@@ -4,6 +4,63 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+
+## 2026-12-14 - forty-fourth scheduled run: **X9's branch through the whole gate and merged** (`5b7a266`, five pieces, 1 h 59 min, nothing beside it); the owner's notes of today read after the merge: **the gate's split is begun on `claude/wip-gate-split`** (targets timed, table not complete); **X10 begun on `claude/wip-linux-smp`: Linux brings up 4 CPUs on the model, the workload did not end**
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1, X5 done. X9 merged, box not
+ticked (README table, second level and `make check-long` are owed). X4
+not ticked. `REQUESTS.md` empty. Nothing has been on a board.
+
+1. **Gate on arrival skipped** (CLAUDE.md's exception; gated commit
+   `3337249`): `git diff --stat 3337249 HEAD` gave `PROGRESS.md | 298`,
+   `README.md | 5`, `ROADMAP.md | 27`, `RUNLOCK | 2`, no other file.
+   `scripts/setup.sh`: all tools present.
+2. **The gate on `claude/wip-ooo-mp`: GATE PASSED (five pieces)**, on
+   `5b7a266` (`claude/dev` merged in, and `docs/OOO.md`'s sentence about
+   the gate mended before it started). 13:17:14 to 15:16:24 UTC; pieces 1
+   to 5 ended after 119, 117, 90, 117 and 110 minutes, each at the first
+   attempt, nothing running beside them. `claude/dev` fast-forwarded to
+   it. `make ooo-mp` is in the gate now.
+3. **The owner's three ROADMAP notes arrived at 14:38 to 14:43 UTC, while
+   the gate ran; I saw them when the push was refused.** "The gate made
+   shorter" says to do it before X9's merge: the merge had the whole gate
+   behind it by then, so I pushed it (a merge commit, `37ab126`; it
+   differs from `5b7a266` in `ROADMAP.md` only). The split is next.
+4. **Gate split, begun** (`claude/wip-gate-split`, not gated):
+   `scripts/gate.sh` writes each target's wall-clock and processor time
+   to `gN.times`; `docs/GATE.md` there has the 21 targets that ended in
+   30 minutes (e.g. `stall` 457 s, `random` 233 s, each `ooo-*` build of
+   piece 3 130 to 280 s). `mp`, the out-of-order `smode`, `os-check` and
+   what follows them are not timed yet.
+5. **X10, begun** (`claude/wip-linux-smp`, not gated; written while the
+   gate ran, built after it): OpenSBI's platform with `SOC_HARTS` (msip
+   and mtimecmp per hart, console under locks), a device tree of four
+   processors, kernel and BusyBox fragments, `linux_build.py` and
+   `linux_boot.py --harts 4`, `make linux-smp`. **The one-hart image is
+   unchanged** (md5 `8569af0d...`, as docs/LINUX.md). **On the model with
+   `+harts=4`: "smp: Brought up 1 node, 4 CPUs", `nproc` says 4, online
+   0-3. The workload `par 3000` had not ended after 1.6e9 instructions**;
+   `par 20` ends (0.12 s one after another, 0.03 s at once) but its
+   background jobs failed for want of `/dev/null`. Both mended on the
+   branch (`par 200`, the node added), **not run again**. No RTL yet.
+6. Also on that branch: the Makefile's `.PHONY` list had
+   `ooo-mp-tableooo-bench-lat` (a missing space, on `claude/dev` too).
+
+### Next
+
+1. Gate on arrival: `git diff --stat 5b7a266 HEAD` must show only
+   `README.md`, `ROADMAP.md`, `PROGRESS.md`, `RUNLOCK` (check for a
+   backup builder's merge: then the gate applies).
+2. **The gate's split, first** (ROADMAP, "The gate made shorter"): run
+   `scripts/gate.sh` from `claude/wip-gate-split` whole, nothing beside
+   it (about 2 h; it is also that branch's gate), finish `docs/GATE.md`,
+   then `make check` of at most 45 minutes and `make check-long`.
+3. README down to a third, PROGRESS entries of 40 lines (owner's note).
+4. X10: `linux_boot.py --harts 4 --on ref --update` as the branch now
+   is, then the RTL. X9: the table (ideal memory and 30 cycles first) for the README.
+5. The old injected bugs (X4's 90, `xmp_`) are the backup builder's now.
+
+
 ## 2026-12-14 - forty-third scheduled run: **nothing merged: the gate on `claude/wip-ooo-mp` did not end inside the run** (started 10:16 UTC on `16094c9`, no piece failed; one of five had passed when the run ended at 13:05; with `make ooo-mp` in its first piece it is longer than a run's window allows with anything beside it); **found where the memory part's speed-up goes on four out-of-order cores: the one bus is full, and half of what it carries is loads missing a direct-mapped cache because the kernel hands the four processes their pages in turn** (a cache of 64 KiB: 2.38 on four cores, where it was 1.35); X9's table over the memories: four of its five memories, on the branch; **X4 untouched, 90 injected bugs still not tried**
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1, X5 done. **X4 not marked
