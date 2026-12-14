@@ -856,6 +856,14 @@ run with work beside it. Split it, measuring rather than guessing:
    kept for the quick gate; the injected bugs must still be caught by
    `make check` or `make check-long` (say which, per class).
 
+*Forty-fifth run (2026-12-14): 1 done, 2 and 3 written, not merged.* Every
+target of the long gate timed with nothing beside it (all passed, `bb6dcf2`;
+`docs/GATE.md` on `claude/wip-gate-split`). `make check` (19 `q-*`
+targets, four pieces) and `make check-long` (the old list) are on that
+branch; the quick gate's first run: three pieces passed in 28, 30 and 32
+minutes, the fourth was in its last command at 35. Left: trim `q-os` and `q-ooo-smode`, a
+whole passing run inside 45 minutes, an injected bug it catches, the merge.
+
 #### Less time lost (owner, 2026-12-14) - for both builders, from now on
 
 1. **Nothing heavy beside the gate.** While `make check` (or `make
