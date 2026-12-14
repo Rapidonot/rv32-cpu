@@ -1,7 +1,9 @@
 # rv32-cpu build and test entry points.
 #
-#   make check   the gate: lint + every test suite on both simulators.
-#                A milestone is only done when this passes.
+#   make check   the quick gate: every kind of check in a short form
+#                (docs/GATE.md); claude/dev always passes it.
+#   make check-long  every check whole; a milestone is only done when
+#                this passes too.
 #   make isa     ISA tests on Verilator        make isa-iverilog   same on Icarus
 #                (each also compared, trace line by trace line, with the
 #                reference model)
@@ -164,13 +166,194 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: npu-soc-test npu-test npu-mutants npu-demo npu-train cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-tableooo-bench-lat ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: npu-soc-test npu-test npu-mutants npu-demo npu-train cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-table ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
 
-check: lint mutants-apply mp ooo isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test linux-boot board-demo chip chip-layout-selftest cc-test cc-rtl npu-test
+# The two gates (docs/GATE.md; ROADMAP.md, "The gate made shorter").
+# `make check-long` is every check, as `make check` was until 2026-12-14:
+# about two hours as five pieces side by side (scripts/gate.sh --long). It
+# runs on claude/dev at least once a day and before a milestone's box is
+# ticked.
+CHECK_LONG := lint mutants-apply mp ooo isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test linux-boot board-demo chip chip-layout-selftest cc-test cc-rtl npu-test
+check-long: $(CHECK_LONG)
+	@echo "CHECK-LONG PASSED"
+
+# `make check` is the quick gate: every kind of check, in a shorter form
+# where the full one is long (fewer random seeds, shorter sessions, 2 cores
+# where the long gate has 4 too, the one build of each kind), to take at
+# most 45 minutes as four pieces side by side (scripts/gate.sh). Each q-*
+# target below says what it leaves to check-long. Nothing is in neither.
+# QSEEDS, QPSEEDS: the random programs and the random paging programs of
+# the quick gate where it runs a share (check-long: SEEDS, PSEEDS).
+QSEEDS  ?= 0:40
+QPSEEDS ?= 0:30
+CHECK_QUICK := lint mutants-apply isa-ref mp-ref q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-builds q-ooo-soc q-ooo-mp npu-test
+check: $(CHECK_QUICK)
 	@echo "CHECK PASSED"
+
+# The core in its default build, and with OOO=1 the out-of-order core:
+# the official and the directed tests and the 200 random programs with
+# their coverage whole on Verilator; on Icarus Verilog, with wait states
+# and on the builds with the other multipliers a share of the random
+# programs. Left to check-long: the other random programs there.
+q-core:
+	$(MAKE) --no-print-directory isa isa-iverilog directed coverage
+	$(MAKE) --no-print-directory SEEDS=$(QSEEDS) random-iverilog stall mulslow norvc
+
+# Supervisor mode and paging: the official tests (with the `v`
+# environment) and the directed tests on both simulators, a share of the
+# random and the random paging programs with and without wait states on
+# Verilator and a few on Icarus Verilog, and the TLB of two entries.
+# Left to check-long: the other seeds, and the official, directed and
+# random tests with wait states on this build.
+QPSEEDS_IV ?= 0:6
+q-smode:
+	$(SMODE_MAKE) SEEDS=$(QSEEDS) PSEEDS=$(QPSEEDS) isa isa-iverilog directed-verilator directed-iverilog random-verilator random-paging-verilator
+	$(SMODE_MAKE) PSEEDS=$(QPSEEDS_IV) random-paging-iverilog
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/smode_tlb2 SMODE=1 VEXTRA="-GSUPERVISOR=1 -GTLB_ENTRIES=2" PSEEDS=$(QPSEEDS) \
+		isa directed-verilator random-paging-verilator
+
+# The SoC's programs on Verilator and the first of them on Icarus
+# Verilog; the video device, the demo's four pictures and the benchmarks
+# against their budgets as in check-long. Left to check-long: the other
+# programs on Icarus Verilog (soc-test).
+q-soc: q-soc-test video-test demo-quick bench
+q-soc-test: sim-soc sim-soc-iverilog
+	set -e; for p in hello echo strtest memtest; do \
+	  python3 scripts/run_soc.py $$p --sim verilator; \
+	  python3 scripts/run_soc.py $$p --march rv32imac --sim verilator; \
+	done
+	python3 scripts/run_soc.py hello --march rv32imac --sim iverilog
+
+# The board designs as RTL and the January kit's files. Left to
+# check-long: synthesis and the netlists (board-gate), the monitor's
+# sessions (board-demo), the chip (chip, chip-layout-selftest).
+q-board: board-test january-test
+
+# riscv-formal: the five consistency checks and twelve of the 62
+# instruction checks, each with the proof that it is not empty. Left to
+# check-long: the other fifty instructions (formal).
+Q_FORMAL ?= ^(insn|reach)_(add|sltu|slli|beq|jal|jalr|lw|sb|c_addi|c_j|c_lwsp|c_swsp)$$|^(causal|pc_bwd|pc_fwd|reg|unique)$$
+q-formal:
+	python3 scripts/formal.py --only '$(Q_FORMAL)'
+
+q-gpu: gpu-test gpu-soc-test
+
+# The operating system: the kernel's tests on the model and on the RTL,
+# the short session on both simulators, the filesystem's tests and the
+# shell's sessions on the model, one session at the shell and one with
+# pictures on the RTL. Left to check-long: the filesystem and the other
+# sessions on the RTL, the graphics sessions on the model, Lua.
+Q_GFX ?= console,gpu
+# The filesystem's power cuts: 6 with a restart and 12 checked on the
+# host (check-long: 24 and 40; the first quick gate spent most of q-os's
+# 24 minutes in them).
+Q_FS_CUTS ?= 6
+Q_FS_QUICK_CUTS ?= 12
+q-os: ref os-verilator fp-host malloc-host
+	python3 scripts/os_mutants.py --check
+	python3 scripts/run_os.py --on ref
+	python3 scripts/run_os.py --on ref --init smoke
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os IVEXTRA="$(OS_IVEXTRA)" sim-soc-iverilog
+	python3 scripts/run_os.py --on iverilog --init smoke
+	python3 scripts/os_fs_test.py --cuts $(Q_FS_CUTS) --quick-cuts $(Q_FS_QUICK_CUTS)
+	python3 scripts/os_session.py
+	python3 scripts/os_session.py --on verilator --only hello
+	python3 scripts/os_gfx.py --only $(Q_GFX)
+	python3 scripts/os_gfx.py --on verilator --only $(Q_GFX)
+
+# The browser test, as in check-long. Linux's boots are check-long's.
+q-web: web-test
+
+# rcc: its own tests and its bootstrap. Left to check-long: the
+# operating system's sessions with its programs, on the model (cc-test)
+# and on the RTL (cc-rtl).
+q-cc: ref $(BUILD)/cc/rcc
+	python3 scripts/cc_mutants.py --check
+	python3 scripts/cc_test.py
+	python3 scripts/cc_self_test.py
+
+# Several pipelines: 1 and 2 cores on the testbench (a share of the
+# random programs; a few on Icarus Verilog), the bare program on the SoC
+# with 2, the operating system's kernel tests and short session on 2
+# processors on the model and the RTL, and the parallel workload on 1 and
+# 2, twice as fast less a margin. Left to check-long: 4 cores everywhere,
+# the other random programs, the sessions at the shell on several
+# processors.
+q-mp: ref sim-soc
+	$(MAKE) --no-print-directory MP_N="1 2" sim-mp sim-mp-iverilog
+	python3 scripts/run_mp.py --sim verilator --harts 1,2 --random 0:10 $(MP_RUN)
+	python3 scripts/run_mp.py --sim iverilog --same-as verilator --harts 1,2 --seeds 0:2 --random 0:2 $(MP_RUN)
+	$(MAKE) --no-print-directory MPSOC_N=2 sim-mp-soc
+	python3 scripts/run_mp_soc.py --sim verilator --harts 1,2
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" MPSOC_N=2 sim-soc sim-mp-soc
+	OS_HARTS=2 python3 scripts/run_os.py --on ref
+	OS_HARTS=2 OS_INTERLEAVE=1 python3 scripts/run_os.py --on ref
+	OS_HARTS=2 python3 scripts/run_os.py --on ref --init smoke
+	OS_HARTS=2 python3 scripts/run_os.py --on verilator --max-cycles $(OS_MAX_CYCLES)
+	OS_HARTS=2 python3 scripts/run_os.py --on verilator --init smoke
+	python3 scripts/os_par.py --harts 1,2 --min-compute $(Q_PAR_MIN) --min-memory $(Q_PAR_MIN)
+Q_PAR_MIN ?= 1.8
+
+# The out-of-order core (docs/OOO.md) through q-core and q-smode.
+q-ooo:
+	$(OOO_MAKE) q-core
+q-ooo-smode:
+	$(OOO_MAKE) q-ooo-smode-run
+# On Icarus Verilog this build runs two random paging programs only, and
+# the TLB of two entries a third of the paging programs (the first quick
+# gate took 21 minutes here with q-smode's list). Left to check-long
+# beyond what q-smode leaves: the official and directed tests of this
+# build on Icarus Verilog, the other paging programs with the small TLB.
+QPSEEDS_TLB2 ?= 0:10
+q-ooo-smode-run:
+	$(SMODE_MAKE) SEEDS=$(QSEEDS) PSEEDS=$(QPSEEDS) isa directed-verilator random-verilator random-paging-verilator
+	$(SMODE_MAKE) PSEEDS=0:2 random-paging-iverilog
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/smode_tlb2 SMODE=1 VEXTRA="-GSUPERVISOR=1 -GTLB_ENTRIES=2" PSEEDS=$(QPSEEDS_TLB2) \
+		isa directed-verilator random-paging-verilator
+
+# Its other builds: of the nine of check-long the one with the window of
+# before, the one that acts on a branch at retirement, the memory that
+# answers late and the second level, each with a share of the random
+# programs. Left to check-long: ooo-rob64, ooo-mulp, ooo-nomdp,
+# ooo-noload2, ooo-nost2, ooo-smode-memlat and the other seeds.
+q-ooo-builds:
+	$(OOO_MAKE) SEEDS=$(QSEEDS) PSEEDS=$(QPSEEDS) ooo-small ooo-late ooo-memlat ooo-l2
+
+# The out-of-order core in the SoC: the C programs as in q-soc-test; the
+# benchmarks against their budgets on the core as it is, with the SoC's
+# memory and with memory after thirty cycles behind the second level (the
+# injected bugs that only cost cycles are caught by budgets); and the
+# operating system's kernel tests and short session. Left to check-long:
+# the budgets of the other five builds (ooo-bench), the sessions at the
+# shell and the pictures on this core (ooo-os).
+q-ooo-soc:
+	$(OOO_MAKE) q-soc-test q-ooo-bench os-verilator
+q-ooo-bench: sim-soc
+	python3 scripts/bench.py --config ooo --label "out-of-order core, multiplier of three cycles"
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/soc_l2 VEXTRA="-DOOO_MEM_LAT=29 -DOOO_L2=1" sim-soc
+	python3 scripts/bench.py --config ooo-l2 --sim-dir $(BUILD)/soc_l2/sim_soc --label "out-of-order core, multiplier of three cycles, memory answers after 30 cycles, the second level after 4"
+
+# Two out-of-order cores: the programs of tests/mp and a share of the
+# random ones on the testbench (a few on Icarus Verilog), the bare
+# program on the SoC, the operating system's kernel tests and short
+# session, and random programs with a memory that answers after four
+# cycles. Left to check-long: 4 cores, the other random programs.
+q-ooo-mp:
+	$(OOO_MAKE) q-ooo-mp-run
+q-ooo-mp-run: ref sim-soc
+	$(MAKE) --no-print-directory MP_N="1 2" sim-mp $(BUILD)/mp/sim2_iverilog/tb.vvp
+	python3 scripts/run_mp.py --sim verilator --harts 1,2 --random 0:10 --ooo
+	python3 scripts/run_mp.py --sim iverilog --same-as verilator --harts 2 --seeds 0:1 --random 0:1 --ooo
+	$(MAKE) --no-print-directory MPSOC_N=2 sim-mp-soc
+	python3 scripts/run_mp_soc.py --sim verilator --harts 1,2
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" MPSOC_N=2 sim-soc sim-mp-soc
+	OS_HARTS=2 python3 scripts/run_os.py --on verilator --max-cycles $(OS_MAX_CYCLES)
+	OS_HARTS=2 python3 scripts/run_os.py --on verilator --init smoke
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/mp_lat3 VEXTRA="-DOOO_MEM_LAT=3" $(BUILD)/mp_lat3/mp/sim2/Vtb_mp ref
+	BUILD=$(BUILD)/mp_lat3 python3 scripts/run_mp.py --sim verilator --harts 2 --random-only --random 0:20 --ooo
 
 lint: $(OOO_CSR)
 	verilator --lint-only -Wall --top-module rv32_core $(RTL)
@@ -556,7 +739,7 @@ ifeq ($(OOO),1)
 MP_DEF := -DTB_OOO
 MP_RUN := --ooo
 endif
-MP_N   := 1 2 4
+MP_N   ?= 1 2 4
 sim-mp: $(foreach n,$(MP_N),$(BUILD)/mp/sim$(n)/Vtb_mp)
 $(BUILD)/mp/sim%/Vtb_mp: $(MP_SRC) tb/sim_mp.cpp
 	@mkdir -p $(BUILD)/mp/sim$*
@@ -570,7 +753,7 @@ $(BUILD)/mp/sim%_iverilog/tb.vvp: $(MP_SRC) tb/tb_mp_iverilog.v
 # The SoC with several cores (soc/rv32_soc.v with SOC_MP; docs/MP.md):
 # tb/tb_soc.v as for one core, the pipeline always (the out-of-order core
 # is alone).
-MPSOC_N   := 2 4
+MPSOC_N   ?= 2 4
 MPSOC_RTL := $(MP_DIR)/mp_bus.v $(MP_DIR)/mp_cores.v $(MP_DIR)/mp_ram.v $(MP_DIR)/mp_timer.v $(RTL)
 MPSOC_SRC := tb/tb_soc.v tb/video_capture.v $(SOC) $(GPU_RTL) $(NPU_RTL) $(MPSOC_RTL)
 sim-mp-soc: $(foreach n,$(MPSOC_N),$(BUILD)/mp/soc$(n)/Vtb_soc)

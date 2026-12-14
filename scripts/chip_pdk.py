@@ -15,6 +15,7 @@ file records what was fetched, so a second run does nothing.
 import hashlib
 import sys
 import tarfile
+import time
 import urllib.request
 from pathlib import Path
 
@@ -57,12 +58,22 @@ def main():
     if not pkg.exists() or hashlib.sha256(pkg.read_bytes()).hexdigest() != SHA256:
         print(f"chip_pdk: fetching {URL}")
         tmp = pkg.with_suffix(".part")
-        with urllib.request.urlopen(URL, timeout=600) as r, open(tmp, "wb") as f:
-            while True:
-                b = r.read(1 << 20)
-                if not b:
-                    break
-                f.write(b)
+        # The server answers 503 now and then (it failed a gate's piece in
+        # the forty-fifth run and answered a minute later): four tries.
+        for attempt in range(4):
+            try:
+                with urllib.request.urlopen(URL, timeout=600) as r, open(tmp, "wb") as f:
+                    while True:
+                        b = r.read(1 << 20)
+                        if not b:
+                            break
+                        f.write(b)
+                break
+            except OSError as e:
+                if attempt == 3:
+                    raise
+                print(f"chip_pdk: {e}; trying again in {30 << attempt} s")
+                time.sleep(30 << attempt)
         tmp.rename(pkg)
     got = hashlib.sha256(pkg.read_bytes()).hexdigest()
     if got != SHA256:
