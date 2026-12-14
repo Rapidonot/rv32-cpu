@@ -930,6 +930,76 @@
 # os/tests/gfx): the framebuffer's terminal, the video device in a
 # program's address space, a machine without the device.
 
+# The neural engine's driver (X14; forty-sixth run): os/kernel/npu.c, judged
+# by the kernel test "the neural engine" on the reference model. (A driver
+# that does not wait for the engine cannot be caught there, where the
+# engine is never busy: docs/OS.md says how that one was tried on the RTL.)
+
+== npu_user_address_given: the engine is given the address the program wrote
+@os/kernel/npu.c
+-        NPU_REG[R_MADDR] = (uint32_t)page;
++        NPU_REG[R_MADDR] = c->addr + 4 * done;
+
+== npu_laddr_not_advanced: every page of a long copy goes to the same place in the engine
+@os/kernel/npu.c
+-        NPU_REG[R_LADDR] = c->laddr + per * done;
++        NPU_REG[R_LADDR] = c->laddr;
+
+== npu_load_first_page_again: every page of a long load is the caller's first
+@os/kernel/npu.c
+-        if (!store && copyin(p, page, c->addr + 4 * done, 4 * n) < 0) return -1;
++        if (!store && copyin(p, page, c->addr, 4 * n) < 0) return -1;
+
+== npu_o_elements_as_bytes: a copy of 32-bit sums moves on four elements a word
+@os/kernel/npu.c
+-    uint32_t per = c->cmd == NPU_LOAD_O || c->cmd == NPU_STORE_O ? 1 : 4;
++    uint32_t per = 4;
+
+== npu_store_failure_ignored: a store to memory that is not the caller's is reported done
+@os/kernel/npu.c
+-        if (store && copyout(p, c->addr + 4 * done, page, 4 * n) < 0) return -1;
++        if (store) copyout(p, c->addr + 4 * done, page, 4 * n);
+
+== npu_len_unbounded: a copy may be of any length
+@os/kernel/npu.c
+-    if (c->len > NPU_MAX_WORDS || (c->addr & 3)) return -1;
++    if (c->addr & 3) return -1;
+
+== npu_unaligned_accepted: a copy may begin inside a word
+@os/kernel/npu.c
+-    if (c->len > NPU_MAX_WORDS || (c->addr & 3)) return -1;
++    if (c->len > NPU_MAX_WORDS) return -1;
+
+== npu_tiles_unbounded: a product may have any number of tiles
+@os/kernel/npu.c
+-        } else if (c.cmd == NPU_MATMUL && c.nt <= NPU_MAX_TILES && c.k <= NPU_MAX_K) {
++        } else if (c.cmd == NPU_MATMUL && c.k <= NPU_MAX_K) {
+
+== npu_k_unbounded: a product may have any number of inputs
+@os/kernel/npu.c
+-        } else if (c.cmd == NPU_MATMUL && c.nt <= NPU_MAX_TILES && c.k <= NPU_MAX_K) {
++        } else if (c.cmd == NPU_MATMUL && c.nt <= NPU_MAX_TILES) {
+
+== npu_list_unbounded: a list may have any number of commands
+@os/kernel/npu.c
+-    if (!npu_present() || n > NPU_MAX_CMDS) return -1;
++    if (!npu_present()) return -1;
+
+== npu_flags_lost: a product is always made without flags
+@os/kernel/npu.c
+-            NPU_REG[R_FLAGS] = c.flags;
++            NPU_REG[R_FLAGS] = 0;
+
+== npu_bias_base_lost: the biases are always taken from the engine's first word
+@os/kernel/npu.c
+-            NPU_REG[R_BBASE] = c.bbase;
++            NPU_REG[R_BBASE] = 0;
+
+== npu_stops_at_nothing: a list goes on after a command that failed
+@os/kernel/npu.c
+-            if (dma(p, page, &c) < 0) { r = -1; break; }
++            if (dma(p, page, &c) < 0) { r = -1; }
+
 # The GPU's driver (G1; fourteenth run): os/kernel/gpu.c, judged by the
 # session os/tests/gfx/gpu (os/bin/gputest.c) and, for a machine without
 # the device, novideo.

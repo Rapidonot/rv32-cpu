@@ -8,6 +8,7 @@ This checks it: each file, run through the preprocessor without the macro,
 must have no line left that mentions the GPU's signals, and must define
 nothing the GPU added. It cannot compare with "the source before the GPU",
 which is history; it checks that the GPU's names are all behind the macro.
+The neural engine's names (SOC_NPU) are checked the same way.
 
 Part of 'make lint'.
 """
@@ -18,7 +19,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = ["soc/rv32_soc.v", "soc/soc_video.v"]
-NAMES = r"\b(gpu\w*|g_(valid|addr|ready|err|word|in_ram|gnt|en|we|wdata)|gfb_\w+|d_gpu|d_stall|cpu_wdata)\b"
+NAMES = (r"\b(gpu\w*|g_(valid|addr|ready|err|word|in_ram|gnt|en|we|wdata)|gfb_\w+|d_gpu|d_stall|cpu_wdata|"
+         # The neural engine's (SOC_NPU, roadmap X14), under the same rule.
+         r"npu\w*|n_(valid|addr|we|wdata|ready|err|word|in_ram|gnt|wr)|d_npu)\b")
 
 
 def main():
@@ -34,7 +37,7 @@ def main():
             code = line.split("//")[0]
             m = re.search(NAMES, code)
             if m:
-                bad.append(f"{f}: '{m[0]}' is outside `ifdef SOC_GPU: {code.strip()[:70]}")
+                bad.append(f"{f}: '{m[0]}' is outside `ifdef SOC_GPU or SOC_NPU: {code.strip()[:70]}")
         if "SOC_GPU" not in (ROOT / f).read_text():
             bad.append(f"{f}: no `ifdef SOC_GPU at all")
     if bad:
@@ -43,7 +46,7 @@ def main():
             print("  " + b)
         sys.exit(1)
     print("SoC without the GPU: nothing of the GPU is left in soc/rv32_soc.v and soc/soc_video.v when SOC_GPU "
-          "is not defined")
+          "is not defined (nor of the neural engine without SOC_NPU)")
 
 
 if __name__ == "__main__":

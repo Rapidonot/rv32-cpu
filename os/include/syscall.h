@@ -38,7 +38,8 @@
 #define SYS_killpg   30
 #define SYS_fbmap    31
 #define SYS_gpu      32
-#define SYS_COUNT    33
+#define SYS_npu      33
+#define SYS_COUNT    34
 
 /* wait(): options */
 #define WNOHANG 1
@@ -93,6 +94,37 @@
  * 4096 bytes. Returns when everything is drawn, with the number of pixels
  * written; -1 without the GPU, or for a list that is refused or fails. */
 #define GPU_MAX_WORDS 65536u
+
+/* npu(cmds, n): have the neural engine (docs/NPU.md) carry out n commands,
+ * in order, with nothing else using it in between. A copy (NPU_LOAD_W,
+ * _A, _O: memory to the engine; NPU_STORE_A, _O: the engine to memory)
+ * moves len words of the caller's memory at addr (a multiple of 4) to or
+ * from the element laddr of that memory of the engine; NPU_MATMUL is the
+ * engine's product, its fields the engine's registers of the same names.
+ * The engine's memories belong to no process (docs/OS.md, "The neural
+ * engine"). Returns n; -1 without the engine, for more than NPU_MAX_CMDS
+ * commands, or at the first command that is refused (an address that is
+ * not the caller's, a len above NPU_MAX_WORDS, nt above NPU_MAX_TILES, k
+ * above NPU_MAX_K, an unknown cmd), the commands before it done. */
+struct npu_cmd {
+    uint32_t cmd;
+    uint32_t addr, laddr, len;                          /* copies */
+    uint32_t abase, wbase, k, obase, flags, nt, bbase;  /* NPU_MATMUL */
+};
+#define NPU_LOAD_W   1u
+#define NPU_LOAD_A   2u
+#define NPU_LOAD_O   3u
+#define NPU_STORE_A  4u
+#define NPU_STORE_O  5u
+#define NPU_MATMUL   6u
+#define NPU_RELU     1u         /* flags */
+#define NPU_RAW      2u
+#define NPU_BIAS     4u
+#define NPU_SHIFT(s) ((uint32_t)(s) << 8)
+#define NPU_MAX_CMDS  64u
+#define NPU_MAX_WORDS 4096u
+#define NPU_MAX_TILES 64u
+#define NPU_MAX_K     2048u
 
 /* procinfo(slot, &info): one entry of the process table, for ps. Returns
  * -1 past the end of the table, 0 for a free slot, 1 with info filled in. */

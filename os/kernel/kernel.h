@@ -202,6 +202,9 @@ int  fb_map(struct proc *p);
 /* gpu.c */
 int  gpu_draw(struct proc *p, uint32_t ulist, uint32_t nwords);
 
+/* npu.c */
+int  npu_run(struct proc *p, uint32_t ucmds, uint32_t n);
+
 /* kalloc.c */
 void     kinit(void);
 void    *kalloc(void);                      /* a zeroed page, or 0 */

@@ -845,6 +845,97 @@ static int t_fork_no_memory(void) {
 }
 
 /* ---- the runner -------------------------------------------------------------- */
+/* The neural engine through its system call (docs/NPU.md): two products
+ * against the same sums made here, a copy longer than a page there and
+ * back, and what the kernel must refuse. Without the engine the call
+ * fails and there is nothing to test. */
+#define NK 5                            /* inputs per output */
+static int same(const int8_t *a, const int8_t *b, unsigned n) {
+    for (unsigned i = 0; i < n; i++)
+        if (a[i] != b[i]) return 0;
+    return 1;
+}
+static int8_t  n_abuf[8192], n_back[8192];
+static int8_t  n_wbuf[2 * NK * 8];
+static int32_t n_bias[16], n_raw[2 * 8 * 8];
+static int t_npu(void) {
+    struct npu_cmd c[8];
+    memset(c, 0, sizeof c);
+    c[0].cmd = NPU_LOAD_A; c[0].addr = (uint32_t)n_abuf; c[0].len = 1;
+    if (npu(c, 1) == -1) {
+        printf("  (no neural engine here)\n");
+        return 0;
+    }
+    uint32_t seed = 12345;
+    for (unsigned i = 0; i < sizeof n_abuf; i++) { seed = seed * 1664525u + 1013904223u; n_abuf[i] = (int8_t)(seed >> 24); }
+    for (unsigned i = 0; i < sizeof n_wbuf; i++) { seed = seed * 1664525u + 1013904223u; n_wbuf[i] = (int8_t)(seed >> 24); }
+    for (unsigned i = 0; i < 16; i++) n_bias[i] = (int32_t)(i * 1000) - 7000;
+    /* All of A (2048 words of this memory, two pages of the kernel's) there and back. */
+    c[0].len = 2048;
+    c[1].cmd = NPU_STORE_A; c[1].addr = (uint32_t)n_back; c[1].len = 2048;
+    CHECK(npu(c, 2) == 2);
+    CHECK(same(n_abuf, n_back, sizeof n_abuf));
+    /* Sixteen outputs of five inputs for eight rows at once, with the
+     * bias, as raw sums: byte 8k + i of A is input k of row i, byte
+     * 8(tK + k) + j of W the weight of input k for output 8t + j. */
+    c[0].len = NK * 2; c[0].laddr = 8 * 100;                        /* A's words 100.. */
+    c[1].cmd = NPU_LOAD_W; c[1].addr = (uint32_t)n_wbuf; c[1].len = sizeof n_wbuf / 4; c[1].laddr = 8 * 40;
+    c[2].cmd = NPU_LOAD_O; c[2].addr = (uint32_t)n_bias; c[2].len = 16; c[2].laddr = 8 * 60;
+    c[3].cmd = NPU_MATMUL; c[3].abase = 100; c[3].wbase = 40; c[3].k = NK; c[3].obase = 0;
+    c[3].flags = NPU_RAW | NPU_BIAS; c[3].nt = 2; c[3].bbase = 60;
+    c[4].cmd = NPU_STORE_O; c[4].addr = (uint32_t)n_raw; c[4].len = 2 * 8 * 8; c[4].laddr = 0;
+    /* The same with ReLU, a shift of 6 and saturation, into A's words 200... */
+    c[5] = c[3]; c[5].obase = 200; c[5].flags = NPU_RELU | NPU_BIAS | NPU_SHIFT(6);
+    c[6].cmd = NPU_STORE_A; c[6].addr = (uint32_t)n_back; c[6].len = 2 * 8 * 2; c[6].laddr = 8 * 200;
+    CHECK(npu(c, 7) == 7);
+    for (int t = 0; t < 2; t++)
+        for (int j = 0; j < 8; j++)
+            for (int i = 0; i < 8; i++) {
+                int32_t acc = n_bias[8 * t + j];
+                for (int k = 0; k < NK; k++) acc += n_abuf[8 * k + i] * n_wbuf[8 * (t * NK + k) + j];
+                CHECK(n_raw[8 * (8 * t + j) + i] == acc);
+                int32_t q = acc < 0 ? 0 : (acc + 32) >> 6;
+                CHECK(n_back[8 * (8 * t + j) + i] == (q > 127 ? 127 : q));
+            }
+    /* Refused: lists and memory that are not the caller's to read or to
+     * write, and more than the kernel will wait for. */
+    static const uint32_t bad[] = { 0, KERNEL_ADDR, KERNEL_DATA, FIRMWARE_ADDR, UART_ADDR, DEVMAP_ADDR, 0xfffffffcu };
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        CHECK(npu((void *)bad[i], 1) == -1);
+        for (uint32_t cmd = NPU_LOAD_W; cmd <= NPU_STORE_O; cmd++) {
+            memset(c, 0, sizeof c);
+            c[0].cmd = cmd; c[0].addr = bad[i]; c[0].len = 1;
+            CHECK(npu(c, 1) == -1);
+        }
+    }
+    memset(c, 0, sizeof c);
+    c[0].cmd = NPU_STORE_A; c[0].addr = (uint32_t)&t_npu & ~3u; c[0].len = 1;       /* its own code */
+    CHECK(npu(c, 1) == -1);
+    c[0].addr = (uint32_t)n_back + 2; CHECK(npu(c, 1) == -1);                        /* not a word's address */
+    c[0].addr = (uint32_t)n_back; c[0].len = NPU_MAX_WORDS + 1; CHECK(npu(c, 1) == -1);
+    c[0].cmd = 0; c[0].len = 1; CHECK(npu(c, 1) == -1);
+    c[0].cmd = 7; CHECK(npu(c, 1) == -1);
+    c[0].cmd = NPU_MATMUL; c[0].nt = NPU_MAX_TILES + 1; c[0].k = 1; CHECK(npu(c, 1) == -1);
+    c[0].nt = 1; c[0].k = NPU_MAX_K + 1; CHECK(npu(c, 1) == -1);
+    /* As many commands as a list may have, each a copy of nothing; one more is refused. */
+    static struct npu_cmd many[NPU_MAX_CMDS + 1];
+    for (unsigned i = 0; i <= NPU_MAX_CMDS; i++) many[i].cmd = NPU_LOAD_A;
+    CHECK(npu(many, NPU_MAX_CMDS) == (int)NPU_MAX_CMDS);
+    CHECK(npu(many, NPU_MAX_CMDS + 1) == -1);
+    /* A list that fails in the middle did what came before: the second
+     * command is refused, the first has stored. */
+    memset(n_back, 0, 8);
+    memset(c, 0, sizeof c);
+    c[0].cmd = NPU_STORE_A; c[0].addr = (uint32_t)n_back; c[0].len = 2; c[0].laddr = 8 * 100;
+    c[1].cmd = NPU_STORE_A; c[1].addr = KERNEL_DATA; c[1].len = 1;
+    CHECK(npu(c, 2) == -1);
+    CHECK(same(n_back, n_abuf, 8));
+    /* The longest product allowed ends. */
+    c[0].cmd = NPU_MATMUL; c[0].nt = NPU_MAX_TILES; c[0].k = NPU_MAX_K;
+    CHECK(npu(c, 1) == 1);
+    return 0;
+}
+
 static const struct test { const char *name; int (*fn)(void); } tests[] = {
     { "getpid, getppid", t_getpid },
     { "fork, exit, wait", t_fork_wait },
@@ -866,6 +957,7 @@ static const struct test { const char *name; int (*fn)(void); } tests[] = {
     { "running out of memory", t_out_of_memory },
     { "fork until it fails", t_fork_bomb },
     { "fork with little memory", t_fork_no_memory },
+    { "the neural engine", t_npu },
 };
 
 int main(void) {
