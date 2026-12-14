@@ -163,7 +163,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-table ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-table ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -212,9 +212,17 @@ q-smode:
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/smode_tlb2 SMODE=1 VEXTRA="-GSUPERVISOR=1 -GTLB_ENTRIES=2" PSEEDS=$(QPSEEDS) \
 		isa directed-verilator random-paging-verilator
 
-# The SoC's programs, the video device, the demo's four pictures and the
-# benchmarks against their budgets: as in check-long.
-q-soc: soc-test video-test demo-quick bench
+# The SoC's programs on Verilator and the first of them on Icarus
+# Verilog; the video device, the demo's four pictures and the benchmarks
+# against their budgets as in check-long. Left to check-long: the other
+# programs on Icarus Verilog (soc-test).
+q-soc: q-soc-test video-test demo-quick bench
+q-soc-test: sim-soc sim-soc-iverilog
+	set -e; for p in hello echo strtest memtest; do \
+	  python3 scripts/run_soc.py $$p --sim verilator; \
+	  python3 scripts/run_soc.py $$p --march rv32imac --sim verilator; \
+	done
+	python3 scripts/run_soc.py hello --march rv32imac --sim iverilog
 
 # The board designs as RTL and the January kit's files. Left to
 # check-long: synthesis and the netlists (board-gate), the monitor's
@@ -292,13 +300,19 @@ q-ooo-smode:
 q-ooo-builds:
 	$(OOO_MAKE) SEEDS=$(QSEEDS) PSEEDS=$(QPSEEDS) ooo-small ooo-late ooo-memlat ooo-l2
 
-# The out-of-order core in the SoC: the C programs, the benchmarks
-# against their budgets (as in check-long: the injected bugs that only
-# cost cycles are caught there), and the operating system's kernel tests
-# and short session. Left to check-long: the sessions at the shell and
-# the pictures on it (ooo-os).
+# The out-of-order core in the SoC: the C programs as in q-soc-test; the
+# benchmarks against their budgets on the core as it is, with the SoC's
+# memory and with memory after thirty cycles behind the second level (the
+# injected bugs that only cost cycles are caught by budgets); and the
+# operating system's kernel tests and short session. Left to check-long:
+# the budgets of the other five builds (ooo-bench), the sessions at the
+# shell and the pictures on this core (ooo-os).
 q-ooo-soc:
-	$(OOO_MAKE) soc-test ooo-bench os-verilator
+	$(OOO_MAKE) q-soc-test q-ooo-bench os-verilator
+q-ooo-bench: sim-soc
+	python3 scripts/bench.py --config ooo --label "out-of-order core, multiplier of three cycles"
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/soc_l2 VEXTRA="-DOOO_MEM_LAT=29 -DOOO_L2=1" sim-soc
+	python3 scripts/bench.py --config ooo-l2 --sim-dir $(BUILD)/soc_l2/sim_soc --label "out-of-order core, multiplier of three cycles, memory answers after 30 cycles, the second level after 4"
 
 # Two out-of-order cores: the programs of tests/mp and a share of the
 # random ones on the testbench (a few on Icarus Verilog), the bare
