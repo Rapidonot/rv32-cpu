@@ -5,6 +5,55 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-14, thirteenth backup run (17:44 UTC): X6 nearer (timing met at 13.89 MHz, Netgen as a second LVS comparer); LVS's slow step found; 16 of the out-of-order core's 90 untried bugs judged, one survives
+
+- **Lock:** OPUSLOCK taken 17:44:43Z; `claude/dev` had nothing new for the
+  branch ("Already up to date"). Nothing merged into `claude/dev` in this run
+  (no item finished).
+- **X6, LVS comparer:** `scripts/chip_lvs.py --comparer netgen` (apt's
+  `netgen-lvs` 1.5.133, approved; added to `scripts/setup.sh`) compares the
+  netlists exactly as `asic/lvs_compare.py` prepares them (`-rd dump=DIR`).
+  In `make chip-layout-selftest` (in the gate): match on the clean block, no
+  match on the swapped schematic and on the cut wire, and 4 of 4 faults put
+  into the extracted netlist caught. Its first version passed the cut wire
+  (Netgen "altered the pin lists" when CLK had gone): now a mismatch.
+  `make chip2-layout` uses Netgen.
+- **X6, layout again** (new machine): OpenROAD 48 minutes, router 0
+  violations; timing in a fresh session: 50 ns slow −20.828 ns (14.1 MHz),
+  **72 ns: all three corners met** (slow +1.172 ns, hold met). The timing
+  check now accepts unannotated drivers only on nets without a load (306,
+  the core's unused trace outputs), checked in the routed netlist (it had
+  refused this layout). Routed netlist: `sw/tiny` and `sw/chip2gpu` pass
+  (the model's picture). `docs/chip2-layout.png` and the close-up redrawn.
+  DRC not rerun on this layout; transistor count not rerun.
+- **X6, LVS: not established.** Extraction 21 minutes; then
+  `lvs_compare.py`'s preparation ran 40 minutes inside KLayout's
+  `purge_nets()` (gdb) without finishing: **the slow part of every earlier
+  attempt was very likely this, not the comparison.** Skipping the purge for
+  Netgen broke the self-test's clean match; taken back, not committed.
+  **Next run, first:** do the preparation (bodies tied, floating nets
+  dropped, antenna and empty cells dissolved) in the SPICE text or in Netgen
+  rather than KLayout's purge, keep the self-test green, then run it on
+  `build/chip2_layout` (rebuild needed on a new machine: about 1 h 15 min
+  for synthesis, layout and extraction). Then DRC on the new layout, and X6
+  can be closed with timing stated at 13.89 MHz.
+- **The out-of-order core's 90 untried injected bugs** (`scripts/run_mutants.py
+  --ooo --first --beside -j 1 --match <the 90>`, a worktree of 9012195,
+  beside the layout): baseline passed; **16 judged, 15 caught**
+  (`fp_flushed_word_kept`, `fp_back_to_lookups_early`,
+  `fp_bus_two_requests`, `s_fp_fault_overtakes`, `s_fp_pmp_newest_word`,
+  `fp_never`, `fl_wrong_buffer`, `fl_reuses_busy`, `fl_write_does_not_wake`,
+  `fl_held_buffer_lost`, `fl_store_fill_any_address`,
+  `fl_store_waits_forever`, `fl_no_store_fill`, `fl_store_does_not_wait`),
+  **one SURVIVED: `fl_parked_forever`** (a load set aside in the cycle the
+  last thing that would wake it happens): an open hole, not looked into.
+  Stopped at 20:21 for the end of the run; **74 still untried** (the list is
+  the 90 old names in `tests/ooo_mutants.txt` from `sb_sent_ahead_too` on,
+  without `st2_`/`stf_`, plus the three `ml_`/`sb_` ones, minus the
+  fortieth run's 14 and these 16). The 17 newer `xmp_`/`l2_other_core_`
+  ones are not tried either.
+- **Measured:** above. **Blocked:** nothing.
+
 ## 2026-12-14, twelfth backup run (14:44 UTC): N1, the neural engine, done on the branch; the gate started on it
 
 - **Lock:** `claude/wip-opus` did not exist; created from `origin/claude/dev`
