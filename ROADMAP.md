@@ -856,6 +856,32 @@ run with work beside it. Split it, measuring rather than guessing:
    kept for the quick gate; the injected bugs must still be caught by
    `make check` or `make check-long` (say which, per class).
 
+#### Less time lost (owner, 2026-12-14) - for both builders, from now on
+
+1. **Nothing heavy beside the gate.** While `make check` (or `make
+   check-long`) runs, run nothing beside it that loads the machine: no mutant
+   runner, no long simulations, no builds of your own; only reading its logs
+   and light editing. Watch the disk (`df -h`) before anything that writes a
+   lot. A rerun caused by your own load is a fault to avoid, not routine.
+2. **Shorter records.** A run's `PROGRESS.md` entry is at most about 40
+   lines: what was done, measured (the key figures), left, blocked, next.
+   Details belong in the `docs/` file of the item. The README stays a
+   summary: one or two sentences and a link for each row, the full figures
+   in `docs/`; bring the README down to about a third of its present size
+   (103 KB) in one go, moving text to `docs/`, not deleting facts.
+3. **Experiments measured at two memories.** A change that is being tried
+   is measured with the ideal memory and with main memory at 30 cycles
+   behind the caches only. The full table over the five memories (the
+   ruling of 2026-12-09) is measured once, for a change that is kept and
+   merged, and every figure in the README still comes with it.
+4. **The out-of-order core's untried injected bugs go to the second
+   builder.** The main builder no longer runs the mutant runner over old
+   lists; for its new work it tries the new injected bugs by hand (or the
+   runner on those alone) as now. The second builder (Opus) spends up to an
+   hour of each of its runs on the remaining lists, on its own machine,
+   recording the results in `docs/OPUS-LOG.md` and any survivor in
+   `REQUESTS.md` for the main builder.
+
 #### Fable track, next list (owner, 2026-12-14)
 
 After X5, in this order. The owner's idea: the out-of-order core made
