@@ -188,6 +188,7 @@ repair.
 | `procinfo(slot, &info)` | one entry of the process table, for `ps`: pid, parent, group, state, pages, name |
 | `fbmap()` | the video device in the caller's address space: returns `FB_UVA` (`0x7800_0000`), where the pixels are, one word each; the registers and the palette are at `FB_UVA + 0x2_0000`, as in physical memory (`docs/SOC.md`). -1 on a machine without the device. A child made by `fork` has it too; `exec` takes it away |
 | `gpu(list, nwords)` | the GPU draws a command list of the caller's (`docs/GPU.md`), up to its `END` or its last word; at most 65,536 words. Returns when everything is drawn, with the number of pixels written. -1 on a machine without the GPU, and for a list the kernel refuses ("The GPU" below) |
+| `npu(cmds, n)` | the neural engine carries out a list of at most 64 commands of the caller's (`docs/NPU.md`): copies between the caller's memory and the engine's memories, and products. Returns `n`; -1 on a machine without the engine and at the first command that is refused, the ones before it done ("The neural engine" below) |
 
 `consctl` has two more operations for the screen: `CONS_FB` (1: draw the
 console on the framebuffer too, from an empty screen; 0: stop; 2: ask;
@@ -433,6 +434,33 @@ given up if the drawing was long. What that leaves:
 from three corners) and is what `os/bin/gputest.c` uses; programs in
 `os/bin` can include it.
 
+### The neural engine
+
+`os/kernel/npu.c`, the system call `npu(cmds, n)` (`os/include/syscall.h`
+has the command's fields). The engine (`docs/NPU.md`) copies between its
+own memories and physical memory and checks nothing, so a program never
+gives it an address. For a copy the kernel has the engine use a page of
+the kernel's own, and copies between that page and the program's memory
+itself, as for `read` and `write`, a page at a time (a copy may be 4,096
+words, all of the engine's largest memory). A product's fields go to the
+engine's registers as they are: they address only the engine's memories,
+which wrap.
+
+The kernel waits for the engine with its lock held, so what a list can
+ask for is bounded: 64 commands, a copy of 4,096 words, a product of 64
+tiles of 2,048 inputs (about 133,000 clock cycles, a little over a tick).
+Anything else is refused: -1, with the commands before it done.
+
+The engine's memories belong to no process. They are one device, like
+the screen: what one program loads another can read back or compute
+with, and nothing is cleared when a program ends. Within one call nothing
+else uses the engine, so a program whose inputs must not be mixed with
+another's loads, computes and stores in one list (`os/bin/digits.c` does,
+for each eight digits; its weights it loads once, before).
+
+`digits` reads the 64 digits of the engine's demo through this call and
+checks every output against its own arithmetic.
+
 ### The game
 
 `lamps` is LAMPLIGHTER, written for this project (`os/bin/lamps.c`; the
@@ -486,7 +514,8 @@ size register with the trap handler told to expect a bus error (`kprobe`,
 
 ## Tests
 
-`os/user/ktest.c` runs as the first process. It has 20 tests, each in a
+`os/user/ktest.c` runs as the first process. It has 22 tests (the last is
+the neural engine through its system call: `docs/NPU.md`), each in a
 process of its own; after each one the number of free pages must be what it
 was before. The first half exercises every system call. The second half
 does what a program must not be able to do: 30 forbidden actions (reading
@@ -569,8 +598,9 @@ the script.
 | `env` | the environment: `export`, what a child and its child see, a changed and an unset exported variable, `export` alone, a script, `PATH` pointing nowhere and back; and empty quoted words, which crashed the shell until the eleventh run |
 | `libc` | `os/bin/libtest.c`, the C library tested from the inside: fifteen groups of checks (strings and memory at every alignment, `ctype`, `strtol` and friends, `qsort`, `malloc`/`realloc`/`free` under churn and that freed memory is used again, 40 `printf` formats and `snprintf`'s limits, `setjmp`/`longjmp`, `stdio` on files with seeking and more open files than there are slots, directories, `rename`, `getcwd`, `dup2`, doubles to text and back, the exact functions of `math.h`, dates against strings the host's `strftime` wrote, locale, `signal`, `system`, temporary files, `freopen`, `setvbuf`, streams used the wrong way, the environment through `exec`), then the `atexit` functions and the flush at exit |
 | `edit` | four visits to the editor: typing, moving, find (also around the end of the text), go to line, cut and paste, save; leaving without saving; paging through a longer file; then `cat` of what was saved |
+| `npu` | `os/bin/digits.c`: the 64 digits of the neural engine's demo read by the engine through the system call `npu`, every output checked against the program's own arithmetic; and once more through a pipe |
 
-All seven run on the reference model and on the RTL in Verilator, `hello`
+All eight run on the reference model and on the RTL in Verilator, `hello`
 on Icarus too.
 
 **How the typing works** (`tb/tb_soc.v`, `+uart_idle`; the reference model
