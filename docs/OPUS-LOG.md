@@ -30,5 +30,28 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 - **Not done:** the engine's synthesis (size, clock); a strided DMA; the
   out-of-order core's untried injected bugs (the owner's hour) were not
   run in this run: the gate needed the machine.
-- **Gate:** started on this branch's commit for the merge into
-  `claude/dev`; its result is in the next entry or below.
+- **Gate and merge:** `claude/dev` had received X9 (37ab126) meanwhile;
+  merged into the branch (a conflict in the Makefile's `.PHONY` line only,
+  resolved by taking the main builder's line and adding the four `npu-`
+  targets): **a73c472**. The whole gate (`scripts/gate.sh`, five pieces)
+  on a73c472, 15:20 to 16:55 UTC: **all five passed** (piece 5 with `make
+  npu-test`: 34 of 34, the demo PASS). Nothing heavy ran beside it.
+  `claude/dev` had moved meanwhile only in PROGRESS, README, ROADMAP and
+  RUNLOCK; **merged a73c472 into `claude/dev` (856711a, with the PROGRESS
+  entry), OPUSLOCK left out of the merge.**
+- **Found:** that leaving OPUSLOCK out made the next merge of `claude/dev`
+  into this branch delete it (restored by hand, ff0fca4's successor). Next
+  time: expect a modify/delete conflict on OPUSLOCK when merging
+  `claude/dev` in, and keep the branch's version.
+- **After the gated commit** (on the branch only, not merged): ff0fca4,
+  a picture of the demo's digits (`docs/npu-digits.png`,
+  `npu_train.py --picture`); it goes to `claude/dev` with the next merge.
+- **Not done:** the out-of-order core's 90 untried injected bugs (the
+  owner's hour): the gate took the machine until 16:55, and the runner's
+  baseline alone takes about 35 minutes, so nothing could have been judged
+  before the end of the run. **First thing next run**, before anything
+  heavy: `scripts/run_mutants.py --ooo --first --beside -j 2 --match <the
+  90 names>` (the 104 names minus the 14 of PROGRESS.md's fortieth entry).
+- **Next:** that hour; then X6 (LVS in a run of its own, the slow corner),
+  X7, L2, W2 in the roadmap's order; the engine's synthesis (size) for
+  `docs/NPU.md`.
