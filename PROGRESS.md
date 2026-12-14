@@ -4,6 +4,133 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-14 - forty-first scheduled run: **X5 (several cores) is merged and its box ticked**: the gate green on `claude/dev` as it arrived, then the whole gate on `claude/wip-mp`, which **found three stored outputs of the OS tests that depended on the kernel's size** (mended, the targets that read them run again); **X4 untouched, 90 injected bugs still not tried**; I filled the disk with the mutant runner and cost the run an hour; the run took about 4 h 40 min, not 3
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1, **X5** done. **X4 not marked
+done** (90 injected bugs not tried; none tried in this run).
+`REQUESTS.md` is empty (nothing was in it). **Nothing has been on a board
+or a monitor.** During the run the owner pushed two commits to
+`claude/dev`: CLAUDE.md's exception for the gate on arrival, and the
+list X9 to X14 in ROADMAP.md. Both are in the merge.
+
+**1. The gate on `claude/dev` as it arrived: passed, five pieces, each at
+the first attempt.** Commit `713c1ee` (the fortieth run's end plus the run
+lock), `scripts/gate.sh`, started 02:16 UTC; piece 1 ended 02:56, piece 3
+03:27, piece 5 03:44, piece 4 03:54, piece 2 03:55; `scripts/gate.sh
+--status`: "GATE PASSED (five pieces)". 1 h 39 min. (The owner's
+exception came at 04:06, after it.)
+
+**2. The gate on `claude/wip-mp`.** As each piece of item 1 ended, a piece
+of the branch's gate was started in its place (never more than five at
+once), on `2c8f777` (the branch with `claude/dev` merged). What happened,
+plainly:
+- Piece 1 (`lint mutants-apply mp` and `make ooo`'s first two lines),
+  02:56 to 04:02 on `2c8f777`: **passed**. `make mp` in it: "8 programs
+  and 90 random ones, 684 runs, 0 programs failed", Icarus "120 runs",
+  "mpsoc ... 26 runs, 0 failed", speed-up 1.99 and 3.81 (compute), 1.96
+  and 3.80 (memory).
+- **My mistake:** at 04:03 I started `scripts/run_mutants.py --first -j 1
+  --match` on the six unjudged `mp_` bugs beside the gate at `nice 19`.
+  With the first, `mp_bus_wdata_core0`, the programs on 2 and 4 cores ran
+  to their cycle limits and wrote 33 GB of traces; by 04:19 the disk was
+  full. Pieces 3 and 4 stopped with "No space left on device", piece 2
+  with 192 of 200 random paging seeds (a trace cut short). I stopped the
+  runner, deleted its directory and the finished gate's builds, deleted
+  the builds of pieces 2 to 4 and started those three again from their
+  beginnings at 04:30 on `2c8f777`. The six bugs are still not judged
+  (`docs/MP.md`, "Not done", says what the runner needs first). The
+  first logs are not kept beyond this machine.
+- **Piece 5 had failed for a reason of the branch's own**, at
+  `gfx-test` in `os-check`: "OS pictures boot (reference model): FAILED,
+  line 13: got '914 pages free (3656 KiB)', expected '925 pages free
+  (3700 KiB)'", picture 4 of it (60 pixels: the same digits on the
+  screen), and the same line in the session `gpu`. The kernel for
+  several harts is larger; the sessions print `free`'s count. The stored
+  outputs were written again from the model (`scripts/os_gfx.py --only
+  boot --update`, `--only gpu --update`; the diff is those three lines
+  and the one picture; the count before and after `fbtest` is still
+  compared within the session, so a leak still fails): `e5ed105`. Piece
+  5 again from its beginning on that commit, 04:32: **failed at 05:19 at
+  `lua-test`**: "sort.lua ... got 'sorting 5000 equal elements in
+  1129.63 msec.', expected '... 1125.93 msec.'", a time in the kernel's
+  ticks on the model, one tick later with the new kernel. Written again
+  (`scripts/os_lua_test.py --only sort --part suite --update`, one line):
+  `174e1cf`. Piece 5 again from its beginning on `174e1cf`, 05:21 to
+  06:23: **passed** (`os-check web-test linux-boot board-demo chip
+  chip-layout-selftest cc-test cc-rtl`).
+- Piece 2 (`smode` of `make ooo`), 04:30 to 05:43 on `2c8f777`:
+  **passed**.
+- Piece 4 (`isa-ref` to `gpu-soc-test`, with `formal`, `board-gate`,
+  `january-test`), 04:30 to 05:47 on `2c8f777`: **passed**.
+- Piece 3 (`ooo-rob64` to `ooo-os`), 04:30 to 05:30 on `2c8f777`: every
+  target passed but the last, `ooo-os`, which **failed on the same two
+  sessions' `free` lines** (it reads `os/tests/gfx` too, on the
+  out-of-order core's SoC; I had thought only piece 5 did). `ooo-os`
+  alone again in the same worktree on `174e1cf`, 05:30 to 05:46:
+  **passed**.
+- So: **every target of `make check` has passed on the branch, but not
+  all on one commit.** On `2c8f777`: pieces 1, 2, 4 and piece 3 without
+  `ooo-os`. On `174e1cf`: `ooo-os` and piece 5. Between the two:
+  ```
+   os/tests/gfx/boot.4.fb           | 20 ++++++++++----------
+   os/tests/gfx/boot.expected       |  4 ++--
+   os/tests/gfx/gpu.expected        |  2 +-
+   os/tests/lua/suite/sort.expected |  2 +-
+  ```
+  read by `scripts/os_gfx.py` and `scripts/os_lua_test.py` only, which
+  the Makefile runs in `gfx-test` and `lua-test` (in `os-check`), in
+  `cc-rtl`'s graphics sessions and in `ooo-os` (grep of the Makefile and
+  `scripts/`). `scripts/gate.sh --status` on the directory says "GATE
+  PASSED (five pieces)" with commit `174e1cf`, which is true of its exit
+  codes and not of which commit each ran on; the above is.
+
+**3. The merge.** On the branch after `174e1cf`: the README's figures of
+one processor from the branch's gate (the kernel's tests 29,204,177
+instructions and 33,074,555 clock cycles; the short session 695,590; the
+filesystem's stress 29,245,839 and 33,211,407; rcc on the OS
+3,433,076,081; the GPU-drawn game 202,512 cycles a picture fewer; found
+by comparing every figure of the README that the gate on `claude/dev`
+had printed with the branch's logs), **the chip's netlist 40,139 cells
+and 1.048 mm2 (39,644 and 1.040 before the pipeline's ports for several
+cores): the layout's figures in the README are of the old netlist and
+the layout was not made again** (`make chip-layout` is not in the gate;
+said in the README's row and in `docs/CHIP.md`), `claude/dev` merged in
+(the owner's two commits), `docs/MP.md`, `ROADMAP.md`, this file. Then
+`claude/dev` fast-forwarded to it. **What `claude/dev` now holds differs
+from `174e1cf` in documents only** (`git diff --stat 174e1cf`: CLAUDE.md,
+PROGRESS.md, README.md, ROADMAP.md, docs/CHIP.md, docs/MP.md, docs/OS.md);
+no script of the gate reads them. **The merged commit itself has not
+been through the gate**, and the owner's exception does not cover it
+(files other than the four changed since `713c1ee`): the next run gates
+it on arrival.
+
+**4. Not done in this run:** X4's 90; the six `mp_` bugs; anything of X9.
+The run lock was renewed at 05:21 because the run went past its three
+hours (about 4 h 40 min in all; the hour lost to the disk is the
+difference).
+
+### Next
+
+1. **The gate on `claude/dev` as it arrives** (the merged tree; no
+   exception this time). One gate at a time and nothing beside it that
+   writes much: the disk allowance here was about 60 GB, and one gate's
+   builds take about 25.
+2. If green: **X9** (the owner's list of 2026-12-14), the out-of-order
+   core in a system of several, starting from `docs/MP.md`'s "the
+   out-of-order core ... has the ports and ignores them". CLAUDE.md
+   says not to spend runs on Opus-track items while Fable-track items
+   remain; X4's 90 untried bugs are Fable-track and still owed: the
+   runner (`scripts/run_mutants.py --ooo --first --beside -j 2 --match
+   <the 90>`, the thirty-ninth run's list without the fortieth's
+   fourteen) when the machine is otherwise idle, then X4's box.
+3. `make mp-verilator` stopping at the first failing program (or
+   deleting traces once compared), then the six `mp_` bugs.
+4. `make chip-layout` on the 40,139-cell netlist, or leave the README's
+   note as it is (the backup builder's X3; a request, not mine to
+   schedule).
+5. From 2026-12-20 no new features (CLAUDE.md).
+
+
 ## 2026-12-13/14 - fortieth scheduled run: **the gate green on `claude/dev` as it arrived, all five pieces at the first attempt, with nothing beside it above the lowest priority**; **the runner over the untried bugs of the out-of-order core judged something at last: its baseline passed, 14 of the 104 tried, 14 caught, 90 not tried**; `claude/wip-mp` (X5) has `claude/dev` merged into it, the January kit rebuilt, `make bench` and `make mp` passing on the merged tree and its README figures written, **and is still not merged: the whole gate has not run on it**
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 not marked done**

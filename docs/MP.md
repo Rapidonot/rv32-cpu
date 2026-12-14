@@ -1,9 +1,7 @@
 # Several cores (roadmap X5)
 
-State (thirty-ninth run, 2026-12-13): **everything below is on the branch
-`claude/wip-mp`, passes its own checks there, and has not been through the
-whole gate or been merged**; on `claude/dev` are the reference model with
-several harts and its test programs (`make mp-ref`). On the branch: 1, 2 or
+State (forty-first run, 2026-12-14): **merged into `claude/dev` after the
+whole gate passed on the branch; `make mp` is in `make check`.** What there is: 1, 2 or
 4 pipelines (`rtl/rv32_core.v`) on one data bus in a testbench, every run
 compared with the model; the SoC with 2 or 4 of them; the operating system
 on it, its kernel tests and sessions passing on 2 and 4 processors on the
@@ -314,10 +312,15 @@ tried at all.
 
 ## Not done
 
-- The six injected bugs above that no check has been asked about.
-- **None of this is merged**: the whole gate on the branch, the January
-  kit's bitstreams rebuilt (`rtl/`, `soc/` and `os/` changed), `make bench`
-  to see the pipeline's cycle counts unchanged, then the merge.
+- The six injected bugs above that no check has been asked about. The
+  forty-first run started the runner on them; with the first,
+  `mp_bus_wdata_core0`, the programs on 2 and 4 cores ran to their cycle
+  limits and wrote 33 GB of traces (some 340 MB a program, 220 programs)
+  before the check ended, the disk filled and the runner was stopped. It
+  would surely have been called caught, and was not judged. Before the
+  next attempt `make mp-verilator` wants a way to stop at the first
+  program that fails (for the runner's `--first`) or to delete a trace
+  once compared.
 - The out-of-order core in a system of several (its caches would have to be
   kept coherent; it has the ports and ignores them).
 - An FPGA build with several cores (the memory, above).

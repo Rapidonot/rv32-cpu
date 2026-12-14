@@ -28,6 +28,14 @@ current, docs accurate, known issues listed.
    it alone, and push.
 3. `scripts/setup.sh`, then `make check`. If the gate is red on arrival, fixing
    it is the whole job until it is green.
+   *Exception (owner, 2026-12-14):* the gate on arrival may be skipped when
+   `PROGRESS.md` names a commit on which the whole of `make check` passed,
+   and `git diff --stat <that commit> HEAD` shows changes to no files but
+   `README.md`, `ROADMAP.md`, `PROGRESS.md` and `RUNLOCK`. Run
+   `scripts/setup.sh` all the same, say in this run's PROGRESS entry which
+   commit's gate was taken and paste the `git diff --stat`. Any other file
+   changed, or any doubt: run the gate as above. This covers only the gate on
+   arrival; every change of this run's own is gated as before.
 4. Read `ROADMAP.md` and the top entries of `PROGRESS.md`. Work on the first
    unfinished milestone, picking up where the last run stopped.
 5. Work in small verified steps. After each one: `make check`, commit, push.
