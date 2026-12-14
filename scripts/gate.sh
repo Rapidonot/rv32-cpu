@@ -1,14 +1,18 @@
 #!/bin/sh
-# The gate (`make check`) in five pieces side by side, each in its own
-# git worktree of one commit, every command's output kept.
+# The two gates of docs/GATE.md, each as pieces side by side, each piece
+# in its own git worktree of one commit, every command's output kept.
 #
-# `make check` as one job takes most of a day on four processors; the
-# pieces below are the same targets, all of them, split so that they take
-# two to three hours together. Worktrees, not copies: the January kit's
-# check asks git whether its commits are ancestors of HEAD.
+#   scripts/gate.sh [commit] [directory]         the quick gate (make check):
+#                                                four pieces, detached
+#   scripts/gate.sh --long [commit] [directory]  the long gate (make
+#                                                check-long): five pieces
+#   scripts/gate.sh --status [directory]         what has finished, and how
 #
-#   scripts/gate.sh [commit] [directory]     start the five pieces, detached
-#   scripts/gate.sh --status [directory]     what has finished, and how
+# The directory is /home/user/gate-quick, with --long /home/user/gate, if
+# none is given (--status: the quick one). The long gate as one job takes
+# most of a day on four processors; as five pieces about two hours.
+# Worktrees, not copies: the January kit's check asks git whether its
+# commits are ancestors of HEAD.
 #
 # Each piece writes <directory>/gN.log and, when it ends, <directory>/gN.rc
 # with its exit status, and after every target a line in <directory>/gN.times:
@@ -16,9 +20,9 @@
 # target's children included), and the command (docs/GATE.md is made from
 # those; the wall-clock time is with the other pieces beside it, the
 # processor time is what the target costs). The gate has passed when all
-# five .rc hold 0. The
-# pieces must stay in step with the `check` and `ooo` targets of the
-# Makefile: --status compares the lists and says so if they differ.
+# its .rc hold 0. The
+# pieces must stay in step with CHECK_QUICK, CHECK_LONG and the `ooo`
+# target of the Makefile: --status compares the lists and says so if they differ.
 #
 # GATE_PIECES="2 3" starts only those pieces (after a restart of the
 # machine, say; the others' .rc files are left as they are), and
@@ -33,27 +37,44 @@ set -u
 cd "$(dirname "$0")/.."
 REPO=$(pwd)
 
+# The long gate's five pieces (make check-long).
 P1="lint mutants-apply mp"
 P1O="isa isa-iverilog directed random coverage stall|mulslow norvc|ooo-mp"
 P2O="smode"
 P3O="ooo-rob64|ooo-small|ooo-late|ooo-mulp|ooo-nomdp|ooo-noload2|ooo-nost2|ooo-memlat|ooo-smode-memlat|ooo-l2|soc-test|ooo-bench|ooo-os"
 P4="isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test"
 P5="os-check web-test linux-boot board-demo chip chip-layout-selftest cc-test cc-rtl"
+# The quick gate's four (make check).
+Q1="lint mutants-apply isa-ref mp-ref q-core q-smode q-soc q-board q-formal q-gpu"
+Q2="q-os q-web q-cc q-mp"
+Q3="q-ooo q-ooo-builds q-ooo-soc"
+Q4="q-ooo-smode q-ooo-mp"
+
+MODE=quick
+[ "${1:-}" = "--long" ] && { MODE=long; shift; }
 
 in_step() {
-    want=$(sed -n 's/^check: //p' Makefile | tr ' ' '\n' | sort | tr '\n' ' ')
+    if [ "$MODE" = quick ]; then
+        want=$(sed -n 's/^CHECK_QUICK := //p' Makefile | tr ' ' '\n' | sort | tr '\n' ' ')
+        have=$(echo "$Q1 $Q2 $Q3 $Q4" | tr ' ' '\n' | sort | tr '\n' ' ')
+        [ "$want" = "$have" ] || { echo "gate.sh: its pieces are not the Makefile's CHECK_QUICK"; return 1; }
+        return 0
+    fi
+    want=$(sed -n 's/^CHECK_LONG := //p' Makefile | tr ' ' '\n' | sort | tr '\n' ' ')
     have=$(echo "$P1 ooo $P4 $P5" | tr ' ' '\n' | sort | tr '\n' ' ')
-    [ "$want" = "$have" ] || { echo "gate.sh: its pieces are not the Makefile's check target"; return 1; }
+    [ "$want" = "$have" ] || { echo "gate.sh: its pieces are not the Makefile's CHECK_LONG"; return 1; }
     want=$(sed -n '/^ooo:/,/^$/s/^\t\$(OOO_MAKE) //p' Makefile | tr '\n' '|')
     have="$P1O|$P2O|$P3O|"
     [ "$want" = "$have" ] || { echo "gate.sh: its pieces are not the Makefile's ooo target"; return 1; }
 }
 
 if [ "${1:-}" = "--status" ]; then
-    DIR=${2:-/home/user/gate}
+    DIR=${2:-/home/user/gate-quick}
+    [ -f "$DIR/mode" ] && MODE=$(cat "$DIR/mode")
+    PIECES="1 2 3 4"; [ "$MODE" = long ] && PIECES="1 2 3 4 5"
     in_step || exit 2
     bad=0
-    for n in 1 2 3 4 5; do
+    for n in $PIECES; do
         if [ -f "$DIR/g$n.rc" ]; then
             rc=$(cat "$DIR/g$n.rc")
             echo "piece $n: ended $(date -u -r "$DIR/g$n.rc" +%H:%M:%SZ) with $rc"
@@ -64,15 +85,20 @@ if [ "${1:-}" = "--status" ]; then
         fi
     done
     [ -f "$DIR/commit" ] && echo "commit: $(cat "$DIR/commit")"
-    [ $bad = 0 ] && echo "GATE PASSED (five pieces)"
+    [ -f "$DIR/started" ] && echo "started: $(cat "$DIR/started")"
+    [ $bad = 0 ] && echo "GATE PASSED ($MODE: $(echo $PIECES | wc -w) pieces)"
     exit $bad
 fi
 
 COMMIT=$(git rev-parse "${1:-HEAD}") || exit 2
-DIR=${2:-/home/user/gate}
+DIR=${2:-/home/user/gate-quick}
+[ "$MODE" = long ] && DIR=${2:-/home/user/gate}
 in_step || exit 2
 mkdir -p "$DIR"
 echo "$COMMIT" > "$DIR/commit"
+echo "$MODE" > "$DIR/mode"
+date -u +%Y-%m-%dT%H:%M:%SZ > "$DIR/started"
+[ "$MODE" = quick ] && rm -f "$DIR/g5.rc" "$DIR/g5.log" "$DIR/g5.times"
 OOO="make --no-print-directory OOO=1 BUILD=build/ooo"
 grep -q '^OOO_MAKE *= *\$(MAKE) --no-print-directory OOO=1 BUILD=\$(BUILD)/ooo *$' Makefile || {
     echo "gate.sh: OOO_MAKE in the Makefile is not what this script runs"; exit 2; }
@@ -131,9 +157,16 @@ make_cmds() {
     echo "$out"
 }
 
-piece 1 "$(make_cmds "$P1") && $(ooo_cmds "$P1O")"
-piece 2 "$(ooo_cmds "$P2O")"
-piece 3 "$(ooo_cmds "$P3O")"
-piece 4 "$(make_cmds "$(from "$P4" "${GATE_FROM4:-}")")"
-piece 5 "$(make_cmds "$(from "$P5" "${GATE_FROM5:-}")")"
-echo "gate started on $COMMIT in $DIR; scripts/gate.sh --status $DIR"
+if [ "$MODE" = quick ]; then
+    piece 1 "$(make_cmds "$Q1")"
+    piece 2 "$(make_cmds "$Q2")"
+    piece 3 "$(make_cmds "$Q3")"
+    piece 4 "$(make_cmds "$Q4")"
+else
+    piece 1 "$(make_cmds "$P1") && $(ooo_cmds "$P1O")"
+    piece 2 "$(ooo_cmds "$P2O")"
+    piece 3 "$(ooo_cmds "$P3O")"
+    piece 4 "$(make_cmds "$(from "$P4" "${GATE_FROM4:-}")")"
+    piece 5 "$(make_cmds "$(from "$P5" "${GATE_FROM5:-}")")"
+fi
+echo "$MODE gate started on $COMMIT in $DIR; scripts/gate.sh --status $DIR"
