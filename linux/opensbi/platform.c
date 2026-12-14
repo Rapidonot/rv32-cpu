@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /*
  * OpenSBI platform for this project's SoC (soc/rv32_soc.v, docs/SOC.md):
- * one hart, the timer and software interrupt in the CLINT layout at
- * 0x0200_0000 (registers 32 bits wide: no 64-bit accesses), and the SoC's
+ * one hart (or SOC_HARTS of them: below), the timer and software interrupt
+ * in the CLINT layout at 0x0200_0000 (registers 32 bits wide: no 64-bit
+ * accesses), and the SoC's
  * own UART at 0x1000_0000, which no OpenSBI driver knows, so its two
  * registers are driven here. Linux talks to the console through SBI (the
  * debug console extension), so it needs no driver for this UART either.
@@ -16,6 +17,31 @@
 #include <sbi/sbi_platform.h>
 #include <sbi/sbi_system.h>
 #include <sbi/sbi_timer.h>
+
+/*
+ * Several harts (ROADMAP X10; soc/rv32_soc.v compiled with SOC_MP,
+ * docs/MP.md): built with SOC_HARTS=<n> on OpenSBI's make command line
+ * (objects.mk; scripts/linux_build.py --harts). Then there is an msip and an
+ * mtimecmp per hart, and the console's state below is shared, so it is kept
+ * under two locks. With one hart nothing here compiles to anything else
+ * than it did: the image of `make linux` must stay what it was.
+ */
+#ifndef SOC_HARTS
+#define SOC_HARTS 1
+#endif
+#if SOC_HARTS > 1
+#include <sbi/riscv_locks.h>
+#include <sbi/sbi_hart.h>
+static spinlock_t rx_lock = SPIN_LOCK_INITIALIZER;  /* the receive buffer and the UART's receiver */
+static spinlock_t tx_lock = SPIN_LOCK_INITIALIZER;  /* the UART's transmitter */
+#define SOC_LOCK(l)    spin_lock(l)
+#define SOC_UNLOCK(l)  spin_unlock(l)
+#define SOC_THIS_HART  current_hartid()
+#else
+#define SOC_LOCK(l)    do { } while (0)
+#define SOC_UNLOCK(l)  do { } while (0)
+#define SOC_THIS_HART  0
+#endif
 
 /*
  * The timer and the software interrupt are driven here rather than by
@@ -49,7 +75,7 @@ static u64 soc_timer_value(void)
 
 static void soc_timer_event_start(u64 next)
 {
-	volatile u32 *c = (volatile u32 *)SOC_MTIMECMP;
+	volatile u32 *c = (volatile u32 *)(SOC_MTIMECMP + 8 * SOC_THIS_HART);
 	/* No spurious interrupt in between: the high word to all ones first. */
 	writel(0xffffffffu, &c[1]);
 	writel((u32)next, &c[0]);
@@ -58,7 +84,7 @@ static void soc_timer_event_start(u64 next)
 
 static void soc_timer_event_stop(void)
 {
-	volatile u32 *c = (volatile u32 *)SOC_MTIMECMP;
+	volatile u32 *c = (volatile u32 *)(SOC_MTIMECMP + 8 * SOC_THIS_HART);
 	writel(0xffffffffu, &c[1]);
 	writel(0xffffffffu, &c[0]);
 }
@@ -71,14 +97,21 @@ static struct sbi_timer_device soc_timer = {
 	.timer_event_stop = soc_timer_event_stop,
 };
 
+/* A hart's index is its number here (the platform gives no other table). */
+#if SOC_HARTS > 1
+#define SOC_MSIP_OF(hart_index)  (SOC_MSIP + 4 * (hart_index))
+#else
+#define SOC_MSIP_OF(hart_index)  SOC_MSIP
+#endif
+
 static void soc_ipi_send(u32 hart_index)
 {
-	writel(1, (volatile u32 *)SOC_MSIP);
+	writel(1, (volatile u32 *)SOC_MSIP_OF(hart_index));
 }
 
 static void soc_ipi_clear(u32 hart_index)
 {
-	writel(0, (volatile u32 *)SOC_MSIP);
+	writel(0, (volatile u32 *)SOC_MSIP_OF(hart_index));
 }
 
 static struct sbi_ipi_device soc_ipi = {
@@ -106,7 +139,8 @@ static unsigned long first_lost_pc, first_lost_mode, first_lost_from_irq;
 static u64 first_lost_time;
 static int draining_from_irq;
 
-static void soc_uart_drain(void)
+/* Called with rx_lock held. */
+static void soc_uart_drain_locked(void)
 {
 	u32 v;
 	while (!((v = readl((volatile char *)SOC_UART_ADDR + UART_RXDATA)) & 0x80000000u)) {
@@ -127,11 +161,20 @@ static void soc_uart_drain(void)
 	}
 }
 
+static void soc_uart_drain(void)
+{
+	SOC_LOCK(&rx_lock);
+	soc_uart_drain_locked();
+	SOC_UNLOCK(&rx_lock);
+}
+
 static int soc_uart_irq(void)
 {
+	SOC_LOCK(&rx_lock);
 	draining_from_irq = 1;
-	soc_uart_drain();
+	soc_uart_drain_locked();
 	draining_from_irq = 0;
+	SOC_UNLOCK(&rx_lock);
 	return 0;
 }
 
@@ -140,18 +183,31 @@ static void soc_uart_putc(char ch)
 	volatile char *base = (volatile char *)SOC_UART_ADDR;
 	/* A write while the transmitter is busy is ignored: wait first. The
 	 * wait is in machine mode with interrupts off and lasts up to a byte's
-	 * time, in which a byte can arrive: keep taking them meanwhile. */
+	 * time, in which a byte can arrive: keep taking them meanwhile. With
+	 * several harts the wait and the write are one hart's at a time. */
+	SOC_LOCK(&tx_lock);
 	while (readl(base + UART_TXDATA) & 0x80000000u)
 		soc_uart_drain();
 	writel((unsigned char)ch, base + UART_TXDATA);
+	SOC_UNLOCK(&tx_lock);
 }
 
 static int soc_uart_getc(void)
 {
+#if SOC_HARTS > 1
+	int ch = -1;
+	spin_lock(&rx_lock);
+	soc_uart_drain_locked();
+	if (rx_head != rx_tail)
+		ch = rx_buf[rx_head++ % RX_SIZE];
+	spin_unlock(&rx_lock);
+	return ch;
+#else
 	soc_uart_drain();
 	if (rx_head == rx_tail)
 		return -1;
 	return rx_buf[rx_head++ % RX_SIZE];
+#endif
 }
 
 static struct sbi_console_device soc_uart = {
@@ -226,7 +282,26 @@ static int platform_timer_init(bool cold_boot)
 		sbi_timer_set_device(&soc_timer);
 	return 0;
 }
+
+#if SOC_HARTS > 1
+/*
+ * The UART's interrupt goes to every core (soc/rv32_soc.v), and OpenSBI
+ * enables mie.MEIE on every hart that has a handler for it. One hart is
+ * enough to take a byte: the one that booted first keeps the interrupt,
+ * the others give it up here, each time they are started.
+ */
+static int platform_final_init(bool cold_boot)
+{
+	if (!cold_boot)
+		csr_clear(CSR_MIE, MIP_MEIP);
+	return 0;
+}
+#endif
+
 const struct sbi_platform_operations platform_ops = {
+#if SOC_HARTS > 1
+	.final_init   = platform_final_init,
+#endif
 	.early_init   = platform_early_init,
 	.console_init = platform_console_init,
 	.irqchip_init = platform_irqchip_init,
@@ -239,8 +314,8 @@ const struct sbi_platform platform = {
 	.platform_version  = SBI_PLATFORM_VERSION(0x0, 0x01),
 	.name              = "rv32-cpu SoC",
 	.features          = SBI_PLATFORM_DEFAULT_FEATURES,
-	.hart_count        = 1,
+	.hart_count        = SOC_HARTS,
 	.hart_stack_size   = SBI_PLATFORM_DEFAULT_HART_STACK_SIZE,
-	.heap_size         = SBI_PLATFORM_DEFAULT_HEAP_SIZE(1),
+	.heap_size         = SBI_PLATFORM_DEFAULT_HEAP_SIZE(SOC_HARTS),
 	.platform_ops_addr = (unsigned long)&platform_ops,
 };

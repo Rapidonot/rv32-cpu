@@ -3,6 +3,9 @@
 # own tree is not changed. Built with LLVM (clang 15 implies Zicsr and
 # Zifencei; the elf binutils of Ubuntu cannot link the PIE OpenSBI wants).
 platform-objs-y += platform.o
+# The number of harts (1, or what `scripts/linux_build.py --harts` gives).
+SOC_HARTS ?= 1
+platform-cflags-y += -DSOC_HARTS=$(SOC_HARTS)
 PLATFORM_RISCV_XLEN = 32
 PLATFORM_RISCV_ABI = ilp32
 PLATFORM_RISCV_ISA = rv32imac
