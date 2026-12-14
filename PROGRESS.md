@@ -4,6 +4,150 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-14 - forty-second scheduled run: **the gate green on `claude/dev` as it arrived (the merged tree of X5, five pieces, each at the first attempt)**; **X9 begun on `claude/wip-ooo-mp`, not merged, not through the gate: 1, 2 and 4 out-of-order cores on the shared bus pass X5's programs, 90 random ones and the operating system's tests against a model that now has store buffers**; the speed-up measured on the ideal memory only (compute 3.95 on four cores, **memory 1.35, and four cores slower than two there**), after I found and mended a fault of my own that had made it 1.24; FENCE was a no-op and is not any more; **X4 untouched, 90 injected bugs still not tried**
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1, X5 done. **X4 not marked
+done** (90 injected bugs not tried; none tried in this run). **X9 begun,
+on a branch.** `REQUESTS.md` is empty (nothing was in it). **Nothing has
+been on a board or a monitor.** On `claude/dev` this run changed only
+`README.md`, `ROADMAP.md` and this file.
+
+**1. The gate on `claude/dev` as it arrived: passed.** Commit `3337249`
+(the forty-first run's end plus this run's lock; that run had merged X5
+without the merged commit itself going through the gate, and CLAUDE.md's
+exception did not cover it). `scripts/gate.sh`, started 07:09:45 UTC;
+piece 3 ended 08:39:34, piece 1 08:40:22, piece 5 09:02:17, piece 4
+09:09:39, piece 2 09:11:35; `scripts/gate.sh --status`: "GATE PASSED
+(five pieces)". Every piece at the first attempt; 2 h 02 min, with my
+own jobs beside it at the lowest priority the whole time (the load was
+between 12 and 20 on four processors; nothing failed on a time limit).
+`scripts/setup.sh` on a new machine: one minute.
+
+**2. X9, everything on `claude/wip-ooo-mp`** (commits `5aa3c9e` to the
+branch's head; `docs/OOO.md`, "Several of this core", is the full
+account and says what each figure below is of).
+
+- *The core.* `rtl_ooo/rv32_core.v` takes the bus lock for LR, SC and
+  the AMOs at the head of its reorder buffer, ends its reservation on
+  another core's write, and **on another core's write to a word empties
+  that word in both of its caches, drops an answer that is on its way
+  for it, and has every load that holds a value of that word and has
+  not retired made again at the head**. `mhartid` is a parameter.
+- *What the protocol is.* **Not MSI or MESI, which the roadmap asks
+  for.** The caches are write-through copies, so there is no Modified
+  state to keep: a word is valid or not, and every store of every core
+  goes to the bus. I say in `docs/OOO.md` what a real MESI would take (a
+  new data cache) and did not begin it. The owner may want to rule on
+  this; it is under "Needs owner" in the README as a question, not a
+  blocker.
+- *The memory model.* TSO: each core's stores reach memory in order
+  through its store buffer, a core reads its own buffered stores, and by
+  the rule above its loads read memory in program order.
+- *The model and the testbench.* `ref/rv32_ref.c` has a store buffer per
+  hart (`+tso=1`); `tb/tb_mp.v` (`-DTB_OOO`) writes the order in which
+  things took effect: instructions as they retire, a store's write when
+  the bus accepts it, and an instruction that uses the bus at the head
+  when its access is accepted. Every hart's lines are compared with the
+  model's. With one hart and with the pipelines nothing differs (the
+  pipeline's `make mp` passed in the gate of item 1 on the old tree; on
+  the branch it has not been run).
+- *FENCE* was a no-op (the pipeline's decoder says so). With store
+  buffers and a second core that is wrong: it now waits at the head for
+  the store buffer. `tests/mp/peterson.S` (Peterson's lock with plain
+  stores, loads and FENCE) is the test, the model checks every FENCE,
+  and the core as it was is the injected bug `xmp_fence_does_not_wait`,
+  caught.
+- *Run, by hand* (Verilator; the ideal memory unless said): `make OOO=1
+  BUILD=build/ooo mp-verilator`: "cores 1,2,4; unmixed and mixes 1 to
+  20: 9 programs and 90 random ones, 747 runs, 0 programs failed".
+  Memory after four cycles, 2 and 4 cores: 228 runs passed (mixes 1 to
+  5). `sw/mpsoc` on the SoC with 1, 2 and 4: 26 runs, 0 failed. The
+  kernel's 21 tests, the short session and the seven sessions at the
+  shell with 2 and with 4 cores: all as expected. Icarus Verilog: one
+  program on two cores, cycle for cycle with Verilator.
+- **`tests/mp/starve.S` fails on four of these cores when memory is
+  slow** (mix 6 at four cycles; every mix behind the second level at
+  ten): its bound on hart 0's reads measures bus turns on the pipeline
+  and nothing on a core that reads from its cache. Hart 1 is not
+  starved. I did not change the test. `make ooo-mp-lat`, the check with
+  a slow memory, is sixty random programs and none of `tests/mp`; that
+  is a narrower check than I first wrote and the Makefile says why.
+- **The speed-up, and a fault of mine it found.** `scripts/os_par.py`
+  with `BUILD=build/ooo`: one core 146 ticks of compute and 62 of
+  memory; two 73 and 47; four 37 and 50: **memory 1.32 and 1.24, four
+  cores slower than two.** I had written the caches to empty a word's
+  place on another core's write whatever address was there; the four
+  processes' tables are as large as the cache, so every store of one
+  core emptied the others' lines. With the address compared: two cores
+  73 and 38, four 37 and 46: **compute 2.00 and 3.95, memory 1.63 and
+  1.35. Four cores are still slower than two on the memory part.** I
+  think it is the one bus that every store goes through; I have not
+  measured where the cycles go. No check holds either figure.
+- *Injected bugs* (`tests/ooo_mutants.txt`): thirteen `xmp_` and four
+  `l2_other_core_`. The runner's first pass, on the ideal memory: 9 of
+  11 caught; the two survivors are bugs that exist only when memory
+  answers late, which is what made me add `make ooo-mp-lat`. Second
+  pass on the RTL as it is, baseline passing both checks: `xmp_stale_answer_cached` and `xmp_refill_keeps_word`
+  caught, both by `ooo-mp-lat`; `xmp_answer_of_the_cycle_cached` not
+  judged when the run ended.
+  The second level's four fail `tb/tb_l2.v` (by hand).
+  `xmp_cache_place_emptied` (the fault above) is not tried: nothing
+  bounds the speed-up. **The first pass ran while I changed the RTL
+  under it** (the address comparison); its catches stand, and it should
+  be made again.
+- *The machinery proved it can fail on its own, too:* the first run of
+  `ipi` failed because I had given an AMO its step in the order at its
+  read, not its write (a testbench fault, mended); and the runner's
+  baseline failed once, on `starve` above, before any bug was applied.
+
+**3. The gate on the branch: not run to an end, so nothing is merged.**
+After item 1 I started it on `170743d` to see what it would say.
+Piece 3 (`ooo-rob64` to `ooo-os`, the out-of-order core alone in its
+other builds), started 08:40: every target up to and including
+`ooo-bench` passed (so the core alone still meets its budgets:
+Dhrystone 150.0 cycles a run on the SoC's memory, 150.3, 151.0 and
+154.0 on the slower ones, as the README has them), and `ooo-os` was in
+its pictures, nothing failed, when I stopped it. Pieces 2, 4 and 5,
+started 09:12, were stopped unfinished with no failure in their logs.
+Piece 1 I stopped myself at 09:14: that commit's `make ooo-mp-lat`
+still ran `tests/mp/starve.S` and would have failed on it (item 2); the
+branch's head has the narrower check. **So of the branch: no piece
+passed as a whole, none failed.**
+I stopped what was still running at the end of the run. **The next run
+must put the branch's head through the whole gate before merging**;
+`make ooo-mp` is in `make ooo` and in `scripts/gate.sh`'s first piece
+there, and its time in the gate is not known (by hand, beside
+everything else, its parts took about forty minutes together).
+
+**4. Not done:** X4's 90; the six `mp_` bugs of the pipelines' bus; X9's
+table over the memories (only the ideal memory is measured); the second
+level with several cores since the last change to it; a second level
+shared by the cores (the roadmap asks for a measurement; there is
+none); the OS's graphics, filesystem and Lua tests on several
+out-of-order cores.
+
+### Next
+
+1. **The gate on arrival may be skipped** (CLAUDE.md's exception):
+   `claude/dev` differs from `3337249`, on which the whole gate passed,
+   only in `README.md`, `ROADMAP.md`, `PROGRESS.md` and `RUNLOCK`. Check
+   that with `git diff --stat 3337249 HEAD` and paste it.
+2. **The whole gate on `claude/wip-ooo-mp`'s head**, nothing beside it
+   that matters; mend what it finds; merge. Before it, on the branch:
+   the pipeline's `make mp` (the testbench and `run_mp.py` changed), and
+   `make OOO=1 BUILD=build/ooo ooo-bench` if piece 3 above did not get
+   there (the core must be, cycle for cycle, what it was when alone).
+3. The runner over all thirteen `xmp_` on the final RTL (`--ooo --first
+   --match '^xmp_' -j 1`, about ten minutes a bug on a loaded machine).
+4. X9's table: `os_par.py` on SoCs built with `-DOOO_MEM_LAT=3`, `9`,
+   `29` and with `-DOOO_L2=1`, each with 1, 2 and 4 cores (twelve builds
+   of the OS's SoC); a bound on it in `make ooo-mp`; then where the
+   cycles of the memory part go on four cores.
+5. The owner's word on write-through against MESI (README, Needs
+   owner), if there is one.
+6. From 2026-12-20 no new features (CLAUDE.md).
+
+
 ## 2026-12-14 - forty-first scheduled run: **X5 (several cores) is merged and its box ticked**: the gate green on `claude/dev` as it arrived, then the whole gate on `claude/wip-mp`, which **found three stored outputs of the OS tests that depended on the kernel's size** (mended, the targets that read them run again); **X4 untouched, 90 injected bugs still not tried**; I filled the disk with the mutant runner and cost the run an hour; the run took about 4 h 10 min, not 3
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1, **X5** done. **X4 not marked

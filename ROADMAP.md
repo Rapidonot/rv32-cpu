@@ -833,6 +833,22 @@ few runs, its time stated.
   OS) on it against the reference model; injected bugs for the coherence.
   *Done when:* those pass on 2 and 4 out-of-order cores, and the README
   gives the speed-up over one, as a table over the memories.
+  *Begun 2026-12-14 (forty-second run), on `claude/wip-ooo-mp`, not
+  merged, not through the gate* (`docs/OOO.md` there, "Several of this
+  core"). There: the bus lock for LR, SC and the AMOs; another core's
+  write empties the word in both caches, drops an answer on its way and
+  has the loads that used the word made again (the memory model is TSO;
+  the reference model has a store buffer per hart, `+tso=1`, and the
+  testbench writes the order things took effect in); FENCE waits for the
+  store buffer. `make mp`'s programs, 90 random ones, `sw/mpsoc` and
+  the OS's kernel tests and sessions pass on 2 and 4 cores, by hand.
+  **The protocol is valid/invalid over write-through caches, not MSI or
+  MESI** (README, Needs owner, 13). Speed-up on the ideal memory only:
+  compute 2.00 and 3.95, memory 1.63 and 1.35. Left: the gate on the
+  branch and the merge; the table over the memories; a bound on the
+  speed-up in a check; the second level per core against shared, which
+  was not measured; `tests/mp/starve.S`, whose bound these cores do not
+  meet with a slow memory (`PROGRESS.md`, forty-second run).
 - [ ] **X10 - Linux on several cores.** L1's Linux with SMP: OpenSBI
   starting every hart, the timer and the inter-processor interrupts it
   needs, `nproc` saying 4. On the model, on 4 pipelines (in the gate if it
