@@ -176,9 +176,12 @@ What `scripts/chip_layout.py run` does, on the netlist of `make chip`
    **The second comparer, Netgen** (apt's `netgen-lvs` 1.5.133;
    `scripts/chip_lvs.py --comparer netgen`, which `make chip2-layout`
    uses): KLayout's comparer had not finished the second chip's top level
-   (about 100,000 cells) after 2 h 20 min. `asic/lvs_compare.py -rd
-   dump=DIR` writes the two netlists exactly as it prepares them (bodies
-   tied, antenna and empty cells dissolved, parallel devices combined) and
+   (about 100,000 cells) after 2 h 20 min. `scripts/lvs_prepare.py`
+   prepares the two netlists as `asic/lvs_compare.py` does, on the SPICE
+   text (bodies tied, the antenna cell dissolved, pins that then connect
+   nothing dropped from cells and their instances, empty cells dissolved,
+   parallel devices combined; on the self-test's block the result has the
+   same cells, pins and 345 transistors a side as KLayout's) and
    Netgen compares those, cell by cell and then the top: a transistor's
    source and drain may be exchanged, W and L must agree to one part in a
    thousand, areas and perimeters are not compared (the CDL has none).
@@ -205,7 +208,16 @@ report: two pins of one cell instance swapped, two nets joined, one pin
 moved to a net of its own, one transistor made 20% wider. (Its first
 version passed the cut wire: the clock pin had gone from the layout and
 Netgen had altered the pin lists to match; that is what the pin check in
-`chip_lvs.py` is for.)
+`chip_lvs.py` is for.) The preparation has tests of its own on small
+hand-written netlists (`scripts/lvs_prepare_test.py`): an antenna cell in
+the schematic against its diodes in the layout's top, a transistor drawn as
+two fingers, well pins, a port cut off its wire, names differing only in
+case; Netgen must match the clean pair and must not match a diode on
+another net, a missing diode, a finger's gate on another net or the cut
+port. Leaving out the combining of fingers, tying the well diode on the
+wrong side, or not dissolving the antenna cell each fails it (tried
+2026-12-14), and leaving out the tying of bodies or the dropping of pins
+fails the self-test's clean block.
 
 **How the flow got there** (each found by the self-test or the chip):
 with the power straps not reaching the ring, the labelled VDD and VSS
@@ -506,8 +518,8 @@ inside KLayout's `Netlist.purge_nets()` (`db::Circuit::do_purge_nets`), not
 in a comparison. So the earlier runs' "comparison that did not finish" was
 very likely this step. Skipping the purge for Netgen was tried and is
 wrong: Netgen then does not match even the self-test's clean block, so it
-was taken back. Next: purge the floating nets another way (for example in
-the SPICE text, before KLayout or Netgen reads it), then Netgen.
+was taken back. *Fourteenth backup run:* the preparation is now done on
+the SPICE text in Python (`scripts/lvs_prepare.py`, above), not in KLayout.
 
 ### Layout figures (2026-12-11, `scripts/chip_layout.py --chip chip2 run`, built for 20 MHz)
 
