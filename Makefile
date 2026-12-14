@@ -163,7 +163,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-table ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: npu-test npu-mutants npu-demo npu-train cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-table ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -173,7 +173,7 @@ $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 # about two hours as five pieces side by side (scripts/gate.sh --long). It
 # runs on claude/dev at least once a day and before a milestone's box is
 # ticked.
-CHECK_LONG := lint mutants-apply mp ooo isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test linux-boot board-demo chip chip-layout-selftest cc-test cc-rtl
+CHECK_LONG := lint mutants-apply mp ooo isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test linux-boot board-demo chip chip-layout-selftest cc-test cc-rtl npu-test
 check-long: $(CHECK_LONG)
 	@echo "CHECK-LONG PASSED"
 
@@ -186,7 +186,7 @@ check-long: $(CHECK_LONG)
 # the quick gate where it runs a share (check-long: SEEDS, PSEEDS).
 QSEEDS  ?= 0:40
 QPSEEDS ?= 0:30
-CHECK_QUICK := lint mutants-apply isa-ref mp-ref q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-builds q-ooo-soc q-ooo-mp
+CHECK_QUICK := lint mutants-apply isa-ref mp-ref q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-builds q-ooo-soc q-ooo-mp npu-test
 check: $(CHECK_QUICK)
 	@echo "CHECK PASSED"
 
@@ -365,6 +365,11 @@ lint: $(OOO_CSR)
 	@# The SoC, with the core in its default configuration. (The core is
 	@# not lint-clean yet with PMP_ENTRIES=0 or MUL_FAST=0: unused signals.)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module rv32_soc $(RTL) $(SOC)
+	@# The neural engine alone at three sizes, and with the core (npu/).
+	verilator --lint-only -Wall --top-module npu npu/npu.v
+	verilator --lint-only -Wall -GN=4 --top-module npu npu/npu.v
+	verilator --lint-only -Wall -GN=16 --top-module npu npu/npu.v
+	verilator --lint-only -Wall -GPMP_ENTRIES=4 --top-module npu_soc $(RTL) soc/soc_ram.v soc/soc_uart.v npu/npu.v npu/npu_soc.v
 	@# The SoC the operating system runs on.
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 --top-module rv32_soc $(RTL) $(SOC)
 	@# The SoC with the boot ROM, and the board's top level (same remark).
@@ -517,6 +522,27 @@ gpu-test:
 
 gpu-mutants:
 	python3 scripts/gpu_test.py --mutants
+
+# The neural engine (npu/, docs/NPU.md). Its unit tests on both simulators
+# against the reference model in scripts/npu_test.py (and numpy), every
+# injected bug of tests/npu_mutants.txt caught, and the demo: the pipeline
+# core with the engine (npu/npu_soc.v) reads 64 digits both ways.
+npu-test:
+	python3 scripts/npu_test.py --random 20
+	python3 scripts/npu_test.py --n 4 --sim iverilog --random 6
+	python3 scripts/npu_test.py --mutants
+	python3 scripts/npu_demo.py --sim verilator
+
+npu-mutants:
+	python3 scripts/npu_test.py --mutants
+
+npu-demo:
+	python3 scripts/npu_demo.py --sim both
+
+# Draws the digits, learns the network and writes sw/npudemo/net.h and
+# expected.txt (with this machine's fonts; the results are committed).
+npu-train:
+	python3 scripts/npu_train.py
 
 # The GPU in the SoC (scripts/gpu_soc_test.py): sw/gputest draws with it
 # beside the processor; its output and its pictures, from the RTL's video

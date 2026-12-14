@@ -44,11 +44,11 @@ P1O="isa isa-iverilog directed random coverage stall|mulslow norvc|ooo-mp"
 P2O="smode"
 P3O="ooo-rob64|ooo-small|ooo-late|ooo-mulp|ooo-nomdp|ooo-noload2|ooo-nost2|ooo-memlat|ooo-smode-memlat|ooo-l2|soc-test|ooo-bench|ooo-os"
 P4="isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test"
-P5="os-check web-test linux-boot board-demo chip chip-layout-selftest cc-test cc-rtl"
+P5="os-check web-test linux-boot board-demo chip chip-layout-selftest cc-test cc-rtl npu-test"
 # The quick gate's four (make check).
 Q1="lint mutants-apply isa-ref mp-ref q-core q-smode q-soc q-board q-formal q-gpu"
 Q2="q-os q-web q-cc q-mp"
-Q3="q-ooo q-ooo-builds q-ooo-soc"
+Q3="q-ooo q-ooo-builds q-ooo-soc npu-test"
 Q4="q-ooo-smode q-ooo-mp"
 
 MODE=quick

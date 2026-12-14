@@ -856,6 +856,14 @@ run with work beside it. Split it, measuring rather than guessing:
    kept for the quick gate; the injected bugs must still be caught by
    `make check` or `make check-long` (say which, per class).
 
+*Forty-fifth run (2026-12-14): 1 done, 2 and 3 written, not merged.* Every
+target of the long gate timed with nothing beside it (all passed, `bb6dcf2`;
+`docs/GATE.md` on `claude/wip-gate-split`). `make check` (19 `q-*`
+targets, four pieces) and `make check-long` (the old list) are on that
+branch; the quick gate's first run: three pieces passed in 28, 30 and 32
+minutes, the fourth was in its last command at 35. Left: trim `q-os` and `q-ooo-smode`, a
+whole passing run inside 45 minutes, an injected bug it catches, the merge.
+
 #### Less time lost (owner, 2026-12-14) - for both builders, from now on
 
 1. **Nothing heavy beside the gate.** While `make check` (or `make
@@ -1097,7 +1105,7 @@ rules hold: the backup builder lays out, tests and builds around the design
 but does not change `rtl/`, `rtl_ooo/`, `gpu/`, `soc/` or the OS kernel;
 what it needs changed there goes in `REQUESTS.md`.
 
-- [ ] **N1 - A neural engine.** *(Owner, 2026-12-13: this comes first,
+- [x] **N1 - A neural engine.** *(Owner, 2026-12-13: this comes first,
   before what is left of X6 and the items below it.)* An accelerator for
   small neural networks, in a directory of its own, `npu/`: a grid of
   multiply-accumulate units (a systolic array; int8 inputs, 32-bit sums;
@@ -1123,6 +1131,15 @@ what it needs changed there goes in `REQUESTS.md`.
   target in the gate, the demo runs on the RTL with its speed-up and
   accuracy in the README, and `docs/NPU.md` says what it is, with a
   diagram. Its region on a chip is for later (with X7 or X8).
+  *Done 2026-12-14 (backup run, Opus, twelfth; on `claude/wip-opus`,
+  reaching `claude/dev` with its merge):* `npu/npu.v` (8 x 8, int8,
+  A/W/O memories of 8, 16 and 2 KiB, DMA, registers at `0x2005_0000`),
+  `make npu-test` in `make check` (41 cases on both simulators against a
+  Python reference and numpy; 34 of 34 injected bugs caught), the demo on
+  `npu/npu_soc.v`: 64 digits, outputs equal, **46.5 times** the
+  processor's speed; the int8 network 94.95% right on held-out drawings,
+  91.10% in unseen fonts; `docs/NPU.md`. The SoC, model and OS: request 4
+  in `REQUESTS.md` (X14).
 
 - [ ] **X6 - A chip with the CPU and the GPU.** Lay out a larger SoC on
   GF180 with the pipeline core and the GPU side by side (the GPU as the

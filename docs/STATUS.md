@@ -238,3 +238,14 @@ every memory in flip-flops (24 to 32 transistors a bit).
 | `make random-long` | not a check in the gate: 5,000 more random programs, with and without wait states (about four minutes, 7 GB of traces) |
 | `scripts/formal_mutants.py` | not in the gate: injects 15 bugs and requires the formal checks to catch the 12 they should |
 | `make mutants` | injects each bug in `tests/mutants.txt` into a copy of the RTL and requires the checks to catch it (slow, not part of `make check`) |
+
+## The neural engine (N1; merged 2026-12-14 by the backup builder)
+
+Its README row as the backup builder wrote it, and its commands:
+
+| | |
+|---|---|
+| Neural engine (N1) | [docs/NPU.md](docs/NPU.md). `npu/npu.v`: an 8 x 8 grid of int8 multiply-accumulate units (a systolic array, 32-bit sums, size a parameter) with 26 KiB of memories of its own, a DMA and sixteen registers; one command multiplies a layer for eight inputs, with bias, ReLU and requantisation, layers chained inside it. **`make npu-test`** (in `make check`): 41 cases on both simulators against a reference model and numpy (directed, products of random shapes, two-layer networks, random commands, with the bus refusing half the requests), **34 of 34 injected bugs caught**. **The demo** (`sw/npudemo` on `npu/npu_soc.v`, the pipeline core with the engine; `soc/` unchanged): 64 digits read by a 256-32-10 int8 network, every output equal on the processor and on the engine, **3,868,255 cycles on the processor alone, 83,178 with the engine: 46.5 times as fast**. The network is learnt here from digits drawn in twelve installed fonts: **94.95% right on held-out drawings, 91.10% in three fonts never seen** (`make npu-train`). Not yet on the main SoC, in the model or the OS (`REQUESTS.md`, roadmap X14); not synthesized |
+| `make npu-test` | the neural engine ([docs/NPU.md](docs/NPU.md)) against its reference model and numpy on both simulators, its 34 injected bugs, and the digit demo on the core with the engine |
+| `make npu-demo` | `sw/npudemo` on `npu/npu_soc.v` on both simulators: 64 digits read by the processor and by the engine, outputs compared, the cycles of each printed |
+| `make npu-train` | not a check: draws the digits, learns the network and writes `sw/npudemo/net.h` and `expected.txt` (with this machine's fonts) |

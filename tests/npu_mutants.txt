@@ -1,0 +1,176 @@
+# Deliberate bugs in the neural engine (npu/npu.v), to prove that
+# 'make npu-test' can fail. scripts/npu_test.py --mutants applies each to a
+# copy of npu/npu.v, builds the testbench from the copy and requires at
+# least one case to differ from the reference model. A mutant nobody
+# catches is a hole in the tests: fix the tests, never delete the mutant.
+#
+# Format as tests/mutants.txt:
+#   == <name>: <what the bug is>
+#   -<a line fragment that occurs exactly once in npu/npu.v>
+#   +<its replacement>
+
+# ------------------------------------------------------------------ the grid
+
+== npu_skew_a_short: row i of A waits one cycle less than it should
+-                assign fa[gi] = da[gi-1];
++                assign fa[gi] = gi == 1 ? a_in[gi*8 +: 8] : da[gi-2];
+
+== npu_skew_b_lane: column j of W is fed lane j-1
+-                        assign db_in = w_in[gi*8 +: 8];
++                        assign db_in = w_in[(gi-1)*8 +: 8];
+
+== npu_a_not_passed: a unit passes on the A value of the unit above instead
+-                    assign ain = pa[gi*N + gj - 1];
++                    assign ain = gi == 0 ? pa[gi*N + gj - 1] : pa[(gi-1)*N + gj - 1];
+
+== npu_unsigned_product: the int8 values multiplied as unsigned
+-                wire signed [15:0] prod = $signed(ain) * $signed(bin);
++                wire signed [15:0] prod = ain * bin;
+
+== npu_product_not_extended: the product added without its sign
+-                        acc[gi*N + gj] <= acc[gi*N + gj] + {{16{prod[15]}}, prod};
++                        acc[gi*N + gj] <= acc[gi*N + gj] + {16'd0, prod};
+
+== npu_bias_wrong_column: every column starts from column 0's bias
+-                        acc[gi*N + gj] <= bias_w[gj];
++                        acc[gi*N + gj] <= bias_w[0];
+
+== npu_skew_not_cleared: the skew registers keep the last tile's values
+-                            da[gs] <= 8'd0;
++                            da[gs] <= da[gs];
+
+== npu_feed_early: words fed one cycle before they are read
+-                feed_ok  <= feed_p;
++                feed_ok  <= c_cnt < c_k;
+
+== npu_grid_short: the grid stops a cycle early: the last unit misses a product
+-    wire [31:0] grid_last = c_k + 2 * N - 2;
++    wire [31:0] grid_last = c_k + 2 * N - 3;
+
+== npu_feed_one_more: one word more than K is fed
+-                feed_p   <= c_cnt < c_k;
++                feed_p   <= c_cnt <= c_k;
+
+# --------------------------------------------------------- requantisation
+
+== npu_relu_ignored: RELU does nothing
+-            if (c_flags[0] && v[32])
++            if (c_flags[0] && v[32] && 1'b0)
+
+== npu_no_rounding: the shift truncates instead of rounding
+-                v = (v + (33'sd1 <<< (c_flags[12:8] - 5'd1))) >>> c_flags[12:8];
++                v = v >>> c_flags[12:8];
+
+== npu_saturate_low: values below -128 wrap instead of saturating
+-            col_q[qi*8 +: 8] = v > 33'sd127 ? 8'h7f : v < -33'sd128 ? 8'h80 : v[7:0];
++            col_q[qi*8 +: 8] = v > 33'sd127 ? 8'h7f : v[7:0];
+
+== npu_flags_live: requantisation follows FLAGS as it is now, not as the command started
+-            if (c_flags[12:8] != 5'd0)
++            if (flags[12:8] != 5'd0)
+
+== npu_raw_ignored: RAW output goes to A as well as O
+-                    if (c_flags[1]) o_we <= {N{1'b1}}; else a_we <= {N{1'b1}};
++                    o_we <= {N{c_flags[1]}}; a_we <= {N{1'b1}};
+
+# ---------------------------------------------------------------- control
+
+== npu_tile_weights_same: every tile uses tile 0's weights
+-                        c_wt <= c_wt + c_k;
++                        c_wt <= c_wt;
+
+== npu_tile_output_same: every tile writes where tile 0 does
+-    wire [31:0] t_n      = c_t << LG_N;
++    wire [31:0] t_n      = 32'd0;
+
+== npu_bias_tile_same: every tile takes tile 0's biases
+-                o_addr <= c_bbase[AW_O-1:0] + c_t[AW_O-1:0];
++                o_addr <= c_bbase[AW_O-1:0];
+
+== npu_one_tile_less: NT - 1 tiles
+-                        if (c_t + 32'd1 == c_nt) begin
++                        if (c_t + 32'd2 >= c_nt) begin
+
+== npu_col_last_missing: the last column of a tile is not written
+-                    if (c_flags[1]) o_we <= {N{1'b1}}; else a_we <= {N{1'b1}};
++                    if (col32 != N - 1) begin if (c_flags[1]) o_we <= {N{1'b1}}; else a_we <= {N{1'b1}}; end
+
+# (A start while busy needs no mutant of its own: only S_IDLE looks at it,
+# and making the start ignore busy changes nothing. The tests write one in
+# the first cycle of every command that has garbage written beside it.)
+
+== npu_k_live: the grid's length follows K as it is now
+-    wire [31:0] grid_last = c_k + 2 * N - 2;
++    wire [31:0] grid_last = kreg + 2 * N - 2;
+
+== npu_cmd_live: the DMA follows CMD as it is now
+-    wire        dma_o = c_cmd == C_LOAD_O || c_cmd == C_STORE_O;
++    wire        dma_o = cmd == C_LOAD_O || cmd == C_STORE_O;
+
+== npu_cycles_always: CYCLES counts when idle too
+-            if (busy)
++            if (1'b1)
+
+== npu_done_not_cleared: DONE stays set from the last command when a new one starts
+-                done    <= 1'b0;
++                done    <= done;
+
+# -------------------------------------------------------------------- DMA
+
+== npu_dma_lane_group: a word loaded into A or W lands in lanes 0..3 always
+-                            if (c_cmd == C_LOAD_A) a_we[bi] <= bi / 4 == lane32 / 4;
++                            if (c_cmd == C_LOAD_A) a_we[bi] <= bi / 4 == 0;
+
+== npu_dma_w_into_a: LOAD_W also writes A
+-                            if (c_cmd == C_LOAD_W) w_we[bi] <= bi / 4 == lane32 / 4;
++                            if (c_cmd == C_LOAD_W) begin w_we[bi] <= bi / 4 == lane32 / 4; a_we[bi] <= bi / 4 == lane32 / 4; end
+
+== npu_dma_o_lane: a word loaded into O goes to every lane
+-                            o_we[bi] <= bi == lane32;
++                            o_we[bi] <= 1'b1;
+
+== npu_dma_maddr_stuck: a store writes every word to the first address
+-                        c_maddr <= c_maddr + 32'd4;
+-                        c_laddr <= c_laddr + (dma_o ? 32'd1 : 32'd4);
+-                        c_len   <= c_len - 32'd1;
+-                        if (c_len == 32'd1) begin
+-                            done <= 1'b1;
+-                            st   <= S_IDLE;
+-                        end else
++                        c_laddr <= c_laddr + (dma_o ? 32'd1 : 32'd4);
++                        c_len   <= c_len - 32'd1;
++                        if (c_len == 32'd1) begin
++                            done <= 1'b1;
++                            st   <= S_IDLE;
++                        end else
+
+== npu_store_lane: STORE_A takes the word's first four lanes always
+-                    st_word <= a_rdata[(lane32 / 4) * 32 +: 32];
++                    st_word <= a_rdata[31:0];
+
+== npu_store_no_wait: a store takes the engine's word a cycle before it is read
+-            S_STWT: st <= S_STCAP;
++            S_STWT: st <= S_STREQ;
+
+== npu_bias_no_wait: the bias taken a cycle before it is read
+-            S_BWT: st <= S_CLEAR;
++            S_BWT: begin for (bi = 0; bi < N; bi = bi + 1) bias_w[bi] <= c_flags[2] ? o_rdata[bi*32 +: 32] : 32'd0; st <= S_GRID; c_cnt <= 32'd0; grid_clear <= 1'b1; feed_p <= 1'b0; feed_ok <= 1'b0; grid_run <= 1'b0; end
+
+== npu_bus_error_ignored: a bus error on a load is not reported
+-            S_LDREQ: if (m_ready) begin
+-                if (m_err) begin
++            S_LDREQ: if (m_ready) begin
++                if (m_err && 1'b0) begin
+
+== npu_unknown_cmd_ok: an unknown command is not an error
+-                        err  <= 1'b1;
+-                        done <= 1'b1;
+-                    end
+-                endcase
++                        done <= 1'b1;
++                    end
++                endcase
+
+== npu_len0_runs: LEN = 0 copies a word
+-                        if (len == 32'd0) done <= 1'b1; else st <= S_LDREQ;
++                        st <= S_LDREQ;
