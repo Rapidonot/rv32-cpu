@@ -114,7 +114,12 @@ from() {
 ooo_cmds() {
     out=""
     oldifs=$IFS; IFS='|'
-    for c in $1; do out="${out:+$out && }t $OOO $c"; done
+    for g in $1; do
+        IFS=' '
+        # One make for each target of a group, so that each is timed.
+        for c in $g; do out="${out:+$out && }t $OOO $c"; done
+        IFS='|'
+    done
     IFS=$oldifs
     echo "$out"
 }
