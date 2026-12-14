@@ -3,7 +3,7 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
-## 2026-12-14 - forty-fifth scheduled run: **the long gate run whole and timed with nothing beside it: every target passed** (`bb6dcf2`, five pieces, 2 h 13 min); **the gate's split written on `claude/wip-gate-split`, its quick gate not yet proven** (first run: two of four pieces passed in 28 and 30 minutes, two had not ended at 31 when the run had to stop), so **nothing merged**; the README brought down to 15 KB on that branch
+## 2026-12-14 - forty-fifth scheduled run: **the long gate run whole and timed with nothing beside it: every target passed** (`bb6dcf2`, five pieces, 2 h 13 min); **the gate's split written on `claude/wip-gate-split`, its quick gate not yet proven** (first run: three of four pieces passed in 28, 30 and 32 minutes, the fourth was in its last command at 35 when the run had to stop), so **nothing merged**; the README brought down to 15 KB on that branch
 
 **State:** as the forty-fourth run's entry (X9 merged, box open; X10 on its branch;
 X4 not ticked). `REQUESTS.md` empty. Nothing has been on a board. On
@@ -36,9 +36,11 @@ X4 not ticked). `REQUESTS.md` empty. Nothing has been on a board. On
 4. **The quick gate's first run** (`7760769`, 18:31): piece 1 (pipeline:
    core, supervisor, SoC, board, formal share, GPU) passed in 27.5 min;
    piece 3 (out-of-order core, four of its builds, its SoC) in 29.5;
-   piece 2 had spent 24 min in `q-os` and piece 4 21 min in
-   `q-ooo-smode`; neither had failed or ended at 19:02. **Not passed, not
-   merged, no injected bug tried against it.**
+   piece 4 (out-of-order supervisor build, two out-of-order cores) in
+   31.6 (`q-ooo-smode` 21 min of it). Piece 2 (`q-os` 24 min, `q-web`,
+   `q-cc` 6 min) was in its last command, `q-mp`'s parallel workload, at
+   35 min when I stopped it at 19:06; nothing had failed. **Three of
+   four passed; not a pass, not merged, no injected bug tried.**
 5. **README** (branch): 103 KB to 15 KB; its whole text of today moved
    to `docs/STATUS.md`, nothing deleted.
 6. **Seen at the end:** the backup builder merged N1 into `claude/dev`
