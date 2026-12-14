@@ -31,6 +31,14 @@ connector: see "Video".
 
 ## Size and speed
 
+**Since 2026-12-14 the bitstreams in `january/` are of a later build than
+the tables below describe**: the core gained ports for several cores
+(`docs/MP.md`), tied off on the board, and `make january` rebuilt every
+design. That build (`january/bitstreams/MANIFEST.txt`): plain 6,170 LUT
+sites, 1,487 flip-flops, 18 block RAMs, fmax 39.33 MHz; with HDMI 6,758,
+1,670, 23, 39.82 MHz; the demo 6,144, 1,487, 16, 33.46 MHz. The tables'
+breakdowns and the rows about seeds were not measured again.
+
 From `make synth` (yosys 0.71 `synth_gowin -nowidelut`, nextpnr-himbaechel
 0.11.1, Apicula 0.32; the full report is `build/fpga/summary.txt`):
 
