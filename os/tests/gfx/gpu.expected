@@ -32,7 +32,7 @@ a list of 65537 words: refused
 a list of -1 words: refused
 an empty list: 0; pictures off the screen: 0; the screen as it was
 $ free
-925 pages free (3700 KiB)
+914 pages free (3656 KiB)
 $ echo done
 done
 $ exit

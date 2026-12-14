@@ -10,12 +10,12 @@ A line typed in the edi
 $ fbtest paint
 <0x0c><0x0c>paint: read back ok, child 0
 $ free
-925 pages free (3700 KiB)
+914 pages free (3656 KiB)
 $ fbtest heap
 after exec: fbmap is gone unless this faults
 Segmentation fault
 $ free
-925 pages free (3700 KiB)
+914 pages free (3656 KiB)
 $ fbtest past
 last pixel reads 0
 Segmentation fault
