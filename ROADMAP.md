@@ -986,6 +986,13 @@ few runs, its time stated.
   simulators (`make npu-soc-test`, the kernel's tests, the session), on
   the out-of-order core in Verilator so far. Left: the rest on that
   core, the injected bugs, `make january`, the gates.
+  *Forty-seventh run (2026-12-14): merged* (`bb43dea`, quick gate
+  passed). The injected bugs run: 16 of 16 in the SoC on each core (12
+  before `sw/nputest` was made to see four more), 15 of 15 in the driver
+  (13 of 16 before; one taken off the list as not visible with this
+  engine). The kit rebuilt, unchanged. `q-npu-soc` in `make check` for
+  both cores, `npu-soc-test` in `make check-long`. **Box open until
+  `make check-long` passes with it.**
 
 Owner's ruling on memory latency (2026-12-09): every benchmark figure of
 the out-of-order core is reported as a table over the ideal memory and
