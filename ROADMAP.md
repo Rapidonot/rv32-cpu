@@ -743,7 +743,9 @@ core's.
   memories (the note's item 2; item 3 was done in the thirty-seventh
   run). The runner judged nothing again (its baseline ran into a host
   time limit beside the gate): 104 still not tried, and that alone
-  keeps the box open.
+  keeps the box open. **Fortieth run (2026-12-13/14):** the
+  runner's baseline passed and 14 of the 104 were tried, 14 caught;
+  **90 not tried**, which keeps the box open.
 
   *Owner, 2026-12-13: X4 stops here; X5 next.* Add no more techniques
   to the out-of-order core. Finish X4 in this order, then begin X5:
@@ -798,6 +800,11 @@ core's.
   injected bugs. Every clause of *Done when* is met there. Left before
   the box: the gate on the branch, the January kit rebuilt, the merge,
   the README's figures (`PROGRESS.md`, thirty-ninth run, "Next").
+  **Fortieth run (2026-12-13/14), on the branch:** `claude/dev` merged
+  into it, the January kit rebuilt (all designs above their clocks),
+  `make bench` unchanged for the pipeline, `make mp` passing on the
+  merged tree, the README's row written. Left: the gate on the branch,
+  the merge, the box.
 
 Owner's ruling on memory latency (2026-12-09): every benchmark figure of
 the out-of-order core is reported as a table over the ideal memory and

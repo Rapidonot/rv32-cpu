@@ -4,6 +4,104 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-13/14 - fortieth scheduled run: **the gate green on `claude/dev` as it arrived, all five pieces at the first attempt, with nothing beside it above the lowest priority**; **the runner over the untried bugs of the out-of-order core judged something at last: its baseline passed, 14 of the 104 tried, 14 caught, 90 not tried**; `claude/wip-mp` (X5) has `claude/dev` merged into it, the January kit rebuilt, `make bench` and `make mp` passing on the merged tree and its README figures written, **and is still not merged: the whole gate has not run on it**
+
+**State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 not marked done**
+(90 injected bugs not tried). **X5 not marked done** (everything on
+`claude/wip-mp`, awaiting the gate there). `REQUESTS.md` is empty
+(nothing was in it). **Nothing has been on a board or a monitor.** On
+`claude/dev` this run changed only `README.md`, `ROADMAP.md` and this
+file. A new machine: `scripts/setup.sh` installed everything in 76
+seconds.
+
+**1. The gate**, on commit `0592c2d` (`claude/dev` as it arrived plus the
+run lock), `scripts/gate.sh`, started 22:16 UTC: piece 1 (`lint
+mutants-apply` and `make ooo`'s first two lines) passed 23:12, piece 3
+(`ooo-rob64` to `ooo-os`) 23:48, piece 5 (`os-check` to `cc-rtl`) 00:04,
+piece 2 (`smode` of `make ooo`) 00:08, piece 4 (`isa-ref` to
+`gpu-soc-test`) 00:13. `scripts/gate.sh --status`: "GATE PASSED (five
+pieces)". **Every piece at the first attempt; 1 h 57 min.** Beside it,
+one job at a time at `nice 19` and nothing else: `make january` on the
+branch's tree (22:17 to 23:28), then `make bench` and `make mp` there
+(23:29 to about 00:05). The runner was started at 00:08, when four
+pieces had ended and the fifth was in its last targets.
+
+**2. X4, the runner** (`scripts/run_mutants.py --ooo --first --beside -j
+2 --match <the 104 names>`, in the gate's first worktree, commit
+`0592c2d`, 00:14 to 01:14, nothing beside it after 00:14). Its line
+"baseline: the unchanged RTL passes every check here" came at about
+00:49, so what it printed counts. **14 judged, 14 caught** (by the first
+check that failed: memlat 5, bench 3, isa 3, stall 2, directed 1):
+`fp_kills_one`, `ml_data_bus_not_delayed`, `ml_fetch_not_delayed`, `rf_answer_waited_for`, `rf_asked_twice`, `rf_error_kept`, `rf_never`, `rf_overtakes_buffer`, `rf_stale_kept`, `rf_wrong_word`, `sb_answer_taken_for_another`, `sb_bus_two_requests`, `sb_never`, `sb_sent_ahead_too`.
+I stopped it at 01:14 for the end of the run; it was not cut off by a
+failure. **90 of the 104 are still not tried.** (My first start, with
+`-j 3` at 00:08, put the load at 13 on four processors while the
+gate's last piece was still running; I stopped it after six minutes,
+before it had printed anything, and started again with `-j 2`.)
+*The rate is the trouble:* 35 minutes for the baseline and then about
+ten bugs in 25 minutes with two jobs. At an hour a run that is ten
+runs for the 90. An arithmetic note: earlier entries say "141 of 244
+tried, 104 not", which is 245; the list of 104 is the one the
+thirty-ninth run's "Next" defines, and I have not found which name is
+counted twice.
+
+**3. X5, on `claude/wip-mp`** (commits `939c7d8` to `814d393` there):
+- `claude/dev` merged into it (`939c7d8`; `docs/MP.md` the branch's).
+- **`make january` on that tree: passed**, the kit rebuilt and committed
+  (`38b62f5`, built from `939c7d8`): the core's new ports, tied off on
+  the board, moved the placement. Plain design 6,170 LUT sites and
+  39.33 MHz (was 6,168 and 31.17); with HDMI 6,758 and 39.82 (6,751 and
+  33.37); the demo 6,144 and 33.46 (6,179 and 30.53); the fallbacks
+  29.85 (banks), 37.59 (LUT RAM), 31.12 (half clock). All above their
+  clocks, and luck again (README, Needs owner 3).
+- **`make bench` there: passed, and the pipeline's figures are what they
+  were** (Dhrystone 484.1 cycles a run, 1.176 DMIPS/MHz; CoreMark
+  393,567 cycles an iteration; all 56 result lines of `make bench`
+  equal to those in the log of this run's gate on `claude/dev`).
+- **`make mp` there: passed** (exit status 0), the thirty-ninth run's
+  figures again to the digit: "8 programs and 90 random ones, 684 runs,
+  0 programs failed", Icarus "120 runs, 0 programs failed", "mpsoc ...
+  26 runs, 0 failed", the kernel tests "21 tests ok" with 2 and 4 harts
+  on the model (60,257,609 and 121,358,954 instructions) and on the RTL
+  (32,895,036 and 33,133,693 clock cycles), 28 sessions "as expected"
+  and none failed, speed-up 1.99 and 3.81 (compute), 1.96 and 3.80
+  (memory).
+- The branch's README has a row "Several cores (X5)" with those
+  figures, the firmware's and kernel's line counts (303 and 2,734), 391
+  injected bugs, and the board's new figures; `docs/FPGA.md` has a note
+  with them (its tables' breakdowns were not measured again).
+- **Not done there:** the whole gate (`scripts/gate.sh` on the branch's
+  head; it has `mp` in piece 1); the six injected bugs of the bus and
+  the SoC that were never judged; in the README the one-processor
+  kernel tests' counts (29,013,261 instructions and 32,805,161 cycles
+  are `claude/dev`'s; the model's moved to 29,204,177 by the
+  thirty-ninth run's account, the RTL's is to be read from `make
+  os-check` in the gate's fifth piece) and the status rows.
+
+**4. Not done in this run:** X4's box, X5's box, the merge. Nothing was
+added to the design.
+
+### Next
+
+1. **The gate on `claude/wip-mp`'s head instead of on `claude/dev` twice.**
+   `claude/dev` as this run leaves it differs from the gated `0592c2d`
+   only in `README.md`, `ROADMAP.md`, `PROGRESS.md` (check with `git
+   diff --stat 0592c2d`). The branch's head contains it. So: take the
+   lock, `scripts/setup.sh`, then `scripts/gate.sh` on `claude/dev`
+   (CLAUDE.md asks for it) **and nothing beside it but the reading of
+   its logs**; or, if the owner allows what README Needs owner 12 asks,
+   the branch's gate alone. Then the branch's gate, the README's
+   remaining figures, the merge, X5's box.
+2. **X4's runner over the 90** when four gate pieces have ended, `-j 2
+   --beside`, as this run did: the list is the thirty-ninth run's
+   (below, "Next", 2) without the fourteen names of item 2 above. Then
+   X4's box.
+3. The six `mp_` bugs not judged (`mp_bus_wdata_core0` and the five
+   `mp_soc_`), through `scripts/run_mutants.py --first --match` on the
+   branch.
+4. From 2026-12-20 no new features (CLAUDE.md).
+
+
 ## 2026-12-13 - thirty-ninth scheduled run: the gate green on `claude/dev` as it arrived (four of five pieces at the first attempt; the fifth stopped at `make formal` because the new `scripts/gate.sh` had not given its worktree what `scripts/setup.sh` installs, and passed from there on once it did); **X4's table is done: the ablation is complete (210 of 210 figures) and both tables are in the README**; **the runner over the 104 untried bugs judged nothing for the fifth run running** (its baseline ran into a host time limit on a machine I had overloaded); **X5 on the branch `claude/wip-mp`, not merged, the gate not run there: the SoC with 2 and 4 cores, the kernel and firmware for several harts, the kernel tests and the seven sessions passing with 2 and 4 processors on the model and on the RTL, a parallel workload 1.99 and 3.81 times as fast**; found on the way and mended there: a core that could wait for the bus for ever with four cores, and typed characters lost with four because harts waited for the kernel lock with atomic instructions
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1 done. **X4 not marked done**
