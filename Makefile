@@ -907,6 +907,17 @@ ooo-mp-table:
 	  BUILD=$$d python3 scripts/os_par.py --max-cycles 2000000000; \
 	done
 
+# Not in check (two builds and three runs; prints what it counts): what
+# the shared bus carries while the parallel workload runs on 2 and 4
+# out-of-order cores (tb/mp_where.vh; docs/OOO.md, "Where the bus's
+# cycles go"). WHERE_V: more switches for the build.
+#   make OOO=1 BUILD=build/ooo ooo-mp-where
+#   make OOO=1 BUILD=build/ooo ooo-mp-where WHERE_V=-DOOO_DC_BITS=11
+ooo-mp-where:
+	rm -f $(BUILD)/mpw/os/mp/soc2/Vtb_soc $(BUILD)/mpw/os/mp/soc4/Vtb_soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/mpw/os VEXTRA="$(OS_VEXTRA) -DMP_WHERE -Itb $(WHERE_V)" sim-soc sim-mp-soc
+	BUILD=$(BUILD)/mpw python3 scripts/os_par.py --where $(BUILD)/mpw/where
+
 ooo-os: ref os-verilator
 	python3 scripts/os_session.py --on verilator
 	python3 scripts/os_gfx.py --on verilator

@@ -159,13 +159,15 @@ def build_disk(hexf, blocks=2048, extra=None, tests=True):
 
 
 def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None, disk_cut=0, cut_block=None, idle=0,
-        prompts="$", idle_unasked=0, timeout=3000, frames=None, video=True, harts=None, interleave=None):
+        prompts="$", idle_unasked=0, timeout=3000, frames=None, video=True, harts=None, interleave=None,
+        extra=()):
     """idle: type the lines of typed the other way (tb/tb_soc.v, +uart_idle):
     when the last thing printed was one of prompts and nothing for idle
     cycles."""
     harts = HARTS if harts is None else harts
     interleave = INTERLEAVE if interleave is None else interleave
     args = [f"+hex={hexf}", f"+max_cycles={max_cycles}"]
+    args += list(extra)     # more switches for the simulator (scripts/os_par.py --where)
     if idle:
         args += [f"+uart_idle={idle}", f"+uart_prompt={prompts}", f"+uart_idle_unasked={idle_unasked or idle}"]
     if frames:

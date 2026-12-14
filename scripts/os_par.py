@@ -4,7 +4,7 @@ prints must be os/tests/par.expected on each (the results of the work do
 not depend on the number of processors), and the time it reports is the
 measurement (docs/MP.md, "The speed-up").
 
-Usage: scripts/os_par.py [--on verilator|ref] [--harts 1,2,4] [--min-compute X] [--min-memory Y]
+Usage: scripts/os_par.py [--on verilator|ref] [--harts 1,2,4] [--min-compute X] [--min-memory Y] [--where PREFIX]
 
 On the RTL (the SoC of the operating system; with several cores
 soc/rv32_soc.v compiled with SOC_MP, `make sim-mp-soc` with the OS's
@@ -17,6 +17,11 @@ several cores slower than they were is caught here), or if, with several
 processors, one of the forty short-lived children of the program's last
 part had not ended when its parent looked (par.c, prompt(): a processor
 with nothing to run takes a new process up at once).
+
+--where PREFIX (the RTL, built with MP_WHERE: `make ooo-mp-where`): the
+counters of tb/mp_where.vh, what the shared bus carried in every million
+cycles, are written to PREFIX<n>.txt for each number of cores above one,
+and the million cycles in which the bus carried most are printed.
 
 --on ref: the reference model, for the output only. Its "ticks" count
 instructions of all harts together and say nothing about speed.
@@ -37,6 +42,7 @@ def main():
     ap.add_argument("--min-compute", type=float, default=0.0)
     ap.add_argument("--min-memory", type=float, default=0.0)
     ap.add_argument("--max-cycles", type=int, default=400_000_000)
+    ap.add_argument("--where")
     a = ap.parse_args()
     try:
         hexf, _ = run_os.build("par")
@@ -46,8 +52,9 @@ def main():
     harts = [int(x) for x in a.harts.split(",")]
     ticks, failed = {}, False
     for n in harts:
+        extra = [f"+mp_where={a.where}{n}.txt"] if a.where and n > 1 and a.on == "verilator" else []
         result, output = run_os.run(hexf, a.on, None, a.max_cycles * (n if a.on == "ref" else 1), run_os.DEFAULT_RAM,
-                                    harts=n)
+                                    harts=n, extra=extra)
         problems = run_os.compare(output, run_os.expected_text(expect, n))
         if not result.startswith("RESULT EXIT"):
             problems.insert(0, f"the system did not shut down: {result}")
@@ -68,6 +75,18 @@ def main():
         print(f"par on {n} processor{'s' if n > 1 else ''} ({a.on}): output as expected; compute {t['compute']} ticks, "
               f"memory {t['memory']} ticks; {ended} of 40 children prompt; the whole run {ticks[n][2]} "
               f"{'instructions' if a.on == 'ref' else 'clock cycles'}")
+    if a.where and a.on == "verilator":
+        for n in harts:
+            f = Path(f"{a.where}{n}.txt")
+            if n == 1 or not f.exists():
+                continue
+            # The interval in which the bus accepted most requests.
+            busiest = max(f.read_text().splitlines(), default="",
+                          key=lambda l: sum(int(x) for x in re.findall(r" [rw] (\d+)", l)))
+            print(f"the shared bus with {n} cores, the busiest million cycles (ending at cycle {busiest.split('  ')[0]}; "
+                  f"all of them in {f}):")
+            for part in busiest.split("  ")[1:]:
+                print("  " + part)
     if a.on == "verilator" and 1 in ticks and not failed:
         for n in harts:
             if n == 1:

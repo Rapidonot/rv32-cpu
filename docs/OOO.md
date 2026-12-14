@@ -2094,20 +2094,81 @@ injected bug `xmp_cache_place_emptied` is the old behaviour and only a
 bound on this figure can catch it. **There is no such bound in any
 check yet.**
 
-**Four cores are still slower than two on the memory part** (46 ticks
-against 38 for the same four processes), and 1.35 is a poor figure.
-What I think limits it, and have not measured: every store of every
-core is a request on the one bus (write-through), the bus takes one
-request a cycle for all of them, and a core has one request under way
-at a time, so two cores that store in every step already ask for all
-the bus has; with four the refills' reads wait behind the others'
-stores as well. That is the price of the two-state protocol. Where the
-cycles go on four cores has not been counted (`make ooo-where` is for
-one core).
+**Four cores are slower than two on the memory part** (46 ticks
+against 38 for the same four processes). The forty-second run guessed
+at the reason; the forty-third counted, and the guess was half of it.
 
-**This is not yet X9's table**: that is over the memories (answers
-after 1, 4, 10 and 30 cycles, and behind the second level), and only
-the first column exists.
+### Where the bus's cycles go
+
+`tb/mp_where.vh` (in `tb/tb_soc.v` when `MP_WHERE` is defined, which no
+check does) counts for each core, in every million cycles, the reads
+and the writes the shared bus accepted from it, the cycles it asked and
+was not served, and its writes by bits 13:12 of the address. `make OOO=1
+BUILD=build/ooo ooo-mp-where` builds the operating system's SoC with it,
+runs `par` and prints the busiest million cycles. In the memory part,
+four cores, the ideal memory (the forty-third run, by hand, the same
+build and program):
+
+| core | reads | writes | cycles waiting | writes to pages of each quarter of the cache |
+|---|---|---|---|---|
+| 0 | 126,030 | 126,443 | 743,970 | 63,275 / 500 / 62,328 / 340 |
+| 1 | 125,728 | 125,929 | 744,692 | 62,494 / 432 / 62,635 / 368 |
+| 2 | 105,828 | 141,182 | 736,455 | 491 / 103,448 / 0 / 37,243 |
+| 3 | 85,008 | 163,718 | 739,450 | 39,969 / 391 / 42,650 / 80,708 |
+
+Two things, and the second is the one nobody had guessed:
+
+- **The bus is full.** 999,866 requests in the million cycles; each
+  core waits three cycles of four. Every store of every core is a
+  request (write-through), and the bus takes one a cycle. The work is
+  2,400,000 rounds of a load and a store, so with no reads at all the
+  four cores cannot do it in less than 24 ticks: **a speed-up of 2.6 is
+  the most this protocol can give this program**, on any number of
+  cores. That is the price of the two states, and it is what a protocol
+  with an exclusive state would remove.
+- **Half of what the bus carries is reads, and they are the loads of
+  the table missing the cache**: on cores 0 and 1 a read for every
+  write, every load a miss. The data cache is direct-mapped and 16 KiB,
+  so a page's place in it is given by bits 13:12 of its physical
+  address, four "colours". The kernel gives a forked process its pages
+  when it first writes them (copy-on-write), and four processes that
+  start together on four cores take their pages from the allocator in
+  turn: each gets every fourth page. The last column shows it: the
+  16 KiB table of the process on core 0 lies on pages of two colours
+  only, so its pages evict each other all the way round, where one
+  process alone, or four on one core one after another, get pages next
+  to each other, one of each colour, and never miss (one core's time
+  does not change with a memory that answers after four cycles: 62
+  ticks both ways). Core 3's process has three colours and misses half
+  the time. On two cores 38% of the loads miss (130,000 reads to 340,000
+  writes a core); two processes share each core there, so one
+  process's colours cannot be read from the core's counts, and that
+  they take every second page is my inference, not a count.
+
+To tell the two apart, the same run with a data cache of 64 KiB
+(`-DOOO_DC_BITS=11`, sixteen colours, so every fourth page has its own):
+
+| processors | memory, ticks, cache of 16 KiB | of 64 KiB |
+|---|---|---|
+| 1 | 62 | 62 |
+| 2 | 38 (1.63) | 33 (1.88) |
+| 4 | 46 (1.35) | 26 (2.38) |
+
+and the bus on four cores then carries 247,000 writes and between 500
+and 5,000 reads a core in a million cycles: nothing but the stores, one
+every cycle. **So of the 46 ticks, 20 are the direct-mapped cache
+meeting the kernel's allocator, and the rest is the bus, 2 ticks from
+its limit.** Which mix of colours the processes get depends on the
+cycle each one's first write falls in, so the figure moves with
+anything that moves that (with every answer three cycles later four
+cores take 41 ticks, less than on the ideal memory; "The table over the
+memories").
+
+What would mend each, neither begun: a data cache of two ways (or the
+kernel choosing pages by colour, which is the operating system hiding
+the cache's fault) for the misses; for the bus, caches that own their
+lines (above, "What the caches' protocol is, and is not") or a bus that
+takes more than a word a cycle.
 
 ### Injected bugs
 
