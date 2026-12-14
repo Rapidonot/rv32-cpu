@@ -161,7 +161,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-bench-lat ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-bench-lat ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -656,6 +656,7 @@ OOO_MAKE = $(MAKE) --no-print-directory OOO=1 BUILD=$(BUILD)/ooo
 ooo:
 	$(OOO_MAKE) isa isa-iverilog directed random coverage stall
 	$(OOO_MAKE) mulslow norvc
+	$(OOO_MAKE) ooo-mp
 	$(OOO_MAKE) smode
 	$(OOO_MAKE) ooo-rob64
 	$(OOO_MAKE) ooo-small
@@ -856,6 +857,25 @@ ooo-where:
 # into a copy of the out-of-order core, must make one of its checks fail.
 ooo-mutants:
 	python3 scripts/run_mutants.py --ooo --first
+
+# Several out-of-order cores (docs/OOO.md, "Several of this core"; called
+# with OOO=1, by the above). tb/tb_mp.v with 1, 2 and 4 of them on the
+# shared bus: the programs of tests/mp and thirty random ones, every
+# hart's trace compared with the model's, which follows the order the
+# testbench saw things take effect in and has a store buffer for each hart
+# (+tso=1); with two cores on Icarus Verilog too, cycle for cycle (a small
+# part: that simulator takes its time with this core). Then the SoC with 2
+# and 4 of them: sw/mpsoc, and the operating system's kernel tests and
+# short session.
+ooo-mp: sim-mp $(BUILD)/mp/sim2_iverilog/tb.vvp sim-soc sim-mp-soc ref
+	python3 scripts/run_mp.py --sim verilator --random 0:30 --ooo
+	python3 scripts/run_mp.py --sim iverilog --same-as verilator --harts 2 --seeds 0:1 --random 0:2 --ooo
+	python3 scripts/run_mp_soc.py --sim verilator
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc sim-mp-soc
+	set -e; for n in $(OS_MP_N); do \
+	  OS_HARTS=$$n python3 scripts/run_os.py --on verilator --max-cycles $(OS_MAX_CYCLES); \
+	  OS_HARTS=$$n python3 scripts/run_os.py --on verilator --init smoke; \
+	done
 
 ooo-os: ref os-verilator
 	python3 scripts/os_session.py --on verilator
