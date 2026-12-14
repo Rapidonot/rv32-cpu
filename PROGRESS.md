@@ -4,6 +4,17 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
+## 2026-12-14 - forty-second scheduled run (in progress; this note is replaced by the run's entry)
+
+**The gate on `claude/dev` as it arrived: passed**, five pieces, each at
+the first attempt, on commit `3337249` (the forty-first run's end plus
+this run's lock; the merged tree of X5, which had not been through the
+gate as one commit). `scripts/gate.sh`, started 07:09:45 UTC; piece 3
+ended 08:39:34, piece 1 08:40:22, piece 5 09:02:17, piece 4 09:09:39,
+piece 2 09:11:35; `scripts/gate.sh --status`: "GATE PASSED (five
+pieces)". X9 is under way on `claude/wip-ooo-mp`, not merged.
+
+
 ## 2026-12-14 - forty-first scheduled run: **X5 (several cores) is merged and its box ticked**: the gate green on `claude/dev` as it arrived, then the whole gate on `claude/wip-mp`, which **found three stored outputs of the OS tests that depended on the kernel's size** (mended, the targets that read them run again); **X4 untouched, 90 injected bugs still not tried**; I filled the disk with the mutant runner and cost the run an hour; the run took about 4 h 10 min, not 3
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1, **X5** done. **X4 not marked
