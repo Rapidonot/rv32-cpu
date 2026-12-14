@@ -1175,6 +1175,12 @@ what it needs changed there goes in `REQUESTS.md`.
   figures from that session. Transistors: 2,957,709 MOS and 2,338 diodes
   as drawn (`make chip-transistors`). LVS: still not established (the comparison stopped after 48 minutes to
   end the run; it needs a run of its own).
+  *Thirteenth backup run (2026-12-14):* laid out again on a new machine
+  (router clean); **every corner met at 13.89 MHz** (72 ns: slow +1.17 ns);
+  the routed netlist draws the model's picture. Netgen added as a second
+  LVS comparer, tested in `make chip-layout-selftest`. LVS still not
+  established: the slow step is KLayout's `purge_nets()` in the netlists'
+  preparation, not the comparison (docs/CHIP.md).
 - [ ] **X7 - A chip ready to be made.** Take the X6 chip (or X3's, if X6
   could not be finished) to what an open shuttle for GF180 would accept:
   an I/O ring with the PDK's pad cells, the antenna, fan-out and load

@@ -483,6 +483,32 @@ place the antenna repair of global routing crashed the detailed placer
 (DPL-0026, "legalPt called on fixed cell"). The report counts each
 region's cells from that record at the end.
 
+### Laid out again, 2026-12-14 (thirteenth backup run)
+
+`make chip2` and `scripts/chip_layout.py --chip chip2 run --threads 2` on a
+new machine (OpenROAD 18:04 to 18:52 UTC): **router 0 violations** (after
+its fifth pass, not its sixth: the result is not the same as on the earlier
+machine). Timing in a fresh session (`chip_layout.py --chip chip2 sta`):
+at 50 ns typical +11.127 ns, fast +25.178 ns, slow −20.828 ns (at most
+14.1 MHz); **at 72 ns (13.89 MHz) every corner is met**: typical +33.127,
+**slow +1.172**, fast +47.178 ns setup, hold +0.388, +0.950, +0.140 ns.
+The timing step now allows unannotated drivers only on nets without a
+load (306 here, the core's unused trace outputs: no wire, nothing in the
+SPEF) and checks that in the routed netlist. The routed netlist passes
+`sw/tiny` (327,270 cycles) and `sw/chipcheck`'s successor `sw/chip2gpu`
+(the model's picture, 3,611,652 cycles). The pictures in `docs/` are of
+this layout. Design rules were not run again on it.
+
+**LVS: still not established.** The deck's extraction took 21 minutes.
+Then `asic/lvs_compare.py`'s preparation (both for KLayout's comparer and
+for the Netgen dump) ran for 40 minutes without finishing; gdb showed it
+inside KLayout's `Netlist.purge_nets()` (`db::Circuit::do_purge_nets`), not
+in a comparison. So the earlier runs' "comparison that did not finish" was
+very likely this step. Skipping the purge for Netgen was tried and is
+wrong: Netgen then does not match even the self-test's clean block, so it
+was taken back. Next: purge the floating nets another way (for example in
+the SPICE text, before KLayout or Netgen reads it), then Netgen.
+
 ### Layout figures (2026-12-11, `scripts/chip_layout.py --chip chip2 run`, built for 20 MHz)
 
 | | |
