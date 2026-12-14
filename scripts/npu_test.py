@@ -53,7 +53,7 @@ def s32(x):
 class Engine:
     """The reference model: what npu/npu.v says it does."""
 
-    def __init__(self, n=8, aw_a=10, aw_w=10, aw_o=6):
+    def __init__(self, n=8, aw_a=10, aw_w=11, aw_o=6):
         self.n, self.aw = n, (aw_a, aw_w, aw_o)
         self.a = [[0] * n for _ in range(1 << aw_a)]
         self.w = [[0] * n for _ in range(1 << aw_w)]
@@ -304,10 +304,13 @@ def directed_cases(n):
     put_words(c, 0x200, pack_bytes([vals[(3 * j + k) % 8] for k in range(4) for j in range(n)]))
     c.command(cmd=LOAD_A, maddr=0x100, laddr=0, len=n)
     c.command(cmd=LOAD_W, maddr=0x200, laddr=0, len=n)
-    for f in [RAW, 0, RELU, RELU | 3 << 8, 5 << 8, 31 << 8, 1 << 8]:
-        c.command(cmd=MATMUL, abase=0, wbase=0, k=4, obase=10, flags=f, nt=1, bbase=0)
-        c.command(cmd=STORE_A, maddr=0x400, laddr=10 * n, len=n * n // 4)
-        c.command(cmd=STORE_O, maddr=0x800, laddr=10 * n, len=n * n)
+    for g, f in enumerate([RAW, 0, RELU, RELU | 3 << 8, 5 << 8, 31 << 8, 1 << 8]):
+        # Garbage in the registers while each command runs.
+        c.command(0x100 + g, cmd=MATMUL, abase=0, wbase=0, k=4, obase=10, flags=f, nt=1, bbase=0)
+        c.command(0x200 + g, cmd=STORE_A, maddr=0x400 + 64 * g, laddr=10 * n, len=n * n // 4)
+        c.command(0x300 + g, cmd=STORE_O, maddr=0x800 + 256 * g, laddr=10 * n, len=n * n)
+    c.command(0, cmd=0)
+    c.command(0, cmd=7)
     c.read(INFO)
     c.read(CYCLES)
     cs.append(c)
@@ -380,14 +383,20 @@ def run_case(c, sim_cmd, build, stalls, quiet=False):
                     return f"stall {stall}: register {f[1]} is {f[2]}, expected {exp[2]:08x}"
                 continue
             st = int(f[2].split("=")[1], 16)
-            busy, creg = int(f[3].split("=")[1]), int(f[4].split("=")[1])
+            busy, creg, mid = int(f[3].split("=")[1]), int(f[4].split("=")[1]), int(f[5].split("=")[1], 16)
+            if mid != (0b001 if busy else exp[1]):
+                return f"stall {stall}: command {exp[0]}: CTRL read {mid:03b} in its first cycle"
             if st != exp[1]:
                 return f"stall {stall}: command {exp[0]}: status {st:03b}, expected {exp[1]:03b}"
             if busy != creg:
                 return f"stall {stall}: command {exp[0]}: CYCLES {creg}, busy {busy} cycles"
             if stall == 0 and exp[2] is not None and busy != exp[2]:
                 return f"stall {stall}: command {exp[0]}: {busy} cycles, {exp[2]} expected"
-        words = [int(x, 16) for x in out.read_text().splitlines() if x.strip() and not x.startswith("//")]
+        text = [x for x in out.read_text().splitlines() if x.strip() and not x.startswith("//")]
+        unknown = [i for i, x in enumerate(text) if not re.fullmatch(r"[0-9a-fA-F]{8}", x)]
+        if unknown:
+            return f"stall {stall}: memory word {unknown[0]} is {text[unknown[0]]}"
+        words = [int(x, 16) for x in text]
         if words != mem:
             i = next(i for i in range(MEM_WORDS) if words[i] != mem[i])
             return f"stall {stall}: memory word {i} (0x{4 * i:x}) is {words[i]:08x}, expected {mem[i]:08x}"
@@ -417,17 +426,15 @@ def run_all(sim, rtl, build, n, cases, stalls=(0, 7), quiet=False):
 
 
 def parse_mutants(path):
-    muts, cur = [], None
+    """[(name, what, old, new)]; several - (or +) lines are one fragment."""
+    muts = []
     for line in Path(path).read_text().splitlines():
         if line.startswith("== "):
             name, _, what = line[3:].partition(":")
-            cur = [name.strip(), what.strip(), None, None]
-            muts.append(cur)
-        elif line.startswith("-") and cur:
-            cur[2] = line[1:]
-        elif line.startswith("+") and cur:
-            cur[3] = line[1:]
-    return muts
+            muts.append([name.strip(), what.strip(), [], []])
+        elif line and line[0] in "-+" and muts:
+            muts[-1][2 if line[0] == "-" else 3].append(line[1:])
+    return [(n, w, "\n".join(o) or None, "\n".join(x) or None) for n, w, o, x in muts]
 
 
 def main():
@@ -467,7 +474,7 @@ def main():
         d = BUILD / "mutants" / name
         d.mkdir(parents=True, exist_ok=True)
         (d / "npu.v").write_text(src.replace(old, new))
-        fails, err = run_all(sims[0], d / "npu.v", d, a.n, mcases, stalls=(0, 7), quiet=True)
+        fails, err = run_all("iverilog" if a.sim == "both" else a.sim, d / "npu.v", d, a.n, mcases, stalls=(0, 7), quiet=True)
         if fails is None:
             print(f"NPU mutant {name}: caught (does not build)")
         elif fails:

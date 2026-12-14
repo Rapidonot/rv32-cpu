@@ -68,7 +68,7 @@
 module npu #(
     parameter N    = 8,     // the grid is N x N; a multiple of 4
     parameter AW_A = 10,    // A: 2**AW_A words of N bytes
-    parameter AW_W = 10,    // W: 2**AW_W words of N bytes
+    parameter AW_W = 11,    // W: 2**AW_W words of N bytes
     parameter AW_O = 6      // O: 2**AW_O words of N x 32 bits
 ) (
     input  wire        clk,

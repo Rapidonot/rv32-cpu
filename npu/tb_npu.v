@@ -12,7 +12,9 @@
 //                     2 <seed> 0        start (CTRL = 1) and wait until the
 //                                       engine is no longer busy; print
 //                                       "OP <n> status=<CTRL> busy=<cycles
-//                                       busy> creg=<CYCLES>". With a
+//                                       busy> creg=<CYCLES> mid=<CTRL in
+//                                       the first cycle after the start>".
+//                                       With a
 //                                       nonzero seed, garbage is written to
 //                                       every register but CTRL and CYCLES
 //                                       while it runs, and CTRL = 1 again:
@@ -28,7 +30,7 @@
 module tb_npu #(
     parameter N    = 8,
     parameter AW_A = 10,
-    parameter AW_W = 10,
+    parameter AW_W = 11,
     parameter AW_O = 6
 ) (
     input wire clk,
@@ -115,7 +117,7 @@ module tb_npu #(
     // ---------------------------------------------------- the "processor"
     localparam [2:0] T_FETCH = 3'd0, T_WAIT1 = 3'd1, T_WAIT = 3'd2, T_DONE = 3'd3,
                      T_STAT0 = 3'd4, T_STAT1 = 3'd5;
-    reg  [31:0] stat;
+    reg  [31:0] stat, mid;
     reg  [2:0]  ts;
     integer     pc, ops, busy_n, wait_n, garbage_seed;
     reg  [31:0] glfsr;
@@ -181,6 +183,8 @@ module tb_npu #(
             T_WAIT1: ts <= T_WAIT;     // the start reaches the engine
             T_WAIT: begin
                 wait_n <= wait_n + 1;
+                if (wait_n == 0)
+                    mid <= reg_rdata;       // CTRL in the command's first cycle
                 if (busy) begin
                     busy_n <= busy_n + 1;
                     glfsr  <= {glfsr[30:0], glfsr[31] ^ glfsr[21] ^ glfsr[1] ^ glfsr[0]};
@@ -210,7 +214,7 @@ module tb_npu #(
                 ts       <= T_STAT1;
             end
             T_STAT1: begin
-                $display("OP %0d status=%08x busy=%0d creg=%0d", ops, stat, busy_n, reg_rdata);
+                $display("OP %0d status=%08x busy=%0d creg=%0d mid=%08x", ops, stat, busy_n, reg_rdata, mid);
                 ops <= ops + 1;
                 pc  <= pc + 1;
                 ts  <= T_FETCH;

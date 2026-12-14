@@ -4,7 +4,7 @@
 `timescale 1ns/1ps
 
 module tb_npu_iverilog;
-    parameter N = 8, AW_A = 10, AW_W = 10, AW_O = 6;
+    parameter N = 8, AW_A = 10, AW_W = 11, AW_O = 6;
     reg clk = 1'b0;
     reg rst = 1'b1;
     always #5 clk = !clk;
