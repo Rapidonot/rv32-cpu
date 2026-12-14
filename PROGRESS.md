@@ -3,6 +3,25 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-14 - backup builder (Opus), merge: N1, the neural engine
+
+Merged `claude/wip-opus` at **a73c472** into `claude/dev`; the whole gate
+(`scripts/gate.sh`, all five pieces, now with `make npu-test` in piece 5)
+passed on that commit, 15:20 to 16:55 UTC. Since then `claude/dev` changed
+only `PROGRESS.md`, `README.md`, `ROADMAP.md` and `RUNLOCK`. Left out of the
+merge: the branch's `OPUSLOCK`.
+
+What came in: `npu/` (the engine: an 8 x 8 int8 systolic array with its own
+memories, a DMA and registers; and `npu_soc.v`, the pipeline core with it,
+`soc/` unchanged), `make npu-test` (41 cases on both simulators against a
+Python reference and numpy; **34 of 34 injected bugs caught**; the digit
+demo on the RTL: outputs identical, **46.5 times** the processor alone),
+`scripts/npu_train.py` (digits drawn from installed fonts; int8 network
+94.95% right on held-out drawings, 91.10% in unseen fonts),
+`docs/NPU.md`, README rows, ROADMAP N1 ticked, and **`REQUESTS.md` 4 for
+the main builder** (the engine on the SoC, in the model and the OS: X14).
+The backup builder's run log is now `docs/OPUS-LOG.md`.
+
 
 
 ## 2026-12-14 - forty-fourth scheduled run: **X9's branch through the whole gate and merged** (`5b7a266`, five pieces, 1 h 59 min, nothing beside it); the owner's notes of today read after the merge: **the gate's split is begun on `claude/wip-gate-split`** (targets timed, table not complete); **X10 begun on `claude/wip-linux-smp`: Linux brings up 4 CPUs on the model, the workload did not end**
