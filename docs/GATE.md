@@ -177,3 +177,23 @@ measure) in piece 1; `q-mp` stays in piece 2, which the trim of `q-os`
 leaves room in. The long gate had the machine for the whole of that run
 (the gate on arrival, below), so the quick gate's passing run, its time
 and the injected bug are still owed.
+
+## The quick gate's passing runs
+
+**Forty-sixth run (2026-12-14), `afeec40`, 21:17:07 to 21:39:53 UTC,
+nothing beside it: GATE PASSED (quick: 4 pieces) in 22 min 46 s.** Pieces
+ended after 22 min 46 s, 18 min 39 s, 21 min 43 s and 13 min 17 s. Wall
+seconds per target: `q-core` 230, `q-smode` 270, `q-soc` 121, `q-board`
+138, `q-formal` 258, `q-gpu` 109, `npu-test` 204; `q-os` 534, `q-web` 62,
+`q-cc` 295, `q-mp` 227; `q-ooo` 709, `q-ooo-builds` 396, `q-ooo-soc` 196;
+`q-ooo-smode` 144, `q-ooo-mp` 652. That it can fail (a commit never
+pushed, with two bugs from the lists): `sra_as_srl` stopped piece 1 in
+`lint` and, by hand, `q-core`; `o_frees_the_new_register` stopped piece 3
+in `q-ooo`.
+
+The long gate as the gate on arrival of the same run (`69c2c1f`, 19:16:20
+to 21:16:53 UTC): GATE PASSED (long: 5 pieces), ended after 119, 119, 91,
+121 and 112 minutes.
+
+Later runs' times are in `PROGRESS.md` (a change to this file would leave
+the commit a gate passed on).
