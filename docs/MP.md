@@ -5,8 +5,9 @@ whole gate passed on the branch; `make mp` is in `make check`.** What there is: 
 4 pipelines (`rtl/rv32_core.v`) on one data bus in a testbench, every run
 compared with the model; the SoC with 2 or 4 of them; the operating system
 on it, its kernel tests and sessions passing on 2 and 4 processors on the
-model and on the RTL; and a parallel workload with a measured speed-up. The
-out-of-order core is always alone.
+model and on the RTL; and a parallel workload with a measured speed-up.
+Several out-of-order cores on the same bus (roadmap X9) are in
+`docs/OOO.md`, "Several of this core"; what follows is the pipelines.
 
 ## The reference model
 
@@ -321,8 +322,8 @@ tried at all.
   next attempt `make mp-verilator` wants a way to stop at the first
   program that fails (for the runner's `--first`) or to delete a trace
   once compared.
-- The out-of-order core in a system of several (its caches would have to be
-  kept coherent; it has the ports and ignores them).
+- The out-of-order core in a system of several: begun (`docs/OOO.md`,
+  "Several of this core").
 - An FPGA build with several cores (the memory, above).
 - The kernel's graphics, filesystem and Lua tests on several processors
   (the kernel tests and the seven sessions were run; nothing suggests they
