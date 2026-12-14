@@ -806,6 +806,55 @@ core's.
   merged tree, the README's row written. Left: the gate on the branch,
   the merge, the box.
 
+#### Fable track, next list (owner, 2026-12-14)
+
+After X5, in this order. The owner's idea: the out-of-order core made
+multi-core first, then used for what follows. The memory-latency ruling
+below holds for every figure of the out-of-order core. Where a check on
+four out-of-order cores is too slow for `make check`, a smaller one goes in
+the gate and the full one is a make target of its own, run and logged every
+few runs, its time stated.
+
+- [ ] **X9 - The out-of-order core, multi-core.** 2 and 4 out-of-order cores
+  (`SOC_MP` with `OOO=1`) sharing memory, their caches kept coherent: a
+  protocol of the MSI/MESI kind on the shared bus or a directory, the
+  second level shared or per core (measure, say why), LR/SC and the AMOs
+  correct between cores, the store buffers and loads past stores correct
+  under other cores' writes (the memory model RVWMO, or stronger: say
+  which). All of X5's tests (`make mp`'s programs, the random ones, the
+  OS) on it against the reference model; injected bugs for the coherence.
+  *Done when:* those pass on 2 and 4 out-of-order cores, and the README
+  gives the speed-up over one, as a table over the memories.
+- [ ] **X10 - Linux on several cores.** L1's Linux with SMP: OpenSBI
+  starting every hart, the timer and the inter-processor interrupts it
+  needs, `nproc` saying 4. On the model, on 4 pipelines (in the gate if it
+  fits) and on 4 out-of-order cores; the typed session plus a parallel
+  workload whose speed-up is measured.
+  *Done when:* it boots and its session passes on all three, figures in
+  the README.
+- [ ] **X11 - Performance and efficiency cores.** One SoC with 2
+  out-of-order cores and 2 or 4 pipelines, coherent, as Apple's P- and
+  E-cores: the OS (and Linux, as far as it goes) knows which is which, and
+  the OS's scheduler puts the busy task on a fast core and the waiting
+  ones on the small cores. Measured: a mixed workload's time against all
+  small and all large, and the cores' area from synthesis (or the gate
+  count, if the LUT mapping still fails) as the cost.
+  *Done when:* its tests pass against the model and the figures are in
+  the README.
+- [ ] **X12 - A vector unit.** A subset of the RISC-V "V" extension
+  (Zve32x: integer vectors; VLEN a parameter, 128 by default) on the
+  out-of-order core (or on the pipeline first, if quicker; say which), the
+  reference model taught it, the official tests where they exist, gcc's
+  vector code; a speed-up on benchmarks with vector loops (memcpy, vvadd,
+  a picture filter), as a table over the memories.
+- [ ] **X13 - Floating point.** F (and D if it pays), on both cores and
+  the model, riscv-tests rv32uf (and rv32ud), Linux with the FPU in
+  use, a floating-point benchmark.
+- [ ] **X14 - The neural engine joined.** When the backup builder's N1
+  leaves its request in `REQUESTS.md`, before the next of these: the
+  engine on the SoC's bus, the reference model's device, an OS driver
+  and a program that uses it, checked as N1's demo is.
+
 Owner's ruling on memory latency (2026-12-09): every benchmark figure of
 the out-of-order core is reported as a table over the ideal memory and
 memories answering after 4, 10 and 30 cycles; the ideal figure is never
