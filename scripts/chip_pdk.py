@@ -43,13 +43,31 @@ KEEP_SIGNOFF = [
     "share/pdk/gf180mcuC/libs.tech/netgen/",
     "share/pdk/gf180mcuC/libs.tech/klayout/",
 ]
+# The PDK's pad cells (roadmap X7: an I/O ring), with `--io`: layout
+# abstracts, timing at the core supply's corners, models, layout and the
+# transistor netlist. The 5 V corners match the standard cells'.
+IO = "gf180mcu_fd_io"
+KEEP_IO = [
+    f"share/pdk/gf180mcuC/libs.ref/{IO}/lef/",
+    f"share/pdk/gf180mcuC/libs.ref/{IO}/lib/{IO}__tt_025C_5v00.lib",
+    f"share/pdk/gf180mcuC/libs.ref/{IO}/lib/{IO}__ss_125C_4v50.lib",
+    f"share/pdk/gf180mcuC/libs.ref/{IO}/lib/{IO}__ff_n40C_5v50.lib",
+    f"share/pdk/gf180mcuC/libs.ref/{IO}/verilog/",
+    f"share/pdk/gf180mcuC/libs.ref/{IO}/gds/",
+    f"share/pdk/gf180mcuC/libs.ref/{IO}/cdl/",
+    f"share/pdk/gf180mcuC/libs.ref/{IO}/spice/",
+]
 OUT = ROOT / "build/pdk"
 
 
 def main():
     signoff = "--signoff" in sys.argv[1:]
-    keep = KEEP + KEEP_SIGNOFF if signoff else KEEP
-    stamp = OUT / ("stamp-signoff" if signoff else "stamp")
+    io = "--io" in sys.argv[1:]
+    if io:                          # the pads come with everything else
+        keep, stamp, signoff = KEEP + KEEP_SIGNOFF + KEEP_IO, OUT / "stamp-io", True
+    else:
+        keep = KEEP + KEEP_SIGNOFF if signoff else KEEP
+        stamp = OUT / ("stamp-signoff" if signoff else "stamp")
     if stamp.exists() and stamp.read_text().strip() == SHA256:
         return
     OUT.mkdir(parents=True, exist_ok=True)
@@ -87,6 +105,8 @@ def main():
     stamp.write_text(SHA256 + "\n")
     if signoff:
         (OUT / "stamp").write_text(SHA256 + "\n")
+    if io:
+        (OUT / "stamp-signoff").write_text(SHA256 + "\n")
     print(f"chip_pdk: {n} files of {PKG} in {OUT / 'gf180mcuC'}")
 
 
