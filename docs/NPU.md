@@ -208,8 +208,12 @@ processor's and the engine's outputs differ).
 - The engine on the main SoC's bus, in the reference model and with an OS
   driver: a change to `soc/`, `ref/` and the kernel, asked of the main
   builder in `REQUESTS.md` (roadmap X14).
-- Its size and clock: not synthesized yet. 64 8 x 8 multipliers and 64
-  32-bit adders; the memories are 26 KiB.
+- Its clock: not known (no timing analysis). Its size, from `make
+  npu-synth-stat` (yosys, generic 4-input LUTs, no DSP blocks, 2026-12-14):
+  **28,649 LUT4 cells and 4,667 flip-flops**, plus its three memories (26
+  KiB); most of the LUTs are the 64 multipliers and 64 32-bit adders. That
+  is about three times the Tang Nano 9K's 8.6k LUTs; with an FPGA's DSP
+  blocks the multipliers would leave the LUTs.
 - A DMA with strides (to gather inputs without the processor), a
   double-buffered A (to load the next inputs while the grid works), and
   layers wider than the memories without the processor's help.

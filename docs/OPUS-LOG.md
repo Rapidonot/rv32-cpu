@@ -53,5 +53,8 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   heavy: `scripts/run_mutants.py --ooo --first --beside -j 2 --match <the
   90 names>` (the 104 names minus the 14 of PROGRESS.md's fortieth entry).
 - **Next:** that hour; then X6 (LVS in a run of its own, the slow corner),
-  X7, L2, W2 in the roadmap's order; the engine's synthesis (size) for
-  `docs/NPU.md`.
+  X7, L2, W2 in the roadmap's order.
+- **After the lock was released** (16:56 to 17:00, nothing else running):
+  the engine's size, `make npu-synth-stat` (new): 28,649 LUT4 cells and
+  4,667 flip-flops beside its memories (docs/NPU.md, README row). On the
+  branch only; it reaches `claude/dev` with the next gated merge.
