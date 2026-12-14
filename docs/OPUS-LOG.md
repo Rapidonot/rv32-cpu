@@ -40,7 +40,21 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 - **The out-of-order core's untried injected bugs** (`run_mutants.py --ooo
   --first --beside -j 1`, a worktree of b811bf9; the 75 names: the 104 of
   the thirty-ninth run's list less the fortieth's 14 and the thirteenth
-  backup run's 15): baseline passed; MUTANT_RESULT
+  backup run's 15): baseline passed; **24 judged by 23:25, 23 caught, 1 survived**
+  (by the first check that failed): `fl_one` bench, `d_evicted_write_lands`
+  directed, `pf_never` bench, `pf_loads_one_word` bench, `s_pf_virtual_page`
+  smode, `l2_core_never_asks` bench, `bt_unchecked` isa,
+  `bt_jump_not_checked` isa, `bt_cut_in_two` directed,
+  `bt_recut_asks_again` directed, `bt_label_straight_on` isa,
+  `bt_queue_newest` directed, `bt_target_not_queued` rob64, `bt_never`
+  bench, `mp_writes_x0` isa, `mp_starts_behind_wrong_branch` directed,
+  `mp_stays_in_queue` isa, `mp_not_marked_done` isa, `mp_wakes_nobody` isa,
+  `mp_takes_divisions` isa, `mp_first_stage_survives` directed,
+  `mp_later_stage_survives` mulp, `mp_older_dropped` isa. **SURVIVED:
+  `bt_stack_behind_call`**, the survivor the README already names (it
+  costs at most a wrongly predicted return after a trap). Stopped at the
+  end of the run; **51 of the 75 still untried** (the 75 less these 24),
+  and the 17 `xmp_`/`l2_other_core_` ones.
 - **Also:** `scripts/chip_pdk.py --io` unpacks the PDK's pad cells
   (`gf180mcu_fd_io`: LEF, Liberty at the 5 V corners, Verilog, GDS, CDL,
   SPICE), all present in the package already approved; for X7. Committed
