@@ -2194,20 +2194,27 @@ brackets the speed-up over one core on the same memory.
 | | 4 | not run | | |
 | after 30, a second level for each core after 4 | 1, 2, 4 | not run | | |
 
-**The table is not complete, and the run that stopped it is a failure
-I have not explained.** With every answer after 30 cycles and two
-cores, `par` printed what it should and `os_par.py` failed it: "only 0
-of 40 new processes were taken up at once by a processor that had
-nothing to run" (`os/user/par.c`, `prompt()`: the parent wakes a child
-that waits on a pipe, works for 10,000 empty rounds of a loop and asks
-whether the child has ended; on every other memory above it is 40 of
-40). Either the idle core's way from the interrupt to the child's exit
-is longer than the parent's 10,000 rounds when every miss costs 30
-cycles, and the test's measure of "at once" was set for memories that
-answer sooner, or an interrupt between the cores is late on this
-memory. I have not looked which. The job was then stopped by the two
-hours I had given it, in the run on four cores, so the rest of that
-row and the row behind the second level were not run.
+**The table is not complete.** With every answer after 30 cycles and
+two cores, `par` printed what it should and `os_par.py` failed it:
+"only 0 of 40 new processes were taken up at once by a processor that
+had nothing to run" (`os/user/par.c`, `prompt()`: the parent wakes a
+child that waits on a pipe, works for 10,000 empty rounds of a loop and
+asks whether the child has ended; on every other memory above it is 40
+of 40). **It is the test's measure of "at once", not a late
+interrupt:** the same SoC with a `par` whose parent works for 30,000
+rounds (a copy outside the repository, by hand) gives 40 of 40, where
+an interrupt that did not come would leave it to the free core's own
+tick, three times in ten. 10,000 rounds were a third of a tick on the
+pipeline; this core does them in about a tenth, and the idle core's way
+from the interrupt to the child's exit is longer than that when every
+miss costs 30 cycles. That run also gave the figures the row lacks for
+two cores, compute 77 ticks and memory 48 (1.97 and 1.52), from a
+program that is not the repository's, so they are not in the table.
+`par.c` is not changed. `make ooo-mp-table` now prints that count and
+does not judge it (`os_par.py --prompt-not-judged`; `make ooo-mp` and
+`make os-mp` judge it as before). The job was stopped by the two hours
+I had given it, in the run on four cores, so the rest of that row and
+the row behind the second level were not run.
 
 What the rows that exist say: the compute part doubles with the cores
 on every memory. The memory part does not move with the memory at all
@@ -2256,9 +2263,8 @@ the bug with it.
 ### Not done
 
 - **X9's table over the memories is not complete** ("The table over
-  the memories": `par`'s check of a prompt wake-up fails on two cores
-  with answers after 30 cycles, not explained), and there is no bound
-  on the speed-up in a check.
+  the memories": the last two memories are to be run), and there is no
+  bound on the speed-up in a check.
 - What "Where the bus's cycles go" found is measured and not mended:
   the direct-mapped data cache, and the bus of one request a cycle.
 - The second level with several cores, since the caches compare

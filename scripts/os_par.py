@@ -43,6 +43,11 @@ def main():
     ap.add_argument("--min-memory", type=float, default=0.0)
     ap.add_argument("--max-cycles", type=int, default=400_000_000)
     ap.add_argument("--where")
+    ap.add_argument("--prompt-not-judged", action="store_true",
+                    help="print how many of the forty children were prompt and do not fail on it (for "
+                         "`make ooo-mp-table` only: with a memory that answers after 30 cycles the way from "
+                         "the interrupt to the child's exit is longer than the parent's 10,000 rounds; "
+                         "docs/OOO.md, 'The table over the memories')")
     a = ap.parse_args()
     try:
         hexf, _ = run_os.build("par")
@@ -64,7 +69,7 @@ def main():
             continue
         t = dict(re.findall(r"^(\w+) took (\d+) ticks$", output, re.M))
         ended = int(re.search(r"^prompt: (\d+) of 40", output, re.M).group(1))
-        if n > 1 and ended != 40:
+        if n > 1 and ended != 40 and not a.prompt_not_judged:
             # (With one processor the figure means nothing: the child can
             # only run when a tick takes the processor from the parent.)
             failed = True

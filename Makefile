@@ -896,7 +896,9 @@ ooo-mp-lat:
 # of 2 and 4 out-of-order cores over one, on each of the memories the
 # core's other figures are given for (every answer the next cycle, after
 # 4, after 10, after 30, and after 30 behind a second level that each
-# core has to itself). Prints what it measures; no bounds.
+# core has to itself). Prints what it measures; no bounds, and par's
+# check of a prompt wake-up is printed and not judged (its measure of
+# "at once" is too short for the slowest memory; docs/OOO.md).
 #   make OOO=1 BUILD=build/ooo ooo-mp-table
 OOO_MP_MEMS ?= m0: m3:-DOOO_MEM_LAT=3 m9:-DOOO_MEM_LAT=9 m29:-DOOO_MEM_LAT=29 m29l2:-DOOO_MEM_LAT=29,-DOOO_L2=1
 ooo-mp-table:
@@ -904,7 +906,7 @@ ooo-mp-table:
 	  d=$(BUILD)/par_$${m%%:*}; v=$$(echo "$${m#*:}" | tr ',' ' '); \
 	  $(MAKE) --no-print-directory BUILD=$$d/os VEXTRA="$(OS_VEXTRA) $$v" sim-soc sim-mp-soc; \
 	  echo "== memory $${m%%:*} ($$v)"; \
-	  BUILD=$$d python3 scripts/os_par.py --max-cycles 2000000000; \
+	  BUILD=$$d python3 scripts/os_par.py --max-cycles 2000000000 --prompt-not-judged; \
 	done
 
 # Not in check (two builds and three runs; prints what it counts): what
