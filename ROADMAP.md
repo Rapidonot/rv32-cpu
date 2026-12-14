@@ -544,6 +544,21 @@ touched the OS).
 
 ## From here on: two tracks, never at the same time
 
+*Owner, 2026-12-14: the two builders now work at the same time.* The main
+builder keeps `claude/dev` and its RUNLOCK as before. The backup builder
+works on its own branch `claude/wip-opus`, with its own lock file
+`OPUSLOCK` there, never takes or touches `RUNLOCK`, and changes only its own
+territory (its Opus-track items: `npu/`, its chip, Linux, web, compiler and
+docs files; never `rtl/`, `rtl_ooo/`, `rtl_mp/`, `gpu/`, `soc/`, `fpga/`, the
+OS kernel or the reference model's behaviour). When one of its items is done
+and its branch passes the whole gate, it merges that branch into
+`claude/dev` (a merge commit, never a force-push) and says so in a short
+`PROGRESS.md` entry headed "backup builder (Opus), merge". The main builder:
+leave `claude/wip-opus` alone; treat such a merge like any change to
+`claude/dev` (the gate on arrival applies); answer its `REQUESTS.md` items as
+before. Where the text below says "never at the same time", this note
+overrides it.
+
 The owner changed the plan on 2026-12-08. The board is no longer the goal;
 the question is how far a from-scratch design can go towards what modern
 cores do, measured per clock cycle in simulation. The remaining work is in
@@ -813,6 +828,59 @@ core's.
   bugs of the bus and the SoC never judged; the graphics, filesystem
   and Lua tests on several processors; the out-of-order core in a
   system of several (X9).
+
+#### The gate made shorter (owner, 2026-12-14) - do this first, before X9's merge
+
+The whole of `make check` now takes over two hours and no longer fits in a
+run with work beside it. Split it, measuring rather than guessing:
+
+1. Time every target of `make check` on the run's machine (four processors,
+   nothing beside it) and write the table in `docs/GATE.md`.
+2. `make check` becomes the quick gate: **at most 45 minutes** of wall-clock
+   time with `scripts/gate.sh`'s pieces side by side. It keeps every kind of
+   check (official tests, directed, formal, a share of the random programs,
+   the OS and the out-of-order core's smoke runs, 2 cores of each kind,
+   the browser test) in a shorter form where the full one is long: fewer
+   random seeds, shorter sessions, 2 cores instead of 4.
+3. Everything else goes in `make check-long` (Linux boots, 4 out-of-order
+   cores, the long random sweeps, the full OS sessions on every core, the
+   ablation): nothing is dropped, only moved. It runs on `claude/dev` at least
+   once a day (about every eighth run, in a run of its own if needed) and
+   before any milestone's box is ticked; its result and commit go in
+   `PROGRESS.md`. A red `make check-long` is fixed first, like a red gate.
+4. Merging needs `make check` green on the merge's tree, and `make
+   check-long` green on that tree or on a `claude/dev` commit of the last day
+   whose difference does not touch what the failing part would test (say
+   which).
+5. The rule of CLAUDE.md, "`claude/dev` must always pass `make check`", is
+   kept for the quick gate; the injected bugs must still be caught by
+   `make check` or `make check-long` (say which, per class).
+
+#### Less time lost (owner, 2026-12-14) - for both builders, from now on
+
+1. **Nothing heavy beside the gate.** While `make check` (or `make
+   check-long`) runs, run nothing beside it that loads the machine: no mutant
+   runner, no long simulations, no builds of your own; only reading its logs
+   and light editing. Watch the disk (`df -h`) before anything that writes a
+   lot. A rerun caused by your own load is a fault to avoid, not routine.
+2. **Shorter records.** A run's `PROGRESS.md` entry is at most about 40
+   lines: what was done, measured (the key figures), left, blocked, next.
+   Details belong in the `docs/` file of the item. The README stays a
+   summary: one or two sentences and a link for each row, the full figures
+   in `docs/`; bring the README down to about a third of its present size
+   (103 KB) in one go, moving text to `docs/`, not deleting facts.
+3. **Experiments measured at two memories.** A change that is being tried
+   is measured with the ideal memory and with main memory at 30 cycles
+   behind the caches only. The full table over the five memories (the
+   ruling of 2026-12-09) is measured once, for a change that is kept and
+   merged, and every figure in the README still comes with it.
+4. **The out-of-order core's untried injected bugs go to the second
+   builder.** The main builder no longer runs the mutant runner over old
+   lists; for its new work it tries the new injected bugs by hand (or the
+   runner on those alone) as now. The second builder (Opus) spends up to an
+   hour of each of its runs on the remaining lists, on its own machine,
+   recording the results in `docs/OPUS-LOG.md` and any survivor in
+   `REQUESTS.md` for the main builder.
 
 #### Fable track, next list (owner, 2026-12-14)
 
