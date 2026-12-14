@@ -928,6 +928,10 @@ few runs, its time stated.
   each. With a data cache of 64 KiB: 1.88 and 2.38** (`PROGRESS.md`,
   forty-third run; `docs/OOO.md` on the branch, "Where the bus's cycles
   go").
+  *Forty-fourth run (2026-12-14): merged* (`5b7a266`, the whole gate on
+  the branch, five pieces; `make ooo-mp` is in `make check`). Box open:
+  the README's table, the second level per core against shared, a bound
+  on the speed-up in a check.
 - [ ] **X10 - Linux on several cores.** L1's Linux with SMP: OpenSBI
   starting every hart, the timer and the inter-processor interrupts it
   needs, `nproc` saying 4. On the model, on 4 pipelines (in the gate if it
@@ -935,6 +939,10 @@ few runs, its time stated.
   workload whose speed-up is measured.
   *Done when:* it boots and its session passes on all three, figures in
   the README.
+  *Begun 2026-12-14 (forty-fourth run), on `claude/wip-linux-smp`, not
+  gated:* the build for four harts; on the model Linux brings up 4 CPUs
+  and `nproc` says 4; the workload has not run right yet; nothing on
+  the RTL.
 - [ ] **X11 - Performance and efficiency cores.** One SoC with 2
   out-of-order cores and 2 or 4 pipelines, coherent, as Apple's P- and
   E-cores: the OS (and Linux, as far as it goes) knows which is which, and
