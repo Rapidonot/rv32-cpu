@@ -1847,7 +1847,8 @@ replaces. Everything else in the CSR file remains the pipeline's.
 
 *(Roadmap X9, begun in the forty-second run, 2026-12-14, on the branch
 `claude/wip-ooo-mp`. The state of it is at the end of this section;
-none of it has been through `make check` yet.)*
+none of it has been through `make check` yet: the forty-third run's
+gate on the branch did not end inside the run.)*
 
 Two or four of these cores on the shared data bus of `rtl_mp/mp_bus.v`
 (docs/MP.md), as the pipelines are: one request accepted a cycle, a lock
@@ -2190,11 +2191,12 @@ brackets the speed-up over one core on the same memory.
 | | 2 | 74 (2.00) | 37 (1.70) | 19,315,059 |
 | | 4 | 38 (3.89) | 43 (1.47) | 16,214,905 |
 | after 30 cycles | 1 | 152 | 73 | 30,806,145 |
-| | 2 | **failed, below** | | |
-| | 4 | not run | | |
+| | 2 | 77 (1.97) | 48 (1.52) | 20,696,669 |
+| | 4 | 40 (3.80) | 45 (1.62) | 16,792,130 |
 | after 30, a second level for each core after 4 | 1, 2, 4 | not run | | |
 
-**The table is not complete.** With every answer after 30 cycles and
+**The table lacks its last row, and one row took a second attempt.**
+With every answer after 30 cycles and
 two cores, `par` printed what it should and `os_par.py` failed it:
 "only 0 of 40 new processes were taken up at once by a processor that
 had nothing to run" (`os/user/par.c`, `prompt()`: the parent wakes a
@@ -2208,20 +2210,20 @@ tick, three times in ten. 10,000 rounds were a third of a tick on the
 pipeline; this core does them in about a tenth, and the idle core's way
 from the interrupt to the child's exit is longer than that when every
 miss costs 30 cycles. That run also gave the figures the row lacks for
-two cores, compute 77 ticks and memory 48 (1.97 and 1.52), from a
-program that is not the repository's, so they are not in the table.
-`par.c` is not changed. `make ooo-mp-table` now prints that count and
-does not judge it (`os_par.py --prompt-not-judged`; `make ooo-mp` and
-`make os-mp` judge it as before). The job was stopped by the two hours
-I had given it, in the run on four cores, so the rest of that row and
-the row behind the second level were not run.
+two cores the ticks the table has. `par.c` is not changed. `make
+ooo-mp-table` now prints that count and does not judge it (`os_par.py
+--prompt-not-judged`; `make ooo-mp` and `make os-mp` judge it as
+before). The job was stopped by the two hours I had given it, in that
+row; the row is from `os_par.py --prompt-not-judged` on the SoCs the
+target had built (0 of 40 prompt on two cores, 36 of 40 on four). The
+row behind the second level was not run.
 
 What the rows that exist say: the compute part doubles with the cores
 on every memory. The memory part does not move with the memory at all
 on one core (its loads hit; its stores go through the store buffer),
 and on two and four it moves by which pages the processes happen to
-get ("Where the bus's cycles go"), not by the memory's latency: 46, 41
-and 43 ticks on four cores.
+get ("Where the bus's cycles go"), not by the memory's latency: 46, 41,
+43 and 45 ticks on four cores.
 
 ### Injected bugs
 
@@ -2263,8 +2265,8 @@ the bug with it.
 ### Not done
 
 - **X9's table over the memories is not complete** ("The table over
-  the memories": the last two memories are to be run), and there is no
-  bound on the speed-up in a check.
+  the memories": the row behind the second level is to be run), and
+  there is no bound on the speed-up in a check.
 - What "Where the bus's cycles go" found is measured and not mended:
   the direct-mapped data cache, and the bus of one request a cycle.
 - The second level with several cores, since the caches compare
