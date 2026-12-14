@@ -15,7 +15,10 @@
 # the first chip: tt and ss stayed exactly at the estimate's values). In a
 # fresh session every driver is annotated from the SPEF at every corner
 # (report_parasitic_annotation: 0 unannotated), so scripts/chip_layout.py
-# takes its figures from here.
+# takes its figures from here. A driver whose net has no load has no wire
+# and so nothing in the SPEF (the second chip's layout of 2026-12-14 has
+# 306, the core's unused trace outputs); chip_layout.py lets those pass and
+# no other.
 
 set pdk  $::env(PDK)
 set out  $::env(OUT)
@@ -41,7 +44,7 @@ set_propagated_clock [all_clocks]
 foreach c {tt ss ff} {
     read_spef -corner $c $out/chip.spef
 }
-report_parasitic_annotation
+report_parasitic_annotation -report_unannotated
 report_checks -path_delay max -corner ss -digits 3 > $out/sta_ss_$period.rpt
 foreach c {tt ss ff} {
     puts "chip-sta: wns $c [sta::format_time [sta::worst_slack_corner [sta::find_corner $c] max] 3]"

@@ -97,11 +97,29 @@ def sta(a):
                        cwd=OUT, env=env, capture_output=True, text=True)
     lines = [l for l in r.stdout.splitlines() if l.startswith("chip-sta:")]
     unann = re.findall(r"Found (\d+) unannotated drivers", r.stdout)
-    if r.returncode != 0 or len(lines) != 6 or unann != ["0"]:
+    # Unannotated drivers are allowed only where their net has no load
+    # (nothing to time; no wire, so nothing in the SPEF), checked in the
+    # routed netlist: the driver's output net must appear nowhere else.
+    pins = re.findall(r"^ (\S+)/(\w+)$", r.stdout, flags=re.M)
+    loaded = []
+    if pins:
+        v = (OUT / "chip_layout.v").read_text()
+        for inst, pin in pins:
+            m = re.search(r"(?:\\)?" + re.escape(inst) + r"\s+\((.*?)\);", v, flags=re.S)
+            net = m and re.search(r"\." + pin + r"\(([^()]*)\)", m.group(1))
+            # (an escaped name ends with a space, which may or may not be written)
+            if not net or len(re.findall(r"[(,{\s]" + re.escape(net.group(1).strip()) + r"\s*[),}]", v)) != 1:
+                loaded.append(f"{inst}/{pin}")
+    if loaded:
+        print("chip_layout: unannotated drivers with a load: " + " ".join(loaded[:10]))
+    if unann and int(unann[0]) != len(pins):
+        loaded.append("the list of unannotated drivers")
+    if r.returncode != 0 or len(lines) != 6 or len(unann) != 1 or loaded:
         print(r.stdout[-3000:], r.stderr[-2000:])
         sys.exit(f"chip_layout: the timing run failed (exit {r.returncode})")
     out = [f"Timing of {OUT.name} (built for {PERIOD:g} ns) at {a.period:g} ns ({1000 / a.period:.2f} MHz), "
-           f"wires extracted after routing (asic/sta.tcl):"]
+           f"wires extracted after routing (asic/sta.tcl; {unann[0]} drivers unannotated, "
+           f"all of them on nets without a load):"]
     for c, what in (("tt", "typical (25 C, 5.0 V)"), ("ss", "slow (125 C, 4.5 V)"), ("ff", "fast (-40 C, 5.5 V)")):
         wns = float(next(l for l in lines if l.startswith(f"chip-sta: wns {c} ")).split()[-1])
         hold = next(l for l in lines if l.startswith(f"chip-sta: hold_wns {c} ")).split()[-1]
