@@ -129,3 +129,39 @@ was started again from `chip` at 18:13 (the script now tries four times).
 | 5 | 459 | 440 | `cc-test` |
 | 5 | 165 | 163 | `cc-rtl` |
 | 5 | **7365** | **5682** | the piece |
+
+## The quick gate's first run (not complete)
+
+`scripts/gate.sh` on commit `7760769` (forty-fifth run, 18:31:16 UTC;
+piece 3 had started at 18:29:30 at the lowest priority beside the long
+gate's last target, so its first two minutes are not clean). **Pieces 1
+and 3 passed, after 27 min 31 s and 29 min 26 s. Pieces 2 and 4 had not
+ended when the run had to stop, 31 minutes in, with nothing failed in
+their logs**: piece 2 was in `q-cc` (with `q-mp` still to come), piece 4
+in `q-ooo-mp`. So the quick gate has not passed yet and is not merged.
+
+| piece | wall s | processor s | target |
+|---|---|---|---|
+| 1 | 13 | 12 | `lint` |
+| 1 | 15 | 10 | `mutants-apply`, `isa-ref`, `mp-ref` |
+| 1 | 310 | 283 | `q-core` |
+| 1 | 397 | 412 | `q-smode` |
+| 1 | 156 | 131 | `q-soc` |
+| 1 | 191 | 181 | `q-board` |
+| 1 | 414 | 512 | `q-formal` |
+| 1 | 152 | 151 | `q-gpu` |
+| 2 | 1442 | 1129 | `q-os` |
+| 2 | 72 | 53 | `q-web` |
+| 2 | not ended | | `q-cc`, `q-mp` |
+| 3 | 887 | 940 | `q-ooo` |
+| 3 | 582 | 607 | `q-ooo-builds` |
+| 3 | 296 | 298 | `q-ooo-soc` |
+| 4 | 1264 | 1455 | `q-ooo-smode` |
+| 4 | not ended | | `q-ooo-mp` |
+
+To do before it is the gate: `q-os` is too long (24 minutes, most of it
+the filesystem's power cuts on the model: give `os_fs_test.py` fewer
+cuts there and leave the rest to the long gate); `q-ooo-smode` is 21
+minutes (fewer tests on Icarus Verilog); move `q-mp` to piece 1 or 3,
+which have a quarter of an hour to spare; then a whole run with nothing
+beside it, and an injected bug that it must catch.
