@@ -3,6 +3,60 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-14 - forty-fifth scheduled run: **the long gate run whole and timed with nothing beside it: every target passed** (`bb6dcf2`, five pieces, 2 h 13 min); **the gate's split written on `claude/wip-gate-split`, its quick gate not yet proven** (first run: two of four pieces passed in 28 and 30 minutes, two had not ended at 31 when the run had to stop), so **nothing merged**; the README brought down to 15 KB on that branch
+
+**State:** as the forty-fourth run's entry (X9 merged, box open; X10 on its branch;
+X4 not ticked). `REQUESTS.md` empty. Nothing has been on a board. On
+`claude/dev` this run changed only `README.md`, `ROADMAP.md`, this file.
+
+1. **Gate on arrival skipped** (CLAUDE.md's exception; gated commit
+   `5b7a266`): `git diff --stat 5b7a266 HEAD` gave `PROGRESS.md | 57`,
+   `README.md | 6`, `ROADMAP.md | 76`, `RUNLOCK | 2`, no other file.
+   `scripts/setup.sh`: all tools present.
+2. **The long gate, every target timed** (`scripts/gate.sh` of the
+   branch on `bb6dcf2` = `claude/dev` + the script's timing; 16:16:40
+   UTC, nothing beside it but editing): pieces 1 to 4 ended with 0 after
+   132, 128, 100 and 129 minutes. Piece 5 stopped after 106 minutes in
+   `chip`: the PDK's server answered "503 Service Unavailable"; the same
+   download worked by hand a minute later, the piece was started again
+   from `chip` and ended with 0 (`chip_pdk.py` now tries four times, on
+   the branch). **GATE PASSED (long: 5 pieces).** The table is
+   `docs/GATE.md` on the branch. The longest: the out-of-order core's
+   `smode` 7,678 s, `os-check` 5,059, the pipeline's `smode` 2,745, `mp`
+   2,737, `formal` 2,291, the out-of-order `stall` 1,681 and `ooo-mp`
+   1,677.
+3. **The split** (branch; written while the long gate ran, so untried
+   until 18:29): `CHECK_LONG` is the old list
+   unchanged, `make check-long`; `make check` is `CHECK_QUICK`, 19
+   targets (`q-*`), each a share of a long one with a comment saying
+   what it leaves; `scripts/gate.sh` runs the quick one in four pieces,
+   `--long` the five, `--times` prints the table. `docs/GATE.md` there
+   says what each quick target keeps and where each class of injected
+   bug is now caught.
+4. **The quick gate's first run** (`7760769`, 18:31): piece 1 (pipeline:
+   core, supervisor, SoC, board, formal share, GPU) passed in 27.5 min;
+   piece 3 (out-of-order core, four of its builds, its SoC) in 29.5;
+   piece 2 had spent 24 min in `q-os` and piece 4 21 min in
+   `q-ooo-smode`; neither had failed or ended at 19:02. **Not passed, not
+   merged, no injected bug tried against it.**
+5. **README** (branch): 103 KB to 15 KB; its whole text of today moved
+   to `docs/STATUS.md`, nothing deleted.
+6. **Seen at the end:** the backup builder merged N1 into `claude/dev`
+   at about 19:00 (`a73c472`), so the next gate on arrival applies.
+
+### Next
+
+1. Gate on arrival: `claude/dev` now has the backup builder's merge. Its
+   entry says the merge was gated; check the exception's condition
+   against the commit it names, else run the gate.
+2. `claude/wip-gate-split`: merge `claude/dev` in; trim `q-os` (the
+   filesystem's cuts) and `q-ooo-smode`, move `q-mp` to piece 1; run
+   `scripts/gate.sh` whole with nothing beside it until it passes in 45
+   minutes; inject one bug and see it fail; merge. The long gate passed
+   today on `bb6dcf2`.
+3. Then X9's table for the README and X10 (`claude/wip-linux-smp`).
+
+
 ## 2026-12-14 - backup builder (Opus), merge: N1, the neural engine
 
 Merged `claude/wip-opus` at **a73c472** into `claude/dev`; the whole gate
