@@ -163,6 +163,8 @@ with its own integer network. Measured with `mcycle`:
 | loading the weights, once | 4,547 | not in the figure above |
 | **speed-up** | **46.5** | |
 
+The same figures, cycle for cycle, on Verilator and on Icarus (`make npu-demo`).
+
 The engine itself is busy for 25,360 of the 83,178 cycles; the rest is
 the processor's part, mostly arranging the pixels into the engine's layout
 (eight digits interleaved; not measured separately). A DMA that could
