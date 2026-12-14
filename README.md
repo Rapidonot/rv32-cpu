@@ -10,8 +10,8 @@ the rules it follows and `ROADMAP.md` for the plan.
 <!-- STATUS:BEGIN (the agent rewrites this block at the end of every run) -->
 | | |
 |---|---|
-| Last run | @@LASTRUN@@ |
-| Current milestone | @@CURRENT@@ |
+| Last run | 2026-12-14, 16:14 to about 19:08 UTC (main builder, forty-fifth run): **the long gate run whole and timed, nothing beside it: every target passed** (commit `bb6dcf2`, 2 h 13 min for four of the five pieces; one piece restarted once after a download server's 503). **The split of the gate is written and not yet proven**: `make check` as the quick gate and `make check-long` as every check are on `claude/wip-gate-split` with this shortened README; the quick gate's first run did not end inside the run (see [docs/GATE.md](docs/GATE.md)), so nothing is merged. [PROGRESS.md](PROGRESS.md) |
+| Current milestone | **The gate's split** (ROADMAP.md, "The gate made shorter"): trim the quick gate to 45 minutes, see it pass, see it fail on an injected bug, merge. Then X9's open box (the speed-up table over the memories, the second level per core against shared, a bound in a check) and X10, Linux on several cores (begun on `claude/wip-linux-smp`: 4 CPUs come up on the model). X4 is not ticked: 90 of its injected bugs are untried (the backup builder's now) |
 | Milestones done | CPU 11 of 11 (M0 to M10); January kit K1 (kept current); operating system S0 to S5; GPU G1; out-of-order core X1 and several cores X5 done, X4 not ticked, X9 merged with its box open, X10 begun, X11 to X14 not begun. Backup builder: S6, L1, S7, X3, X2, X2b done; X6 begun. [ROADMAP.md](ROADMAP.md) |
 | Core | `rtl/`: five-stage pipeline, RV32IMAC + Zicsr + Zifencei, machine mode with interrupts and PMP; with `SUPERVISOR=1` (simulation only) supervisor and user modes and Sv32 paging. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | SoC | RAM, UART, timer, GPIO, optionally a boot ROM with a UART bootloader, a disk (simulation only), video (160 x 120, sixteen colours, shown in 720x480p) and, in simulation, the GPU. [docs/SOC.md](docs/SOC.md) |
@@ -19,14 +19,14 @@ the rules it follows and `ROADMAP.md` for the plan.
 | Several cores (X5, X9) | `SOC_MP=<n>`: n cores on one bus, simulation only. The OS's parallel workload on pipelines: 1.99 times as fast on two, 3.81 on four ([docs/MP.md](docs/MP.md)). Out-of-order cores (X9, merged, box open): work in registers 2.00 and 3.95, work in memory 1.63 and 1.35 on the ideal memory only; the table over the memories is owed ([docs/OOO.md](docs/OOO.md), "Several of this core") |
 | Official ISA tests | 78 of 78 on the default core (rv32ui, mi, um, ua, uc); 146 of 146 with `SUPERVISOR=1` (those, rv32si and the `v` environment). `make isa`, `make smode` |
 | Formal verification | riscv-formal, bounded to 20 cycles: 62 instruction checks (RV32I, RV32C) and 5 consistency checks pass. Not M, A, CSRs or traps. [docs/FORMAL.md](docs/FORMAL.md) |
-| The gate | `make check`: @@GATE@@ [docs/GATE.md](docs/GATE.md) |
+| The gate | `make check`: the quick gate (every kind of check in a short form, four pieces, to be at most 45 minutes); `make check-long`: every check whole, five pieces, 2 h 13 min measured. [docs/GATE.md](docs/GATE.md) |
 | Other checks | 91 directed tests; 200 random programs and 200 random paging programs against the reference model, with a coverage check, again with bus wait states, on both simulators; C programs on the SoC; video; the board designs as RTL and as netlists. [docs/STATUS.md](docs/STATUS.md) has the counts |
 | Do the checks catch bugs? | 391 injected bugs in `tests/mutants.txt`: 367 through the runner on the RTL of 2026-12-10, all caught; of the 24 for several cores 18 caught and 6 not judged. GPU 74 of 74, OS 237 of 237, compiler 103 of 103. The out-of-order core's 243: see its row. [docs/STATUS.md](docs/STATUS.md) |
 | Benchmarks (pipeline) | Dhrystone **1.176 DMIPS/MHz** (1.188 with the single-cycle multiplier), CoreMark **2.541 iterations/s per MHz** (2.885); 100 iterations in simulation, not a reportable CoreMark score. 1.12 cycles per instruction on Dhrystone. `make bench` |
 | GPU (G1) | Triangles with depth, shading and textures, against a reference model in C. The benchmark scene at 27 MHz: 57.5 frames a second with the GPU, 8.0 with the processor alone (whose code is the model's, not written to be fast). 3,310 LUTs, 1,385 flip-flops, 19 block RAMs: not for the Tang Nano 9K. [docs/GPU.md](docs/GPU.md) |
 | Operating system | `os/`: firmware, a kernel of 2,734 lines (processes, paging, a filesystem, one lock for several processors), C library, shell, editor, a game, 25 tools. 21 kernel tests, 7 shell sessions, 863 pictures on the model and 115 on the RTL, each as stored. Simulation only. [docs/OS.md](docs/OS.md) |
 | C compiler (X2, X2b) | `cc/`: rcc, about 4,000 lines; 14 test programs print what gcc's builds print, the OS's 30 programs built by it pass the sessions, and it compiles itself to a fixed point. [docs/CC.md](docs/CC.md) |
-| Linux (L1) | Mainline Linux 6.12 under OpenSBI boots to a BusyBox shell on the model and on the pipeline's RTL (177,474,670 cycles), a typed session's output equal on both. On the out-of-order core it needs the typing slowed to the board's rate. [docs/LINUX.md](docs/LINUX.md) |
+| Linux (L1) | Mainline Linux 6.12 under OpenSBI boots to a BusyBox shell on the model and on the pipeline's RTL (177,474,670 cycles), a typed session's output equal on both. On the out-of-order core the session passes by hand when typed at the board's rate (not in a gate). [docs/LINUX.md](docs/LINUX.md) |
 | In the browser (S6) | `make web`: one file that boots the OS in a browser. It runs the reference model, not the Verilog. [web/README.md](web/README.md) |
 | FPGA target | Sipeed Tang Nano 9K, open-source flow. Plain design: 6,170 of 8,640 LUTs, 18 of 26 block RAMs, fmax 39.33 MHz against 27; with HDMI 6,758 LUTs, 23 block RAMs, 39.82 MHz. **Nothing has been on a board.** [docs/FPGA.md](docs/FPGA.md) |
 | January kit, board demo (K1, S7) | [january/START_HERE.md](january/START_HERE.md): 9 prebuilt bitstreams and 7 programs, a ladder of six steps from one LED to a monitor program in ROM, three fallbacks, each simulated as RTL and as a netlist |
@@ -51,7 +51,6 @@ the same number):
 11. The mutant runner once counted a timeout as a caught bug (fixed; earlier results not proven unaffected).
 12. The gate on arrival may be skipped when only the four record files changed (CLAUDE.md).
 13. **X9's caches are valid/invalid over write-through caches, not MSI or MESI**: every store goes to the bus, which is what limits the speed-up of work in memory.
-@@NEEDS@@
 <!-- STATUS:END -->
 
 Details of every run are in [PROGRESS.md](PROGRESS.md); the table above at
@@ -103,7 +102,6 @@ make check-long     # everything, about two hours as scripts/gate.sh --long runs
 make synth          # the Tang Nano 9K bitstream and its report (docs/FPGA.md)
 ```
 
-@@TRY@@
 The Makefile's first lines describe each target; the table of commands
 with what each checks is in [docs/STATUS.md](docs/STATUS.md), "Commands".
 To look at one failure: `scripts/run_random.py --seeds 17:18 -v` leaves the
