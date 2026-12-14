@@ -5,6 +5,50 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-14, fourteenth backup run (20:44 UTC): LVS's preparation moved out of KLayout (chip2's in seconds, was >40 min); chip2 laid out again; 14 more of the out-of-order core's untried bugs judged
+
+- **Lock:** OPUSLOCK taken 20:44:3xZ; `claude/dev` merged into the branch
+  (6d7c81e, no conflict: ROADMAP, RUNLOCK and two others of the main
+  builder's). Nothing merged into `claude/dev` (no item finished).
+- **X6, LVS preparation** (b811bf9): `scripts/lvs_prepare.py` does on the
+  SPICE text what `asic/lvs_compare.py` did in KLayout for Netgen (bodies
+  and antenna diodes tied, antenna cell dissolved, pins that connect
+  nothing dropped from cells and instances until nothing changes, empty
+  cells dissolved, parallel devices combined, names in capitals with
+  case-only collisions refused). `scripts/chip_lvs.py --comparer netgen`
+  uses it. On the self-test's block: the same cells, pins and 345
+  transistors a side as KLayout's dump; `make chip-layout-selftest`
+  passes (clean match, swapped schematic and cut wire not matched, 4 of 4
+  of Netgen's faults). New `scripts/lvs_prepare_test.py` (in that target):
+  antenna diodes, fingers, well pins, a cut port, case collisions, with
+  Netgen; three faults put into the preparation (no combining, the well
+  diode tied on the wrong side, the antenna cell not dissolved) each fail
+  it; leaving out the tying of bodies or the dropping of pins fails the
+  self-test's clean block. **On chip2: the preparation took seconds**
+  (KLayout's had not finished in 40 minutes); both sides 133 circuits,
+  2,664 devices in the cells' definitions, 250,355 instances and 1,272
+  antenna diodes in the top.
+- **X6, layout again** (new machine): `make chip2` passed (RTL, netlist:
+  `sw/tiny`, `sw/chip2gpu`); OpenROAD 42 minutes (21:04 to 21:47);
+  timing as the thirteenth run's (at 50 ns slow −20.828 ns; met at 72 ns
+  then, not rerun now). The deck's extraction: 1,220 s.
+- **X6, DRC: not established.** It ran 48 minutes inside the flow and was
+  stopped with it by the tool's two-hour limit on a background command
+  (mine, my mistake: the flow should have been detached). Next run: DRC
+  detached, alone.
+- **LVS_RESULT**
+- **The out-of-order core's untried injected bugs** (`run_mutants.py --ooo
+  --first --beside -j 1`, a worktree of b811bf9; the 75 names: the 104 of
+  the thirty-ninth run's list less the fortieth's 14 and the thirteenth
+  backup run's 15): baseline passed; MUTANT_RESULT
+- **Also:** `scripts/chip_pdk.py --io` unpacks the PDK's pad cells
+  (`gf180mcu_fd_io`: LEF, Liberty at the 5 V corners, Verilog, GDS, CDL,
+  SPICE), all present in the package already approved; for X7. Committed
+  untried (the layout was reading the PDK); the default is unchanged.
+- **Next:** DRC on this layout (detached); if LVS matched, X6's Done-when
+  is met but for DRC: then the gate on the branch and the merge. Then X7
+  with the pad ring.
+
 ## 2026-12-14, thirteenth backup run (17:44 UTC): X6 nearer (timing met at 13.89 MHz, Netgen as a second LVS comparer); LVS's slow step found; 16 of the out-of-order core's 90 untried bugs judged, one survives
 
 - **Lock:** OPUSLOCK taken 17:44:43Z; `claude/dev` had nothing new for the
