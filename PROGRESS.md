@@ -4,7 +4,7 @@ Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
 
-## 2026-12-14 - forty-first scheduled run: **X5 (several cores) is merged and its box ticked**: the gate green on `claude/dev` as it arrived, then the whole gate on `claude/wip-mp`, which **found three stored outputs of the OS tests that depended on the kernel's size** (mended, the targets that read them run again); **X4 untouched, 90 injected bugs still not tried**; I filled the disk with the mutant runner and cost the run an hour; the run took about 4 h 40 min, not 3
+## 2026-12-14 - forty-first scheduled run: **X5 (several cores) is merged and its box ticked**: the gate green on `claude/dev` as it arrived, then the whole gate on `claude/wip-mp`, which **found three stored outputs of the OS tests that depended on the kernel's size** (mended, the targets that read them run again); **X4 untouched, 90 injected bugs still not tried**; I filled the disk with the mutant runner and cost the run an hour; the run took about 4 h 10 min, not 3
 
 **State:** M0 to M10, K1, S0 to S5, G1, X1, **X5** done. **X4 not marked
 done** (90 injected bugs not tried; none tried in this run).
@@ -106,7 +106,7 @@ it on arrival.
 
 **4. Not done in this run:** X4's 90; the six `mp_` bugs; anything of X9.
 The run lock was renewed at 05:21 because the run went past its three
-hours (about 4 h 40 min in all; the hour lost to the disk is the
+hours (about 4 h 10 min in all; the hour lost to the disk is the
 difference).
 
 ### Next
