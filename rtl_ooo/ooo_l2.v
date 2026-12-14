@@ -23,6 +23,13 @@
 //     accepted, or in the one its answer arrives) makes the answer older
 //     than memory: it is handed to whoever asked and not kept (s_keep).
 //
+// With several cores on one bus (rtl_mp/mp_bus.v) another core's write
+// to a word (x_en, x_word) is a write this module does not see the data
+// of: the word here is emptied, and an answer on its way for it is not
+// kept, as for the core's own writes. (A word answered from here in the
+// very cycle of that write is the word as it was before the write; the
+// core knows that, rv32_core.v.)
+//
 // Each side is answered in the order of its requests, whichever of them
 // went to memory: the core knows whose an answer is by counting. So an
 // answer from here waits behind an older one from memory. The queues
@@ -71,7 +78,10 @@ module ooo_l2 #(
     input  wire [31:0] d_m_rdata,
     output wire        d_rsp_valid,
     output wire        d_rsp_err,
-    output wire [31:0] d_rsp_rdata
+    output wire [31:0] d_rsp_rdata,
+    // ---- another core's write, accepted by the bus the cores share
+    input  wire        x_en,
+    input  wire [29:0] x_word
 );
     localparam NL = 1 << L2_BITS;
     localparam TW = 27 - L2_BITS;       // a tag: the rest of the word address
@@ -114,8 +124,9 @@ module ooo_l2 #(
     ooo_l2_side #(.L2_LAT(L2_LAT)) iside (
         .clk (clk), .rst (rst),
         .fire (i_fire), .hit (i_hit), .word (i_word), .data (i_data),
-        .keep (i_fill && !i_hit && !(w_en && d_word == i_word)),
+        .keep (i_fill && !i_hit && !(w_en && d_word == i_word) && !(x_en && x_word == i_word)),
         .w_en (w_en), .w_word (d_word),
+        .k_en (x_en), .k_word (x_word),
         .m_valid (i_m_valid), .m_err (i_m_err), .m_rdata (i_m_rdata),
         .rsp_valid (i_rsp_valid), .rsp_err (i_rsp_err), .rsp_rdata (i_rsp_rdata),
         .x_keep (ix_keep), .x_word (ix_word)
@@ -123,8 +134,9 @@ module ooo_l2 #(
     ooo_l2_side #(.L2_LAT(L2_LAT)) dside (
         .clk (clk), .rst (rst),
         .fire (d_fire), .hit (d_hit), .word (d_word), .data (d_data),
-        .keep (d_fill && !d_hit && d_wstrb == 4'b0000),
+        .keep (d_fill && !d_hit && d_wstrb == 4'b0000 && !(x_en && x_word == d_word)),
         .w_en (w_en), .w_word (d_word),
+        .k_en (x_en), .k_word (x_word),
         .m_valid (d_m_valid), .m_err (d_m_err), .m_rdata (d_m_rdata),
         .rsp_valid (d_rsp_valid), .rsp_err (d_rsp_err), .rsp_rdata (d_rsp_rdata),
         .x_keep (dx_keep), .x_word (dx_word)
@@ -161,6 +173,12 @@ module ooo_l2 #(
                 c_tag[if_line] <= if_tag;
                 c_wv[if_line]  <= (c_tag[if_line] == if_tag ? c_wv[if_line] : 8'd0) | (8'd1 << ix_word[2:0]);
             end
+            // (Last, so that an answer for that word which arrives in
+            // this very cycle, and is older than the write, does not
+            // stay; and whatever address the line has: at worst a word
+            // of another address is fetched again.)
+            if (x_en)
+                c_wv[x_word[LB+2:3]][x_word[2:0]] <= 1'b0;
         end
     end
 endmodule

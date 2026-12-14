@@ -1188,3 +1188,65 @@
 == stf_whole_line: a store whose line the cache has nothing of has the whole line fetched, not its one word (only the budgets can tell: `memcpy` with every answer three cycles later)
 -    wire rf_st_one = (DC_STFILL == 2) && rf_start_st && rf_want[d_pword[2:0]];
 +    wire rf_st_one = 1'b0 && rf_start_st && rf_want[d_pword[2:0]];
+
+
+# ------------------------------------------- several of this core (forty-second run)
+# (docs/OOO.md, "Several of this core". Names xmp_: tried on `make
+# mp-verilator` with OOO=1 alone, since a core by itself has none of this.)
+
+== xmp_no_lock: LR, SC and the AMOs make their requests without the bus lock
+-                           (!h_atomic || mp_lock_grant);
++                           1'b1;
+
+== xmp_lock_dropped: the bus lock is given back once the first request is made (an AMO's write is then not behind its read)
+-    assign      mp_lock_req = h_atomic;
++    assign      mp_lock_req = h_atomic && hs == HS_IDLE;
+
+== xmp_cache_keeps_word: another core's write leaves the data cache's copy of the word
+-                .x_en    (mp_snoop_valid),
++                .x_en    (1'b0),
+
+== xmp_load_not_made_again: a load that has its value keeps it past another core's write to its word
+-                    if ({1'b0, i[RB-1:0] - head} < count && r_load[i] && !r_lr[i] &&
++                    if (1'b0 && r_load[i] && !r_lr[i] &&
+
+== xmp_read_under_way_kept: a load whose read is on its way is not made again for another core's write
+-                         (ld_state != LD_IDLE && ld_rob == i[RB-1:0] && ld_pword == mp_snoop_word) ||
++                         1'b0 ||
+
+== xmp_load_of_the_cycle_kept: a load answered in the cycle of another core's write is not made again
+-                         (m_fwd_go && m_rob == i[RB-1:0] && d_pword == mp_snoop_word) ||
++                         1'b0 ||
+-                         (go_m2 && m2_rob == i[RB-1:0] && m2_pword == mp_snoop_word))) begin
++                         1'b0)) begin
+
+== xmp_stale_answer_cached: the answer to a read that another core's write has overtaken is kept in the cache
+-                if ((ld_state != LD_IDLE && ld_pword == mp_snoop_word) || (m_sent && d_pword == mp_snoop_word))
++                if (1'b0)
+
+== xmp_refill_keeps_word: a refill still brings a word another core has written since it was asked for
+-                    if (mp_snoop_valid && mp_snoop_word[29:3] == rf_line[i] &&
++                    if (1'b0 && mp_snoop_word[29:3] == rf_line[i] &&
+
+== xmp_resv_not_ended: another core's store to the reserved word leaves the reservation
+-                if (resv_pword == mp_snoop_word)
++                if (1'b0)
+
+== xmp_hartid_zero: every core reads 0 from mhartid
+-.HARTID(HARTID)) csr (
++.HARTID(32'd0)) csr (
+
+== l2_other_core_word_kept: another core's write leaves the second level's copy of the word
+@rtl_ooo/ooo_l2.v
+-                c_wv[x_word[LB+2:3]][x_word[2:0]] <= 1'b0;
++                c_wv[x_word[LB+2:3]][x_word[2:0]] <= c_wv[x_word[LB+2:3]][x_word[2:0]];
+
+== l2_other_core_answer_kept: an answer on its way to the second level is kept though another core has written its word
+@rtl_ooo/ooo_l2_side.v
+-            if (k_en)
++            if (1'b0)
+
+== l2_other_core_fetch_of_the_cycle_kept: a fetch accepted in the cycle of another core's write to its word is kept in the second level
+@rtl_ooo/ooo_l2.v
+-        .keep (i_fill && !i_hit && !(w_en && d_word == i_word) && !(x_en && x_word == i_word)),
++        .keep (i_fill && !i_hit && !(w_en && d_word == i_word)),

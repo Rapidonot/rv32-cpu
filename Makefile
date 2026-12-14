@@ -504,8 +504,10 @@ MP_SRC := tb/tb_mp.v $(MP_DIR)/mp_bus.v $(RTL)
 # this core"): the testbench is told, and writes the order of what took
 # effect for the model itself.
 MP_DEF :=
+MP_RUN :=
 ifeq ($(OOO),1)
 MP_DEF := -DTB_OOO
+MP_RUN := --ooo
 endif
 MP_N   := 1 2 4
 sim-mp: $(foreach n,$(MP_N),$(BUILD)/mp/sim$(n)/Vtb_mp)
@@ -563,9 +565,9 @@ os-mp: ref
 
 mp: mp-verilator mp-iverilog mp-soc os-mp
 mp-verilator: sim-mp ref
-	python3 scripts/run_mp.py --sim verilator --random 0:30
+	python3 scripts/run_mp.py --sim verilator --random 0:30 $(MP_RUN)
 mp-iverilog: sim-mp sim-mp-iverilog ref
-	python3 scripts/run_mp.py --sim iverilog --same-as verilator --seeds 0:3 --random 0:4
+	python3 scripts/run_mp.py --sim iverilog --same-as verilator --seeds 0:3 --random 0:4 $(MP_RUN)
 
 isa: sim ref
 	python3 scripts/run_isa_tests.py --sim verilator --diff

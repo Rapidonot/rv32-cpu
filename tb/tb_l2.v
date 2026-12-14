@@ -22,6 +22,10 @@
 //    the cycle memory's answer arrives, and either one cycle after the
 //    answer before it if that is later. Not sooner and not later: the
 //    figures quoted with a second level rest on this.
+// Another core (rtl_mp/mp_bus.v) writes too: in cycles in which the data
+// side has no request on the bus a word of memory is changed behind the
+// cache's back and the cache is told which (x_en, x_word), as the shared
+// bus tells a core. The answers are held to the same rule.
 // And that nothing is answered from the cache that was not allowed to
 // be (a request the core marks as not to be looked up), and that the
 // run had thousands of answers of each kind.
@@ -58,6 +62,13 @@ module l2_case #(
     wire        d_fire = d_req;
     wire        i_bus  = i_req && !i_hit;
     wire        d_bus  = d_req && !d_hit;
+    // Another core's write: accepted by the shared bus when this core's
+    // data side is not on it.
+    reg         x_req;
+    reg  [29:0] x_word;
+    reg  [31:0] x_data;
+    wire        x_en   = x_req && !d_bus && x_word < NW - 32;
+    integer     foreign;
 
     // ---- memory: an answer one to four cycles after the request, then
     // MEM_LAT cycles later still (the model the core uses)
@@ -90,7 +101,8 @@ module l2_case #(
         .d_look (d_req && d_look), .d_word (d_word), .d_hit (d_hit), .d_fire (d_fire), .d_fill (d_plain),
         .d_wstrb (d_wstrb), .d_wdata (d_wdata),
         .d_m_valid (dm_valid), .d_m_err (dm_err), .d_m_rdata (dm_rdata),
-        .d_rsp_valid (d_rsp_valid), .d_rsp_err (d_rsp_err), .d_rsp_rdata (d_rsp_rdata)
+        .d_rsp_valid (d_rsp_valid), .d_rsp_err (d_rsp_err), .d_rsp_rdata (d_rsp_rdata),
+        .x_en (x_en), .x_word (x_word)
     );
 
     // ---- what each answer must be, in the order of the requests
@@ -154,8 +166,16 @@ module l2_case #(
             now <= 0; sent_i <= 0; sent_d <= 0; got_i <= 0; got_d <= 0;
             hits_i <= 0; hits_d <= 0; miss_i <= 0; miss_d <= 0; raced <= 0;
             done <= 1'b0; fail <= 1'b0;
+            x_req <= 1'b0; x_word <= 30'd0; x_data <= 32'd0; foreign <= 0;
         end else begin
             // ---- memory
+            if (x_en) begin
+                mem[x_word[8:0]] <= x_data;
+                foreign <= foreign + 1;
+            end
+            x_req  <= lfsr[9] && lfsr[10] && lfsr[11] && !done;
+            x_word <= pick({lfsr[23:0], lfsr[31:24]});
+            x_data <= ~{lfsr[11:0], lfsr[31:12]};
             if (ib_rsp) ib_busy <= 1'b0;
             else if (ib_busy) ib_cnt <= ib_cnt - 2'd1;
             if (db_rsp) db_busy <= 1'b0;
@@ -295,7 +315,7 @@ module l2_case #(
 
             if (sent_i == N && sent_d == N && got_i == N && got_d == N && !done) begin
                 done <= 1'b1;
-                if (hits_i < N / 40 || hits_d < N / 40 || miss_i < N / 40 || miss_d < N / 40 || raced < 5)
+                if (hits_i < N / 40 || hits_d < N / 40 || miss_i < N / 40 || miss_d < N / 40 || raced < 5 || foreign < N / 40)
                     bad("the run did not have enough of each kind");
                 $display("L2 case L2_LAT=%0d MEM_LAT=%0d: %0d + %0d answers; from the cache %0d + %0d reads, from memory %0d + %0d; %0d fetches accepted in the cycle of a write to their word",
                          L2_LAT, MEM_LAT, got_i, got_d, hits_i, hits_d, miss_i, miss_d, raced);

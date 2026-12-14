@@ -41,8 +41,15 @@ order in which things took effect: the testbench writes that order itself
 the model follows it with a store buffer for every hart (+tso=1). The
 model's trace is then in the order of the steps; what is compared is every
 hart's own lines, all of them, in their order.
+
+A run's traces are deleted once they have been compared and found equal
+(those of a run that failed are kept). MP_FIRST=1 in the environment: stop
+at the first program that fails (scripts/run_mutants.py --first sets it: a
+core with an injected bug can take every program to its cycle limit, and
+the traces of that filled the disk once).
 """
 import argparse
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -101,6 +108,18 @@ def simulate(sim, hexf, tohost, n, mix, t_rtl, irq):
 def rtl(sim, hexf, tohost, n, mix, same_as=None):
     """One run on n cores, then the model in the same order. Returns None or what is wrong."""
     base = hexf.with_suffix(f".{sim}")
+    why = rtl_run(sim, hexf, tohost, n, mix, same_as, base)
+    if why is None:
+        for f in base.parent.glob(base.name + ".*"):
+            f.unlink()
+    elif os.environ.get("MP_FIRST") == "1":
+        print(f"  FAIL {hexf.stem} ({n} harts): mix {mix}: {why}")
+        print("Tests of several harts: stopped at the first failure (MP_FIRST=1)")
+        sys.exit(1)
+    return why
+
+
+def rtl_run(sim, hexf, tohost, n, mix, same_as, base):
     t_rtl, t_ref, irq = (Path(str(base) + e) for e in (".trace", ".ref.trace", ".irq"))
     res = simulate(sim, hexf, tohost, n, mix, t_rtl, irq)
     if same_as:

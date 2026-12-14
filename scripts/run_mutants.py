@@ -152,6 +152,9 @@ def main():
             text = text.replace(old, new)
         target.write_text(text)
         env = dict(os.environ, BUILD=str(work / "build"))
+        if a.first:
+            # (scripts/run_mp.py: stop at the first program that fails.)
+            env["MP_FIRST"] = "1"
         caught = []
         try:
             return run_checks(m, work, env, caught)
@@ -193,6 +196,10 @@ def main():
                 # (the cache by itself and the core with it; then the
                 # benchmarks' budgets with it).
                 checks = [("l2", "ooo-l2"), ("bench", "ooo-bench")]
+            if m["name"].startswith("xmp_"):
+                # Several of this core on one bus (docs/OOO.md, "Several
+                # of this core"): a core that is alone has none of it.
+                checks = [("mp", "mp-verilator")]
             if m["name"].startswith("s_"):
                 # ... and with a memory that takes its time: only then are
                 # several fetches under way together (Makefile).

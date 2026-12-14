@@ -19,6 +19,8 @@ module ooo_l2_side #(
     input  wire        keep,            // ... or sent to memory, and its answer may be kept
     input  wire        w_en,            // a write is accepted by the bus
     input  wire [29:0] w_word,
+    input  wire        k_en,            // ... or another core's is, by the bus the cores share
+    input  wire [29:0] k_word,
     input  wire        m_valid,         // memory answers its oldest request
     input  wire        m_err,
     input  wire [31:0] m_rdata,
@@ -87,6 +89,10 @@ module ooo_l2_side #(
             if (w_en)
                 for (i = 0; i < 16; i = i + 1)
                     if (s_word[i] == w_word)
+                        s_keep[i] <= 1'b0;
+            if (k_en)
+                for (i = 0; i < 16; i = i + 1)
+                    if (s_word[i] == k_word)
                         s_keep[i] <= 1'b0;
             if (due && L2_LAT != 0)
                 s_done[due_slot] <= 1'b1;

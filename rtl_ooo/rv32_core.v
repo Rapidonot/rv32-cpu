@@ -1567,7 +1567,9 @@ module rv32_core #(
                 .d_m_rdata   (dl_rsp_rdata),
                 .d_rsp_valid (da_rsp_valid),
                 .d_rsp_err   (da_rsp_err),
-                .d_rsp_rdata (da_rsp_rdata)
+                .d_rsp_rdata (da_rsp_rdata),
+                .x_en        (mp_snoop_valid),
+                .x_word      (mp_snoop_word)
             );
             assign ibus_req_valid = iq_valid && !l2_ihit;
             assign iq_ready       = l2_ihit || ibus_req_ready;
@@ -3026,8 +3028,8 @@ module rv32_core #(
                          (m_sent && m_rob == i[RB-1:0] && d_pword == mp_snoop_word) ||
                          (m_fwd_go && m_rob == i[RB-1:0] && d_pword == mp_snoop_word) ||
                          (go_m2 && m2_rob == i[RB-1:0] && m2_pword == mp_snoop_word))) begin
-                        r_slow[i]   <= 1'b1;
                         r_replay[i] <= 1'b1;
+                        r_slow[i] <= 1'b1;      // (made at the head, by the bus)
                         if ((ld_state != LD_IDLE && !sp_rsp && ld_rob == i[RB-1:0]) || (m_sent && m_rob == i[RB-1:0]))
                             ld_kill <= 1'b1;
                     end
