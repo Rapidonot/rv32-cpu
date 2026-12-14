@@ -25,12 +25,14 @@ not the Makefile's lists.
 |---|---|---|
 | `lint`, `mutants-apply`, `isa-ref`, `mp-ref` | whole | nothing |
 | `q-core` (and `q-ooo`: the same on the out-of-order core) | official and directed tests on both simulators; the 200 random programs and their coverage on Verilator; 40 of them (`QSEEDS`) on Icarus Verilog, with wait states and on the two builds with the other multipliers | the other 160 seeds there |
-| `q-smode` (and `q-ooo-smode`) | the supervisor build: official tests (with the `v` environment) and directed tests on both simulators, 40 random and 30 random paging programs (`QPSEEDS`) with and without wait states on Verilator, 6 on Icarus Verilog (2 on the out-of-order core), the TLB of two entries | the other seeds; official, directed and random tests with wait states on this build |
+| `q-smode` | the supervisor build: official tests (with the `v` environment) and directed tests on both simulators, 40 random and 30 random paging programs (`QPSEEDS`) on Verilator, 6 paging programs on Icarus Verilog, the TLB of two entries | the other seeds; official, directed and random tests with wait states on this build |
+| `q-ooo-smode` | the out-of-order core's supervisor build: the same on Verilator; on Icarus Verilog 2 paging programs only; the TLB of two entries with 10 paging programs (`QPSEEDS_TLB2`) | what `q-smode` leaves, and this build's official and directed tests on Icarus Verilog, the other paging programs with the small TLB |
 | `q-soc` | the SoC's four programs on Verilator and `hello` on Icarus Verilog; `video-test`, `demo-quick`, `bench` whole | the other programs on Icarus Verilog |
 | `q-board` | `board-test`, `january-test` whole | synthesis and the netlists (`board-gate`), `board-demo`, `chip`, `chip-layout-selftest` |
 | `q-formal` | the 5 consistency checks and 12 of the 62 instruction checks, each with its proof of not being empty | the other 50 instructions |
 | `q-gpu` | `gpu-test`, `gpu-soc-test` whole | nothing |
-| `q-os` | the kernel's tests on the model and the RTL, the short session on both simulators, the filesystem's tests and the seven shell sessions on the model, one shell session and two picture sessions on the RTL | the filesystem and the other sessions on the RTL, the other picture sessions, Lua |
+| `npu-test` | whole (the neural engine, merged 2026-12-14) | nothing |
+| `q-os` | the kernel's tests on the model and the RTL, the short session on both simulators, the filesystem's tests with 6 power cuts restarted and 12 checked on the host (`Q_FS_CUTS`, `Q_FS_QUICK_CUTS`; the long gate: 24 and 40) and the shell sessions on the model, one shell session and two picture sessions on the RTL | the other power cuts on the model, the filesystem and the other sessions on the RTL, the other picture sessions, Lua |
 | `q-web` | `web-test` whole | Linux's boots (`linux-boot`) |
 | `q-cc` | rcc's own tests and its bootstrap | the operating system's sessions with rcc's programs, on the model and on the RTL (`cc-rtl`) |
 | `q-mp` | 1 and 2 pipelines: `tests/mp` and 10 random programs (a few on Icarus Verilog), the bare program on the SoC, the kernel's tests and the short session on 2 processors on the model and the RTL, the parallel workload on 1 and 2 (at least 1.8 times as fast) | 4 cores everywhere, the other random programs, the shell's sessions on several processors |
@@ -166,3 +168,11 @@ cuts there and leave the rest to the long gate); `q-ooo-smode` is 21
 minutes (fewer tests on Icarus Verilog); move `q-mp` to piece 1 or 3,
 which have a quarter of an hour to spare; then a whole run with nothing
 beside it, and an injected bug that it must catch.
+
+**Forty-sixth run (2026-12-14): trimmed, still not run.** After the first
+run above: `q-os` with 6 and 12 power cuts, `q-ooo-smode` with a list of
+its own (table above), `npu-test` (3 min 22 s by the backup builder's
+measure) in piece 1; `q-mp` stays in piece 2, which the trim of `q-os`
+leaves room in. The long gate had the machine for the whole of that run
+(the gate on arrival, below), so the quick gate's passing run, its time
+and the injected bug are still owed.
