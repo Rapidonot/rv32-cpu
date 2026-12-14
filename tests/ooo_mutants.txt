@@ -590,8 +590,8 @@
 +    assign      dc_fill = sp_rsp && !da_rsp_err;
 
 == sb_fencei_does_not_wait: FENCE.I retires while stores before it are still in the buffer
--    wire h_simple_go = h_simple && !(r_fencei[head] && !sb_quiet);
-+    wire h_simple_go = h_simple;
+-    wire h_simple_go = h_simple && !((r_fencei[head] || r_fence[head]) && !sb_quiet);
++    wire h_simple_go = h_simple && !(r_fence[head] && !sb_quiet);
 
 == sb_answer_taken_for_another: the answer to a buffered store's write is taken for the answer somebody waits for
 -    wire        rsp_n    = da_rsp_valid && !oq_sb[oq_h];     // an answer somebody waits for
@@ -801,8 +801,8 @@
 
 == l2_fetch_in_write_cycle: a fetch accepted in the cycle of a write to its word has its answer kept
 @rtl_ooo/ooo_l2.v
--        .keep (i_fill && !i_hit && !(w_en && d_word == i_word)),
-+        .keep (i_fill && !i_hit),
+-        .keep (i_fill && !i_hit && !(w_en && d_word == i_word) && !(x_en && x_word == i_word)),
++        .keep (i_fill && !i_hit && !(x_en && x_word == i_word)),
 
 == l2_line_keeps_others_words: a line taken by another address keeps the words it had
 @rtl_ooo/ooo_l2.v
@@ -1250,3 +1250,7 @@
 @rtl_ooo/ooo_l2.v
 -        .keep (i_fill && !i_hit && !(w_en && d_word == i_word) && !(x_en && x_word == i_word)),
 +        .keep (i_fill && !i_hit && !(w_en && d_word == i_word)),
+
+== xmp_fence_does_not_wait: FENCE retires with stores still in the store buffer
+-    wire h_simple_go = h_simple && !((r_fencei[head] || r_fence[head]) && !sb_quiet);
++    wire h_simple_go = h_simple && !(r_fencei[head] && !sb_quiet);

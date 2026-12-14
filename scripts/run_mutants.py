@@ -248,7 +248,10 @@ def main():
     gpu_only = bool(mutants) and all(m["name"].startswith("socgpu_") for m in mutants)
     # (And the same for mp_ mutants and theirs.)
     mp_only = not a.ooo and bool(mutants) and all(m["name"].startswith("mp_") for m in mutants)
-    base_m = {"name": "socgpu_" + BASELINE if gpu_only else "mp_" + BASELINE if mp_only else BASELINE,
+    # (And for the out-of-order core's xmp_ mutants: several of that core.)
+    xmp_only = a.ooo and bool(mutants) and all(m["name"].startswith("xmp_") for m in mutants)
+    base_m = {"name": "socgpu_" + BASELINE if gpu_only else "mp_" + BASELINE if mp_only else
+                      "xmp_" + BASELINE if xmp_only else BASELINE,
               "desc": "the RTL as it is",
               "file": "rtl_ooo/rv32_core.v" if a.ooo else "rtl/rv32_core.v"}
 

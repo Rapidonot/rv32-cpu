@@ -524,7 +524,7 @@ $(BUILD)/mp/sim%_iverilog/tb.vvp: $(MP_SRC) tb/tb_mp_iverilog.v
 # tb/tb_soc.v as for one core, the pipeline always (the out-of-order core
 # is alone).
 MPSOC_N   := 2 4
-MPSOC_RTL := $(MP_DIR)/mp_bus.v $(MP_DIR)/mp_cores.v $(MP_DIR)/mp_ram.v $(MP_DIR)/mp_timer.v $(wildcard $(RTL_DIR)/*.v)
+MPSOC_RTL := $(MP_DIR)/mp_bus.v $(MP_DIR)/mp_cores.v $(MP_DIR)/mp_ram.v $(MP_DIR)/mp_timer.v $(RTL)
 MPSOC_SRC := tb/tb_soc.v tb/video_capture.v $(SOC) $(GPU_RTL) $(MPSOC_RTL)
 sim-mp-soc: $(foreach n,$(MPSOC_N),$(BUILD)/mp/soc$(n)/Vtb_soc)
 $(BUILD)/mp/soc%/Vtb_soc: $(MPSOC_SRC) tb/sim_soc.cpp

@@ -1843,6 +1843,182 @@ CSR file from the pipeline's: `scripts/ooo_csr.py` replaces the one-bit
 fails if `rtl/rv32_csr.v` no longer has exactly the two fragments it
 replaces. Everything else in the CSR file remains the pipeline's.
 
+## Several of this core
+
+*(Roadmap X9, begun in the forty-second run, 2026-12-14. The state of it
+is at the end of this section; nothing here is in `make check` yet.)*
+
+Two or four of these cores on the shared data bus of `rtl_mp/mp_bus.v`
+(docs/MP.md), as the pipelines are: one request accepted a cycle, a lock
+for the atomic instructions, and every core shown the word of every
+other core's write in the cycle the bus accepts it (`mp_snoop_valid`,
+`mp_snoop_word`). The pipeline needed that only for its reservation.
+This core keeps copies of memory and gives loads their values long
+before they retire, so it needs it for four things more.
+
+### What the caches' protocol is, and is not
+
+The roadmap asks for "a protocol of the MSI/MESI kind". **This is not
+one, and the reason is how this core's caches were built.** Both levels
+are copies and never the only place a value is: every store goes to the
+bus (write-through; "The data cache"). So no cache ever holds a word
+memory does not, there is no Modified state, and no core ever has to be
+asked for a word. What is left of a protocol is two states a word,
+valid and invalid:
+
+- a word becomes valid by a read of memory, or by this core's own store
+  of all four bytes;
+- **another core's write to it makes it invalid** (the snoop), in the
+  data cache and in the second level, and an answer that is on its way
+  for it (a load's read, a refill's, a prefetch's, a fetch through the
+  second level) is not kept: it may be older than the write;
+- this core's own write changes it in place, as before.
+
+What an MSI or MESI protocol would add is silence: a core that holds a
+line exclusively writes it without the bus. Here every store of every
+core is a request on the one bus, and with four cores storing that bus
+is what limits them. To get the silence the caches would have to become
+the place where a word lives (write-back), and everything that reads
+memory past them (the page-table walker, the fetch unit, the
+testbenches' comparison of memory) would have to ask them. That is a
+different cache, not an addition to this one; it was not begun. The
+speed-up table, when it exists, is the measure of what the simple
+protocol costs.
+
+The second level is **per core**, inside the core's module, because
+that is where it is. A second level shared by the cores would sit behind
+the shared bus; whether it would pay has not been measured.
+
+The instruction cache is not told of other cores' writes (through the
+second level its refills are, above). Code written by one core and run
+by another needs FENCE.I on the core that runs it, which is what the
+architecture says of FENCE.I anyway: it is one hart's.
+
+### Which memory model: total store order
+
+Each core has its store buffer ("The store buffer"). A store that has
+retired on core A and is still in A's buffer has happened for A (its
+loads find it in A's data cache) and has not happened for core B. That
+is not sequential consistency. It is **TSO**: every core's stores reach
+memory in program order (the buffer is first in, first out, and nothing
+else of the core's goes to the bus while it holds anything), a core
+reads its own buffered stores, and, by the rule below, a core's loads
+read memory in program order. RVWMO, which is all RISC-V asks, allows
+more than TSO; nothing here uses the difference. A program that needs a
+store seen by the others before it goes on must use an atomic
+instruction: FENCE is a no-op in this core, **which with a store buffer
+and several cores is wrong for `fence rw,rw`** (a Dekker lock would
+fail). It is not mended yet; the kernel's locks are AMOs.
+
+### Loads made again
+
+A load gets its value when it executes, perhaps sixty instructions
+before it retires. If another core writes the word in between, and the
+load retired with what it has, then an older load of the same core that
+executes later would read the newer value: two loads of one word, the
+younger one seeing the older state. No memory model permits that. So,
+in the cycle the bus accepts another core's write to a word, every load
+of this core that has not retired and
+
+- has its value (from the cache, from the bus, or from an older store
+  of its own), or
+- has a read on its way, or is answered in this very cycle,
+
+of that physical word is marked: it is made again when it is the head
+of the reorder buffer, by a request on the bus, and everything behind it
+is dropped then. That is the mechanism of a load that went past a store
+it should have waited for (`r_replay`, "Loads past stores"), with a
+second cause. Words are compared, not bytes. A load that retires in the
+cycle of the write is not made again: it read before the write.
+
+So a load that retires has read memory as it is in the cycle it
+retires, and a core's loads are in program order with respect to every
+other core's writes. That is the rule the comparison with the model
+rests on (below).
+
+### The atomic instructions
+
+LR, SC and the AMOs are made at the head of the reorder buffer. The core
+asks for the bus lock for as long as one of them is the head and makes
+none of its requests before it has the lock. Its own store buffer is
+written first (the buffer's writes go before everything else of the
+core's, lock or no lock), so the atomic instruction acts on memory as
+all the core's earlier stores left it. The reservation remembers the
+physical word and ends when another core's write to that word is
+accepted, as in the pipeline.
+
+### How it is compared with the model
+
+`tb/tb_mp.v` with `-DTB_OOO` (`make OOO=1 BUILD=build/ooo sim-mp`). The
+pipeline's argument, that the order of the trace's lines is the order of
+the accesses, does not hold here: a store is written after it retires, a
+load retires long after it read. So:
+
+- **The model has store buffers** (`ref/rv32_ref.c`, `+tso=1`): every
+  hart has a first-in-first-out buffer of stores; a read takes each byte
+  from the youngest store in the hart's own buffer that has it, else
+  from memory.
+- **The testbench writes the order** (`+order_out`), one line per event:
+  `<hart>` a step, `<hart> s` a step that is a store into the buffer,
+  `<hart> w` the oldest store of that hart's buffer is written. Within a
+  cycle: the instructions that retired in the cycle before, then the
+  request the bus accepted in the cycle before: `w` for a store buffer's
+  write; a step for the instruction at the head of that core's reorder
+  buffer when its access is accepted (a store written from the head, SC,
+  LR, a load made at the head; for an AMO its write). Such an
+  instruction has no step when it retires.
+- The model decides nothing about time and everything about values: it
+  is an ERROR if a step marked `s` is not a store to RAM, if a store is
+  written to memory while the hart's buffer holds one, or if a `w` finds
+  the buffer empty.
+- The model's trace is in the order of the steps, the testbench's in the
+  order of retirement: **every hart's own lines are compared**, all of
+  them, in order (`scripts/run_mp.py --ooo`).
+
+The first run of `ipi` showed the one thing I had wrong: I gave an AMO
+its step at its first access, the read. Between the read and the write
+the other cores are locked off the bus, but their loads that already
+have the old value go on retiring, rightly, and the model, having made
+the whole AMO at the read, said they should have read the new one. The
+step is at the write.
+
+What the comparison does not cover: accesses that span two words and
+code written by another core (as with the pipelines); and it trusts the
+three signals it reads inside each core to say which request is whose
+(`req_who`, `hd_fire`, `hs`).
+
+### What has been run (forty-second run)
+
+By hand, on Verilator, beside the gate, with the ideal memory
+(`MEM_LAT` 0) and no second level: `scripts/run_mp.py --sim verilator
+--ooo --harts 1,2,4 --seeds 0:5 --random 0:10`: **"8 programs and 30
+random ones, 204 runs, 0 programs failed"** (docs/MP.md has what the
+programs are; with `+mix` a random set of cores is kept off the bus in
+every cycle).
+
+Injected bugs: ten in the core (`tests/ooo_mutants.txt`, names `xmp_`:
+no lock; the lock dropped after the first request; the cache keeping the
+word; loads not made again, three ways; a stale answer kept in the
+cache; a refill's stale word kept; the reservation kept; `mhartid` 0)
+and three in the second level (`l2_other_core_...`). The second level's
+three were tried by hand against `tb/tb_l2.v`, which now has another
+core writing behind the cache's back: all three fail it ("wrong word or
+error bit"). A fourth I wrote changed nothing (a guard that the
+statement after it made redundant): the guard and the bug are both
+gone. What the runner made of the ten is in `PROGRESS.md`.
+
+### Not done
+
+- Nothing of this is in `make check`.
+- A memory with a latency, and the second level, with several cores:
+  built for, not run (only `tb_l2.v` by itself).
+- Icarus Verilog.
+- The SoC with several of this core (`SOC_MP` with `OOO=1`), `sw/mpsoc`
+  and the operating system on it.
+- The speed-up over one core, as a table over the memories: X9's *Done
+  when*.
+- `fence rw,rw` (above).
+
 ## Simulating it with Icarus Verilog
 
 Every check runs on Verilator and on Icarus Verilog, and the wide core

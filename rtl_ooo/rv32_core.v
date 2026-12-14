@@ -464,6 +464,7 @@ module rv32_core #(
     reg [NR-1:0] r_exc;                 // traps, found in execution
     reg [NR-1:0] r_load, r_store, r_lr, r_sc, r_amo;
     reg [NR-1:0] r_csr, r_csrw, r_csri, r_mret, r_sret, r_sfence, r_fencei, r_wfi;
+    reg [NR-1:0] r_fence;               // FENCE: retires once the store buffer is written
     reg [NR-1:0] r_lui, r_auipc, r_jal, r_jalr, r_branch, r_aimm, r_aalt;
     reg [NR-1:0] r_slow;                // a load that must be done when it retires
     reg [NR-1:0] r_cap;                 // a store that has been through the issue queue
@@ -855,8 +856,17 @@ module rv32_core #(
 
     // What the instruction is to the back end.
     // Retired one at a time, in order, without an issue-queue entry:
+    // FENCE (the pipeline's decoder calls it a no-op, which it is for
+    // one hart that writes every store before it retires). Here stores
+    // retire into a store buffer, and with several cores a FENCE between
+    // a store and a load must see the store in memory first: it waits at
+    // the head for the buffer to be written (docs/OOO.md, "Several of
+    // this core"). The loads behind it are not held back: one that read
+    // early is made again if another core writes its word before it
+    // retires, so it is as good as made when it retires, after the FENCE.
+    wire id_is_fence = id_dec[6:0] == 7'b0001111 && id_dec[14:12] == 3'b000;
     wire id_at_head = id_trap || id_is_csr || id_is_mret || id_is_sret || id_is_sfence || id_is_fencei ||
-                      id_is_wfi || id_is_lr || id_is_sc || id_is_amo;
+                      id_is_wfi || id_is_lr || id_is_sc || id_is_amo || id_is_fence;
     // ... and of those, the ones behind which nothing is of use, because
     // they drop everything younger when they retire:
     wire id_stops   = id_trap || id_is_csr || id_is_mret || id_is_sret || id_is_sfence || id_is_fencei;
@@ -952,7 +962,8 @@ module rv32_core #(
             );
             assign s_ok[gs]     = !(f_err[gs] || x_illegal || (x_c && x_c_illegal) || x_ecall || x_ebreak ||
                                     x_csr || x_mret || x_sret || x_wfi || x_sfence || x_fencei ||
-                                    x_lr || x_sc || x_amo);
+                                    x_lr || x_sc || x_amo ||
+                                    (x_dec[6:0] == 7'b0001111 && x_dec[14:12] == 3'b000));   // (FENCE: the first of its group)
             assign s_c[gs]      = x_c;
             assign s_athead[gs] = 1'b0;
             assign s_insn[32*gs +: 32]  = x_c ? {16'd0, x_raw[15:0]} : x_raw;
@@ -1834,7 +1845,7 @@ module rv32_core #(
 
     // ---- what happens to the head in this cycle
     wire h_simple = h_v && !r_trap[head] && (r_csr[head] || r_mret[head] || r_sret[head] || r_sfence[head] ||
-                                             r_fencei[head] || r_wfi[head]);
+                                             r_fencei[head] || r_wfi[head] || r_fence[head]);
     wire h_plain  = h_v && !r_trap[head] && !h_simple && r_done[head] &&
                     !(r_store[head] || r_sc[head] || r_lr[head] || r_amo[head]) && !(r_load[head] && r_slow[head]);
     // It retires as a trap ...
@@ -1844,7 +1855,9 @@ module rv32_core #(
     // ... or as itself.
     // (FENCE.I waits for the store buffer: what is fetched after it must
     // find every store before it in memory.)
-    wire h_simple_go = h_simple && !(r_fencei[head] && !sb_quiet);
+    // (So does FENCE: what another core loads after it must be what
+    // the stores before it wrote.)
+    wire h_simple_go = h_simple && !((r_fencei[head] || r_fence[head]) && !sb_quiet);
     assign c_ok   = !c_trap && (h_simple_go || (h_plain && !r_exc[head]) || h_last_rsp || h_sc_skip || h_sb_go);
     assign sb_push = c_ok && h_sb_go;
     wire commit   = c_trap || c_ok;
@@ -2491,7 +2504,7 @@ module rv32_core #(
     function plain_at;
         input [RB-1:0] x;
         plain_at = !r_trap[x] && r_done[x] && !r_exc[x] && !r_misp[x] &&
-                   !(r_csr[x] || r_mret[x] || r_sret[x] || r_sfence[x] || r_fencei[x] || r_wfi[x]) &&
+                   !(r_csr[x] || r_mret[x] || r_sret[x] || r_sfence[x] || r_fencei[x] || r_wfi[x] || r_fence[x]) &&
                    !(r_store[x] || r_sc[x] || r_lr[x] || r_amo[x]) && !(r_load[x] && r_slow[x]);
     endfunction
     // The predictor is trained by one instruction a cycle.
@@ -3131,6 +3144,7 @@ module rv32_core #(
                     r_sret[dt]   <= (i == 0) && id_is_sret;
                     r_sfence[dt] <= (i == 0) && id_is_sfence;
                     r_fencei[dt] <= (i == 0) && id_is_fencei;
+                    r_fence[dt]  <= (i == 0) && id_is_fence;
                     r_wfi[dt]    <= (i == 0) && id_is_wfi;
                     r_lui[dt]    <= s_lui[i];
                     r_auipc[dt]  <= s_auipc[i];

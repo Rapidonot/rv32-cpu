@@ -1450,6 +1450,11 @@ int main(int argc, char **argv) {
             /* FENCE (f3=0) and FENCE.I (f3=1) are no-ops in this model; all
              * other fields are reserved and must be ignored. */
             if (f3 > 1) ILLEGAL();
+            /* With store buffers (+tso=1) a FENCE is a claim the model
+             * can hold the cores to: every store of this hart before it
+             * has been written. */
+            if (f3 == 0 && tso && tso_n[cur] != 0)
+                tso_error = "FENCE with stores still in the hart's store buffer";
             break;
         case 0x73:                                                      /* SYSTEM */
             if (f3 == 0) {
