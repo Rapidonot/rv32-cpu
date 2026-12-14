@@ -191,8 +191,30 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "sw/npudemo"))
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--picture", help="draw the demo's digits and what the network reads into this PNG")
     a = ap.parse_args()
     out = Path(a.out)
+
+    if a.picture:
+        from PIL import Image, ImageDraw
+        arrs, shift = parse_header(out / "net.h")
+        q1 = from_layout(arrs["net_w1"], SIDE * SIDE, HIDDEN)
+        q2 = from_layout(arrs["net_w2"], HIDDEN, CLASSES)
+        x = arrs["net_images"].reshape(DEMO_IMAGES, SIDE * SIDE)
+        pred = int_net(x, q1, arrs["net_b1"][:HIDDEN], shift, q2, arrs["net_b2"][:CLASSES]).argmax(1)
+        sc, cell = 4, SIDE * 4 + 20
+        img = Image.new("RGB", (16 * cell, 4 * cell), (255, 255, 255))
+        d = ImageDraw.Draw(img)
+        for n in range(DEMO_IMAGES):
+            px = Image.fromarray((255 - 2 * x[n].reshape(SIDE, SIDE)).astype(np.uint8), "L").resize(
+                (SIDE * sc, SIDE * sc), Image.NEAREST)
+            cx, cy = (n % 16) * cell + 10, (n // 16) * cell + 2
+            img.paste(px, (cx, cy))
+            ok = pred[n] == arrs["net_labels"][n]
+            d.text((cx + 26, cy + SIDE * sc + 2), str(int(pred[n])), fill=(0, 110, 0) if ok else (200, 0, 0))
+        img.save(a.picture)
+        print(f"wrote {a.picture}: the digits and what the network reads (red: wrong)")
+        return 0
 
     if a.check:
         arrs, shift = parse_header(out / "net.h")

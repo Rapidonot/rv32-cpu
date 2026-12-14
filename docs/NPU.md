@@ -165,6 +165,12 @@ with its own integer network. Measured with `mcycle`:
 
 The same figures, cycle for cycle, on Verilator and on Icarus (`make npu-demo`).
 
+![The demo's 64 digits and what the network reads](npu-digits.png)
+
+The demo's digits as the engine sees them (16 x 16, 0..127) and the
+digit the network reads under each, red where it is wrong
+(`scripts/npu_train.py --picture docs/npu-digits.png`, from `net.h`).
+
 The engine itself is busy for 25,360 of the 83,178 cycles; the rest is
 the processor's part, mostly arranging the pixels into the engine's layout
 (eight digits interleaved; not measured separately). A DMA that could
