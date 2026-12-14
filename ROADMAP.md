@@ -849,6 +849,17 @@ few runs, its time stated.
   speed-up in a check; the second level per core against shared, which
   was not measured; `tests/mp/starve.S`, whose bound these cores do not
   meet with a slow memory (`PROGRESS.md`, forty-second run).
+  *Forty-third run (2026-12-14): still not merged; the gate on the
+  branch did not end inside the run. On the branch:* counters of what
+  the shared bus carries (`make ooo-mp-where`) and the table's target
+  (`make ooo-mp-table`; four memories of five measured). **The memory
+  part's 1.35 on four cores is two things: the bus is full (its limit
+  for that program is 2.6 on any number of cores), and half of what it
+  carries is loads missing the direct-mapped data cache, because the
+  kernel gives four processes that start together every fourth page
+  each. With a data cache of 64 KiB: 1.88 and 2.38** (`PROGRESS.md`,
+  forty-third run; `docs/OOO.md` on the branch, "Where the bus's cycles
+  go").
 - [ ] **X10 - Linux on several cores.** L1's Linux with SMP: OpenSBI
   starting every hart, the timer and the inter-processor interrupts it
   needs, `nproc` saying 4. On the model, on 4 pipelines (in the gate if it
