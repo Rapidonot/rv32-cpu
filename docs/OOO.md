@@ -2157,7 +2157,9 @@ To tell the two apart, the same run with a data cache of 64 KiB
 
 and the bus on four cores then carries 247,000 writes and between 500
 and 5,000 reads a core in a million cycles: nothing but the stores, one
-every cycle. **So of the 46 ticks, 20 are the direct-mapped cache
+every cycle. (First in a copy of the tree, then from this branch:
+`make OOO=1 BUILD=build/ooo ooo-mp-where WHERE_V=-DOOO_DC_BITS=11`,
+the same figures.) **So of the 46 ticks, 20 are the direct-mapped cache
 meeting the kernel's allocator, and the rest is the bus, 2 ticks from
 its limit.** Which mix of colours the processes get depends on the
 cycle each one's first write falls in, so the figure moves with
