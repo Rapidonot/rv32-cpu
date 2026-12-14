@@ -471,8 +471,8 @@ pixel, and the tests hold them to that: the sessions `lamps_gpu` and
 `lamps_all_gpu` type the keys of `lamps` and `lamps_all` and every one of
 their pictures must be the other session's (425 pictures on the reference
 model, 51 of them also from the RTL's video signals). On the RTL the
-session with the GPU needs 10,322,310 clock cycles fewer than the one
-without for the same 51 pictures, 202,398 a picture (`make gfx-test`
+session with the GPU needs 10,328,123 clock cycles fewer than the one
+without for the same 51 pictures, 202,512 a picture (`make gfx-test`
 prints it). Read that for what it is: the two sessions differ only in the
 drawing, so it is the difference between the two ways of drawing, not
 either one's time; the processor's way redraws everything in memory and

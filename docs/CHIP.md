@@ -74,8 +74,8 @@ design would be the first change.
 | | |
 |---|---|
 | Process, cells | GF180MCU (gf180mcuC), `gf180mcu_fd_sc_mcu7t5v0`, 5 V |
-| Cells | 39,644, of which 6,508 flip-flops |
-| Cell area | 1.040 mm² (40% flip-flops). Not the die: a layout adds rows not fully used (typically 50 to 70% density), power rings and the pads |
+| Cells | 40,139, of which 6,508 flip-flops (39,644 until 2026-12-14, when the pipeline got its ports for several cores, tied off here; the layout below is of the 39,644) |
+| Cell area | 1.048 mm² (1.040 before) (40% flip-flops). Not the die: a layout adds rows not fully used (typically 50 to 70% density), power rings and the pads |
 | Worst path estimated before layout, typical (25 °C, 5.0 V) | 29.3 ns: at most **34.1 MHz** |
 | Estimated, slow (125 °C, 4.5 V) | 50.9 ns: at most 19.7 MHz |
 | Estimated, fast (−40 °C, 5.5 V) | 19.5 ns: at most 51.4 MHz |
