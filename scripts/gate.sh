@@ -7,6 +7,7 @@
 #   scripts/gate.sh --long [commit] [directory]  the long gate (make
 #                                                check-long): five pieces
 #   scripts/gate.sh --status [directory]         what has finished, and how
+#   scripts/gate.sh --times [directory]          its targets' times as a table
 #
 # The directory is /home/user/gate-quick, with --long /home/user/gate, if
 # none is given (--status: the quick one). The long gate as one job takes
@@ -67,6 +68,21 @@ in_step() {
     have="$P1O|$P2O|$P3O|"
     [ "$want" = "$have" ] || { echo "gate.sh: its pieces are not the Makefile's ooo target"; return 1; }
 }
+
+if [ "${1:-}" = "--times" ]; then
+    # The table of docs/GATE.md from a finished (or running) gate's files.
+    DIR=${2:-/home/user/gate-quick}
+    echo "| piece | wall s | processor s | command |"
+    echo "|---|---|---|---|"
+    for f in "$DIR"/g?.times; do
+        [ -f "$f" ] || continue
+        n=$(basename "$f" .times | tr -d g)
+        awk -v n="$n" '{ c=$4; for (i=5; i<=NF; i++) c=c" "$i; sub(/^make --no-print-directory /, "", c);
+                         printf "| %s | %d | %d | `%s` |\n", n, $1, $2+$3, c; w+=$1; p+=$2+$3 }
+                       END { printf "| %s | **%d** | **%d** | the piece |\n", n, w, p }' "$f"
+    done
+    exit 0
+fi
 
 if [ "${1:-}" = "--status" ]; then
     DIR=${2:-/home/user/gate-quick}
