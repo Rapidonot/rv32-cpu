@@ -229,9 +229,12 @@ q-soc-test: sim-soc sim-soc-iverilog
 # sessions (board-demo), the chip (chip, chip-layout-selftest).
 q-board: board-test january-test
 
-# As in check-long (it is skipped when nothing it reads has changed since
-# it passed in this build directory).
-q-formal: formal
+# riscv-formal: the five consistency checks and twelve of the 62
+# instruction checks, each with the proof that it is not empty. Left to
+# check-long: the other fifty instructions (formal).
+Q_FORMAL ?= ^(insn|reach)_(add|sltu|slli|beq|jal|jalr|lw|sb|c_addi|c_j|c_lwsp|c_swsp)$$|^(causal|pc_bwd|pc_fwd|reg|unique)$$
+q-formal:
+	python3 scripts/formal.py --only '$(Q_FORMAL)'
 
 q-gpu: gpu-test gpu-soc-test
 
