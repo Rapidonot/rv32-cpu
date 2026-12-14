@@ -1,39 +1,131 @@
-# The gate's targets, timed
+# The two gates
 
-For the owner's split of the gate (ROADMAP.md, "The gate made shorter").
-`scripts/gate.sh` writes, for every target, the seconds of wall-clock time
-(with the other pieces beside it), of processor time in user mode and in
-the system, and the command, to `<directory>/gN.times`.
+The owner's split of 2026-12-14 (ROADMAP.md, "The gate made shorter").
 
-**This table is not complete.** It is the first 30 minutes of one run of
-the five pieces (forty-fourth run, 2026-12-14, commit `8644555`, four
-processors), stopped when the run had to end, and a Linux build and a boot
-of the reference model ran beside it: the processor times stand, the
-wall-clock times are longer than they would be alone. Targets that had not
-ended are missing: `mp`, `smode` (out-of-order core), `os-check` and all
-that follow them in their pieces. The whole gate, on the commit before,
-took 1 h 59 min (pieces 1 to 5 ended after 119, 117, 90, 117 and 110 minutes).
+- **`make check`, the quick gate**: every kind of check, in a shorter form
+  where the full one is long. `claude/dev` always passes it; every merge
+  needs it green on the merge's tree. As four pieces side by side:
+  `scripts/gate.sh [commit] [directory]`, then `scripts/gate.sh --status`.
+  Its limit is 45 minutes of wall-clock time on four processors.
+- **`make check-long`, the long gate**: every check whole, what `make
+  check` was until the split (`CHECK_LONG` in the Makefile is that list,
+  unchanged). As five pieces: `scripts/gate.sh --long`. About 2 h 15 min.
+  It runs on `claude/dev` at least once a day and before a milestone's box
+  is ticked; its result and commit go in `PROGRESS.md`. A red long gate is
+  fixed first, like a red quick one.
 
-| piece | wall s | user s | system s | command |
-|---|---|---|---|---|
-| 1 | 27 | 14 | 0 | `make --no-print-directory lint` |
-| 1 | 0 | 0 | 0 | `make --no-print-directory mutants-apply` |
-| 3 | 186 | 120 | 16 | `make --no-print-directory OOO=1 BUILD=build/ooo ooo-rob64` |
-| 3 | 211 | 118 | 16 | `make --no-print-directory OOO=1 BUILD=build/ooo ooo-small` |
-| 3 | 214 | 125 | 15 | `make --no-print-directory OOO=1 BUILD=build/ooo ooo-late` |
-| 3 | 279 | 151 | 27 | `make --no-print-directory OOO=1 BUILD=build/ooo ooo-mulp` |
-| 3 | 132 | 73 | 13 | `make --no-print-directory OOO=1 BUILD=build/ooo ooo-nomdp` |
-| 3 | 130 | 69 | 13 | `make --no-print-directory OOO=1 BUILD=build/ooo ooo-noload2` |
-| 3 | 137 | 74 | 13 | `make --no-print-directory OOO=1 BUILD=build/ooo ooo-nost2` |
-| 3 | 223 | 133 | 15 | `make --no-print-directory OOO=1 BUILD=build/ooo ooo-memlat` |
-| 3 | 269 | 158 | 23 | `make --no-print-directory OOO=1 BUILD=build/ooo ooo-smode-memlat` |
-| 4 | 7 | 3 | 1 | `make --no-print-directory isa-ref` |
-| 4 | 18 | 5 | 2 | `make --no-print-directory mp-ref` |
-| 4 | 16 | 9 | 1 | `make --no-print-directory isa` |
-| 4 | 23 | 17 | 1 | `make --no-print-directory isa-iverilog` |
-| 4 | 58 | 31 | 3 | `make --no-print-directory directed` |
-| 4 | 233 | 172 | 8 | `make --no-print-directory random` |
-| 4 | 23 | 12 | 3 | `make --no-print-directory coverage` |
-| 4 | 457 | 307 | 15 | `make --no-print-directory stall` |
-| 4 | 48 | 23 | 6 | `make --no-print-directory mulslow` |
-| 4 | 49 | 23 | 6 | `make --no-print-directory norvc` |
+Nothing is in neither: each `q-*` target of the Makefile is a part of a
+long target or the long target itself, and its comment says what it leaves
+to `make check-long`. `scripts/gate.sh` refuses to start if its pieces are
+not the Makefile's lists.
+
+## What the quick gate keeps, and what it leaves to the long one
+
+| quick target | what it runs | left to `make check-long` |
+|---|---|---|
+| `lint`, `mutants-apply`, `isa-ref`, `mp-ref` | whole | nothing |
+| `q-core` (and `q-ooo`: the same on the out-of-order core) | official and directed tests on both simulators; the 200 random programs and their coverage on Verilator; 40 of them (`QSEEDS`) on Icarus Verilog, with wait states and on the two builds with the other multipliers | the other 160 seeds there |
+| `q-smode` (and `q-ooo-smode`) | the supervisor build: official tests (with the `v` environment) and directed tests on both simulators, 40 random and 30 random paging programs (`QPSEEDS`) with and without wait states on Verilator, 6 on Icarus Verilog (2 on the out-of-order core), the TLB of two entries | the other seeds; official, directed and random tests with wait states on this build |
+| `q-soc` | the SoC's four programs on Verilator and `hello` on Icarus Verilog; `video-test`, `demo-quick`, `bench` whole | the other programs on Icarus Verilog |
+| `q-board` | `board-test`, `january-test` whole | synthesis and the netlists (`board-gate`), `board-demo`, `chip`, `chip-layout-selftest` |
+| `q-formal` | the 5 consistency checks and 12 of the 62 instruction checks, each with its proof of not being empty | the other 50 instructions |
+| `q-gpu` | `gpu-test`, `gpu-soc-test` whole | nothing |
+| `q-os` | the kernel's tests on the model and the RTL, the short session on both simulators, the filesystem's tests and the seven shell sessions on the model, one shell session and two picture sessions on the RTL | the filesystem and the other sessions on the RTL, the other picture sessions, Lua |
+| `q-web` | `web-test` whole | Linux's boots (`linux-boot`) |
+| `q-cc` | rcc's own tests and its bootstrap | the operating system's sessions with rcc's programs, on the model and on the RTL (`cc-rtl`) |
+| `q-mp` | 1 and 2 pipelines: `tests/mp` and 10 random programs (a few on Icarus Verilog), the bare program on the SoC, the kernel's tests and the short session on 2 processors on the model and the RTL, the parallel workload on 1 and 2 (at least 1.8 times as fast) | 4 cores everywhere, the other random programs, the shell's sessions on several processors |
+| `q-ooo-builds` | four of the out-of-order core's nine other builds (`ooo-small`, `ooo-late`, `ooo-memlat`, `ooo-l2`), with 40 random programs | `ooo-rob64`, `ooo-mulp`, `ooo-nomdp`, `ooo-noload2`, `ooo-nost2`, `ooo-smode-memlat`, the other seeds |
+| `q-ooo-soc` | the out-of-order core in the SoC: the programs as `q-soc`, the benchmarks' budgets on the core as it is and at 30 cycles behind the second level, the kernel's tests and the short session | the budgets of the other five builds, the shell's sessions and the pictures on it (`ooo-os`) |
+| `q-ooo-mp` | 2 out-of-order cores: `tests/mp` and 10 random programs, the bare program on the SoC, the kernel's tests and short session, 20 random programs with a memory after four cycles | 4 cores, the other random programs |
+
+**The injected bugs, by class** (which gate must catch them; the lists
+have not been run against the quick gate, so this is where each class's
+catching check now is, not a count):
+
+- caught by official or directed tests, by the coverage check or by the
+  benchmarks' budgets on the default builds: `make check`;
+- caught only by some of the 200 random seeds beyond the quick share, by
+  wait states on the supervisor build, or by one of the builds the quick
+  gate leaves out (the multiplier's bugs that need `ooo-mulp`'s eight
+  cycles, `ooo-rob64`'s, the switches' builds): `make check-long`;
+- several cores, where only four cores show it (`tests/mp/starve.S`'s
+  bus bugs among them): `make check-long`;
+- the board's netlists, the chip, Lua, Linux, rcc's programs in the
+  operating system: `make check-long`.
+
+`make mutants` and `make ooo-mutants` run the checks they always ran;
+they do not use either gate's list.
+
+## The long gate's targets, timed
+
+`scripts/gate.sh --long` on commit `bb6dcf2` (forty-fifth run, 2026-12-14,
+16:16:40 to 18:29:14 UTC for pieces 1 to 4; four processors, **nothing
+beside it**). Wall-clock seconds are with the other pieces beside it (five
+pieces on four processors), processor seconds are user and system time
+with the target's children. `scripts/gate.sh --times <directory>` prints
+this table from a gate's files. Every target passed; piece 5 stopped once
+in `chip` on the PDK server's "503 Service Unavailable" after 6,348 s and
+was started again from `chip` at 18:13 (the script now tries four times).
+
+| piece | wall s | processor s | command |
+|---|---|---|---|
+| 1 | 22 | 15 | `lint` |
+| 1 | 0 | 0 | `mutants-apply` |
+| 1 | 2737 | 2070 | `mp` |
+| 1 | 45 | 35 | `OOO=1 BUILD=build/ooo isa` |
+| 1 | 66 | 53 | `OOO=1 BUILD=build/ooo isa-iverilog` |
+| 1 | 186 | 142 | `OOO=1 BUILD=build/ooo directed` |
+| 1 | 1379 | 1104 | `OOO=1 BUILD=build/ooo random` |
+| 1 | 26 | 20 | `OOO=1 BUILD=build/ooo coverage` |
+| 1 | 1681 | 1381 | `OOO=1 BUILD=build/ooo stall` |
+| 1 | 64 | 58 | `OOO=1 BUILD=build/ooo mulslow` |
+| 1 | 66 | 59 | `OOO=1 BUILD=build/ooo norvc` |
+| 1 | 1677 | 1780 | `OOO=1 BUILD=build/ooo ooo-mp` |
+| 1 | **7949** | **6717** | the piece |
+| 2 | 7678 | 7223 | `OOO=1 BUILD=build/ooo smode` |
+| 2 | **7678** | **7223** | the piece |
+| 3 | 192 | 162 | `OOO=1 BUILD=build/ooo ooo-rob64` |
+| 3 | 195 | 151 | `OOO=1 BUILD=build/ooo ooo-small` |
+| 3 | 183 | 145 | `OOO=1 BUILD=build/ooo ooo-late` |
+| 3 | 263 | 197 | `OOO=1 BUILD=build/ooo ooo-mulp` |
+| 3 | 117 | 91 | `OOO=1 BUILD=build/ooo ooo-nomdp` |
+| 3 | 115 | 86 | `OOO=1 BUILD=build/ooo ooo-noload2` |
+| 3 | 120 | 90 | `OOO=1 BUILD=build/ooo ooo-nost2` |
+| 3 | 210 | 164 | `OOO=1 BUILD=build/ooo ooo-memlat` |
+| 3 | 238 | 193 | `OOO=1 BUILD=build/ooo ooo-smode-memlat` |
+| 3 | 545 | 426 | `OOO=1 BUILD=build/ooo ooo-l2` |
+| 3 | 1498 | 1179 | `OOO=1 BUILD=build/ooo soc-test` |
+| 3 | 709 | 553 | `OOO=1 BUILD=build/ooo ooo-bench` |
+| 3 | 1601 | 1253 | `OOO=1 BUILD=build/ooo ooo-os` |
+| 3 | **5986** | **4690** | the piece |
+| 4 | 7 | 4 | `isa-ref` |
+| 4 | 16 | 8 | `mp-ref` |
+| 4 | 19 | 14 | `isa` |
+| 4 | 29 | 24 | `isa-iverilog` |
+| 4 | 59 | 40 | `directed` |
+| 4 | 242 | 216 | `random` |
+| 4 | 20 | 15 | `coverage` |
+| 4 | 442 | 369 | `stall` |
+| 4 | 40 | 30 | `mulslow` |
+| 4 | 40 | 30 | `norvc` |
+| 4 | 2745 | 2253 | `smode` |
+| 4 | 348 | 274 | `soc-test` |
+| 4 | 20 | 15 | `video-test` |
+| 4 | 30 | 24 | `demo-quick` |
+| 4 | 136 | 103 | `bench` |
+| 4 | 158 | 123 | `board-test` |
+| 4 | 2291 | 2125 | `formal` |
+| 4 | 889 | 894 | `board-gate` |
+| 4 | 64 | 60 | `january-test` |
+| 4 | 115 | 103 | `gpu-test` |
+| 4 | 40 | 45 | `gpu-soc-test` |
+| 4 | **7750** | **6769** | the piece |
+| 5 | 5059 | 3754 | `os-check` |
+| 5 | 87 | 56 | `web-test` |
+| 5 | 795 | 571 | `linux-boot` |
+| 5 | 341 | 310 | `board-demo` |
+| 5 | 273 | 259 | `chip` |
+| 5 | 186 | 129 | `chip-layout-selftest` |
+| 5 | 459 | 440 | `cc-test` |
+| 5 | 165 | 163 | `cc-rtl` |
+| 5 | **7365** | **5682** | the piece |
