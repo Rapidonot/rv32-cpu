@@ -161,7 +161,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-bench-lat ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-tableooo-bench-lat ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -890,6 +890,22 @@ ooo-mp: sim-mp $(BUILD)/mp/sim2_iverilog/tb.vvp sim-soc sim-mp-soc ref
 ooo-mp-lat:
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/mp_lat3 VEXTRA="-DOOO_MEM_LAT=3" $(BUILD)/mp_lat3/mp/sim2/Vtb_mp $(BUILD)/mp_lat3/mp/sim4/Vtb_mp ref
 	BUILD=$(BUILD)/mp_lat3 python3 scripts/run_mp.py --sim verilator --harts 2,4 --random-only --random 0:60 --ooo
+
+# Not in check (fifteen builds of the operating system's SoC and the
+# parallel workload on each; the time is in docs/OOO.md): the speed-up
+# of 2 and 4 out-of-order cores over one, on each of the memories the
+# core's other figures are given for (every answer the next cycle, after
+# 4, after 10, after 30, and after 30 behind a second level that each
+# core has to itself). Prints what it measures; no bounds.
+#   make OOO=1 BUILD=build/ooo ooo-mp-table
+OOO_MP_MEMS ?= m0: m3:-DOOO_MEM_LAT=3 m9:-DOOO_MEM_LAT=9 m29:-DOOO_MEM_LAT=29 m29l2:-DOOO_MEM_LAT=29,-DOOO_L2=1
+ooo-mp-table:
+	set -e; for m in $(OOO_MP_MEMS); do \
+	  d=$(BUILD)/par_$${m%%:*}; v=$$(echo "$${m#*:}" | tr ',' ' '); \
+	  $(MAKE) --no-print-directory BUILD=$$d/os VEXTRA="$(OS_VEXTRA) $$v" sim-soc sim-mp-soc; \
+	  echo "== memory $${m%%:*} ($$v)"; \
+	  BUILD=$$d python3 scripts/os_par.py --max-cycles 2000000000; \
+	done
 
 ooo-os: ref os-verilator
 	python3 scripts/os_session.py --on verilator
