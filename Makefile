@@ -163,7 +163,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: npu-test npu-mutants npu-demo npu-train cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-table ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: npu-test npu-mutants npu-demo npu-train cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-table ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -244,13 +244,18 @@ q-gpu: gpu-test gpu-soc-test
 # pictures on the RTL. Left to check-long: the filesystem and the other
 # sessions on the RTL, the graphics sessions on the model, Lua.
 Q_GFX ?= console,gpu
+# The filesystem's power cuts: 6 with a restart and 12 checked on the
+# host (check-long: 24 and 40; the first quick gate spent most of q-os's
+# 24 minutes in them).
+Q_FS_CUTS ?= 6
+Q_FS_QUICK_CUTS ?= 12
 q-os: ref os-verilator fp-host malloc-host
 	python3 scripts/os_mutants.py --check
 	python3 scripts/run_os.py --on ref
 	python3 scripts/run_os.py --on ref --init smoke
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os IVEXTRA="$(OS_IVEXTRA)" sim-soc-iverilog
 	python3 scripts/run_os.py --on iverilog --init smoke
-	python3 scripts/os_fs_test.py
+	python3 scripts/os_fs_test.py --cuts $(Q_FS_CUTS) --quick-cuts $(Q_FS_QUICK_CUTS)
 	python3 scripts/os_session.py
 	python3 scripts/os_session.py --on verilator --only hello
 	python3 scripts/os_gfx.py --only $(Q_GFX)
@@ -293,7 +298,18 @@ Q_PAR_MIN ?= 1.8
 q-ooo:
 	$(OOO_MAKE) q-core
 q-ooo-smode:
-	$(OOO_MAKE) QPSEEDS_IV=0:2 q-smode
+	$(OOO_MAKE) q-ooo-smode-run
+# On Icarus Verilog this build runs two random paging programs only, and
+# the TLB of two entries a third of the paging programs (the first quick
+# gate took 21 minutes here with q-smode's list). Left to check-long
+# beyond what q-smode leaves: the official and directed tests of this
+# build on Icarus Verilog, the other paging programs with the small TLB.
+QPSEEDS_TLB2 ?= 0:10
+q-ooo-smode-run:
+	$(SMODE_MAKE) SEEDS=$(QSEEDS) PSEEDS=$(QPSEEDS) isa directed-verilator random-verilator random-paging-verilator
+	$(SMODE_MAKE) PSEEDS=0:2 random-paging-iverilog
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/smode_tlb2 SMODE=1 VEXTRA="-GSUPERVISOR=1 -GTLB_ENTRIES=2" PSEEDS=$(QPSEEDS_TLB2) \
+		isa directed-verilator random-paging-verilator
 
 # Its other builds: of the nine of check-long the one with the window of
 # before, the one that acts on a branch at retirement, the memory that
