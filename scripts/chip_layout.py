@@ -131,7 +131,11 @@ def check(a):
     subprocess.run([sys.executable, str(ROOT / "scripts/chip_lvs.py"), "--pdk", str(PDK),
                     "--verilog", str(OUT / "chip_layout_pwr.v"), "--def", str(OUT / "chip.def"),
                     "--gds", str(OUT / "chip.gds"), "--out", str(OUT / "lvs"),
-                    "--threads", str(a.threads)], check=True)
+                    "--threads", str(a.threads)]
+                   # KLayout's comparer did not finish the second chip's top
+                   # level in 2 h 20 min; Netgen compares the same netlists
+                   # (scripts/chip_lvs.py, docs/CHIP.md).
+                   + (["--comparer", "netgen"] if CHIP == "chip2" else []), check=True)
 
 
 def pictures(out):

@@ -173,6 +173,17 @@ What `scripts/chip_layout.py run` does, on the netlist of `make chip`
    its size, and every connection of gates, sources, drains and diode
    terminals are compared; **that the wells and substrate are tied to the
    supplies is not.** On the chip one comparison takes about an hour.
+   **The second comparer, Netgen** (apt's `netgen-lvs` 1.5.133;
+   `scripts/chip_lvs.py --comparer netgen`, which `make chip2-layout`
+   uses): KLayout's comparer had not finished the second chip's top level
+   (about 100,000 cells) after 2 h 20 min. `asic/lvs_compare.py -rd
+   dump=DIR` writes the two netlists exactly as it prepares them (bodies
+   tied, antenna and empty cells dissolved, parallel devices combined) and
+   Netgen compares those, cell by cell and then the top: a transistor's
+   source and drain may be exchanged, W and L must agree to one part in a
+   thousand, areas and perimeters are not compared (the CDL has none).
+   Netgen, like KLayout, lets a top-level pin that one side lacks pass
+   ("altering" the pin lists); `chip_lvs.py` counts that as a mismatch.
 5. The routed netlist (`chip_layout.v`, with the buffers, resized cells,
    clock tree and antenna diodes OpenROAD added) goes through the same two
    bootloader tests as the synthesized one (`sw/tiny` and `sw/chipcheck`),
@@ -187,7 +198,14 @@ Metal2 shapes breaking the width and spacing rules are added to its GDS
 (the DRC must report M2.1 and M2.2a), two inputs of one `nand2` are swapped
 in its schematic (LVS must not match), and one routed Metal2 wire is cut out
 of its GDS (LVS must not match). Before the pin-name check was added, the
-cut wire, which left an output pin dangling, was not caught.
+cut wire, which left an output pin dangling, was not caught. Netgen is put
+through the same three cases (match, no match, no match), and through four
+faults put into the clean block's extracted netlist, each of which it must
+report: two pins of one cell instance swapped, two nets joined, one pin
+moved to a net of its own, one transistor made 20% wider. (Its first
+version passed the cut wire: the clock pin had gone from the layout and
+Netgen had altered the pin lists to match; that is what the pin check in
+`chip_lvs.py` is for.)
 
 **How the flow got there** (each found by the self-test or the chip):
 with the power straps not reaching the ring, the labelled VDD and VSS
