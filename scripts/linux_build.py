@@ -169,6 +169,10 @@ def userland(env, smp=""):
     # boot script, the shell's profile). /init is BusyBox's init.
     entries = ["dir /dev 0755 0 0", "nod /dev/console 0600 0 0 c 5 1", "dir /proc 0555 0 0",
                "dir /sys 0555 0 0", "dir /tmp 1777 0 0", "dir /root 0700 0 0"]
+    if smp:
+        # The shell gives a background job /dev/null to read from, and
+        # nothing mounts devtmpfs over an initramfs's /dev.
+        entries.append("nod /dev/null 0666 0 0 c 1 3")
     dirs = {"/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin"}
     roots = [ROOT / "linux/rootfs"] + ([ROOT / "linux/rootfs-smp"] if smp else [])
     for rootfs in roots:

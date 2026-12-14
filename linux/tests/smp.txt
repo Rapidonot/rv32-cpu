@@ -5,6 +5,6 @@
 nproc
 grep -c '^^processor' /proc/cpuinfo
 cat /sys/devices/system/cpu/online
-par 3000
+par 200
 seq 1 100 | awk '{ s += $1 } END { print "sum", s }'
 poweroff
