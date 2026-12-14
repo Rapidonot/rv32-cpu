@@ -544,6 +544,21 @@ touched the OS).
 
 ## From here on: two tracks, never at the same time
 
+*Owner, 2026-12-14: the two builders now work at the same time.* The main
+builder keeps `claude/dev` and its RUNLOCK as before. The backup builder
+works on its own branch `claude/wip-opus`, with its own lock file
+`OPUSLOCK` there, never takes or touches `RUNLOCK`, and changes only its own
+territory (its Opus-track items: `npu/`, its chip, Linux, web, compiler and
+docs files; never `rtl/`, `rtl_ooo/`, `rtl_mp/`, `gpu/`, `soc/`, `fpga/`, the
+OS kernel or the reference model's behaviour). When one of its items is done
+and its branch passes the whole gate, it merges that branch into
+`claude/dev` (a merge commit, never a force-push) and says so in a short
+`PROGRESS.md` entry headed "backup builder (Opus), merge". The main builder:
+leave `claude/wip-opus` alone; treat such a merge like any change to
+`claude/dev` (the gate on arrival applies); answer its `REQUESTS.md` items as
+before. Where the text below says "never at the same time", this note
+overrides it.
+
 The owner changed the plan on 2026-12-08. The board is no longer the goal;
 the question is how far a from-scratch design can go towards what modern
 cores do, measured per clock cycle in simulation. The remaining work is in
