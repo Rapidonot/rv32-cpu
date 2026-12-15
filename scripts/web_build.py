@@ -37,6 +37,13 @@ EMCC_FLAGS = [
     "-sEXPORTED_RUNTIME_METHODS=[\"FS\"]",
     "-sEXPORTED_FUNCTIONS=[\"_web_start\",\"_web_key\",\"_web_fb\",\"_web_palette\",\"_web_executed\",\"_web_mtime\"]",
 ]
+OS_TRY = """Click the terminal and type. Try <code>ls /bin</code>, <code>cat /home/poem.txt</code>,
+    <code>edit notes.txt</code> (control-S saves, control-Q leaves), or <code>exit</code> to shut down.
+    Nothing typed here leaves the page; the disk lives in memory and is lost on reload."""
+LINUX_TRY = """Click the terminal and type, once Linux has booted (a minute or two):
+    <code>uname -a</code>, <code>cat /proc/cpuinfo</code>, <code>lua -v</code>, or
+    <code>poweroff</code>. BusyBox's shell and programs, linked with musl; nothing typed here
+    leaves the page."""
 RAM = 4 << 20           # what the OS sessions boot with (scripts/run_os.py, DEFAULT_RAM)
 DISK_BLOCKS = 2048      # ... and their disk (scripts/os_session.py)
 
@@ -64,9 +71,29 @@ def build(out):
     if r.returncode != 0:
         sys.exit("error: emcc failed\n" + r.stderr[-3000:])
 
+    os_hex = (out / "os.hex").read_text()
+    page = make_page(js, os_hex, disk.read_bytes(), RAM, "rv32 reference model",
+                     "A RISC-V machine and its operating system, in the browser", OS_TRY)
+    (out / "index.html").write_text(page)
+    print(f"web: {out / 'index.html'} ({len(page) // 1024} KiB; OS image {size} bytes, "
+          f"disk {DISK_BLOCKS} blocks, built from {commit()})")
+    return js
+
+
+def commit():
+    c = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
+                       capture_output=True, text=True).stdout.strip() or "unknown"
+    dirty = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "--", "ref", "os", "gpu/model", "web",
+                            "linux"], capture_output=True, text=True).stdout.strip()
+    return c + (" with changes not committed" if dirty else "")
+
+
+def make_page(js, hex_text, disk, ram, title, heading, try_text):
+    """web/index.html with its parts filled in: the model, an image for it
+    to boot (hex words) and a disk, the RAM it boots with, the words."""
     # RAM is zero when the model starts (calloc), so the zero words at the
     # end of the image need not be carried: the model reads what is there.
-    words = (out / "os.hex").read_text().split()
+    words = hex_text.split()
     while words and words[-1] == "00000000":
         words.pop()
     hex_text = "\n".join(words) + "\n"
@@ -75,31 +102,47 @@ def build(out):
         return base64.b64encode(gzip.compress(data, 9, mtime=0)).decode()
 
     page = (ROOT / "web/index.html").read_text()
-    commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
-                            capture_output=True, text=True).stdout.strip() or "unknown"
-    dirty = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "--", "ref", "os", "gpu/model", "web"],
-                           capture_output=True, text=True).stdout.strip()
     parts = {
+        "@TITLE@": title,
+        "@HEADING@": heading,
+        "@TRY@": try_text,
         "/*@TERM_JS@*/": (ROOT / "web/term.js").read_text(),
         "/*@REF_JS@*/": js.read_text(),
         "@OS_HEX_GZ@": blob(hex_text.encode()),
-        "@DISK_GZ@": blob(disk.read_bytes()),
-        "@RAM@": str(RAM),
-        "@COMMIT@": commit + (" with changes not committed" if dirty else ""),
+        "@DISK_GZ@": blob(disk),
+        "@RAM@": str(ram),
+        "@COMMIT@": commit(),
     }
     for key, val in parts.items():
         if page.count(key) != 1:
             sys.exit(f"error: web/index.html must contain {key} exactly once")
         page = page.replace(key, val)
-    (out / "index.html").write_text(page)
-    print(f"web: {out / 'index.html'} ({len(page) // 1024} KiB; OS image {size} bytes, "
-          f"disk {DISK_BLOCKS} blocks, built from {parts['@COMMIT@']})")
+    return page
+
+
+def build_linux(out, js):
+    """ROADMAP W2, first step: DIR/linux.html, the same page and model
+    booting the L1 system (OpenSBI, Linux, BusyBox; scripts/linux_build.py)
+    with the 32 MiB of RAM it is built for. Its disk is empty: Linux here
+    has no driver for it."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import linux_build  # noqa: E402
+    hexf = linux_build.build()
+    page = make_page(js, hexf.read_text(), bytes(1024), linux_build.RAM_BYTES, "Linux on the rv32 reference model",
+                     "Linux on a RISC-V machine, in the browser", LINUX_TRY)
+    (out / "linux.html").write_text(page)
+    print(f"web: {out / 'linux.html'} ({len(page) // 1024} KiB; built from {commit()})")
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(BUILD / "web"))
-    build(Path(ap.parse_args().out).resolve())
+    ap.add_argument("--linux", action="store_true", help="also DIR/linux.html (W2)")
+    a = ap.parse_args()
+    out = Path(a.out).resolve()
+    js = build(out)
+    if a.linux:
+        build_linux(out, js)
 
 
 if __name__ == "__main__":
