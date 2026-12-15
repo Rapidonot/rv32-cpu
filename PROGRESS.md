@@ -85,12 +85,13 @@ on a board.
 8. **Merged**: `claude/dev` fast-forwarded to `bb43dea`.
 9. **Not done, and why:** `make check-long` (two hours; an hour was left
    after the merge). So X14's box is open, and these have not run on the
-   merged tree: the sessions with rcc's programs (`cc-test`, `cc-rtl`;
-   `digits` built by rcc passed its session on the model in the
-   forty-sixth run), the other sessions and pictures on the RTL, Lua,
-   Linux, the netlists, the chip. The README's "25 tools" and "30
-   programs built by rcc" are as they were (there are 31 programs in
-   `/bin` now); the long gate's `cc-test` says whether 31 holds.
+   merged tree: the sessions with rcc's programs on the RTL (`cc-rtl`),
+   the other sessions and pictures on the RTL, Lua, Linux, the netlists,
+   the chip. **`make cc-test` was run by hand on `bb43dea` and passed**
+   (7 min 18 s: rcc's 27 tests, the eight sessions with rcc's builds of
+   the programs, the session `npu` among them, and the fixed point), so
+   the README now says 31 programs built by rcc (`os/bin` has 31). Its
+   "25 tools" is as it was; I did not recount it.
 
 10. **X9's table, its last row** (`make OOO=1 BUILD=build/ooo
    OOO_MP_MEMS="m29l2:-DOOO_MEM_LAT=29,-DOOO_L2=1" ooo-mp-table` on
