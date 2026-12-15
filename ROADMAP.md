@@ -1232,7 +1232,8 @@ what it needs changed there goes in `REQUESTS.md`.
   (`scripts/chip_padring.py`, `asic/layout.tcl` with `PADRING`): on the
   self-test block routed clean, DRC 0 with the connectivity rules and with
   metal fill (`asic/fill.py`), density deck 0, antenna 0 after a round of
-  diodes (`ANT_DIODES`); `chip_drc.py --deck antenna|density`. Not yet:
+  diodes (`ANT_DIODES`) but that layout then has 197 DRC violations (not
+  understood yet); `chip_drc.py --deck antenna|density`. Not yet:
   LVS with pads (`chip_lvs.py --io` extracts, cannot compare yet), the
   second chip in the ring (`chip_layout.py --chip chip3`: routed clean
   once, then stopped before writing anything), fan-out and load, the
