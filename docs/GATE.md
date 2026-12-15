@@ -150,6 +150,23 @@ nothing built and nothing beside it): pieces 1 to 5 took 7,111, 6,159,
 4,952 and 5,354 of processor time); `ooo-l2s` 586 s (452), `ooo-mp` 2,160
 s (1,923).
 
+The fifty-second run's (`scripts/gate.sh --long` on `90e1373`,
+2026-12-15, 13:18:12 to 16:21:27 UTC, a machine with nothing built, and a
+slower one: `os-check` 5,871 s where the fiftieth run's took 5,059), with
+`linux-smp` and `chip-padring-check` new in piece 5: **every target passed,
+in seven parts instead of five.** Piece 5 as it stands would have ended
+after 3 h 20 min, so its list was cut in three while it ran, each part in
+its own worktree of the same commit (`GATE_PIECES=5 GATE_FROM5=<target>`
+with a directory of its own): `os-check` 5,871 s, `web-test` 99,
+`linux-boot` 874, `linux-smp` 2,341, `board-demo` 540 (9,725 together);
+`chip` 550, `chip-layout-selftest` 312, `chip-padring-check` 1,388;
+`cc-test` 601, `cc-rtl` 434, `npu-test` 407, `npu-soc-test` 767. Pieces 1
+to 4 took 10,482, 9,898, 10,221 and 9,312 seconds of wall-clock time
+(7,956, 7,617, 7,643 and 7,079 of processor time), with the two extra
+parts beside them from 15:33. **Piece 5 no longer fits beside the others
+in a run of three hours: it wants cutting in two in the script** (the chip
+targets and what follows them as a sixth piece); not done yet.
+
 ## The quick gate's first run (not complete)
 
 `scripts/gate.sh` on commit `7760769` (forty-fifth run, 18:31:16 UTC;

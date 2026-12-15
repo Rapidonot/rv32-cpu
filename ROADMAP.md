@@ -559,19 +559,24 @@ by **2026-12-20T12:00Z**. The owner wants no half-finished branch, no box left o
 no "not run yet". Fewer things, each whole:
 
 1. **What is left, and nothing else.** Main builder: close X4, X9, X10,
-   then X11. Second builder: X7, L2, W2. The items under "Set aside" below
-   are not to be started. No new items of your own.
+   then X11. Second builder: X7, L2, W2, then W3 and, on a
+   condition, N2 (both added by the owner later the same day; below). The items under "Set aside" below are not to be
+   started. No new items of your own.
 2. **One item at a time.** Finish, gate, merge and tick one before starting
    the next. X11 is begun only once X9 and X10 are merged and ticked, and
    not after 2026-12-17T12:00Z; W2 only once X7 and L2 are closed, and not
-   after 2026-12-18T00:00Z. An item not begun by then goes to "Set aside".
+   after 2026-12-18T00:00Z (it was begun on 2026-12-15, so it is to be
+   finished). An item not begun by then goes to "Set aside". W3's parts
+   have dates of their own.
 3. **X4 is closed now:** check its *Done when* against what is there, run
    what is missing, tick it. What was never begun is named under "Set aside".
 4. **Nothing is ticked that is not true.** If part of an item cannot be
    finished, do not weaken its *Done when*, and do not tick it as a whole:
    split it. The part that works is gated, merged and ticked under its own
    words; the rest goes to "Set aside" with the reason and what was seen.
-5. **From 2026-12-19T00:00Z only finishing:** every injected bug judged and
+5. **From 2026-12-19T00:00Z only finishing** (W3's parts and N2
+   excepted, by the dates they give; this goes over `CLAUDE.md`'s "stop
+   starting new features" for those two only): every injected bug judged and
    every survivor caught or explained; every `claude/wip-*` branch that is
    ahead of `claude/dev` either merged or listed in `docs/STATUS.md` as a
    closed experiment with its result (`wip-ooo-fill8`, `wip-ooo-hold` and
@@ -603,6 +608,90 @@ the commit and the command. For one long simulation of four out-of-order
 cores, Verilator's `--threads 3` was 1.4 times as fast there as one thread
 (2,000,000 cycles in 14.0 s against 19.5 s, the same output); four or more
 threads were slower.
+
+### W3, added by the owner (2026-12-15): second builder, after W2
+
+- [ ] **W3 - The browser demo as a playground.** The pages of S6 and W2 get
+  buttons, so that a visitor sees what the project does without knowing a
+  shell command. Five parts, in this order, each whole by itself: gated,
+  merged into `claude/dev` and named here as done before the next is begun.
+  A button appears on the page only when its part works; none says "soon".
+  1. **The buttons, with what is there already:** one click boots the
+     system and starts the game drawn by the GPU (`lamps -g`), with its
+     keys shown beside the picture; another runs the GPU's and the
+     framebuffer's pictures. A click types the command at the terminal, so
+     that the visitor sees what was run.
+  2. **Compile C with rcc:** `/bin/rcc` and a short example on the page's
+     disk; the button shows the source, compiles it inside the OS and runs
+     the result.
+  3. **Draw a digit:** a small drawing box; the drawing is centred and
+     scaled to the network's 16 x 16 input as its training pictures were,
+     handed to a program in the OS (an option of `os/bin/digits`, or one
+     beside it), read through the system call `npu`, and the answer shown.
+  4. **Linux** from the same page or a link to W2's page, one core.
+  5. **Linux on four cores:** X10's image with `+harts=4`, `nproc` saying 4.
+     It costs about four times the one-core boot's instructions (`/init`
+     starts at about 262 million for all four harts together, against 63
+     million to the one-core prompt): measure the wait, show the boot's
+     progress on the page and say how long it takes. If it is over three
+     minutes in headless Chromium on an idle machine, leave the button out
+     and write down the figure.
+
+  **What the page may say.** It runs the reference model, not the Verilog,
+  and goes on saying so. The model counts instructions, not clock cycles,
+  so no speed-up is shown as if measured live: the engine's 46.5 is quoted
+  as the RTL's measured figure, with that label. The digit network learned
+  from printed fonts (94.95% on held-out drawings, 91.10% on fonts never
+  seen), not from handwriting: the page says that it can be wrong, shows
+  its second guess too, and no accuracy is claimed for mouse drawings.
+
+  *Limits as for all of this track:* the kernel, the Verilog and the
+  reference model's behaviour are not changed; programs in `os/bin`,
+  `web/`, scripts and tests are yours. If a part needs more, it is dropped
+  with the reason. One self-contained page as now, no network, published
+  nowhere: that is the owner's to do.
+  *Done when, for each part:* headless Chromium clicks the button itself
+  (and, for part 3, draws fixed strokes with the mouse), the console equals
+  the command-line model's for the same input, the test is in a gate and
+  has been shown to fail on an injected fault, and `web/README.md` and the
+  README say what is there.
+  *Dates:* no part begun after 2026-12-19T12:00Z; the last merge by
+  2026-12-20T00:00Z. At that time the parts that are done are ticked as
+  W3, named one by one, and the others go to "Set aside" with the reason.
+
+### N2, added by the owner (2026-12-15): second builder, last, on a condition
+
+- [ ] **N2 - A die shot of the neural engine.** Lay out the 8 x 8 engine of
+  N1 (`npu/npu.v`, read only, `N=8`) as a block of its own on GF180, with
+  its memories made small by its parameters (`AW_A`, `AW_W`, `AW_O`; about
+  1 KiB in all, say which sizes: they become flip-flops here), so that the
+  64 multiply-accumulate units are seen as the grid they are.
+  **Begun only if W3 is closed (each part done or set aside) by
+  2026-12-19T06:30Z.** If it is not, N2 is not begun: move it to "Set
+  aside" with that reason.
+  1. **Size first:** synthesize for the PDK's cells as `asic/synth2.ys`
+     does. Over 120,000 cells (the second chip was 97,537): smaller
+     memories, then `N=4`; say which was laid out and why.
+  2. **The grid:** the placer makes a cloud of cells by itself, so each of
+     the 64 units gets a region of its own in an 8 x 8 arrangement, found
+     from the names in the netlist (`pa`, `pb`, `acc`) or from modules kept
+     whole, with the memories and the control beside it. `npu/npu.v` is not
+     edited. If units of their own cannot be had in the time, lay it out in
+     regions for grid, memories and control, and say so.
+  3. **The picture:** `docs/npu-layout.png` from the GDS, as X6's, with the
+     regions' names and their cell counts; the transistor count in
+     `docs/CHIP.md` and the README, as for the other chips.
+  *Done when:* the router ends with 0 violations; the routed netlist gives
+  the engine's right answers on at least one test of `scripts/npu_test.py`'s
+  kind at those memory sizes; the picture and the counts are in. The
+  design-rule check and LVS are run as X6's were, and `docs/CHIP.md` and
+  the picture's caption say what each gave. If one has not finished, the
+  caption says "laid out, not signed off": that is the honest name of the
+  picture, not a reason to leave the box open.
+  *Tools:* the owner's approval of 2026-12-10 for OpenROAD, the GF180MCU
+  process data, KLayout and Netgen is extended to N2 (2026-12-15). Nothing
+  is submitted anywhere.
+  *Dates:* merged by 2026-12-20T00:00Z, or set aside with what was seen.
 
 ### Set aside (owner, 2026-12-15): not started, not owed
 
@@ -1098,7 +1187,7 @@ few runs, its time stated.
   *Fiftieth run (2026-12-15): done.* `make check-long` passed on
   `3f8a909` (the merge `789d57a` and record files; five pieces, 07:17:00
   to 09:15:38 UTC, nothing beside it; `PROGRESS.md`, fiftieth run).
-- [ ] **X10 - Linux on several cores.** L1's Linux with SMP: OpenSBI
+- [x] **X10 - Linux on several cores.** L1's Linux with SMP: OpenSBI
   starting every hart, the timer and the inter-processor interrupts it
   needs, `nproc` saying 4. On the model, on 4 pipelines (in the gate if it
   fits) and on 4 out-of-order cores; the typed session plus a parallel
@@ -1127,6 +1216,10 @@ few runs, its time stated.
   (`mp_soc_msip_hart0`) fails the test on four pipelines. Figures in
   the README and `docs/LINUX.md`, "Several harts". **Box open until
   `make check-long` passes with `linux-smp` in it.**
+  *Fifty-second run (2026-12-15): done.* `make check-long` passed on
+  `90e1373` with `linux-smp` in it (2,341 s there: the model and four
+  pipelines, the same figures), the gate's fifth piece run as three
+  parts on that commit (`PROGRESS.md`, fifty-second run; `docs/GATE.md`).
 - [ ] **X11 - Performance and efficiency cores.** One SoC with 2
   out-of-order cores and 2 or 4 pipelines, coherent, as Apple's P- and
   E-cores: the OS (and Linux, as far as it goes) knows which is which, and
@@ -1136,6 +1229,34 @@ few runs, its time stated.
   count, if the LUT mapping still fails) as the cost.
   *Done when:* its tests pass against the model and the figures are in
   the README.
+  *Begun 2026-12-15 (fifty-second run), on `claude/wip-pe`, not gated,
+  not merged:* the SoC with both kinds of core (`MP_BIG`), a register
+  that says which harts are fast, the kernel's scheduler for two kinds
+  and a mixed workload; on the model the busy processes' turns are on
+  fast cores 92 to 99% of the time, and 8 of 8 injected bugs in the
+  scheduler are caught. On the RTL: lint only. No figures yet.
+  *Then, shown plainly (owner, 2026-12-15): a small last step of X11, not
+  an item of its own.* Begun only once X11 is merged and ticked by its
+  *Done when* above, which this does not change. One command in the OS
+  (`pe` made a program of `os/bin`, or a live view beside `ps`; whichever
+  is less) that anyone can run and understand:
+  - a line for each core, named fast (P) or small (E), with what runs on it
+    now, drawn again a few times a second while the mixed workload runs, so
+    that the busy processes are seen on the P-cores and the waiting ones on
+    the E-cores; at the end each process's share of turns on each kind,
+    from the counts the kernel already keeps (`procinfo`);
+  - a before and after: the same workload on the same cores with the
+    scheduler blind to the kinds (as it was before X11) and then aware of
+    them, both times and the ratio. The figures are the RTL's, in clock
+    cycles or ticks, and stand in the README beside X11's against all small
+    and all large. The model has no speed: run there, the command shows
+    where processes run and says that it measures no time. Whatever the
+    ratio is, it is the one given; the workload is not tuned for it.
+  A typed session with it on the model in the gate, shown to fail with one
+  of the `pe_` bugs; a picture or short text capture of it in `docs/MP.md`.
+  Not begun after 2026-12-19T00:00Z; merged by 2026-12-19T18:00Z, or a
+  plain line here says that it was not done and why. X11 stays ticked
+  either way.
 - [x] **X14 - The neural engine joined.** When the backup builder's N1
   leaves its request in `REQUESTS.md`, before the next of these: the
   engine on the SoC's bus, the reference model's device, an OS driver
@@ -1421,12 +1542,30 @@ what it needs changed there goes in `REQUESTS.md`.
   (towers stays at 4.06 times), 64-bit locals in registers; the
   self-compile test inside the OS now takes 3.42 of its 4 billion
   instructions (1.22 before).
-- [ ] **L2 - More Linux.** Networking through a simulated device the
+- [x] **L2 - More Linux.** Networking through a simulated device the
   reference model and the testbench both provide (only if it needs no
   change to `soc/` or the reference model's behaviour, otherwise a request),
   or else over the UART (SLIP); more programs under Linux (for example Lua,
   a small web server answering a request from the host); boot time measured
   and the biggest costs named.
+  *Done 2026-12-15 (backup run, Opus, nineteenth):* networking over the
+  UART as six-bit SLIP on the console's line (the SoC has one UART and
+  Linux reaches it only through SBI; IPv4 and SLIP in the one-hart
+  kernel, `slattach`, `ifconfig`, `nc` in BusyBox): the host's UDP
+  datagram, typed as a frame by `scripts/linux_slip.py`, is answered by a
+  Lua program under `nc`, and the reply's frame is decoded and its IPv4
+  and UDP checksums checked; Lua 5.4.7 under Linux (tables, coroutines,
+  a script reading a file); both in `make linux-boot`'s session on the
+  model (101,230,131 instructions) and the RTL (267,094,191 cycles), in
+  check-long. Boot time measured and its biggest costs named
+  (`make linux-boottime`, docs/LINUX.md "Boot time": 62.8 million
+  instructions to the first prompt, 54% in `pty_init`'s 512 legacy ptys,
+  24% BLAKE2s, 14% of the kernel's phase in OpenSBI emulating `rdtime`).
+  Not done: a web server or any TCP (a TCP handshake needs a live host
+  beside the simulation; fixed input can carry a datagram and its answer,
+  docs/LINUX.md "Networking"); the pipeline's RTL now types at the
+  board's rate (`+uart_pause=2300`; at the testbench's faster rate a
+  byte was lost once Lua was in the image).
 - [ ] **W2 - Linux in the browser.** Add to the browser demo (S6) a second
   page, or a switch on the first, that boots the L1 Linux image (OpenSBI,
   Linux, BusyBox) on the reference model compiled to WebAssembly, with a

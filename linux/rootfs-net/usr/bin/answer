@@ -1,0 +1,17 @@
+#!/usr/bin/lua
+-- Run by nc for the datagram to port 7 (/usr/bin/slip-answer), with the
+-- socket as its standard input and output. In Lua, not the shell: the
+-- shell's read takes one byte at a time, and a datagram read in part is
+-- lost in whole; Lua's buffered input takes it in one read, and its output,
+-- written at the end, leaves as one datagram.
+local line = io.read("l")
+local function first(path)
+  local f = assert(io.open(path))
+  local s = f:read("l")
+  f:close()
+  return s
+end
+local sum = 0
+for i = 1, 100 do sum = sum + i * i end
+io.write(string.format("rv32 Linux %s on %s answers: %s; the squares to 100 add up to %d\n",
+  first("/proc/sys/kernel/osrelease"), first("/proc/sys/kernel/hostname"), line, sum))

@@ -493,6 +493,13 @@ OS_MAX_CYCLES ?= 400000000
 # a disk that the model and the testbench provide (-GDISK=1 is not needed:
 # tb_soc always has one, empty without +disk). On the RTL with fewer cuts.
 OS_FS_RTL_CUTS ?= 12
+# Where Linux's boot time goes (ROADMAP L2, scripts/linux_boottime.py): the
+# model's trace read through a pipe, the instructions to the first prompt by
+# phase, function, console line and kernel initcall; checked (--check) that
+# the phases are found and add up. Not in the gate (about 3 minutes).
+linux-boottime:
+	python3 scripts/linux_boottime.py --check
+
 # Linux (ROADMAP L1, linux/, docs/LINUX.md): OpenSBI 1.5.1, Linux 6.12,
 # musl 1.2.5 and BusyBox 1.36.1 fetched at fixed commits into
 # build/linux/src (the first run needs the network) and built with LLVM
