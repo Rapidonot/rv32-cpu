@@ -131,7 +131,13 @@ ooo-lat3 devstores     53078   # measured 52038 (the bus takes one request at a 
 # window costs `memcpy` 3.0% here (9,389), gains 0.9 to 1.7% on the
 # SoC's memory and after four cycles, costs 0.2% behind the second
 # level, and so survived every other budget (the runner, in that run).
+# `vvadd` joined it in the fifty-first run for the injected bug
+# ld2_shown_twice (an access waiting at the memory port shown to the
+# prefetcher again), the survivor of the twenty-eighth and fiftieth
+# runs: it costs `vvadd` 2.3% here (1,100), 0.1% after four cycles,
+# 0.7% behind the second level and nothing on the SoC's memory.
 ooo-lat9 memcpy          9296   # measured 9114 with the larger window and a store's one word fetched (thirty-second run)
+ooo-lat9 vvadd           1096   # measured 1075 (fifty-first run); ld2_shown_twice takes 1100
 
 # The out-of-order core behind its second-level cache (OOO_L2=1), memory
 # answering after thirty cycles (OOO_MEM_LAT=29); twenty-fourth run.

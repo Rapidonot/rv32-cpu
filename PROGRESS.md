@@ -3,6 +3,26 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-15 - backup builder (Opus), merge: X7a's corrected words on the fan-out, from `claude/wip-opus` at `9df9d96`
+
+- **What came in:** X7a's words (ROADMAP.md, README's chip row,
+  docs/CHIP.md) no longer say "fan-out 0": OpenSTA lists one pin of the
+  padded block, `padbuf_rst`, with 11 loads, 9 cells and 2 antenna
+  diodes; they now say "no net over 10 logic loads", which
+  `make chip-padring-check` checks with `scripts/chip_fanout.py` (it now
+  reads a blank slack; shown to fail with its limit set to 5).
+  `asic/layout.tcl`: an antenna diode for a pad's control pin goes to the
+  nearest point of the rows. docs/OPUS-LOG.md, eighteenth run.
+- **Gate:** the quick gate (`scripts/gate.sh`, four pieces) **passed on
+  `9df9d96`** (11:47:30 to 12:30:46 UTC; 0 in each `.rc`), which
+  contains `claude/dev` at b798bd7; `claude/dev` has since gained the X10
+  merge (abe6e5e) and two ROADMAP commits, which touch none of these
+  files; the merge had no conflicts. Not run on this commit:
+  check-long, so `chip-padring-check` and `chip-layout-selftest` (the
+  only targets that run `layout.tcl` and `chip_fanout.py`) have not run
+  on it; the next check-long runs them.
+- OPUSLOCK left out of `claude/dev`.
+
 ## 2026-12-15 - backup builder (Opus), merge: X7a (the pad ring, signed off on a block) from `claude/wip-opus` at `eeb70b1`
 
 - **What came in:** roadmap X7 split under the owner's rule 4: **X7a

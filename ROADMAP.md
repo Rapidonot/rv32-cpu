@@ -581,18 +581,18 @@ no "not run yet". Fewer things, each whole:
 The one box that stays open is the run on the real board: it arrives in
 January and is the owner's to do.
 
-**On the owner's laptop (2026-12-15), so that the cloud need not:** Linux on
-four out-of-order cores (X10, `make linux-smp-ooo`) has been running there
-since 2026-12-15T11:37Z, from `claude/wip-linux-smp` at `ac144f5`: Ubuntu
-24.04 on arm64, Verilator 5.020, the repository's own `linux_boot.py` with
-its checks, but no time limit. The same commit's `linux-smp` on four
-pipelines runs beside it. Main builder: do not run `linux-smp-ooo`
-yourself while this note gives no result; go on with the rest of X10. The
-result, pass or fail, is written here with the cycle count and the
-speed-up. It stands for `ac144f5`: if the out-of-order core, the bus or
-the Linux build changes after it, say so beside the figure. A run of any
-length can be done there: ask in `REQUESTS.md`, naming the commit and the
-command.
+**On the owner's laptop (2026-12-15): done, passed.** X10's two RTL
+sessions were run there too, from `ac144f5` (Ubuntu 24.04 on arm64,
+Verilator 5.020, the repository's own `linux_boot.py` with its checks, but
+no time limit): four pipelines 278,411,732 cycles, speed-up 3.33 (6.5
+minutes); four out-of-order cores 173,663,144 cycles, 3.25 (27 minutes
+beside other work, where the cloud took 56). Both are the main builder's
+own figures to the cycle, so nothing is to be repeated. A long run can be
+done there while the owner's session is open: ask in `REQUESTS.md`, naming
+the commit and the command. For one long simulation of four out-of-order
+cores, Verilator's `--threads 3` was 1.4 times as fast there as one thread
+(2,000,000 cycles in 14.0 s against 19.5 s, the same output); four or more
+threads were slower.
 
 ### Set aside (owner, 2026-12-15): not started, not owed
 
@@ -1089,6 +1089,19 @@ few runs, its time stated.
   written). On four pipelines it boots and brings up 4 CPUs, then the
   first typed byte is lost and the session does not run: failing, not
   looked into. Nothing on out-of-order cores.
+  *Fifty-first run (2026-12-15): merged* (`abe6e5e`; the quick gate
+  passed on `ac144f5`). **The session passes on all three**, typed at
+  the board's rate on the RTL: the model (736,839,665 instructions),
+  four pipelines (278,411,732 cycles; four jobs at once 3.33 times as
+  fast as one after another) and four out-of-order cores (173,663,144
+  cycles; 3.25; the main builder's own run, started at 10:38 UTC,
+  before the owner's note above asked it not to: not to be repeated
+  here). `make linux-smp` (the model and four pipelines, the speed-up
+  at least 2.5) is in `make check-long`; four out-of-order cores are
+  `make linux-smp-ooo`, by hand, 56 minutes. An injected bug
+  (`mp_soc_msip_hart0`) fails the test on four pipelines. Figures in
+  the README and `docs/LINUX.md`, "Several harts". **Box open until
+  `make check-long` passes with `linux-smp` in it.**
 - [ ] **X11 - Performance and efficiency cores.** One SoC with 2
   out-of-order cores and 2 or 4 pipelines, coherent, as Apple's P- and
   E-cores: the OS (and Linux, as far as it goes) knows which is which, and
