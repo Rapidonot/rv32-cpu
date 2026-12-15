@@ -132,6 +132,10 @@ OOO_RTL  := $(wildcard $(OOO_DIR)/*.v) $(OOO_CSR) $(filter-out $(RTL_DIR)/rv32_c
 ifeq ($(OOO),1)
 RTL      := $(OOO_RTL)
 endif
+# The pipeline under another module name, for a SoC with both cores
+# (scripts/pe_gen.py; the rules are with sim-pe-soc, below).
+PE_GEN   := $(BUILD)/pe_gen
+PE_RTL   := $(PE_GEN)/rv32_ecore.v $(PE_GEN)/rv32_ecsr.v
 SOC_DIR  ?= soc
 SOC      := $(wildcard $(SOC_DIR)/*.v)
 # The GPU (docs/GPU.md) is in the simulated SoC only: tb/tb_soc.v's builds
@@ -166,7 +170,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot linux-smp linux-smp-ooo ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-par ooo-mp-table ooo-l2s q-ooo-l2s ooo-mp-table-l2s ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean chip-padring-check
+.PHONY: npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot linux-smp linux-smp-ooo ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-par ooo-mp-table ooo-l2s q-ooo-l2s ooo-mp-table-l2s ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp q-pe sim-pe-soc sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean chip-padring-check
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -363,7 +367,7 @@ q-ooo-mp-run: ref sim-soc
 	BUILD=$(BUILD)/mp_lat3 python3 scripts/run_mp.py --sim verilator --harts 2 --random-only --random 0:20 --ooo
 	$(MAKE) --no-print-directory q-ooo-l2s
 
-lint: $(OOO_CSR)
+lint: $(OOO_CSR) $(PE_GEN)/rv32_ecore.v
 	verilator --lint-only -Wall --top-module rv32_core $(RTL)
 	verilator --lint-only -Wall -GRVC=0 --top-module rv32_core $(RTL)
 	verilator --lint-only -Wall -GBPRED=0 --top-module rv32_core $(RTL)
@@ -394,6 +398,11 @@ lint: $(OOO_CSR)
 	verilator --lint-only -Wall -DSOC_MP=2 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_OOO_RTL) $(SOC)
 	verilator --lint-only -Wall -DSOC_MP=2 -DOOO_MEM_LAT=9 -DOOO_L2S=4 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_OOO_RTL) $(SOC)
 	verilator --lint-only -Wall -DSOC_MP=4 -DOOO_MEM_LAT=29 -DOOO_L2S=13 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_OOO_RTL) $(SOC)
+	@# Out-of-order cores and pipelines in one SoC (docs/MP.md, "Fast cores
+	@# and small cores").
+	verilator --lint-only -Wall -DSOC_MP=2 -DMP_BIG=1 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_OOO_RTL) $(PE_RTL) $(SOC)
+	verilator --lint-only -Wall -DSOC_MP=4 -DMP_BIG=2 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_OOO_RTL) $(PE_RTL) $(SOC)
+	verilator --lint-only -Wall -DSOC_MP=4 -DMP_BIG=4 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_OOO_RTL) $(PE_RTL) $(SOC)
 	@# The SoC, with the core in its default configuration. (The core is
 	@# not lint-clean yet with PMP_ENTRIES=0 or MUL_FAST=0: unused signals.)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module rv32_soc $(RTL) $(SOC)
@@ -812,8 +821,6 @@ $(BUILD)/mp/soc%_iverilog/tb.vvp: $(MPSOC_SRC) tb/tb_soc_iverilog.v
 # to k-1 are out-of-order cores and the rest pipelines, whatever OOO is.
 # The pipeline is read under another module name, which the build gives a
 # copy of it (scripts/pe_gen.py).
-PE_GEN := $(BUILD)/pe_gen
-PE_RTL := $(PE_GEN)/rv32_ecore.v $(PE_GEN)/rv32_ecsr.v
 $(PE_GEN)/rv32_ecore.v: $(RTL_DIR)/rv32_core.v $(RTL_DIR)/rv32_csr.v scripts/pe_gen.py
 	python3 scripts/pe_gen.py $(RTL_DIR)/rv32_core.v $(RTL_DIR)/rv32_csr.v $(PE_GEN)
 $(PE_GEN)/rv32_ecsr.v: $(PE_GEN)/rv32_ecore.v
@@ -825,6 +832,17 @@ $(BUILD)/pe/soc%/Vtb_soc: $(PESOC_SRC) tb/sim_soc.cpp
 	verilator --cc --exe -O2 -Wall -Wno-fatal -DTB_OOO -DSOC_GPU -DSOC_NPU -DSOC_MP=$(firstword $(subst b, ,$*)) -DMP_BIG=$(lastword $(subst b, ,$*)) --top-module tb_soc $(VEXTRA) -Mdir $(BUILD)/pe/soc$* -o Vtb_soc \
 		$(PESOC_SRC) $(abspath tb/sim_soc.cpp) > $(BUILD)/pe/soc$*/verilate.log 2>&1 || (cat $(BUILD)/pe/soc$*/verilate.log; exit 1)
 	$(MAKE) -s -C $(BUILD)/pe/soc$* -f Vtb_soc.mk -j $(NPROC) > $(BUILD)/pe/soc$*/compile.log 2>&1 || (cat $(BUILD)/pe/soc$*/compile.log; exit 1)
+# The model's part of it, for the quick gate: the kernel's tests on a
+# machine of two fast cores and two small, and the mixed workload on 2 + 2
+# and 2 + 4 under four orders of the harts, the busy processes' turns on
+# fast cores and the waiters' on small ones (scripts/os_pe.py; PE_REF is
+# also what scripts/os_mutants.py judges the pe_ bugs by).
+PE_REF := --machines 4b2,6b2 --interleave 0,1,2,3 --min-share 0.85 --min-waiters 0.85
+q-pe: ref
+	OS_HARTS=4 OS_BIG=2 python3 scripts/run_os.py --on ref
+	OS_HARTS=4 OS_BIG=2 OS_INTERLEAVE=1 python3 scripts/run_os.py --on ref
+	OS_HARTS=4 OS_BIG=2 python3 scripts/run_os.py --on ref --init smoke
+	python3 scripts/os_pe.py --on ref $(PE_REF)
 # sw/mpsoc on it with 2 and 4 cores, on the one-core SoC and on the model
 # under ten interleavings; with 2 cores on Icarus Verilog too.
 mp-soc: sim-soc sim-mp-soc sim-mp-soc-iverilog ref
