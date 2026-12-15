@@ -142,6 +142,14 @@ seconds of wall-clock time (6,070, 5,997, 5,998, 5,831 and 6,261 of
 processor time). `ooo-l2s` (the second level the cores share) joined
 piece 3 after that gate and is not in these times.
 
+With it, and with the bound on the speed-up of several out-of-order cores
+in `ooo-mp` (`scripts/gate.sh --long` on `3f8a909`, fiftieth run,
+2026-12-15, 07:17:00 to 09:15:38 UTC, 1 h 58 min 38 s, a machine with
+nothing built and nothing beside it): pieces 1 to 5 took 7,111, 6,159,
+7,065, 6,176 and 7,083 seconds of wall-clock time (5,731, 5,123, 5,583,
+4,952 and 5,354 of processor time); `ooo-l2s` 586 s (452), `ooo-mp` 2,160
+s (1,923).
+
 ## The quick gate's first run (not complete)
 
 `scripts/gate.sh` on commit `7760769` (forty-fifth run, 18:31:16 UTC;
