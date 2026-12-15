@@ -180,7 +180,7 @@ $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 # about two hours as five pieces side by side (scripts/gate.sh --long). It
 # runs on claude/dev at least once a day and before a milestone's box is
 # ticked.
-CHECK_LONG := lint mutants-apply mp ooo isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test linux-boot linux-smp board-demo chip chip-layout-selftest chip-padring-check cc-test cc-rtl npu-test npu-soc-test
+CHECK_LONG := lint mutants-apply mp ooo isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test pe os-check web-test linux-boot linux-smp board-demo chip chip-layout-selftest chip-padring-check cc-test cc-rtl npu-test npu-soc-test
 check-long: $(CHECK_LONG)
 	@echo "CHECK-LONG PASSED"
 
@@ -193,7 +193,7 @@ check-long: $(CHECK_LONG)
 # the quick gate where it runs a share (check-long: SEEDS, PSEEDS).
 QSEEDS  ?= 0:40
 QPSEEDS ?= 0:30
-CHECK_QUICK := lint mutants-apply isa-ref mp-ref q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-builds q-ooo-soc q-ooo-mp npu-test q-npu-soc
+CHECK_QUICK := lint mutants-apply isa-ref mp-ref q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-builds q-ooo-soc q-ooo-mp npu-test q-npu-soc q-pe
 check: $(CHECK_QUICK)
 	@echo "CHECK PASSED"
 
@@ -839,17 +839,33 @@ $(BUILD)/pe/soc%/Vtb_soc: $(PESOC_SRC) tb/sim_soc.cpp
 	verilator --cc --exe -O2 -Wall -Wno-fatal -DTB_OOO -DSOC_GPU -DSOC_NPU -DSOC_MP=$(firstword $(subst b, ,$*)) -DMP_BIG=$(lastword $(subst b, ,$*)) --top-module tb_soc $(VEXTRA) -Mdir $(BUILD)/pe/soc$* -o Vtb_soc \
 		$(PESOC_SRC) $(abspath tb/sim_soc.cpp) > $(BUILD)/pe/soc$*/verilate.log 2>&1 || (cat $(BUILD)/pe/soc$*/verilate.log; exit 1)
 	$(MAKE) -s -C $(BUILD)/pe/soc$* -f Vtb_soc.mk -j $(NPROC) > $(BUILD)/pe/soc$*/compile.log 2>&1 || (cat $(BUILD)/pe/soc$*/compile.log; exit 1)
-# The model's part of it, for the quick gate: the kernel's tests on a
-# machine of two fast cores and two small, and the mixed workload on 2 + 2
-# and 2 + 4 under four orders of the harts, the busy processes' turns on
-# fast cores and the waiters' on small ones (scripts/os_pe.py; PE_REF is
-# also what scripts/os_mutants.py judges the pe_ bugs by).
+# The model's part of it and the short part on the RTL, for the quick
+# gate: the kernel's tests on a machine of two fast cores and two small,
+# and the mixed workload on 2 + 2 and 2 + 4 under four orders of the
+# harts, the busy processes' turns on fast cores and the waiters' on small
+# ones (scripts/os_pe.py; PE_REF is also what scripts/os_mutants.py judges
+# the pe_ bugs by); then pe-soc, below. Left to check-long (`make pe`):
+# the operating system on the RTL of such a machine.
 PE_REF := --machines 4b2,6b2 --interleave 0,1,2,3 --min-share 0.85 --min-waiters 0.85
 q-pe: ref
 	OS_HARTS=4 OS_BIG=2 python3 scripts/run_os.py --on ref
 	OS_HARTS=4 OS_BIG=2 OS_INTERLEAVE=1 python3 scripts/run_os.py --on ref
 	OS_HARTS=4 OS_BIG=2 python3 scripts/run_os.py --on ref --init smoke
 	python3 scripts/os_pe.py --on ref $(PE_REF)
+	$(MAKE) --no-print-directory pe-soc
+# The whole of it (check-long): the above, then the operating system on
+# the RTL: the kernel's tests and the short session on two out-of-order
+# cores and two pipelines, and the mixed workload on four pipelines, on two
+# and two, and on four out-of-order cores, with the shares as on the model
+# and the mixed machine at most PE_MAX_MIXED times as long as four fast
+# cores (1.05 when this was written: 40 ticks against 38; four small: 60).
+PE_MAX_MIXED ?= 1.2
+pe: q-pe
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" MPSOC_N=4 sim-mp-soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" PE_SOCS="4b2 4b4" sim-pe-soc
+	OS_HARTS=4 OS_BIG=2 python3 scripts/run_os.py --on verilator --max-cycles $(OS_MAX_CYCLES)
+	OS_HARTS=4 OS_BIG=2 python3 scripts/run_os.py --on verilator --init smoke
+	python3 scripts/os_pe.py --on verilator --machines 4,4b2,4b4 --min-share 0.85 --min-waiters 0.85 --max-mixed $(PE_MAX_MIXED)
 # The hardware's part: sw/pesoc and sw/mpsoc on the SoC of two out-of-order
 # cores and two pipelines and on the model (scripts/run_pe_soc.py): the
 # harts the register calls fast must do the same work in less time than
