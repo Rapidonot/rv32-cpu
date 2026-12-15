@@ -3,6 +3,133 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-14 - forty-seventh scheduled run: **X14 (the neural engine joined) merged** (`bb43dea`; the quick gate passed on it, four pieces, 29 min 58 s, and again on `c25fdec`); its injected bugs run and the tests made to catch the ones that passed: **16 of 16 in the SoC on each core, 15 of 15 in the driver**; the January kit rebuilt, every file as it was; X9's table over the memories whole, in the README; **`make check-long` not run (X14's box stays open)**
+
+**State:** X14 is on `claude/dev`, box open. `REQUESTS.md` empty. The long
+gate last passed on `69c2c1f` (2026-12-14, before X14). `claude/dev` is
+`c25fdec` plus this run's last changes to the four record files. Nothing has been
+on a board.
+
+1. **Gate on arrival skipped** (CLAUDE.md's exception; gated commit
+   `afeec40`, the quick gate of the forty-sixth run): `git diff --stat
+   afeec40 HEAD` gave `PROGRESS.md | 82`, `README.md | 7`, `ROADMAP.md |
+   13`, `RUNLOCK | 2`, no other file. `scripts/setup.sh`: the machine was
+   new (verilator, iverilog and the compiler installed by apt), "all tools
+   present".
+2. **The driver's injected bugs** (`scripts/os_mutants.py --only npu_`, on
+   the model). First run: **13 of 16 caught**, 1 did not compile, 2
+   survived.
+   - `npu_laddr_not_advanced` left a variable unused, which the build
+     refuses; the mutant is written so that it compiles. Caught.
+   - `npu_stops_at_nothing` (a list goes on after a command that failed)
+     survived: the kernel test's failing command was the list's last. The
+     test now has a third command after it, a load over two words of A,
+     and reads those words back: unchanged. Caught.
+   - `npu_o_elements_as_bytes` survived and **cannot be caught with this
+     engine**: the step it changes matters only from a copy's second page
+     (1024 words) on, O has 512 elements and its indices wrap, so both
+     steps reach the same element. Taken off the list; the reason is
+     written in `tests/os_mutants.txt` where it stood. The driver's line
+     is unchanged.
+   - Second run: **15 of 15 caught**.
+3. **The SoC's injected bugs** (`scripts/run_mutants.py --match
+   ^socnpu_`). First run on the pipeline: **12 of 16 caught, 4 survived**;
+   `sw/nputest` got a case for each:
+   - `socnpu_grant_with_gpu`: the test's GPU list began by filling the
+     screen, which outlasts the engine's copy and reads no memory, so the
+     GPU never read RAM while the engine used it. A second list that only
+     copies the picture now runs beside the engine's store.
+   - `socnpu_writes_wrap`: after a store to an address outside RAM the
+     word of RAM with the same low bits is read back through the engine
+     (the processor's own read could be its cache's).
+   - `socnpu_reads_shown_too`: a reservation must survive the engine's
+     read of the word.
+   - `socnpu_reads_start`: the registers are read twice, and the cycle
+     counter must not be cleared by a read.
+   - Then **16 of 16 on the pipeline, 16 of 16 on the out-of-order core**
+     (`--ooo`; the runner now adds these bugs to that core's list: 277
+     apply there, 407 in `tests/mutants.txt`).
+   - The judge is `make q-npu-soc`: `npu-soc-test` without its last
+     command, the demo on Icarus Verilog. With it one bug that passes
+     costs ten minutes on the pipeline; the first attempt with the whole
+     target was stopped after 20 minutes with one result.
+4. **On the out-of-order core's RTL** (Verilator): the kernel's 22 tests
+   (19,518,512 cycles), the short session, the session `npu` (2,968,062
+   cycles); `nputest` on both simulators (229,849 cycles; the pipeline
+   437,253; the model 247,566 instructions), the demo on Verilator (27.37
+   times the processor; the pipeline 79.25).
+   **Whole `make npu-soc-test` after the merge, on `bb43dea`:** on the
+   pipeline passed in 12 min 48 s (the demo on Icarus Verilog: outputs
+   equal, 79.25 as on Verilator). On the out-of-order core passed in 37 min 3 s
+   (the demo on Icarus Verilog: outputs equal, 27.37 as on Verilator;
+   about half an hour of it is that one command).
+5. **`make january`** on `1d17fbb` (32 minutes; a first attempt was
+   stopped by this session's limit on a background command, 30 minutes,
+   and so was the first whole `npu-soc-test` on the out-of-order core):
+   passed; the nine bitstreams and seven programs have the checksums
+   they had, only the manifests' commit changed.
+6. **The gates' lists**: `q-npu-soc` in `make check` (piece 1) and in
+   `q-ooo-soc` (piece 3); `npu-soc-test` in `make check-long` (piece 5)
+   and in `ooo` (piece 3). `REQUESTS.md` 4 removed and `docs/GATE.md`
+   given the forty-sixth run's quick-gate times before the gate, so that
+   the gated commit has them.
+7. **The quick gate** (`scripts/gate.sh` on `bb43dea`, 23:24:00 to
+   23:53:58 UTC, nothing beside it): **GATE PASSED (quick: 4 pieces)**;
+   pieces ended after 28 min 50 s, 23 min 58 s, 29 min 58 s and 14 min
+   16 s. Wall seconds: `lint` 22, `q-core` 242, `q-smode` 322, `q-soc`
+   209, `q-board` 158, `q-formal` 305, `q-gpu` 143, `npu-test` 251,
+   `q-npu-soc` 56; `q-os` 642, `q-web` 85, `q-cc` 349, `q-mp` 358; `q-ooo`
+   756, `q-ooo-builds` 473, `q-ooo-soc` 566; `q-ooo-smode` 98, `q-ooo-mp`
+   753. **Not a time from nothing:** the machine restarted at 23:23, four
+   minutes into the gate's first start (cause unknown; the session's
+   worker was restarted with it; nothing unpushed was lost), and the
+   second start found the first's build directories in the worktrees, so
+   some simulators were not built again. The checks themselves all ran.
+8. **Merged**: `claude/dev` fast-forwarded to `bb43dea`.
+9. **Not done, and why:** `make check-long` (two hours; an hour was left
+   after the merge). So X14's box is open, and these have not run on the
+   merged tree: the sessions with rcc's programs on the RTL (`cc-rtl`),
+   the other sessions and pictures on the RTL, Lua, Linux, the netlists,
+   the chip. **`make cc-test` was run by hand on `bb43dea` and passed**
+   (7 min 18 s: rcc's 27 tests, the eight sessions with rcc's builds of
+   the programs, the session `npu` among them, and the fixed point), so
+   the README now says 31 programs built by rcc (`os/bin` has 31). Its
+   "25 tools" is as it was; I did not recount it.
+
+10. **X9's table, its last row** (`make OOO=1 BUILD=build/ooo
+   OOO_MP_MEMS="m29l2:-DOOO_MEM_LAT=29,-DOOO_L2=1" ooo-mp-table` on
+   `bb43dea`, 14 min 38 s beside two Icarus Verilog runs; Verilator's
+   cycle counts do not depend on that): memory after 30 cycles behind a
+   second level per core: one core 148 ticks of compute and 69 of
+   memory (29,989,640 cycles the whole run), two 75 and 41 (1.97, 1.68;
+   19,780,037), four 38 and 33 (3.89, 2.09; 15,377,460). `par`'s count
+   of prompt wake-ups, printed and not judged there: 0, 26 and 27 of 40
+   (`docs/OOO.md` says why it is the test's measure). The whole table is
+   in the README now. **The other rows are the forty-third run's, on an
+   earlier commit** (the kernel was a page smaller; the memory part
+   moves with which pages the processes get), and the README says so.
+`docs/OOO.md`'s table has the row too, with the same caution
+   (`c25fdec`, item 11).
+11. **A second quick gate, for that change to `docs/OOO.md`**
+   (`scripts/gate.sh` on `c25fdec`, 00:31:59 to 00:58:33 UTC, nothing
+   beside it): **GATE PASSED (quick: 4 pieces)** in 26 min 34 s (pieces
+   after 26 min 34 s, 23 min 32 s, 25 min 12 s, 9 min 37 s; again on
+   build directories already there). `claude/dev` fast-forwarded to
+   `c25fdec`.
+
+### Next
+
+1. Gate on arrival: `git diff --stat c25fdec HEAD` must show only the
+   four files (then skip).
+2. **`make check-long`** (`scripts/gate.sh --long`) on `claude/dev`,
+   first thing, nothing beside it: due 2026-12-15, and X14's box waits
+   for it. The out-of-order core's `npu-soc-test` adds more than half an
+   hour to piece 3 (the demo on Icarus Verilog). Then tick X14.
+3. Then X9's rest (the second level shared against per core; a bound
+   in a check) and X10 (`claude/wip-linux-smp`).
+4. `claude/wip-npu-soc` is merged whole; nothing is left on it.
+
+
 ## 2026-12-14 - forty-sixth scheduled run: **the gate's split is merged** (`afeec40`: `make check` is the quick gate, passed whole in 22 min 46 s with nothing beside it, two injected bugs caught; `make check-long` is every check); **the long gate passed on `claude/dev` as the gate on arrival** (`69c2c1f`, five pieces, 2 h 01 min); **X14 (the neural engine joined) written on `claude/wip-npu-soc`**: passes on the reference model and on the pipeline's RTL on both simulators, on the out-of-order core in Verilator so far; **its injected bugs are not run, the kit not rebuilt: not merged**
 
 **State:** as the forty-fifth run's entry, plus: the gate split merged; N1

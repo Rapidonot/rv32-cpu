@@ -9,6 +9,8 @@
 //   0x1002_0000  size of the disk in bytes, read only (0: there is none)
 //   0x2000_0000  framebuffer, one pixel per word, only with VIDEO = 1
 //   0x2002_0000  video registers and palette                    soc_video.v
+//   0x2005_0000  the neural engine's registers, only if compiled with
+//                SOC_NPU defined                             npu/npu.v
 //   0x2004_0000  the GPU's registers, only if compiled with SOC_GPU
 //                defined (and VIDEO = 1)                     gpu/rtl/gpu.v
 //   0x3000_0000  the disk's contents, only with DISK = 1: a memory outside
@@ -30,6 +32,14 @@
 // place and route cannot come out differently because of it.
 //
 // Several cores (docs/MP.md) are a macro in the same way: compiled with
+// The neural engine (docs/NPU.md; its registers at 0x2005_0000, 16 words)
+// is a macro too, SOC_NPU, for the same reason: everything about it is
+// between `ifdef SOC_NPU and `endif. It reads and writes RAM through the
+// data port in cycles the processor leaves free (after the GPU, if both
+// ask); the processor never waits for it. A word it writes is shown to
+// the processor as another core's write is (mp_snoop_*), so that a
+// reservation on it ends and the out-of-order core's caches drop it.
+//
 // SOC_MP defined as a number of two or more, that many pipelines
 // (rtl_mp/mp_cores.v) stand where the one core does, sharing the data bus
 // below through rtl_mp/mp_bus.v; the RAM has an instruction port for each
@@ -151,6 +161,12 @@ module rv32_soc #(
     wire        gpu_busy;           // the GPU is drawing
     wire        d_stall;            // the processor's request waits for it
 `endif
+`ifdef SOC_NPU
+    wire        n_wr;               // the neural engine writes a word of RAM
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [31:0] n_addr;             // word-aligned: bits 1:0 are not used
+    /* verilator lint_on UNUSEDSIGNAL */
+`endif
 
     reg         ibus_rsp_valid, dbus_rsp_valid;
     reg         i_err_q;
@@ -197,6 +213,11 @@ module rv32_soc #(
         .dbus_rsp_valid (dbus_rsp_valid),
         .dbus_rsp_err   (dbus_rsp_err),
         .dbus_rsp_rdata (dbus_rsp_rdata),
+`ifdef SOC_NPU
+        .x_snoop_valid (n_wr), .x_snoop_word (n_addr[31:2]),
+`else
+        .x_snoop_valid (1'b0), .x_snoop_word (30'd0),
+`endif
         .irq_software (irq_software), .irq_timer (irq_timer),   // a bit for each hart
         .irq_external (irq_uart)
     );
@@ -266,8 +287,14 @@ module rv32_soc #(
         .mp_lock_req    (),
         /* verilator lint_on PINCONNECTEMPTY */
         .mp_lock_grant  (1'b1),
+`ifdef SOC_NPU
+        // (The neural engine does: its writes are shown as another core's.)
+        .mp_snoop_valid (n_wr),
+        .mp_snoop_word  (n_addr[31:2])
+`else
         .mp_snoop_valid (1'b0),
         .mp_snoop_word  (30'd0)
+`endif
     );
 `endif
 
@@ -296,6 +323,9 @@ module rv32_soc #(
     wire        d_fire   = dbus_req_valid && !d_stall;
 `else
     wire        d_fire   = dbus_req_valid;
+`endif
+`ifdef SOC_NPU
+    wire        d_npu    = dbus_req_addr[31:6] == 26'h080_1400;         // 0x2005_0000, 16 words
 `endif
     // Disk: its size register always exists; its contents are the 64 MiB
     // at 0x3000_0000, as far as the disk goes.
@@ -329,6 +359,34 @@ module rv32_soc #(
  `define SOC_RAM_B_WSTRB dbus_req_wstrb
 `endif
 
+`ifdef SOC_NPU
+    // --------------------------------------- the neural engine's bus master
+    // As the GPU's, with writes; when both ask in a free cycle the GPU goes
+    // first.
+    wire        n_valid, n_we;
+    wire [31:0] n_wdata;
+    reg         n_ready, n_err;
+    wire [29:0] n_word   = n_addr[31:2] - RAM_BASE[31:2];
+    wire        n_in_ram = n_word < RAM_WORDS;
+ `ifdef SOC_GPU
+    wire        n_gnt    = n_valid && !n_ready && !d_fire && !g_gnt;
+ `else
+    wire        n_gnt    = n_valid && !n_ready && !d_fire;
+ `endif
+    // The RAM's data port is the engine's when it is granted, and else
+    // whose it was without the engine.
+ `define SOC_RAM_B_EN2    ((`SOC_RAM_B_EN) || (n_gnt && n_in_ram))
+ `define SOC_RAM_B_ADDR2  (n_gnt ? n_word[RAM_AW-1:0] : `SOC_RAM_B_ADDR)
+ `define SOC_RAM_B_WSTRB2 (n_gnt ? {4{n_we}} : `SOC_RAM_B_WSTRB)
+ `define SOC_RAM_B_WDATA  (n_gnt ? n_wdata : dbus_req_wdata)
+    assign      n_wr     = n_gnt && n_we && n_in_ram;
+`else
+ `define SOC_RAM_B_EN2    `SOC_RAM_B_EN
+ `define SOC_RAM_B_ADDR2  `SOC_RAM_B_ADDR
+ `define SOC_RAM_B_WSTRB2 `SOC_RAM_B_WSTRB
+ `define SOC_RAM_B_WDATA  dbus_req_wdata
+`endif
+
     // -------------------------------------------------------------- devices
     // One of three memories with the same ports (the block has one name
     // whichever it is, so that the path to the memory does not depend on
@@ -340,10 +398,10 @@ module rv32_soc #(
                 .clk     (clk),
                 .a_addr  ({ix_word, i_word[RAM_AW-1:0]}),
                 .a_rdata ({ix_rsp_rdata, ibus_ram_rdata}),
-                .b_en    (`SOC_RAM_B_EN),
-                .b_addr  (`SOC_RAM_B_ADDR),
-                .b_wstrb (`SOC_RAM_B_WSTRB),
-                .b_wdata (dbus_req_wdata),
+                .b_en    (`SOC_RAM_B_EN2),
+                .b_addr  (`SOC_RAM_B_ADDR2),
+                .b_wstrb (`SOC_RAM_B_WSTRB2),
+                .b_wdata (`SOC_RAM_B_WDATA),
                 .b_rdata (dbus_ram_rdata)
             );
         end
@@ -353,10 +411,10 @@ module rv32_soc #(
                 .clk     (clk),
                 .a_addr  (i_word[RAM_AW-1:0]),
                 .a_rdata (ibus_ram_rdata),
-                .b_en    (`SOC_RAM_B_EN),
-                .b_addr  (`SOC_RAM_B_ADDR),
-                .b_wstrb (`SOC_RAM_B_WSTRB),
-                .b_wdata (dbus_req_wdata),
+                .b_en    (`SOC_RAM_B_EN2),
+                .b_addr  (`SOC_RAM_B_ADDR2),
+                .b_wstrb (`SOC_RAM_B_WSTRB2),
+                .b_wdata (`SOC_RAM_B_WDATA),
                 .b_rdata (dbus_ram_rdata)
             );
         end else if (RAM_KIND == 1) begin : g_ram
@@ -364,10 +422,10 @@ module rv32_soc #(
                 .clk     (clk),
                 .a_addr  (i_word[RAM_AW-1:0]),
                 .a_rdata (ibus_ram_rdata),
-                .b_en    (`SOC_RAM_B_EN),
-                .b_addr  (`SOC_RAM_B_ADDR),
-                .b_wstrb (`SOC_RAM_B_WSTRB),
-                .b_wdata (dbus_req_wdata),
+                .b_en    (`SOC_RAM_B_EN2),
+                .b_addr  (`SOC_RAM_B_ADDR2),
+                .b_wstrb (`SOC_RAM_B_WSTRB2),
+                .b_wdata (`SOC_RAM_B_WDATA),
                 .b_rdata (dbus_ram_rdata)
             );
         end else begin : g_ram
@@ -375,10 +433,10 @@ module rv32_soc #(
                 .clk     (clk),
                 .a_addr  (i_word[RAM_AW-1:0]),
                 .a_rdata (ibus_ram_rdata),
-                .b_en    (`SOC_RAM_B_EN),
-                .b_addr  (`SOC_RAM_B_ADDR),
-                .b_wstrb (`SOC_RAM_B_WSTRB),
-                .b_wdata (dbus_req_wdata),
+                .b_en    (`SOC_RAM_B_EN2),
+                .b_addr  (`SOC_RAM_B_ADDR2),
+                .b_wstrb (`SOC_RAM_B_WSTRB2),
+                .b_wdata (`SOC_RAM_B_WDATA),
                 .b_rdata (dbus_ram_rdata)
             );
         end
@@ -477,6 +535,31 @@ module rv32_soc #(
     );
 `endif
 
+`ifdef SOC_NPU
+    // The neural engine (npu/npu.v, docs/NPU.md).
+    wire [31:0] npu_rdata;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire        npu_busy;           // programs poll its CTRL register
+    /* verilator lint_on UNUSEDSIGNAL */
+    npu npu (
+        .clk       (clk),
+        .rst       (rst),
+        .reg_sel   (d_fire && d_npu),
+        .reg_addr  (dbus_req_addr[5:2]),
+        .reg_we    (dbus_req_wstrb != 4'b0000),
+        .reg_wdata (dbus_req_wdata),
+        .reg_rdata (npu_rdata),
+        .m_valid   (n_valid),
+        .m_addr    (n_addr),
+        .m_we      (n_we),
+        .m_wdata   (n_wdata),
+        .m_ready   (n_ready),
+        .m_err     (n_err),
+        .m_rdata   (dbus_ram_rdata),
+        .busy      (npu_busy)
+    );
+`endif
+
     // Video.
     wire [31:0] video_rdata;
     wire        video_exists;
@@ -525,9 +608,15 @@ module rv32_soc #(
 
 `ifdef SOC_GPU
     wire d_reg_ok = (d_timer && timer_exists) || d_uart || d_gpio || d_dsize || d_disk || d_gpu ||
+ `ifdef SOC_NPU
+                    d_npu ||
+ `endif
                     ((d_pix || d_vreg) && video_exists);
 `else
     wire d_reg_ok = (d_timer && timer_exists) || d_uart || d_gpio || d_dsize || d_disk ||
+ `ifdef SOC_NPU
+                    d_npu ||
+ `endif
                     ((d_pix || d_vreg) && video_exists);
 `endif
 
@@ -541,10 +630,17 @@ module rv32_soc #(
 `ifdef SOC_GPU
             g_ready        <= 1'b0;
 `endif
+`ifdef SOC_NPU
+            n_ready        <= 1'b0;
+`endif
         end else begin
 `ifdef SOC_GPU
             g_ready        <= g_gnt;
             g_err          <= !g_in_ram;
+`endif
+`ifdef SOC_NPU
+            n_ready        <= n_gnt;
+            n_err          <= !n_in_ram;
 `endif
             ibus_rsp_valid <= ibus_req_valid;
             i_err_q        <= !(i_in_ram || i_in_rom);
@@ -559,6 +655,9 @@ module rv32_soc #(
 `ifdef SOC_GPU
                               d_gpu   ? gpu_rdata   :
 `endif
+`ifdef SOC_NPU
+                              d_npu   ? npu_rdata   :
+`endif
                               d_dsize ? disk_size   : gpio_rdata;
 
             if (d_fire && d_gpio && !dbus_req_addr[2] && dbus_req_wstrb[0])
@@ -572,4 +671,8 @@ endmodule
 `undef SOC_RAM_B_EN
 `undef SOC_RAM_B_ADDR
 `undef SOC_RAM_B_WSTRB
+`undef SOC_RAM_B_WDATA
+`undef SOC_RAM_B_EN2
+`undef SOC_RAM_B_ADDR2
+`undef SOC_RAM_B_WSTRB2
 `default_nettype wire

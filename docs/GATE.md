@@ -32,12 +32,13 @@ not the Makefile's lists.
 | `q-formal` | the 5 consistency checks and 12 of the 62 instruction checks, each with its proof of not being empty | the other 50 instructions |
 | `q-gpu` | `gpu-test`, `gpu-soc-test` whole | nothing |
 | `npu-test` | whole (the neural engine, merged 2026-12-14) | nothing |
+| `q-npu-soc` (and in `q-ooo-soc`: the same on the out-of-order core) | the engine in the SoC (X14): `sw/nputest` on the model and on both simulators, the demo on the model and on Verilator | the demo on Icarus Verilog (`npu-soc-test`) |
 | `q-os` | the kernel's tests on the model and the RTL, the short session on both simulators, the filesystem's tests with 6 power cuts restarted and 12 checked on the host (`Q_FS_CUTS`, `Q_FS_QUICK_CUTS`; the long gate: 24 and 40) and the shell sessions on the model, one shell session and two picture sessions on the RTL | the other power cuts on the model, the filesystem and the other sessions on the RTL, the other picture sessions, Lua |
 | `q-web` | `web-test` whole | Linux's boots (`linux-boot`) |
 | `q-cc` | rcc's own tests and its bootstrap | the operating system's sessions with rcc's programs, on the model and on the RTL (`cc-rtl`) |
 | `q-mp` | 1 and 2 pipelines: `tests/mp` and 10 random programs (a few on Icarus Verilog), the bare program on the SoC, the kernel's tests and the short session on 2 processors on the model and the RTL, the parallel workload on 1 and 2 (at least 1.8 times as fast) | 4 cores everywhere, the other random programs, the shell's sessions on several processors |
 | `q-ooo-builds` | four of the out-of-order core's nine other builds (`ooo-small`, `ooo-late`, `ooo-memlat`, `ooo-l2`), with 40 random programs | `ooo-rob64`, `ooo-mulp`, `ooo-nomdp`, `ooo-noload2`, `ooo-nost2`, `ooo-smode-memlat`, the other seeds |
-| `q-ooo-soc` | the out-of-order core in the SoC: the programs as `q-soc`, the benchmarks' budgets on the core as it is and at 30 cycles behind the second level, the kernel's tests and the short session | the budgets of the other five builds, the shell's sessions and the pictures on it (`ooo-os`) |
+| `q-ooo-soc` | the out-of-order core in the SoC: the programs as `q-soc`, the benchmarks' budgets on the core as it is and at 30 cycles behind the second level, the kernel's tests and the short session, `q-npu-soc` | the budgets of the other five builds, the shell's sessions and the pictures on it (`ooo-os`) |
 | `q-ooo-mp` | 2 out-of-order cores: `tests/mp` and 10 random programs, the bare program on the SoC, the kernel's tests and short session, 20 random programs with a memory after four cycles | 4 cores, the other random programs |
 
 **The injected bugs, by class** (which gate must catch them; the lists
@@ -176,3 +177,23 @@ measure) in piece 1; `q-mp` stays in piece 2, which the trim of `q-os`
 leaves room in. The long gate had the machine for the whole of that run
 (the gate on arrival, below), so the quick gate's passing run, its time
 and the injected bug are still owed.
+
+## The quick gate's passing runs
+
+**Forty-sixth run (2026-12-14), `afeec40`, 21:17:07 to 21:39:53 UTC,
+nothing beside it: GATE PASSED (quick: 4 pieces) in 22 min 46 s.** Pieces
+ended after 22 min 46 s, 18 min 39 s, 21 min 43 s and 13 min 17 s. Wall
+seconds per target: `q-core` 230, `q-smode` 270, `q-soc` 121, `q-board`
+138, `q-formal` 258, `q-gpu` 109, `npu-test` 204; `q-os` 534, `q-web` 62,
+`q-cc` 295, `q-mp` 227; `q-ooo` 709, `q-ooo-builds` 396, `q-ooo-soc` 196;
+`q-ooo-smode` 144, `q-ooo-mp` 652. That it can fail (a commit never
+pushed, with two bugs from the lists): `sra_as_srl` stopped piece 1 in
+`lint` and, by hand, `q-core`; `o_frees_the_new_register` stopped piece 3
+in `q-ooo`.
+
+The long gate as the gate on arrival of the same run (`69c2c1f`, 19:16:20
+to 21:16:53 UTC): GATE PASSED (long: 5 pieces), ended after 119, 119, 91,
+121 and 112 minutes.
+
+Later runs' times are in `PROGRESS.md` (a change to this file would leave
+the commit a gate passed on).

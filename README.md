@@ -10,23 +10,23 @@ the rules it follows and `ROADMAP.md` for the plan.
 <!-- STATUS:BEGIN (the agent rewrites this block at the end of every run) -->
 | | |
 |---|---|
-| Last run | 2026-12-14, 19:14 to 22:00 UTC (main builder, forty-sixth run): **the gate's split is merged**: `make check` is now the quick gate (passed whole in 22 min 46 s on `afeec40`, and failed on two injected bugs), `make check-long` every check (passed today on `claude/dev`, `69c2c1f`, 2 h 01 min, as the gate on arrival). **X14, the neural engine joined to the SoC, the reference model and the OS, is written on `claude/wip-npu-soc`**: it passes on the model and on the pipeline's RTL on both simulators (on the out-of-order core in Verilator so far); its injected bugs are not run and the January kit is not rebuilt for it, so it is not merged. [PROGRESS.md](PROGRESS.md) |
-| Current milestone | **X14, the neural engine joined** (`REQUESTS.md` 4; on `claude/wip-npu-soc`): finish its checks on the out-of-order core, run its 32 injected bugs, rebuild the January kit, merge. Then X9's open box (the speed-up table over the memories, the second level per core against shared, a bound in a check) and X10, Linux on several cores (begun on `claude/wip-linux-smp`: 4 CPUs come up on the model). X4 is not ticked: 90 of its injected bugs are untried (the backup builder's now) |
-| Milestones done | CPU 11 of 11 (M0 to M10); January kit K1 (kept current); operating system S0 to S5; GPU G1; out-of-order core X1 and several cores X5 done, X4 not ticked, X9 merged with its box open, X10 begun, X11 to X14 not begun. Backup builder: S6, L1, S7, X3, X2, X2b done; X6 begun. [ROADMAP.md](ROADMAP.md) |
+| Last run | 2026-12-14, 22:14 UTC to 2026-12-15, 00:59 UTC (main builder, forty-seventh run): **X14, the neural engine joined to the SoC, the reference model and the OS, is merged** (`bb43dea`; the quick gate passed on it in 29 min 58 s, and again on `c25fdec`, the head now, in 26 min 34 s). Its injected bugs were run first: 12 of 16 in the SoC and 13 of 16 in the driver were caught as the tests stood; the tests were made to see the others, and now 16 of 16 on each core and 15 of 15 (one of the driver's cannot be seen with this engine and is off the list, with the reason). January kit rebuilt: every file came out as it was. X14's box stays open until `make check-long` passes with it (not run this run: two hours). The multi-core table's last row (30 cycles behind a second level per core) measured: 1.97 and 3.89 in registers, 1.68 and 2.09 in memory. [PROGRESS.md](PROGRESS.md) |
+| Current milestone | **`make check-long` on `claude/dev`** (due 2026-12-15; it now has `npu-soc-test` on both cores), then X14's box. Then X9's open box (the README's table over the memories is now whole; left: the second level per core against shared, a bound in a check) and X10, Linux on several cores (begun on `claude/wip-linux-smp`: 4 CPUs come up on the model). X4 is not ticked: 90 of its injected bugs are untried (the backup builder's now) |
+| Milestones done | CPU 11 of 11 (M0 to M10); January kit K1 (kept current); operating system S0 to S5; GPU G1; out-of-order core X1 and several cores X5 done, X4 not ticked, X9 and X14 merged with their boxes open, X10 begun, X11 to X13 not begun. Backup builder: S6, L1, S7, X3, X2, X2b, N1 done; X6 begun. [ROADMAP.md](ROADMAP.md) |
 | Core | `rtl/`: five-stage pipeline, RV32IMAC + Zicsr + Zifencei, machine mode with interrupts and PMP; with `SUPERVISOR=1` (simulation only) supervisor and user modes and Sv32 paging. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| SoC | RAM, UART, timer, GPIO, optionally a boot ROM with a UART bootloader, a disk (simulation only), video (160 x 120, sixteen colours, shown in 720x480p) and, in simulation, the GPU. [docs/SOC.md](docs/SOC.md) |
+| SoC | RAM, UART, timer, GPIO, optionally a boot ROM with a UART bootloader, a disk (simulation only), video (160 x 120, sixteen colours, shown in 720x480p) and, in simulation, the GPU and the neural engine. [docs/SOC.md](docs/SOC.md) |
 | Out-of-order core (X1, X4) | `rtl_ooo/`, simulation only: four instructions a cycle renamed and retired, a reorder buffer of 64, TAGE branch prediction, instruction and data caches, a store buffer, loads past stores. Dhrystone **3.794 DMIPS/MHz** and CoreMark **7.851 iterations/s per MHz** on the SoC's memory, **3.695 and 7.836** with memory at 30 cycles behind a second level (the pipeline: 1.176 and 2.541); never the ideal figure alone: the table is below. 243 injected bugs, not all through the runner. [docs/OOO.md](docs/OOO.md) |
-| Several cores (X5, X9) | `SOC_MP=<n>`: n cores on one bus, simulation only. The OS's parallel workload on pipelines: 1.99 times as fast on two, 3.81 on four ([docs/MP.md](docs/MP.md)). Out-of-order cores (X9, merged, box open): work in registers 2.00 and 3.95, work in memory 1.63 and 1.35 on the ideal memory only; the table over the memories is owed ([docs/OOO.md](docs/OOO.md), "Several of this core") |
+| Several cores (X5, X9) | `SOC_MP=<n>`: n cores on one bus, simulation only. The OS's parallel workload on pipelines: 1.99 times as fast on two, 3.81 on four ([docs/MP.md](docs/MP.md)). Out-of-order cores (X9, merged, box open): with memory at 30 cycles behind a second level per core, work in registers 1.97 and 3.89, work in memory 1.68 and 2.09 (on the SoC's memory as it is: 2.00 and 3.95, 1.63 and 1.35); the table over the memories is below |
 | Official ISA tests | 78 of 78 on the default core (rv32ui, mi, um, ua, uc); 146 of 146 with `SUPERVISOR=1` (those, rv32si and the `v` environment). `make isa`, `make smode` |
 | Formal verification | riscv-formal, bounded to 20 cycles: 62 instruction checks (RV32I, RV32C) and 5 consistency checks pass. Not M, A, CSRs or traps. [docs/FORMAL.md](docs/FORMAL.md) |
-| The gate | `make check`: the quick gate, every kind of check in a short form, four pieces: 22 min 46 s measured (2026-12-14, `afeec40`). `make check-long`: every check whole, five pieces: 2 h 01 min and 2 h 13 min measured; run at least once a day. [docs/GATE.md](docs/GATE.md) (its table of the quick gate's times is one run behind: PROGRESS.md has them) |
+| The gate | `make check`: the quick gate, every kind of check in a short form, four pieces: 22 min 46 s measured (2026-12-14, `afeec40`), 29 min 58 s with X14's checks (`bb43dea`, on build directories a restart of the machine had left, so not a time from nothing). `make check-long`: every check whole, five pieces: 2 h 01 min and 2 h 13 min measured; run at least once a day. [docs/GATE.md](docs/GATE.md) |
 | Other checks | 91 directed tests; 200 random programs and 200 random paging programs against the reference model, with a coverage check, again with bus wait states, on both simulators; C programs on the SoC; video; the board designs as RTL and as netlists. [docs/STATUS.md](docs/STATUS.md) has the counts |
-| Do the checks catch bugs? | 391 injected bugs in `tests/mutants.txt`: 367 through the runner on the RTL of 2026-12-10, all caught; of the 24 for several cores 18 caught and 6 not judged. GPU 74 of 74, OS 237 of 237, compiler 103 of 103. The out-of-order core's 243: see its row. [docs/STATUS.md](docs/STATUS.md) |
+| Do the checks catch bugs? | 407 injected bugs in `tests/mutants.txt`: 367 through the runner on the RTL of 2026-12-10, all caught; of the 24 for several cores 18 caught and 6 not judged; the 16 of the neural engine in the SoC all caught on both cores (2026-12-14). GPU 74 of 74, OS 237 of 237, compiler 103 of 103. The out-of-order core's 243: see its row. [docs/STATUS.md](docs/STATUS.md) |
 | Benchmarks (pipeline) | Dhrystone **1.176 DMIPS/MHz** (1.188 with the single-cycle multiplier), CoreMark **2.541 iterations/s per MHz** (2.885); 100 iterations in simulation, not a reportable CoreMark score. 1.12 cycles per instruction on Dhrystone. `make bench` |
 | GPU (G1) | Triangles with depth, shading and textures, against a reference model in C. The benchmark scene at 27 MHz: 57.5 frames a second with the GPU, 8.0 with the processor alone (whose code is the model's, not written to be fast). 3,310 LUTs, 1,385 flip-flops, 19 block RAMs: not for the Tang Nano 9K. [docs/GPU.md](docs/GPU.md) |
-| Neural engine (N1) | `npu/`: an 8 x 8 int8 systolic array with its own memories and a DMA, beside the pipeline core in a top of its own (not yet on the SoC: X14). The digit demo: outputs identical, 46.5 times the processor alone. `make npu-test`. [docs/NPU.md](docs/NPU.md) |
-| Operating system | `os/`: firmware, a kernel of 2,734 lines (processes, paging, a filesystem, one lock for several processors), C library, shell, editor, a game, 25 tools. 21 kernel tests, 7 shell sessions, 863 pictures on the model and 115 on the RTL, each as stored. Simulation only. [docs/OS.md](docs/OS.md) |
-| C compiler (X2, X2b) | `cc/`: rcc, about 4,000 lines; 14 test programs print what gcc's builds print, the OS's 30 programs built by it pass the sessions, and it compiles itself to a fixed point. [docs/CC.md](docs/CC.md) |
+| Neural engine (N1) | `npu/`: an 8 x 8 int8 systolic array with its own memories and a DMA, in the simulation SoC beside either core (X14: `SOC_NPU`), in the reference model, and in the OS through a system call. The digit demo: outputs identical; 46.5 times the processor alone in its own top with the fast multiplier, 79.25 on the SoC's pipeline (iterative multiplier), 27.37 on the out-of-order core. `make npu-test`, `make npu-soc-test`. [docs/NPU.md](docs/NPU.md) |
+| Operating system | `os/`: firmware, a kernel of 2,734 lines (processes, paging, a filesystem, one lock for several processors), C library, shell, editor, a game, 25 tools. 22 kernel tests, 8 shell sessions, 863 pictures on the model and 115 on the RTL, each as stored. Simulation only. [docs/OS.md](docs/OS.md) |
+| C compiler (X2, X2b) | `cc/`: rcc, about 4,000 lines; 14 test programs print what gcc's builds print, the OS's 31 programs built by it pass the sessions, and it compiles itself to a fixed point. [docs/CC.md](docs/CC.md) |
 | Linux (L1) | Mainline Linux 6.12 under OpenSBI boots to a BusyBox shell on the model and on the pipeline's RTL (177,474,670 cycles), a typed session's output equal on both. On the out-of-order core the session passes by hand when typed at the board's rate (not in a gate). [docs/LINUX.md](docs/LINUX.md) |
 | In the browser (S6) | `make web`: one file that boots the OS in a browser. It runs the reference model, not the Verilog. [web/README.md](web/README.md) |
 | FPGA target | Sipeed Tang Nano 9K, open-source flow. Plain design: 6,170 of 8,640 LUTs, 18 of 26 block RAMs, fmax 39.33 MHz against 27; with HDMI 6,758 LUTs, 23 block RAMs, 39.82 MHz. **Nothing has been on a board.** [docs/FPGA.md](docs/FPGA.md) |
@@ -94,6 +94,38 @@ CoreMark/MHz; Ibex "maxperf" 3.13 CoreMark/MHz; BOOM v3 (64-bit) 6.2
 CoreMark/MHz ([docs/OOO.md](docs/OOO.md) says where each states it). Size:
 the one-wide core of X1 was 76,743 six-input LUTs against the pipeline's
 10,605; the wide core has not been measured.
+
+**Several out-of-order cores (X9): the speed-up of the OS's parallel
+workload over one core, on each memory** (`make OOO=1 BUILD=build/ooo
+ooo-mp-table`, not in a gate; ticks of 100,000 cycles, in brackets the
+speed-up over one core on the same memory). The first four memories were
+measured in the forty-third run, the last on 2026-12-15 on `bb43dea`, a
+later commit whose kernel is a page larger, so its row is not on exactly
+the same footing ([docs/OOO.md](docs/OOO.md), "The table over the
+memories", has it too, and why the memory part moves with which pages the
+processes get).
+
+| every answer | cores | work in registers | work in memory | the whole run, clock cycles |
+|---|---|---|---|---|
+| the next cycle | 1 | 146 | 62 | 29,007,382 |
+| | 2 | 73 (2.00) | 38 (1.63) | 19,196,814 |
+| | 4 | 37 (3.95) | 46 (1.35) | 16,397,146 |
+| after 4 cycles | 1 | 146 | 62 | 29,012,679 |
+| | 2 | 73 (2.00) | 41 (1.51) | 19,702,283 |
+| | 4 | 37 (3.95) | 41 (1.51) | 15,903,236 |
+| after 10 cycles | 1 | 148 | 63 | 29,324,422 |
+| | 2 | 74 (2.00) | 37 (1.70) | 19,315,059 |
+| | 4 | 38 (3.89) | 43 (1.47) | 16,214,905 |
+| after 30 cycles | 1 | 152 | 73 | 30,806,145 |
+| | 2 | 77 (1.97) | 48 (1.52) | 20,696,669 |
+| | 4 | 40 (3.80) | 45 (1.62) | 16,792,130 |
+| after 30, behind a second level that each core has to itself | 1 | 148 | 69 | 29,989,640 |
+| | 2 | 75 (1.97) | 41 (1.68) | 19,780,037 |
+| | 4 | 38 (3.89) | 33 (2.09) | 15,377,460 |
+
+The caches are valid/invalid over write-through caches (Needs owner, 13):
+every store goes to the one bus, which is what holds the memory part down.
+Not measured: a second level shared between the cores.
 
 ## Try it
 

@@ -98,7 +98,9 @@ def build(init="ktest", ram=DEFAULT_RAM, OS=OS, out=None, rcc=None, rcc_skip=())
     if libc.exists():
         (out / "bin").mkdir(exist_ok=True)
         # gpu/driver: gpu_cmd.h, which builds the GPU's command lists (os/bin/gputest.c).
-        lflags = [*CFLAGS, f"-I{libc / 'include'}", f"-I{isa.ROOT / 'gpu/driver'}", "-ffunction-sections",
+        # sw/npudemo: net.h, the neural engine's network and digits (os/bin/digits.c).
+        lflags = [*CFLAGS, f"-I{libc / 'include'}", f"-I{isa.ROOT / 'gpu/driver'}",
+                  f"-I{isa.ROOT / 'sw/npudemo'}", "-ffunction-sections",
                   "-fdata-sections"]
         objs = []
         for src in sorted(libc.glob("*.c")):
@@ -110,7 +112,7 @@ def build(init="ktest", ram=DEFAULT_RAM, OS=OS, out=None, rcc=None, rcc_skip=())
             if rcc and src.stem not in rcc_skip:
                 asm = out / f"bin/{src.stem}.rcc.s"
                 sh([rcc, f"-I{isa.ROOT / 'cc/include'}", f"-I{libc / 'include'}", f"-I{OS / 'include'}",
-                    f"-I{isa.ROOT / 'gpu/driver'}", "-o", asm, src])
+                    f"-I{isa.ROOT / 'gpu/driver'}", f"-I{isa.ROOT / 'sw/npudemo'}", "-o", asm, src])
                 prog = out / f"bin/{src.stem}.rcc.o"
                 sh([gcc, *CFLAGS, "-c", asm, "-o", prog])
             sh([gcc, *lflags, f"-T{OS / 'user/user.ld'}", "-Wl,-z,max-page-size=4096", "-Wl,--build-id=none",

@@ -4,11 +4,13 @@ An accelerator for small neural networks, in `npu/`: a grid of 8 x 8
 multiply-accumulate units (a systolic array) that multiplies int8 matrices
 into 32-bit sums, three memories of its own, a DMA that copies between them
 and main memory, and sixteen registers to start it and to say it is done.
-It is beside the pipeline core in a top of its own, `npu/npu_soc.v`; the
-main SoC (`soc/`), the reference model and the operating system do not
-have it yet (`REQUESTS.md` asks the main builder for that, roadmap X14).
+It is beside the pipeline core in a top of its own, `npu/npu_soc.v`, and
+(roadmap X14) in the simulation SoC, in the reference model and behind a
+system call of the operating system: "In the SoC, the model and the
+operating system" below.
 
-Everything here was written in the backup builder's run of 2026-12-14.
+The engine and its tests were written in the backup builder's run of
+2026-12-14, the rest by the main builder after it.
 
 ## What it computes
 
@@ -203,11 +205,72 @@ That the demo can fail: two of the engine's injected bugs
 and run with `scripts/npu_demo.py --npu <copy>` both fail it (the
 processor's and the engine's outputs differ).
 
+## In the SoC, the model and the operating system (roadmap X14)
+
+**The SoC** (`soc/rv32_soc.v`, macro `SOC_NPU`; `docs/SOC.md`, "Neural
+engine"): the registers at `0x2005_0000`, the memory port granted the
+RAM's data port in the cycles the processor and the GPU leave, and every
+word the engine writes shown to the cores as another core's write, so
+that the out-of-order core's caches never keep an older value. The
+simulation SoC always has it; nothing for the board does.
+
+**The reference model** (`ref/rv32_ref.c`, `+soc=1`): the engine as a
+device, about 90 lines written from "What it computes" above and from the
+Python model of `scripts/npu_test.py`. A command is done the moment it is
+started.
+
+**The operating system** (`os/kernel/npu.c`; `docs/OS.md`, "The neural
+engine"): the system call `npu(cmds, n)` carries out a list of copies and
+products. A program never gives the engine an address: the kernel has
+the engine copy to or from a page of its own and moves that page to or
+from the program's memory itself.
+
+**Tests** (`make npu-soc-test`, in `make check-long` for both cores;
+`make q-npu-soc`, the same without the demo on Icarus Verilog, in `make
+check` for both):
+
+- `sw/nputest` on the model and on the RTL on both simulators: the
+  registers, read twice (a read changes nothing, the cycle counter
+  included); all of A copied there and back while the processor works in
+  RAM; the processor reading what the engine wrote over words it had just
+  written and read, four times; a reservation (`lr.w`) ended by the
+  engine's write to that word, and not by one to its neighbour or by the
+  engine's read of it; bus errors (the UART, the pixels, below RAM, a
+  copy over the end of RAM), a write outside RAM that must not land in
+  the word of RAM with the same low address bits, and unknown commands;
+  the GPU drawing a picture from RAM while the engine copies, twice: the
+  second list only copies the picture, so that the GPU's reads and the
+  engine's writes fall in the same cycles (the first fills the screen
+  first, which outlasts the engine's copy).
+- `sw/npudemo` (the 64 digits, the processor's and the engine's outputs
+  compared) on the SoC on both simulators and on the model
+  (`scripts/npu_demo.py --on soc|ref`).
+- The kernel test "the neural engine" (`os/user/ktest.c`: two products
+  against the same sums made by the program, a copy of two pages there
+  and back, and fifty-odd lists the kernel must refuse, among them the ones that would take the engine too long) and the session
+  `npu` (`os/bin/digits.c`: the 64 digits through the system call), with
+  the operating system's other tests.
+- Injected bugs (run 2026-12-14, forty-seventh run): 16 in how the
+  engine sits in the SoC (`socnpu_` in `tests/mutants.txt`, judged by
+  `make q-npu-soc`; `scripts/run_mutants.py --match ^socnpu_`, and with
+  `--ooo` on the out-of-order core) and 15 in the driver (`npu_` in
+  `tests/os_mutants.txt`, judged by the kernel test on the model;
+  `scripts/os_mutants.py --only npu_`). On the pipeline the first run
+  caught 12 of the 16: the GPU and the engine granted the same cycle, a
+  write outside RAM landing in RAM, the engine's reads shown to the
+  processor as writes and a register read acting as a write all passed,
+  and `sw/nputest` got the four cases above that now catch them: 16 of
+  16. Of the driver's 16 the first run caught 13: one did not compile
+  (corrected), a list that goes on after a failed command passed (the
+  kernel test now has a command after the failing one and checks it was
+  not carried out), and one cannot be seen with this engine and is off
+  the list with the reason written there (the element step of a copy of
+  O past its first page: O's 512 elements wrap, and a page is 1024
+  words). 15 of 15.
+  On the out-of-order core, with the test as it now is: 16 of 16.
+
 ## Not done
 
-- The engine on the main SoC's bus, in the reference model and with an OS
-  driver: a change to `soc/`, `ref/` and the kernel, asked of the main
-  builder in `REQUESTS.md` (roadmap X14).
 - Its clock: not known (no timing analysis). Its size, from `make
   npu-synth-stat` (yosys, generic 4-input LUTs, no DSP blocks, 2026-12-14):
   **28,649 LUT4 cells and 4,667 flip-flops**, plus its three memories (26

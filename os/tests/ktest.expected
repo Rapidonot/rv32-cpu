@@ -24,5 +24,6 @@ ok   bad pointers in system calls
 ok   running out of memory
 ok   fork until it fails
 ok   fork with little memory
-21 tests, 0 failed
+ok   the neural engine
+22 tests, 0 failed
 init exited, status 0: stopping

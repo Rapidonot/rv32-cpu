@@ -946,6 +946,10 @@ few runs, its time stated.
   the branch, five pieces; `make ooo-mp` is in `make check`). Box open:
   the README's table, the second level per core against shared, a bound
   on the speed-up in a check.
+  *Forty-seventh run (2026-12-15):* the table's last row measured (30
+  cycles behind a second level per core: 1.97 and 3.89 in registers,
+  1.68 and 2.09 in memory) and the whole table put in the README. Box
+  open: the second level shared, the bound in a check.
 - [ ] **X10 - Linux on several cores.** L1's Linux with SMP: OpenSBI
   starting every hart, the timer and the inter-processor interrupts it
   needs, `nproc` saying 4. On the model, on 4 pipelines (in the gate if it
@@ -986,6 +990,13 @@ few runs, its time stated.
   simulators (`make npu-soc-test`, the kernel's tests, the session), on
   the out-of-order core in Verilator so far. Left: the rest on that
   core, the injected bugs, `make january`, the gates.
+  *Forty-seventh run (2026-12-14): merged* (`bb43dea`, quick gate
+  passed). The injected bugs run: 16 of 16 in the SoC on each core (12
+  before `sw/nputest` was made to see four more), 15 of 15 in the driver
+  (13 of 16 before; one taken off the list as not visible with this
+  engine). The kit rebuilt, unchanged. `q-npu-soc` in `make check` for
+  both cores, `npu-soc-test` in `make check-long`. **Box open until
+  `make check-long` passes with it.**
 
 Owner's ruling on memory latency (2026-12-09): every benchmark figure of
 the out-of-order core is reported as a table over the ideal memory and

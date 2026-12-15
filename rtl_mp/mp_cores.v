@@ -31,6 +31,11 @@ module mp_cores #(
     input  wire            dbus_rsp_valid,
     input  wire            dbus_rsp_err,
     input  wire [31:0]     dbus_rsp_rdata,
+    // A write to RAM by something that is not a core (the SoC's neural
+    // engine, in a cycle the bus is free): every core is shown the word,
+    // as it is shown another core's. Tie to 0 if there is none.
+    input  wire            x_snoop_valid,
+    input  wire [29:0]     x_snoop_word,
     // Interrupt requests: software and timer per hart, the external one to
     // every hart (whichever has it enabled takes it).
     input  wire [N-1:0]    irq_software,
@@ -74,8 +79,8 @@ module mp_cores #(
                 .dbus_rsp_rdata (c_rsp_rdata[32*g +: 32]),
                 .mp_lock_req    (c_lock_req[g]),
                 .mp_lock_grant  (c_lock_grant[g]),
-                .mp_snoop_valid (c_snoop_valid[g]),
-                .mp_snoop_word  (c_snoop_word[30*g +: 30]),
+                .mp_snoop_valid (c_snoop_valid[g] || x_snoop_valid),
+                .mp_snoop_word  (x_snoop_valid ? x_snoop_word : c_snoop_word[30*g +: 30]),
                 .irq_software   (irq_software[g]),
                 .irq_timer      (irq_timer[g]),
                 .irq_external   (irq_external),
