@@ -41,8 +41,10 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   **L2 ticked**, with "no TCP, no web server" stated (a handshake needs a
   live host; fixed input carries a datagram and its answer).
 - **Gate for L2:** the quick gate passed on 122815a (Lua and boot time;
-  12:42 to 13:26) and was started on 43a061b (L2 complete, `claude/dev`
-  at 78bccfa merged in) at 13:31.
+  12:42 to 13:26) and on 43a061b (L2 complete, `claude/dev` at 78bccfa
+  merged in; 13:31 to 14:14:14, four pieces, all 0). **L2 merged into
+  `claude/dev`** (2d2e491, PROGRESS entry 4085733); OPUSLOCK left out.
+  The W2 commits after 43a061b are not merged.
 - **W2 begun** (before the owner's 2026-12-18T00:00Z): `web_build.py
   --linux` writes `build/web/linux.html` (same page and model, the L1
   image, 32 MiB); `make web-linux-test` (`scripts/web_linux_test.py`)
@@ -51,13 +53,11 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   model's on the command line. `web/index.html` now has its title,
   heading and hints as parts; `web_test.js` reports step times and takes
   `WEB_TIMEOUT_MS`. Not gated, not merged.
-- **Next:** (1) if the gate on 43a061b did not finish or merge in this
-  run (see the line below), run it again on this branch and merge L2;
-  (2) W2: put `web-linux-test` in the gate (and `make web` building
+- **Next** (the owner pauses this builder from 14:40Z to 2026-12-18T09:00Z): (1) W2: put `web-linux-test` in the gate (and `make web` building
   linux.html, or a separate target in check-long), show it failing on an
   injected fault (a model built with a bug, or a page with the wrong
   image), measure the boot time on an idle machine, document it
-  (web/README.md, docs/LINUX.md), tick, merge; (3) then upkeep, the
+  (web/README.md, docs/LINUX.md), tick, merge; (2) then upkeep, the
   out-of-order core's unrun injected bugs, `make os-mutants`.
 - **Blocked:** nothing.
 
