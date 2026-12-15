@@ -57,6 +57,9 @@ def main():
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--no-drc", action="store_true")
     ap.add_argument("--check", action="store_true", help="LVS with the pads, and the fault of cut straps")
+    ap.add_argument("--signoff", action="store_true",
+                    help="with --check: then metal fill and, on the filled GDS, the full DRC deck with its "
+                         "connectivity rules, the density deck and the antenna deck, each to show 0")
     a = ap.parse_args()
     out = Path(a.out).resolve()
     if out.exists():
@@ -118,6 +121,8 @@ write_verilog -noattr -noexpr {out}/selftest_synth.v
         if a.diodes and (not ant or ant[-1] != "0"):
             sys.exit(f"chip_padproto: FAILED: {ant[-1] if ant else '?'} nets over the antenna ratios after the rounds")
         check(out, pads, viol[-1], a.threads)
+        if a.signoff:
+            signoff(out, a.threads)
         return
     if a.no_drc:
         return
@@ -125,6 +130,27 @@ write_verilog -noattr -noexpr {out}/selftest_synth.v
               "--out", out / "drc", "--top", "chip_pads", "--threads", a.threads])
     print(drc.strip().splitlines()[-1] if drc.strip() else "chip_padproto: DRC printed nothing")
     print(drc[-2000:])
+
+
+def signoff(out, threads):
+    """Metal fill (asic/fill.py), then the PDK's three DRC decks on the
+    filled GDS: the rule tables with the connectivity rules, the density
+    deck and the antenna deck. Each must report 0 violations; a deck that
+    fails to run is a failure too (scripts/chip_drc.py exits 2)."""
+    filled = out / "chip_fill.gds"
+    sh(["klayout", "-b", "-r", ROOT / "asic/fill.py", "-rd", f"gds_in={out / 'chip.gds'}",
+        "-rd", f"gds_out={filled}"])
+    for deck in ("main", "density", "antenna"):
+        r = subprocess.run([sys.executable, str(ROOT / "scripts/chip_drc.py"), "--pdk", str(PDK), "--gds", str(filled),
+                            "--out", str(out / f"drc_fill_{deck}"), "--top", "chip_pads", "--threads", str(threads),
+                            "--deck", deck], capture_output=True, text=True)
+        first = (r.stdout.strip().splitlines() or ["(nothing printed)"])[0]
+        print(f"chip_padproto: filled layout, {first}", flush=True)
+        m = re.search(r": (\d+) violations", first)
+        if r.returncode != 0 or not m or m.group(1) != "0":
+            print(r.stdout[-2000:], r.stderr[-1000:])
+            sys.exit(f"chip_padproto: FAILED: the {deck} deck on the filled layout")
+    print("chip_padproto: sign-off decks passed")
 
 
 def lvs(out, gds, d, threads):

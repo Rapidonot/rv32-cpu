@@ -5,6 +5,31 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-15, eighteenth backup run (08:44 UTC): X7: fan-out, the output pads' drive, the ESD diodes explained, the substrate tie checked (draft)
+
+- **Lock:** OPUSLOCK taken 08:44Z; `claude/dev` merged in (62c2fd0;
+  conflict only in `Makefile`'s `.PHONY` line: theirs plus my
+  `chip-padring-check`). New machine: PDK, pad cells, OpenROAD fetched again.
+- **Fan-out on the clock tree:** `clock_tree_synthesis -sink_clustering_size 10`,
+  then `repair_clock_nets` and `repair_design` after CTS (`asic/layout.tcl`).
+- **The output pads' edges:** `PDRV0`/`PDRV1` both 1 (strongest drive):
+  1.93 -> 1.13 ns into 5 pF at the worst corner; the pad library's 1 ns
+  at PAD cannot be met with a board load (CHIP.md says why); left stated.
+- **The pads' ESD diodes in LVS: cause found.** The deck extracts
+  `diode_nd2ps_06v0` only with LVPWELL (204/0) as its P side; the pads'
+  diodes sit in the bare substrate (measured on the pad GDS: 2 per
+  `bi_t`/`in_c`, 4 per `dvdd`/`dvss`, none in LVPWELL).
+- **The substrate's tie to VSS** (`scripts/chip_subtie.py`, run by
+  `chip_lvs.py` for every chip): every p+ substrate tap traced on the GDS
+  to a labelled net. Padded self-test block: 19,283 tap shapes all on
+  VSS; with the taps' contacts cut, none, and it fails (in
+  `make chip-padring-check`).
+- **Antenna diodes after CTS:** the post-CTS `repair_design` made a buffer
+  (`fanout1`) the diode rounds could not find (1 net left after 3 rounds);
+  the diodes now go in after CTS: 0. `chip-padring-check` now requires
+  antenna 0 (with `--diodes`).
+- `chip_layout.py --antenna-list FILE`: chip3 can start from a kept list.
+
 ## 2026-12-15, seventeenth backup run (05:44 UTC): X7: the antenna rounds' DRC errors explained, LVS with the pads working (it found the core unpowered), well ties checked
 
 - **Lock:** OPUSLOCK taken 05:44Z (44f2c24); `claude/dev` merged in
