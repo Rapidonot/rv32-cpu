@@ -1,7 +1,7 @@
 Run /init as init process
-starting pid 47, tty '': '/etc/init.d/rcS'
+starting pid <n>, tty '': '/etc/init.d/rcS'
 rcS: BusyBox v1.36.1 with musl on rv32 Linux
-starting pid 56, tty '': '-/bin/sh'
+starting pid <n>, tty '': '-/bin/sh'
 
 
 BusyBox v1.36.1 (2026-12-09 00:00:00 UTC) built-in shell (ash)

@@ -57,9 +57,14 @@ def run(on, hexf, typed, timeout, harts=1):
         if harts > 1:
             cmd.append(f"+harts={harts}")     # the harts in turns, a step each
     elif harts > 1:
-        cmd = [(OOO_OUT if on == "ooo" else OUT) / f"mp/soc{harts}/Vtb_soc"] + args
-        if on == "ooo":
-            cmd.append("+uart_pause=2300")
+        # Typed at the board's rate on either core (see below for the
+        # out-of-order core alone). On four pipelines at the testbench's
+        # faster rate the first typed line lost bytes: every hart takes the
+        # receive interrupt, and the four save their registers over the one
+        # data bus, so OpenSBI's read of the byte comes later than the 340
+        # cycles to the next one (PROGRESS.md, forty-ninth and fiftieth
+        # runs). The UART holds one byte; a board types no faster than this.
+        cmd = [(OOO_OUT if on == "ooo" else OUT) / f"mp/soc{harts}/Vtb_soc"] + args + ["+uart_pause=2300"]
     elif on == "ooo":
         # Typed at the board's rate, a character every 2,340 clock cycles,
         # not every 340 as the testbench types otherwise: OpenSBI's receive
@@ -75,7 +80,7 @@ def run(on, hexf, typed, timeout, harts=1):
     return (lines[cut].strip() if cut < len(lines) else "RESULT NONE"), "".join(lines[:cut])
 
 
-def after_init(output):
+def after_init(output, smp=False):
     """What the system printed from the start of the first process on, with
     the kernel's timestamps (which are not comparable) hidden, and the
     carriage returns put before each newline (by the console's line
@@ -87,6 +92,11 @@ def after_init(output):
         return None
     shown = re.sub(r"\r+\n", "\n", output[at:])
     shown = re.sub(r"^TIMES \d+ \d+$", "TIMES <one after another> <at once>", shown, flags=re.M)
+    if smp:
+        # With several harts the number of the first process depends on
+        # how many kernel threads were made before it, which is timing:
+        # 47 and 56 on the model, 45 and 54 on four pipelines.
+        shown = re.sub(r"^(\r?)starting pid \d+, ", r"\1starting pid <n>, ", shown, flags=re.M)
     return re.sub(r"^\[ *\d+\.\d+\] ", "[<t>] ", shown, flags=re.M)
 
 
@@ -142,7 +152,7 @@ def main():
                     speedup += " (the model's time counts instructions of all harts: not a measurement)"
                 elif ratio < a.min_speedup:
                     problems.append(f"the workload's speed-up is {ratio:.2f}, below {a.min_speedup}")
-        shown = after_init(output)
+        shown = after_init(output, smp)
         if shown is None:
             problems.append("the kernel never ran /init; last output: " + repr(output[-300:]))
         elif a.update and on == "ref":
