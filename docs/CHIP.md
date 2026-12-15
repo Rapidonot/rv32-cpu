@@ -608,9 +608,12 @@ the die's centre), written by `make chip2-pictures` from the GDS.
 Roadmap X7 asks for the chip of X6 made ready for a GF180 shuttle, the
 first part being a ring of the PDK's own pad cells (`gf180mcu_fd_io`,
 unpacked by `scripts/chip_pdk.py --io` from the package already in use).
-State on 2026-12-15 (sixteenth backup run): **the flow works on the
-self-test block** (below); LVS with pads does not run yet; the second
-chip in the ring is next (below, at the end of this section).
+State on 2026-12-15 (seventeenth backup run): **on the self-test block
+the flow works end to end with the antenna rounds, and LVS with the pads
+matches** (`make chip-padring-check`, below); LVS with the pads found the
+core's supply not joined to the pads' (mended: "The supply straps"); the
+second chip in the ring is being laid out (below, at the end of this
+section).
 
 **How it is built** ([`scripts/chip_padring.py`](../scripts/chip_padring.py)):
 
@@ -627,6 +630,23 @@ chip in the ring is next (below, at the end of this section).
   with both kinds in the ring the four rings are two nets, VDD and VSS
   (the standard cells are 5 V cells too). Two of each on every side:
   sixteen supply pads.
+- **The supply straps** (seventeenth backup run). The supply pads' only
+  pins towards the core are six Metal2 fingers, about 10 um wide, at their
+  core-side edge (LEF: DVDD of `dvdd` at y 345.3 to 350 um, DVSS of `dvss`
+  at 349 to 350 um); their VDD and VSS bands lie deep inside the pad,
+  between DVDD and DVSS bands on the same layers. The core's ring is on
+  Metal4 and Metal5, and `add_pdn_ring -connect_to_pads` made no straps
+  at all. DRC cannot see an open: **LVS with the pads found it** (the
+  extracted core's VDD held the standard cells and nothing of the pads;
+  the pads' supply was a net of its own). `connect_supply_pads` in
+  `padring.tcl`, called by `asic/layout.tcl` right after `pdngen`, draws
+  for each finger a Metal2 strap of its width from 1 um inside the finger
+  across the gap to its own net's ring (under the other ring), and there
+  single-cut vias on a 1 um grid up to the ring's layer (Via2, Via3, and
+  Via4 where the ring is on Metal5), with Metal3/Metal4 plates. A finger
+  whose plates would come within 1 um of another net's special wiring is
+  left out: 78 of 96 straps on the self-test block, 96 of 96 on the
+  second chip. With them LVS with the pads matches.
 - `padring.tcl`, sourced by [`asic/layout.tcl`](../asic/layout.tcl) when
   `PADRING` is set (nothing changes for the other chips): I/O rows round
   the die, the pads spread evenly on the four sides with the supply pads at
@@ -644,29 +664,45 @@ chip in the ring is next (below, at the end of this section).
   (GRT-0119). The router is given a copy of the pads' LEF with those pins
   cut to their last 2 um at the edge; the layout and the checks use the
   PDK's own GDS of the pads, unchanged.
-- **LVS with pads** (`scripts/chip_lvs.py --io`), **not yet working**:
-  the pads' CDL is added to the cells', their DVDD and DVSS pins put on
-  VDD and VSS. The pads' supply rails are sub-cells whose pieces of one
-  net are joined only above the pad, which KLayout refuses ("must-connect
-  nets ... not connected" in `5LM_METAL_RAIL_PAD_60`). Flattening every
-  pad into the top cell made a GDS of 750 MB for the self-test block and
-  an extraction that had not finished in 25 minutes. Now each kind of pad
-  is flattened inside itself (once per kind, the pads stay cells: 79 MB)
-  and the pads' labels are removed (they label internal nets and pins on
-  pieces joined only through devices, which KLayout refuses the same way):
-  **the deck then extracts the padded layout** (about a minute). **The
-  comparison does not run yet**: the project's comparer
-  (`asic/lvs_compare.py`) reads the schematic with KLayout's plain SPICE
-  reader, which refuses the pads' resistor and capacitor lines (`R0 n9
-  VDD $SUB=VDD $[ppolyf_u] $W=... $L=...`); the PDK's deck reads them with
-  a reader of its own (`SubcircuitModelsReader`). And without labels
-  each piece of a pad's rails becomes a pin of the extracted pad (the DVDD
-  pad: 40 pins, against 3 in its CDL), and the pads' poly resistors come
-  out with the substrate as their bulk where the CDL says `$SUB=VDD`.
-  Next: read the CDL as the deck does, and flatten the pads on both sides
-  before comparing (or Netgen, after `scripts/lvs_prepare.py`). The CDL reader of `chip_lvs.py` also took a
-  device's continuation lines (the pads' CDL has them) for more pins of
-  the cell; corrected.
+- **LVS with pads** (`scripts/chip_lvs.py --io --comparer netgen`;
+  seventeenth backup run: **matches** on the self-test block). The pads'
+  CDL is added to the cells', their DVDD and DVSS pins put on VDD and VSS.
+  The pads' supply rails are sub-cells whose pieces of one net are joined
+  only above the pad, which KLayout refuses ("must-connect nets ... not
+  connected" in `5LM_METAL_RAIL_PAD_60`); so each kind of pad is
+  flattened inside itself (the pads stay cells) and the pads' labels are
+  removed (they label internal nets on pieces joined only through
+  devices); the deck then extracts the padded layout (about a minute).
+  Flattening every pad into the top made a GDS of 750 MB and an
+  extraction that had not finished in 25 minutes. The comparison is
+  Netgen's on the netlists `scripts/lvs_prepare.py` prepares, which now
+  also: reads the pads' resistors and capacitors (CDL's `$[model]`,
+  `$W=`, `$L=`; the extraction's value and model; a resistor's body,
+  `$SUB=`, is not compared), applies multiplicities (`m=`: widths, areas
+  and perimeters times m) and CDL's `AREA`/`PJ`, joins resistors in a
+  chain through a net that joins only the two (the CDL and the
+  extraction cut the pads' long resistors at different places), and
+  dissolves the pad cells into the top on both sides (an extracted pad
+  without labels has a pin for every piece of its rails: 40 for `dvdd`
+  against 3 in its CDL). Netgen may exchange a resistor's or capacitor's
+  two ends, and ignores the CDL-only properties (`dtemp`, `par`,
+  `d_sab`, `s_sab`). **One exception, counted and printed: the pads' n+
+  to substrate diodes (`diode_nd2ps_06v0`, 43 in the self-test block's
+  pads) are left out of the schematic, because the deck extracts none of
+  them from the pads' layouts**, although they carry the diode marker
+  (115/5) and no exclusion layer the deck names (ESD 24/0, SAB, poly2,
+  resistor, n-well) touches them; the cause is not found. The exception
+  is refused if the layout has any such diode in its pads. Everything
+  else matches device for device: on the self-test block (no diode
+  rounds) Netgen's top has 5,698 devices after combining (2,283 p- and
+  2,337 n-channel transistors, 216 + 216 of the DSS kind, 98 poly
+  resistors, 25 MOS capacitors, 170 p+/n-well diodes, and the standard
+  cells as subcircuits) and 2,491 nets on both sides. **That it fails:** the same layout before
+  the supply straps, and the strapped layout with its VDD straps cut out
+  of the DEF, do not match (`make chip-padring-check` does the second).
+  Not compared: the resistors' bodies, the ESD diodes above, and the
+  wells (the bodies are tied to the supplies, as for the chip without
+  pads: `scripts/lvs_prepare.py`).
 
 **On the self-test block** (`asic/selftest.v`, 27 signal pads, a die of
 1.8 mm; by hand, build/padproto): OpenROAD placed the ring and routed with
@@ -712,7 +748,17 @@ antenna violations`), with a margin of 20% and of 75% alike.
   of the tie cells that give the pads' control pins their constants (one
   tie cell for each such pin). The same block laid out by the same
   flow without the diode rounds (build/padproto6, 05:17) is **DRC 0**:
-  so the diodes bring them, though not at their own places; next run.
+  so the diodes bring them, though not at their own places.
+  **Found and mended in the seventeenth backup run:** in the antenna
+  rounds `check_antennas` ran before `write_def`, and OpenROAD's antenna
+  checker reorders the routed wires and loses the patches the router
+  adds for Metal2's minimum area (the DEF's `RECT`s in the nets: 252 of
+  them in the layout without diodes, 0 in the one with). The M2.3
+  shapes were the via landings those patches had covered. `check_antennas`
+  now runs only at sign-off, after everything is written, and lists the
+  gates for the next round from there. The block with one diode round:
+  router 0 violations, antenna check 0, 0 Metal2 shapes under the
+  minimum area (a KLayout count), DRC below.
 - What did not work on the way: re-routing in a fresh OpenROAD session
   that reads the routed design back (this OpenROAD's detailed router
   fails when run twice in one session, `vector::_M_range_check`): it
