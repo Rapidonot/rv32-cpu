@@ -179,6 +179,17 @@ if {[info exists ::env(ANT_LIST)] && [file exists $::env(ANT_LIST)]} {
     # for each time a gate was listed, beside its cell, on its pin's net.
     set block [ord::get_db_block]
     set master [[ord::get_db] findMaster ${lib}__antenna]
+    # The rows' extent (the core), for diodes of gates outside it.
+    set rx0 1e12; set ry0 1e12; set rx1 -1e12; set ry1 -1e12
+    foreach row [$block getRows] {
+        set bb [$row getBBox]
+        set rx0 [expr {min($rx0, [$bb xMin])}]
+        set ry0 [expr {min($ry0, [$bb yMin])}]
+        set rx1 [expr {max($rx1, [$bb xMax])}]
+        set ry1 [expr {max($ry1, [$bb yMax])}]
+    }
+    set rx0 [expr {int($rx0)}]; set ry0 [expr {int($ry0)}]
+    set rx1 [expr {int($rx1)}]; set ry1 [expr {int($ry1)}]
     set f [open $::env(ANT_LIST)]
     set n 0
     set missed 0
@@ -192,7 +203,17 @@ if {[info exists ::env(ANT_LIST)] && [file exists $::env(ANT_LIST)]} {
         }
         set d [odb::dbInst_create $block $master "ANTDIODE_$n"]
         set loc [$inst getLocation]
-        $d setLocation [lindex $loc 0] [lindex $loc 1]
+        set x [lindex $loc 0]
+        set y [lindex $loc 1]
+        if {![[$inst getMaster] isCoreAutoPlaceable]} {
+            # A pad's control pin (CS, SL, IE: chip3 lists such): the pad
+            # is in the ring, outside the rows, where a diode cannot be
+            # placed (DPL-0036, eighteenth backup run). The diode goes to
+            # the nearest point of the rows instead, on the same net.
+            set x [expr {max($rx0, min($x, $rx1 - [$master getWidth]))}]
+            set y [expr {max($ry0, min($y, $ry1 - [$master getHeight]))}]
+        }
+        $d setLocation $x $y
         $d setPlacementStatus PLACED
         [$d findITerm I] connect [[$inst findITerm $pname] getNet]
         incr n

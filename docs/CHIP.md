@@ -610,7 +610,9 @@ first part being a ring of the PDK's own pad cells (`gf180mcu_fd_io`,
 unpacked by `scripts/chip_pdk.py --io` from the package already in use).
 State on 2026-12-15 (eighteenth backup run): **X7a done: on the
 self-test block the padded flow is signed off by `make chip-padring-check`
-(in check-long)**: router 0, antenna 0 after the diode rounds, fan-out 0,
+(in check-long)**: router 0, antenna 0 after the diode rounds, no net over
+10 logic loads (OpenSTA's fan-out check lists one pin, `padbuf_rst`, with
+11 loads, 9 cells and 2 antenna diodes; `scripts/chip_fanout.py`),
 LVS with the pads matching with the wells and the substrate's tie checked
 (and failing on three faults), then metal fill and the PDK's DRC deck
 with its connectivity rules, density deck and antenna deck, each 0 on the

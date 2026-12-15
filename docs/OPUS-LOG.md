@@ -5,16 +5,22 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
-## 2026-12-15, eighteenth backup run (08:44 UTC): X7: fan-out, the output pads' drive, the ESD diodes explained, the substrate tie checked (draft)
+## 2026-12-15, eighteenth backup run (08:44 UTC): X7 split; X7a (the pad ring, signed off on a block) done and merged into `claude/dev`; X7b set aside
 
-- **Lock:** OPUSLOCK taken 08:44Z; `claude/dev` merged in (62c2fd0;
+- **Lock:** OPUSLOCK taken 08:44:50Z; `claude/dev` merged in (62c2fd0;
   conflict only in `Makefile`'s `.PHONY` line: theirs plus my
-  `chip-padring-check`). New machine: PDK, pad cells, OpenROAD fetched again.
-- **Fan-out on the clock tree:** `clock_tree_synthesis -sink_clustering_size 10`,
-  then `repair_clock_nets` and `repair_design` after CTS (`asic/layout.tcl`).
+  `chip-padring-check`), again before the gate (no conflicts). New
+  machine: PDK, pad cells, OpenROAD fetched again (same checksums).
+- **Fan-out on the clock tree:** `clock_tree_synthesis
+  -sink_clustering_size 10`, then `repair_clock_nets` and `repair_design`
+  after CTS. chip3's clock-tree fan-out violations 2,174 -> 93 (11 to 22
+  loads each); the other 502 of its 595 fan-out violations count antenna
+  diodes as loads, none has more than 10 logic loads
+  (`scripts/chip_fanout.py`, which sorts them).
 - **The output pads' edges:** `PDRV0`/`PDRV1` both 1 (strongest drive):
   1.93 -> 1.13 ns into 5 pF at the worst corner; the pad library's 1 ns
-  at PAD cannot be met with a board load (CHIP.md says why); left stated.
+  at PAD cannot be met with a board load (its own table: 1.08 ns at
+  14.8 pF, typical); stated as a known limit, the load not lowered.
 - **The pads' ESD diodes in LVS: cause found.** The deck extracts
   `diode_nd2ps_06v0` only with LVPWELL (204/0) as its P side; the pads'
   diodes sit in the bare substrate (measured on the pad GDS: 2 per
@@ -22,13 +28,52 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 - **The substrate's tie to VSS** (`scripts/chip_subtie.py`, run by
   `chip_lvs.py` for every chip): every p+ substrate tap traced on the GDS
   to a labelled net. Padded self-test block: 19,283 tap shapes all on
-  VSS; with the taps' contacts cut, none, and it fails (in
-  `make chip-padring-check`).
+  VSS; self-test block: 126. **Fault:** the taps' contacts cut: none on
+  VSS, it fails (in `make chip-padring-check`).
 - **Antenna diodes after CTS:** the post-CTS `repair_design` made a buffer
-  (`fanout1`) the diode rounds could not find (1 net left after 3 rounds);
-  the diodes now go in after CTS: 0. `chip-padring-check` now requires
-  antenna 0 (with `--diodes`).
-- `chip_layout.py --antenna-list FILE`: chip3 can start from a kept list.
+  (`fanout1`) the diode rounds could not find (1 net left after 3 rounds,
+  which the check would now refuse); diodes now placed after CTS: 0. On a
+  chip with regions they join their region (chip3: 170 of 378 unplaceable
+  before), and a pad control pin's diode goes to the nearest row (13 more).
+- **`make chip-padring-check --signoff`, in check-long (gate piece 5):**
+  passed in full (antenna 0 after 3 rounds; LVS with pads, wells and
+  substrate matching; the three faults caught; then fill and, on the
+  filled layout, DRC with connectivity 0, density 0, antenna deck 0;
+  about 25 minutes on two threads, 33 beside other work).
+- **X7 split** (owner's rule 4): **X7a ticked** (the pad ring signed off
+  on the self-test block); **X7b set aside** (the second chip through the
+  same sign-off: a pass, the whole chip's DRC and LVS need about five
+  hours; what was seen is in ROADMAP.md and CHIP.md).
+- **Merged into `claude/dev`** (f96a4e0): the quick gate passed on
+  eeb70b1 (10:12:30 to 10:52:04, four pieces, all 0); OPUSLOCK left out;
+  PROGRESS.md entry "backup builder (Opus), merge". The main builder's
+  run (RUNLOCK ab13612) was active; nothing of theirs touched.
+- **chip3 this run:** first pass routed 0 violations, timing met at every
+  corner (slow +23.2 ns at 13.89 MHz), 348 antenna nets (378 gates, kept
+  in `asic/chip3_antenna.txt`). The pass with the diodes failed twice in
+  detailed placement (mended above, a694c55, after the gate; not merged
+  yet); the third try (11:00 to 11:16, at the lowest priority beside the
+  gate) **placed all 378 diodes, routed with 0 violations, met timing at
+  every corner** (in-session, 13.89 MHz: typical +45.0 ns, slow +22.4 ns,
+  fast +49.5 ns; hold +0.36, +1.06, +0.15 ns), **antenna 292 nets** (from
+  348: one round is far from enough on this chip); fan-out 756 by
+  OpenSTA, which `chip_fanout.py` sorts as 93 clock-tree buffers, 663
+  that count antenna diodes, 0 over 10 logic loads; 87 slew and 2
+  capacitance violations. Stopped before its GDS, DRC and LVS (no time).
+- **Correction to what was merged:** X7a's words on `claude/dev` say
+  "fan-out 0"; OpenSTA lists one pin on the padded block, `padbuf_rst`,
+  with 11 loads, 9 cells and 2 antenna diodes (found after the merge, when
+  `chip_fanout.py`'s pattern was mended to read a blank slack). The words
+  now say "no net over 10 logic loads", and `chip-padring-check` checks
+  that with `chip_fanout.py` (shown to fail: with its limit set to 5 it
+  reports `padbuf_rst`'s 9 logic loads and exits 1); this reaches `claude/dev` with the next
+  merge (it needs a gate run first). The first thing for the next run.
+- **Next:** (1) gate and merge this branch (the X7a wording, a694c55,
+  `chip_fanout.py` in the check); (2) L2 (More Linux): networking over the UART (SLIP) or a request
+  for a device, programs under Linux (Lua, a small web server), boot time
+  and its costs; then W2 (begin before 2026-12-18T00:00Z). a694c55 and this
+  log reach `claude/dev` with the next merge.
+- **Blocked:** nothing.
 
 ## 2026-12-15, seventeenth backup run (05:44 UTC): X7: the antenna rounds' DRC errors explained, LVS with the pads working (it found the core unpowered), well ties checked
 

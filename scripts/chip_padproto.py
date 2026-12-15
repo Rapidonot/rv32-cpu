@@ -125,6 +125,15 @@ write_verilog -noattr -noexpr {out}/selftest_synth.v
         # (roadmap X7: the antenna warnings fixed).
         if a.diodes and (not ant or ant[-1] != "0"):
             sys.exit(f"chip_padproto: FAILED: {ant[-1] if ant else '?'} nets over the antenna ratios after the rounds")
+        # Fan-out: no net over the limit of 10 with logic loads alone (an
+        # antenna diode is an input pin, which OpenSTA counts as a load;
+        # scripts/chip_fanout.py sorts them).
+        r = subprocess.run([sys.executable, str(ROOT / "scripts/chip_fanout.py"), str(out)],
+                           capture_output=True, text=True)
+        print(r.stdout.strip().replace("chip_fanout:", "chip_padproto: fan-out:", 1).splitlines()[0])
+        if r.returncode != 0:
+            print(r.stdout)
+            sys.exit("chip_padproto: FAILED: a net over 10 logic loads")
         check(out, pads, viol[-1], a.threads)
         if a.signoff:
             signoff(out, a.threads)

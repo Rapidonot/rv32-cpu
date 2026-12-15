@@ -1361,7 +1361,9 @@ what it needs changed there goes in `REQUESTS.md`.
   layout flow with a ring of the PDK's own pad cells (`gf180mcu_fd_io`),
   shown on the self-test block (`asic/selftest.v`, 27 signal pads, a die
   of 1.8 mm): router 0 violations; antenna 0 after the diode rounds
-  (OpenROAD's check and the PDK's antenna deck); fan-out 0; metal fill;
+  (OpenROAD's check and the PDK's antenna deck); no net over 10 logic
+  loads (one pin, `padbuf_rst`, has 11 loads: 9 cells and 2 antenna
+  diodes, which OpenSTA counts as loads); metal fill;
   the PDK's density deck 0; the PDK's full DRC deck with its connectivity
   rules 0 on the filled layout; LVS with the pads matching, with the well
   ties and the substrate's tie to VSS checked; each LVS check shown to fail

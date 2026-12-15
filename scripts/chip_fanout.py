@@ -43,7 +43,7 @@ def main():
     sec = sec[:sec.index("max capacitance")] if "max capacitance" in sec else sec
     kinds = {"clock tree": 0, "diodes only": 0, "logic": 0}
     worst = []
-    for inst, pin, fo in re.findall(r"^(\S+)/(\w+)\s+\d+\s+(\d+)\s+-?\d+ \(VIOLATED\)", sec, flags=re.M):
+    for inst, pin, fo in re.findall(r"^(\S+)/(\w+)\s+\d+\s+(\d+)\s+(?:-?\d+\s*)?\(VIOLATED\)", sec, flags=re.M):
         net = drives.get((inst, pin))
         loads = [p for p in netpins.get(net, []) if (p[1], p[2]) != (inst, pin)]
         real = [p for p in loads if not p[0].endswith("__antenna")]
