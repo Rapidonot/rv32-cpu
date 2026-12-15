@@ -720,9 +720,20 @@ section).
   its 5,908 well-tap cells still passes (each row's end cells carry taps
   too, so every well is still tied: a correct verdict); without the taps
   and the end cells, 101,579 bodies are on untied wells and LVS fails
-  (`make chip-padring-check`). Not checked: that the substrate reaches
-  VSS (the deck keeps the substrate as a net of its own and does not join
-  it to VSS through the p+ taps).
+  (`make chip-padring-check`). **The substrate's tie to VSS** (eighteenth
+  backup run; every chip's LVS, `scripts/chip_subtie.py`): the deck keeps
+  the substrate as a net of its own and does not join it to VSS through
+  the p+ taps, so the GDS is traced apart from the deck: every substrate
+  tap (p+ diffusion outside the n-wells and deep n-wells: the tap cells',
+  the end cells' and the pads' guard rings') through contact, Metal1 to
+  Metal5 and the vias to a net named by the top cell's labels. It passes
+  when at least one tap is on VSS, none on another named net, none on an
+  unnamed one. On the padded self-test block: 19,283 tap shapes, all on
+  VSS (8 seconds); the self-test block without pads: 126, all on VSS.
+  **That it fails:** the same GDS with every contact on a tap removed
+  (`--fault cut`): none on VSS, it fails (`make chip-padring-check` does
+  this). Not checked: the taps' spacing for latch-up beyond what the DRC
+  deck's rules check.
 
 **On the self-test block** (`asic/selftest.v`, 27 signal pads, a die of
 1.8 mm; by hand, build/padproto): OpenROAD placed the ring and routed with
@@ -850,8 +861,7 @@ So, still between this layout and a submission: (1) the shuttle's
 padframe and slot size in place of this ring of the PDK's pads; (2) its
 precheck, and ERC, neither run here; (3) the second chip through the
 whole padded flow (below); (4) the open items above: the output pads'
-edges (1.13 ns, see above), the ESD diodes the LVS deck has no device for, the substrate's tie
-to VSS unchecked. Sources: crowdsupply.com/wafer-space/gf180mcu-run-1,
+edges (1.13 ns, see above), the ESD diodes the LVS deck has no device for. Sources: crowdsupply.com/wafer-space/gf180mcu-run-1,
 gf180mcu-run-2, gf180mcu-run-3 (search results' summaries, not read in
 full).
 
