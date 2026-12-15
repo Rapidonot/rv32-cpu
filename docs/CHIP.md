@@ -657,7 +657,39 @@ self-test block**; the second chip in the ring is next.
 1.8 mm; by hand, build/padproto): OpenROAD placed the ring and routed with
 **0 violations**; the GDS has 54 kinds of cell; **DRC: 0 violations** in
 the 53 rule tables with the connectivity rules (18 minutes on two
-threads).
+threads); **the density deck: 0 violations** (every metal already above
+its 30%: the pads carry a lot of metal); **the antenna deck: 8
+violations**, all ANT.16_ii_ANT.3 (Metal2 side area over 400 times the
+gate area it reaches), on wires of 400 to 850 um between the pads and the
+core. OpenROAD's own check after routing finds the same 8 nets; its
+repair, which works on the global route, found none (`GRT-0012 Found 0
+antenna violations`), with a margin of 20% and of 75% alike.
+
+**Antenna: what was tried** (the self-test block, by hand):
+
+- A buffer between each pad and the core, moved to the core's edge in
+  front of its pad after global placement (`place_pad_buffers` in
+  `padring.tcl`), so that the long wire is a net between standard cells:
+  **8 nets down to 5** (kept). The 5 left are ordinary nets inside the
+  core (the block is spread thin over a core far larger than it needs),
+  and the global route's estimate still finds none of them.
+- Repair after detailed routing, as OpenROAD's own flow scripts do it
+  (`check_antennas`, `repair_antennas`, route again): **fails in this
+  OpenROAD build** with `GRT-0221 Cannot create wire for net _000_`, a
+  net from a tie cell to a pad's OE pin that ends on the pad's pin.
+  Not kept.
+- Left for the next run: diodes put in by a script of our own from the
+  check's report (a diode cell beside each violated gate, connected to
+  its net, then the routing finished), or the pads' nets routed apart.
+
+**Metal fill** ([`asic/fill.py`](../asic/fill.py), KLayout): squares of
+3 um on a 4.5 um grid on each metal's dummy datatype (34/4, 36/4, 42/4,
+46/4, 81/4, which the decks count with the drawn metal), at least 2 um
+from every drawn shape and blockage of that metal and outside the pads.
+On the self-test block: Metal1 38.3 -> 41.6%, Metal2 33.2 -> 45.2%,
+Metal3 47.7 -> 61.0%, Metal4 49.4 -> 63.0%, Metal5 50.3 -> 64.0% of the
+die. **The filled layout: DRC 0 violations** (the 53 rule tables with
+the connectivity rules) **and the density deck 0 violations**.
 
 ## How many transistors (`make chip-transistors`)
 
