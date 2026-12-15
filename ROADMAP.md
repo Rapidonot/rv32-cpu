@@ -984,7 +984,7 @@ four out-of-order cores is too slow for `make check`, a smaller one goes in
 the gate and the full one is a make target of its own, run and logged every
 few runs, its time stated.
 
-- [ ] **X9 - The out-of-order core, multi-core.** 2 and 4 out-of-order cores
+- [x] **X9 - The out-of-order core, multi-core.** 2 and 4 out-of-order cores
   (`SOC_MP` with `OOO=1`) sharing memory, their caches kept coherent: a
   protocol of the MSI/MESI kind on the shared bus or a directory, the
   second level shared or per core (measure, say why), LR/SC and the AMOs
@@ -1042,8 +1042,10 @@ few runs, its time stated.
   gates and its 24 injected bugs caught through the runner; the bound
   on the speed-up (`make ooo-mp-par`, in `make ooo-mp` and on two
   cores in the quick gate), which `xmp_cache_place_emptied` fails.
-  Nothing of the *Done when* is left. **Not ticked: `make check-long`
-  has not run on the merge.**
+  Nothing of the *Done when* is left.
+  *Fiftieth run (2026-12-15): done.* `make check-long` passed on
+  `3f8a909` (the merge `789d57a` and record files; five pieces, 07:17:00
+  to 09:15:38 UTC, nothing beside it; `PROGRESS.md`, fiftieth run).
 - [ ] **X10 - Linux on several cores.** L1's Linux with SMP: OpenSBI
   starting every hart, the timer and the inter-processor interrupts it
   needs, `nproc` saying 4. On the model, on 4 pipelines (in the gate if it
