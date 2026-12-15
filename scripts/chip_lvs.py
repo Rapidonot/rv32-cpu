@@ -259,22 +259,33 @@ def main():
     if a.io and not a.reuse_extraction:
         # The pad cells' supply rails are sub-cells whose pieces of one net
         # are joined only above the pad (by the ring of pads); KLayout
-        # refuses such a sub-cell ("must-connect nets ... not connected").
-        # So the pads are flattened into the top cell for LVS, where the
-        # metal joins them; the deck's `align` then flattens the pads'
-        # subcircuits in the schematic too. Every device of every pad is
-        # still extracted and compared.
+        # refuses such a sub-cell ("must-connect nets ... not connected"
+        # in 5LM_METAL_RAIL_PAD_60).
         flat = out / "flat_pads.gds"
         fl = out / "flatten_pads.py"
+        # Each kind of pad is flattened inside itself, once: its rail
+        # pieces become the pad cell's own shapes, which KLayout requires
+        # joined only in the pad's parent (the top), where the ring of pads
+        # joins them. The pads stay cells. Their labels are removed: the
+        # pads' layouts label internal nets (EN, ENB, Z, VRC) and pins (A,
+        # PD) on pieces that are joined only through devices, which KLayout
+        # then also refuses ("not connected to outside"); without labels a
+        # pad's pins are found from what connects to it.
         fl.write_text("""import pya
 ly = pya.Layout(); ly.read(src); top = ly.top_cell()
 n = 0
-for inst in list(top.each_inst()):
-    if ly.cell(inst.cell_index).name.startswith("gf180mcu_fd_io__"):
-        inst.flatten(-1); n += 1
+for ci in {inst.cell_index for inst in top.each_inst()}:
+    c = ly.cell(ci)
+    if not c.name.startswith("gf180mcu_fd_io__"):
+        continue
+    if c.child_cells() > 0:
+        c.flatten(True); n += 1
+    for li in ly.layer_indexes():
+        for sh in list(c.shapes(li).each(pya.Shapes.STexts)):
+            c.shapes(li).erase(sh)
 ly.cleanup()
 ly.write(dst)
-print(f"flatten_pads: {n} pads flattened")
+print(f"flatten_pads: {n} kinds of pad flattened inside themselves, the pads' labels removed")
 """)
         r = subprocess.run(["klayout", "-b", "-r", str(fl), "-rd", f"src={gds}", "-rd", f"dst={flat}"],
                            capture_output=True, text=True)

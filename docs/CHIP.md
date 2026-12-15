@@ -643,13 +643,23 @@ self-test block**; the second chip in the ring is next.
   (GRT-0119). The router is given a copy of the pads' LEF with those pins
   cut to their last 2 um at the edge; the layout and the checks use the
   PDK's own GDS of the pads, unchanged.
-- **LVS with pads** (`scripts/chip_lvs.py --io`): the pads' CDL is added to
-  the cells'; the pads' supply rails are sub-cells whose pieces of one net
-  are joined only above the pad, which KLayout refuses ("must-connect nets
-  ... not connected" in `5LM_METAL_RAIL_PAD_60`), so the pads are
-  flattened into the top cell of the GDS given to LVS (the deck's `align`
-  flattens them in the schematic too); every device of every pad is still
-  extracted and compared. The CDL reader of `chip_lvs.py` also took a
+- **LVS with pads** (`scripts/chip_lvs.py --io`), **not yet working**:
+  the pads' CDL is added to the cells', their DVDD and DVSS pins put on
+  VDD and VSS. The pads' supply rails are sub-cells whose pieces of one
+  net are joined only above the pad, which KLayout refuses ("must-connect
+  nets ... not connected" in `5LM_METAL_RAIL_PAD_60`). Flattening every
+  pad into the top cell made a GDS of 750 MB for the self-test block and
+  an extraction that had not finished in 25 minutes. Now each kind of pad
+  is flattened inside itself (once per kind, the pads stay cells: 79 MB)
+  and the pads' labels are removed (they label internal nets and pins on
+  pieces joined only through devices, which KLayout refuses the same way):
+  **the deck then extracts the padded layout** (about a minute). **The
+  comparison does not run yet**: the project's comparer
+  (`asic/lvs_compare.py`) reads the schematic with KLayout's plain SPICE
+  reader, which refuses the pads' resistor and capacitor lines (`R0 n9
+  VDD $SUB=VDD $[ppolyf_u] $W=... $L=...`); the PDK's deck reads them with
+  a reader of its own (`SubcircuitModelsReader`). Next: the same reading
+  in the comparer, or Netgen. The CDL reader of `chip_lvs.py` also took a
   device's continuation lines (the pads' CDL has them) for more pins of
   the cell; corrected.
 
