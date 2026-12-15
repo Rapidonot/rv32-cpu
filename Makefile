@@ -847,11 +847,19 @@ $(BUILD)/pe/soc%/Vtb_soc: $(PESOC_SRC) tb/sim_soc.cpp
 # the pe_ bugs by); then pe-soc, below. Left to check-long (`make pe`):
 # the operating system on the RTL of such a machine.
 PE_REF := --machines 4b2,6b2 --interleave 0,1,2,3 --min-share 0.85 --min-waiters 0.85
+# The command `pe` (os/bin/pe.c) typed at the shell on 2 + 2: the workload
+# with the scheduler blind to the kinds and then aware, and the pictures
+# of what is on each core (scripts/os_pe.py --view; PEV_REF is also what
+# scripts/os_mutants.py judges the pev_ bugs by). The waiters' share is
+# held lower than above: here a tick ends a turn of theirs a dozen times
+# in a run, not sixty.
+PEV_REF := --view --interleave 0,1,2,3 --min-share 0.85 --min-waiters 0.6
 q-pe: ref
 	OS_HARTS=4 OS_BIG=2 python3 scripts/run_os.py --on ref
 	OS_HARTS=4 OS_BIG=2 OS_INTERLEAVE=1 python3 scripts/run_os.py --on ref
 	OS_HARTS=4 OS_BIG=2 python3 scripts/run_os.py --on ref --init smoke
 	python3 scripts/os_pe.py --on ref $(PE_REF)
+	python3 scripts/os_pe.py --on ref $(PEV_REF)
 	$(MAKE) --no-print-directory pe-soc
 # The whole of it (check-long): the above, then the operating system on
 # the RTL: the kernel's tests and the short session on two out-of-order
@@ -859,6 +867,9 @@ q-pe: ref
 # and two, and on four out-of-order cores, with the shares as on the model
 # and the mixed machine at most PE_MAX_MIXED times as long as four fast
 # cores (1.05 when this was written: 40 ticks against 38; four small: 60).
+# Last, the command `pe` on two and two: its times with the scheduler
+# blind and aware are printed, not judged (52 and 41 ticks when this was
+# written).
 PE_MAX_MIXED ?= 1.2
 pe: q-pe
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" MPSOC_N=4 sim-mp-soc
@@ -866,6 +877,7 @@ pe: q-pe
 	OS_HARTS=4 OS_BIG=2 python3 scripts/run_os.py --on verilator --max-cycles $(OS_MAX_CYCLES)
 	OS_HARTS=4 OS_BIG=2 python3 scripts/run_os.py --on verilator --init smoke
 	python3 scripts/os_pe.py --on verilator --machines 4,4b2,4b4 --min-share 0.85 --min-waiters 0.85 --max-mixed $(PE_MAX_MIXED)
+	python3 scripts/os_pe.py --on verilator --view --min-share 0.85 --min-waiters 0.6
 # The hardware's part: sw/pesoc and sw/mpsoc on the SoC of two out-of-order
 # cores and two pipelines and on the model (scripts/run_pe_soc.py): the
 # harts the register calls fast must do the same work in less time than

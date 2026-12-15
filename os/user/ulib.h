@@ -41,6 +41,7 @@ int  gpu(const void *list, unsigned nwords);    /* the GPU draws a command list:
 int  npu(const struct npu_cmd *cmds, unsigned n);   /* the neural engine carries out n commands: n, or -1 */
 int  sigign(unsigned mask);
 int  procinfo(int slot, struct procinfo *pi);
+int  cpu(int op, int a, void *b);
 long syscall(long n, long a0, long a1, long a2);
 
 /* One write() per call, so that lines from different processes do not mix. */

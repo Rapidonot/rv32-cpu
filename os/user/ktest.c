@@ -470,6 +470,23 @@ static int t_groups(void) {
     CHECK(procinfo(-1, &pi) == -1 && procinfo(32, &pi) == -1 && procinfo(1000000, &pi) == -1);
     CHECK(procinfo(0, (struct procinfo *)0x80004000u) == -1 && procinfo(0, (struct procinfo *)8) == -1);
     CHECK(procinfo(0, (struct procinfo *)(void *)info_of) == -1);     /* its own code: read-only */
+    /* The processors: this process is running on one of them; the switch
+     * for the two kinds is there only in a machine that has two. */
+    struct cpuinfo cis[CPU_MAX + 1], ci;
+    int n = cpu(CPU_INFO, 0, 0), nf = 0, here = 0;
+    CHECK(n >= 1 && n <= CPU_MAX);
+    memset(cis, 0x55, sizeof cis);
+    CHECK(cpu(CPU_INFO, CPU_MAX, cis) == n && cis[n].pid == 0x55555555);    /* no more written than there are */
+    for (int i = 0; i < n; i++) { nf += cis[i].fast != 0; here += cis[i].pid == me; }
+    CHECK(nf < n && here == 1);
+    ci = cis[0];
+    CHECK(cpu(CPU_INFO, 1, &ci) == n && ci.pid != 0x55555555);
+    CHECK(cpu(CPU_INFO, -1, cis) == -1 && cpu(CPU_INFO, CPU_MAX + 1, cis) == -1);
+    CHECK(cpu(CPU_INFO, 1, (void *)0x80004000u) == -1 && cpu(CPU_INFO, 1, (void *)8) == -1);
+    CHECK(cpu(CPU_INFO, 1, (void *)info_of) == -1);
+    CHECK(cpu(2, 0, 0) == -1 && cpu(-1, 0, 0) == -1 && cpu(CPU_KINDS, 2, 0) == -1 && cpu(CPU_KINDS, -1, 0) == -1);
+    if (nf == 0) CHECK(ci.heeded == 0 && cpu(CPU_KINDS, 0, 0) == -1 && cpu(CPU_KINDS, 1, 0) == -1);
+    else CHECK(ci.heeded == 1 && cpu(CPU_KINDS, 0, 0) == 1 && cpu(CPU_KINDS, 0, 0) == 0 && cpu(CPU_KINDS, 1, 0) == 0 && cpu(CPU_KINDS, 1, 0) == 1);
 
     /* A group of its own; children are born into it; killpg reaches all
      * of the group and nobody else. */

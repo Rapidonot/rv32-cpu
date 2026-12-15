@@ -20,6 +20,7 @@ struct proc  procs[NPROC];
 struct cpu   cpus[NCPU];
 int          ncpu = 1;
 int          nfast;
+int          kinds;
 char         cpu_stacks[NCPU][PGSIZE] __attribute__((aligned(16)));    /* the schedulers' of harts 1 and up (entry.S); hart 0's is the boot stack */
 static int   next_pid = 1;
 
@@ -61,6 +62,7 @@ void smp_count(void) {
         if (n > 0 && n < ncpu) {
             for (int i = 0; i < ncpu; i++) cpus[i].fast = (int)(v >> i & 1);
             nfast = n;
+            kinds = 1;
             kprintf("rv32 kernel: %d fast cores, %d small\n", nfast, ncpu - nfast);
         }
     }
@@ -78,9 +80,9 @@ void smp_init(void) {
 void kick(void) {
     /* With two kinds of core, a small one first: what has just become
      * runnable was waiting, and is no busy process ("two kinds", below). */
-    for (int fast = 0; fast <= (nfast != 0); fast++)
+    for (int fast = 0; fast <= kinds; fast++)
         for (int i = 0; i < ncpu; i++)
-            if (cpus[i].idle && &cpus[i] != thiscpu && cpus[i].fast == fast) {
+            if (cpus[i].idle && &cpus[i] != thiscpu && (!kinds || cpus[i].fast == fast)) {
                 cpus[i].idle = 0;           /* one kick is enough until it has looked */
                 sbi_call(SBI_IPI, cpus[i].hart, 0);
                 return;
@@ -148,7 +150,9 @@ void proc_init(void) {
  * wakes that core and leaves the process to it (pick, below). No process is left
  * lying for the sake of the rule: whatever can run is run by the first
  * core free for it, the rule only decides which when there is a choice.
- * With one kind of core none of this is used. */
+ * With one kind of core none of this is used, nor while a program has
+ * switched it off (cpu(CPU_KINDS, 0): os/bin/pe.c does, to show what the
+ * rule is worth); the ticks are counted by the kind of core all the same. */
 void proc_tick(void) {
     struct proc *p = cur;
     if (p->busy < BUSY_MAX) p->busy++;
@@ -211,7 +215,7 @@ void scheduler(void) {
     for (;;) {
         int ran = 0;
         for (struct proc *p = procs; p < procs + NPROC; p++) {
-            if (nfast) {
+            if (kinds) {
                 /* One process a round, chosen by kind. */
                 if (ran || !(p = pick(c, next))) break;
                 next = p + 1 == procs + NPROC ? procs : p + 1;
@@ -412,4 +416,25 @@ int proc_info(uint32_t slot, uint32_t uinfo) {
     pi.ticks_small = p->ticks_small;
     memcpy(pi.name, p->name, sizeof pi.name);
     return copyout(cur, uinfo, &pi, sizeof pi) < 0 ? -1 : 1;
+}
+
+/* The machine's processors, for os/bin/pe.c (syscall.h). */
+int cpu_ctl(uint32_t op, uint32_t a, uint32_t b) {
+    if (op == CPU_INFO) {
+        struct cpuinfo ci[CPU_MAX];
+        if (a > CPU_MAX) return -1;
+        if (a > (uint32_t)ncpu) a = (uint32_t)ncpu;
+        for (uint32_t i = 0; i < a; i++) {
+            ci[i].fast = cpus[i].fast;
+            ci[i].pid = cpus[i].proc ? cpus[i].proc->pid : 0;
+            ci[i].heeded = kinds;
+        }
+        return copyout(cur, b, ci, a * sizeof ci[0]) < 0 ? -1 : ncpu;
+    }
+    if (op == CPU_KINDS && nfast && a <= 1) {
+        int was = kinds;
+        kinds = (int)a;
+        return was;
+    }
+    return -1;
 }

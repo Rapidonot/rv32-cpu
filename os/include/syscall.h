@@ -39,7 +39,8 @@
 #define SYS_fbmap    31
 #define SYS_gpu      32
 #define SYS_npu      33
-#define SYS_COUNT    34
+#define SYS_cpu      34
+#define SYS_COUNT    35
 
 /* wait(): options */
 #define WNOHANG 1
@@ -141,6 +142,26 @@ struct procinfo {
      * ticks_small, which then counts them all): */
     int  busy;              /* the kernel holds it for a process that computes: one for a fast core */
     unsigned ticks_fast, ticks_small;   /* timer ticks that ended a turn of its, by the kind of core */
+};
+
+/* cpu(op, a, b): the machine's processors (docs/MP.md, "Fast cores and
+ * small cores"; os/bin/pe.c).
+ * cpu(CPU_INFO, n, info): all of them at one moment, into info[0] to
+ * info[n-1] (n at most CPU_MAX; fewer are written if the machine has
+ * fewer); returns how many the machine has.
+ * cpu(CPU_KINDS, on, 0): in a machine with fast cores and small ones, the
+ * scheduler heeds the kinds (on = 1, as it does from the start) or takes
+ * every core for the same (on = 0, the scheduler of a machine of one
+ * kind); returns what it was. The kernel goes on counting each process's
+ * ticks by the kind of core either way. -1 in a machine of one kind, and
+ * for any other value of on. */
+#define CPU_INFO  0
+#define CPU_KINDS 1
+#define CPU_MAX   8
+struct cpuinfo {
+    int fast;               /* a fast core, in a machine with two kinds; 0 otherwise */
+    int pid;                /* the process running on it now; 0 if none */
+    int heeded;             /* the scheduler heeds the kinds (the same for every hart) */
 };
 
 /* open(): flags */

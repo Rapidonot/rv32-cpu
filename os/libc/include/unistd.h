@@ -56,6 +56,7 @@ int  gpu(const void *list, unsigned nwords);    /* the GPU draws a command list:
 int  npu(const struct npu_cmd *cmds, unsigned n);   /* the neural engine carries out n commands: n, or -1 */
 int  sigign(unsigned mask);
 int  procinfo(int slot, struct procinfo *pi);
+int  cpu(int op, int a, void *b);               /* the processors: CPU_INFO, CPU_KINDS (syscall.h) */
 int  isatty(int fd);
 long syscall(long n, long a0, long a1, long a2);
 

@@ -1450,3 +1450,42 @@
 @os/kernel/proc.c
 -for (int i = 0; i < ncpu; i++) cpus[i].fast = (int)(v >> i & 1);
 +for (int i = 0; i < ncpu; i++) cpus[i].fast = (int)(~v >> i & 1);
+
+# ------------------------------------- the command pe and the cpu() call
+# (roadmap X11's last step; os/bin/pe.c, os/kernel/proc.c cpu_ctl;
+# docs/MP.md. Judged by scripts/os_pe.py --view on the model: the command
+# typed at the shell on 2 fast + 2 small, four orders of the harts.)
+== pev_switch_dead: cpu(CPU_KINDS) answers and changes nothing
+@os/kernel/proc.c
+-kinds = (int)a;
++kinds = was;
+
+== pev_switch_stuck_off: the scheduler cannot be made aware again
+@os/kernel/proc.c
+-kinds = (int)a;
++kinds = 0;
+
+== pev_info_no_process: the kernel says of every core that nothing runs on it
+@os/kernel/proc.c
+-ci[i].pid = cpus[i].proc ? cpus[i].proc->pid : 0;
++ci[i].pid = 0;
+
+== pev_info_next_core: the kernel says of each core what runs on the next
+@os/kernel/proc.c
+-ci[i].pid = cpus[i].proc ? cpus[i].proc->pid : 0;
++ci[i].pid = cpus[(i + 1) % (uint32_t)ncpu].proc ? cpus[(i + 1) % (uint32_t)ncpu].proc->pid : 0;
+
+== pev_info_kinds_swapped: the kernel calls the small cores fast in what it tells programs
+@os/kernel/proc.c
+-ci[i].fast = cpus[i].fast;
++ci[i].fast = !cpus[i].fast;
+
+== pev_program_stays_blind: pe does not switch the scheduler back for its second run
+@os/bin/pe.c
+-cpu(CPU_KINDS, 1, 0);       /* whatever happened: as it was */
++;
+
+== pev_program_never_blind: pe runs both times with the scheduler aware
+@os/bin/pe.c
+-if (cpu(CPU_KINDS, 0, 0) < 0) return 1;
++if (cpu(CPU_KINDS, 1, 0) < 0) return 1;
