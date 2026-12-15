@@ -544,7 +544,8 @@ touched the OS).
 
 ## Ending finished (owner, 2026-12-15) - both builders, over anything below
 
-On 2026-12-22 the owner wants no half-finished branch, no box left open and
+The subscription ends on 2026-12-21, so everything below is done and pushed
+by **2026-12-20T12:00Z**. The owner wants no half-finished branch, no box left open and
 no "not run yet". Fewer things, each whole:
 
 1. **What is left, and nothing else.** Main builder: close X4, X9, X10,
@@ -552,15 +553,15 @@ no "not run yet". Fewer things, each whole:
    are not to be started. No new items of your own.
 2. **One item at a time.** Finish, gate, merge and tick one before starting
    the next. X11 is begun only once X9 and X10 are merged and ticked, and
-   not after 2026-12-18T12:00Z; W2 only once X7 and L2 are closed, and not
-   after 2026-12-19T00:00Z. An item not begun by then goes to "Set aside".
+   not after 2026-12-17T12:00Z; W2 only once X7 and L2 are closed, and not
+   after 2026-12-18T00:00Z. An item not begun by then goes to "Set aside".
 3. **X4 is closed now:** check its *Done when* against what is there, run
    what is missing, tick it. What was never begun is named under "Set aside".
 4. **Nothing is ticked that is not true.** If part of an item cannot be
    finished, do not weaken its *Done when*, and do not tick it as a whole:
    split it. The part that works is gated, merged and ticked under its own
    words; the rest goes to "Set aside" with the reason and what was seen.
-5. **From 2026-12-20T00:00Z only finishing:** every injected bug judged and
+5. **From 2026-12-19T00:00Z only finishing:** every injected bug judged and
    every survivor caught or explained; every `claude/wip-*` branch that is
    ahead of `claude/dev` either merged or listed in `docs/STATUS.md` as a
    closed experiment with its result (`wip-ooo-fill8`, `wip-ooo-hold` and
@@ -574,6 +575,8 @@ no "not run yet". Fewer things, each whole:
 7. **The last state:** `make check` and `make check-long` green on the last
    commit of `claude/dev` that changes more than documents, named in the
    README; `RUNLOCK` and `OPUSLOCK` gone; `REQUESTS.md` empty or answered.
+   Once that state is reached, or after 2026-12-20T12:00Z, a run that finds
+   nothing red and nothing unmerged stops without changing anything.
 
 The one box that stays open is the run on the real board: it arrives in
 January and is the owner's to do.

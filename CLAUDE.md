@@ -15,7 +15,8 @@ processors use. The same
 verification rules apply to all of it: no stage is done without tests that
 can fail.
 
-Hard deadline: **2026-12-22**. From 2026-12-20 on, stop starting new features.
+Hard deadline: **2026-12-20T12:00Z** (owner, 2026-12-15: the subscription these
+runs use ends on 2026-12-21). From 2026-12-19 on, stop starting new features.
 Spend those runs leaving the repo finished: `make check` green, README numbers
 current, docs accurate, known issues listed.
 
