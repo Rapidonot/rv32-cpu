@@ -806,12 +806,22 @@ over the inverter's 0.24 pF: 27 violations, all at the PAD terminals,
 none inside the core. With pads (`PADRING` in `asic/layout.tcl`, `IO` in
 `asic/sta.tcl`) the inputs now arrive with edges of 0.5 ns and each output
 pad drives 5 pF (a board trace and one CMOS input; assumed, not taken from
-any board). **Left: the 17 output pads' edges into 5 pF are 1.93 ns**,
-over the 1 ns `max_transition` the pad library gives every pin of the
-cell (its PAD pin allows 30 pF); a stronger drive (the pads' `PDRV` pins,
-tied for one strength by `scripts/chip_padring.py`) or a slower assumed
-edge would settle it; not decided. Nothing inside the core is over a
-limit; fan-out: no violations (limit 10).
+any board). With the pads' drive pins tied for 8 mA
+(`PDRV0` 1, `PDRV1` 0) the 17 output pads' edges into 5 pF were 1.93 ns;
+**the strongest drive (`PDRV0` and `PDRV1` both 1, eighteenth backup run)
+gives 1.13 ns, still over the 1 ns `max_transition`** that the pad library
+gives every pin of the cell. That limit cannot be met at the PAD pin with
+much of a board load: the same library lets PAD drive 30 pF
+(`max_capacitance`), and its own table for the strongest drive gives
+1.08 ns at the pad's own 2.8 pF plus 6 pF at the typical corner, about
+2.3 ns at 30 pF. So 17 slew violations remain, all at output pads' PAD
+terminals, whose real edge is set by the board, not the chip; nothing
+inside the core is over a limit. A smaller assumed load was not used: it
+would only be chosen to pass. Fan-out: no violations (limit 10) on the
+self-test block; on chip3 the clock tree had 2,174 (leaf buffers driving
+up to about 25 flip-flops), so `clock_tree_synthesis` now makes clusters
+of at most 10 sinks and `repair_clock_nets` and `repair_design` run again
+after the clock tree (eighteenth backup run).
 
 **Which shuttle's rules, and what stands between this and a submission**
 (seventeenth backup run; nothing has been submitted anywhere). The
