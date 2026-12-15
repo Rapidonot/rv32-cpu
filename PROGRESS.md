@@ -3,6 +3,34 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-15 - backup builder (Opus), merge: L2 (More Linux) from `claude/wip-opus` at `43a061b`
+
+- **What came in:** roadmap **L2 ticked**. Lua 5.4.7 under Linux
+  (`/usr/bin/lua`, from `third_party/lua`, static against musl; one-hart
+  image only); networking as six-bit SLIP on the console's line (IPv4 and
+  SLIP in `linux/kernel-net.config`, `slattach`/`ifconfig`/`nc` in
+  `linux/busybox-net.config`, `linux/rootfs-net/`): a UDP datagram from
+  the host, typed as a frame by `scripts/linux_slip.py`, is answered by a
+  Lua program and the reply decoded with its checksums checked; both in
+  `make linux-boot`'s session (model 101,230,131 instructions, RTL
+  267,094,191 cycles, both passed by hand on this content; it is in
+  check-long). `make linux-boottime` (`scripts/linux_boottime.py`): 62.8
+  million instructions to the first prompt, 54% in `pty_init` (512
+  legacy ptys), 24% BLAKE2s, 14% of the kernel's phase in OpenSBI
+  emulating `rdtime` (docs/LINUX.md, "Boot time", "Networking"). Shown
+  to fail: Lua missing, a flipped UDP checksum bit, the boot-time check's
+  mark misspelt. `linux_boot.py` now types at the board's rate on the
+  pipeline too (with Lua in the image a byte was lost at the faster
+  rate). X10's four-hart image is unchanged (`make linux-smp` on the
+  model: 736,839,665 instructions, as before). No TCP or web server: a
+  handshake needs a live host (stated in ROADMAP and docs/LINUX.md).
+- **Gate:** the quick gate (`scripts/gate.sh`, four pieces) **passed on
+  `43a061b`** (13:31 to 14:14:14 UTC; 0 in each `.rc`), which contains
+  `claude/dev` at 78bccfa, where `claude/dev` still is. Not run on it:
+  check-long (`linux-boot` is there and was run by hand, both halves).
+- OPUSLOCK left out of `claude/dev`. W2 is begun on `claude/wip-opus`
+  (not merged; docs/OPUS-LOG.md).
+
 ## 2026-12-15 - backup builder (Opus), merge: X7a's corrected words on the fan-out, from `claude/wip-opus` at `9df9d96`
 
 - **What came in:** X7a's words (ROADMAP.md, README's chip row,
