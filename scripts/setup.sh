@@ -146,8 +146,11 @@ linux_tools() {
 # chip-layout-selftest): KLayout from apt (Ubuntu 24.04: 0.28.16) for the GDS,
 # the design-rule check and LVS with the PDK's decks. OpenROAD itself comes
 # from conda into build/eda (scripts/chip_tools.py), as approved by the owner
-# on 2026-12-10. Magic and Netgen from apt (8.3.105, 1.5.133) were tried and
-# are not used: that Magic is too old for the PDK's technology file.
+# on 2026-12-10. Magic from apt (8.3.105) was tried and is not used: it is
+# too old for the PDK's technology file. Netgen from apt (netgen-lvs,
+# 1.5.133) is the second LVS comparer (scripts/chip_lvs.py --comparer
+# netgen; the second chip's top level is too slow for KLayout's), tried in
+# the gate by make chip-layout-selftest.
 chip_tools() {
     if ! have klayout; then
         if have apt-get; then
@@ -159,6 +162,12 @@ chip_tools() {
         fi
     fi
     have klayout || echo "setup: note: klayout missing; 'make chip-layout' will not work"
+    if ! have netgen-lvs && have apt-get; then
+        local sudo=""
+        [ "$(id -u)" -ne 0 ] && have sudo && sudo="sudo"
+        $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq netgen-lvs >/dev/null 2>&1
+    fi
+    have netgen-lvs || echo "setup: note: netgen-lvs missing; 'make chip-layout-selftest' will not work"
 }
 
 if [ -z "$(missing)" ]; then

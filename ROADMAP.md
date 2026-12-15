@@ -950,6 +950,14 @@ few runs, its time stated.
   cycles behind a second level per core: 1.97 and 3.89 in registers,
   1.68 and 2.09 in memory) and the whole table put in the README. Box
   open: the second level shared, the bound in a check.
+  *Forty-eighth run (2026-12-15), on `claude/wip-ooo-l2s`, not merged,
+  not gated:* a second level the cores share (`OOO_L2S`), with its own
+  checks (`make ooo-l2s`, passing) and 24 injected bugs (all caught, by
+  hand). Measured, memory at 30 cycles: on two cores the same as one
+  for each core; on four the work in memory takes 47 ticks shared (43
+  with a cache four times as large) against 33 with one each, so one
+  for each core (`docs/OOO.md` on the branch, "A second level the
+  cores share"). Box open: the merge, the bound in a check.
 - [ ] **X10 - Linux on several cores.** L1's Linux with SMP: OpenSBI
   starting every hart, the timer and the inter-processor interrupts it
   needs, `nproc` saying 4. On the model, on 4 pipelines (in the gate if it
@@ -979,7 +987,7 @@ few runs, its time stated.
 - [ ] **X13 - Floating point.** F (and D if it pays), on both cores and
   the model, riscv-tests rv32uf (and rv32ud), Linux with the FPU in
   use, a floating-point benchmark.
-- [ ] **X14 - The neural engine joined.** When the backup builder's N1
+- [x] **X14 - The neural engine joined.** When the backup builder's N1
   leaves its request in `REQUESTS.md`, before the next of these: the
   engine on the SoC's bus, the reference model's device, an OS driver
   and a program that uses it, checked as N1's demo is.
@@ -997,6 +1005,9 @@ few runs, its time stated.
   engine). The kit rebuilt, unchanged. `q-npu-soc` in `make check` for
   both cores, `npu-soc-test` in `make check-long`. **Box open until
   `make check-long` passes with it.**
+  *Forty-eighth run (2026-12-15): `make check-long` passed with it*
+  (`scripts/gate.sh --long` on `401c8d8`, five pieces, 2 h 17 min 49 s,
+  nothing beside it). Done.
 
 Owner's ruling on memory latency (2026-12-09): every benchmark figure of
 the out-of-order core is reported as a table over the ideal memory and
@@ -1165,7 +1176,7 @@ what it needs changed there goes in `REQUESTS.md`.
   91.10% in unseen fonts; `docs/NPU.md`. The SoC, model and OS: request 4
   in `REQUESTS.md` (X14).
 
-- [ ] **X6 - A chip with the CPU and the GPU.** Lay out a larger SoC on
+- [x] **X6 - A chip with the CPU and the GPU.** Lay out a larger SoC on
   GF180 with the pipeline core and the GPU side by side (the GPU as the
   simulation SoC connects it), each placed in a region of its own so that
   the die shot can be labelled honestly. Same standard as X3: the netlist
@@ -1207,6 +1218,19 @@ what it needs changed there goes in `REQUESTS.md`.
   figures from that session. Transistors: 2,957,709 MOS and 2,338 diodes
   as drawn (`make chip-transistors`). LVS: still not established (the comparison stopped after 48 minutes to
   end the run; it needs a run of its own).
+  *Thirteenth backup run (2026-12-14):* laid out again on a new machine
+  (router clean); **every corner met at 13.89 MHz** (72 ns: slow +1.17 ns);
+  the routed netlist draws the model's picture. Netgen added as a second
+  LVS comparer, tested in `make chip-layout-selftest`. LVS still not
+  established: the slow step is KLayout's `purge_nets()` in the netlists'
+  preparation, not the comparison (docs/CHIP.md).
+  *Fourteenth backup run (2026-12-14):* the preparation moved into Python
+  (`scripts/lvs_prepare.py`, with tests of its own); laid out again,
+  **LVS matches** (Netgen, 1,056 s). Left: DRC on this layout, then the
+  gate and the merge.
+  *Fifteenth backup run (2026-12-15):* laid out again (the same timing to
+  the picosecond); **DRC: 0 violations** (53 rule tables, without the
+  connectivity rules, as X3). The routed netlist on this build passes `sw/tiny` (327,270 cycles) and `sw/chip2gpu` (the model's picture, 3,611,652 cycles). LVS matched on the fourteenth run's build, whose timing was identical to the picosecond. **Done** on `claude/wip-opus`; not yet merged (the gate on the branch is next).
 - [ ] **X7 - A chip ready to be made.** Take the X6 chip (or X3's, if X6
   could not be finished) to what an open shuttle for GF180 would accept:
   an I/O ring with the PDK's pad cells, the antenna, fan-out and load

@@ -166,7 +166,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-table ooo-l2s ooo-mp-table-l2s ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-table ooo-l2s q-ooo-l2s ooo-mp-table-l2s ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -341,8 +341,9 @@ q-ooo-bench: sim-soc
 # Two out-of-order cores: the programs of tests/mp and a share of the
 # random ones on the testbench (a few on Icarus Verilog), the bare
 # program on the SoC, the operating system's kernel tests and short
-# session, and random programs with a memory that answers after four
-# cycles. Left to check-long: 4 cores, the other random programs.
+# session, random programs with a memory that answers after four
+# cycles, and the second level the cores share (q-ooo-l2s). Left to
+# check-long: 4 cores, the other random programs.
 q-ooo-mp:
 	$(OOO_MAKE) q-ooo-mp-run
 q-ooo-mp-run: ref sim-soc
@@ -356,6 +357,7 @@ q-ooo-mp-run: ref sim-soc
 	OS_HARTS=2 python3 scripts/run_os.py --on verilator --init smoke
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/mp_lat3 VEXTRA="-DOOO_MEM_LAT=3" $(BUILD)/mp_lat3/mp/sim2/Vtb_mp ref
 	BUILD=$(BUILD)/mp_lat3 python3 scripts/run_mp.py --sim verilator --harts 2 --random-only --random 0:20 --ooo
+	$(MAKE) --no-print-directory q-ooo-l2s
 
 lint: $(OOO_CSR)
 	verilator --lint-only -Wall --top-module rv32_core $(RTL)
@@ -383,6 +385,11 @@ lint: $(OOO_CSR)
 	@# The SoC with several cores (docs/MP.md).
 	verilator --lint-only -Wall -DSOC_MP=2 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_RTL) $(SOC)
 	verilator --lint-only -Wall -DSOC_MP=4 -DSOC_GPU -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_RTL) $(SOC) $(GPU_RTL)
+	@# Several out-of-order cores in the SoC, and with the second level
+	@# they share (docs/OOO.md, "A second level the cores share").
+	verilator --lint-only -Wall -DSOC_MP=2 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_OOO_RTL) $(SOC)
+	verilator --lint-only -Wall -DSOC_MP=2 -DOOO_MEM_LAT=9 -DOOO_L2S=4 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_OOO_RTL) $(SOC)
+	verilator --lint-only -Wall -DSOC_MP=4 -DOOO_MEM_LAT=29 -DOOO_L2S=13 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_OOO_RTL) $(SOC)
 	@# The SoC, with the core in its default configuration. (The core is
 	@# not lint-clean yet with PMP_ENTRIES=0 or MUL_FAST=0: unused signals.)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module rv32_soc $(RTL) $(SOC)
@@ -588,6 +595,12 @@ npu-demo:
 npu-train:
 	python3 scripts/npu_train.py
 
+# Not a check: yosys cell counts for the engine alone (generic 4-input LUTs,
+# no DSP blocks; its three memories kept as memories).
+npu-synth-stat:
+	yosys -q -p "read_verilog npu/npu.v; hierarchy -top npu; proc; flatten; opt; memory -nomap; opt -full; techmap; opt; abc -lut 4; opt_clean; tee -o build/npu/synth-stat.txt stat"
+	@grep -E "Number of cells|lut|DFF|mem_v2" build/npu/synth-stat.txt
+
 # The GPU in the SoC (scripts/gpu_soc_test.py): sw/gputest draws with it
 # beside the processor; its output and its pictures, from the RTL's video
 # signals, must be the reference model's.
@@ -762,6 +775,8 @@ $(BUILD)/mp/sim%_iverilog/tb.vvp: $(MP_SRC) tb/tb_mp_iverilog.v
 # is alone).
 MPSOC_N   ?= 2 4
 MPSOC_RTL := $(MP_DIR)/mp_bus.v $(MP_DIR)/mp_cores.v $(MP_DIR)/mp_ram.v $(MP_DIR)/mp_timer.v $(RTL)
+# The same with the out-of-order core whatever OOO is (for lint).
+MPSOC_OOO_RTL := $(MP_DIR)/mp_bus.v $(MP_DIR)/mp_cores.v $(MP_DIR)/mp_ram.v $(MP_DIR)/mp_timer.v $(OOO_RTL)
 MPSOC_SRC := tb/tb_soc.v tb/video_capture.v $(SOC) $(GPU_RTL) $(NPU_RTL) $(MPSOC_RTL)
 sim-mp-soc: $(foreach n,$(MPSOC_N),$(BUILD)/mp/soc$(n)/Vtb_soc)
 $(BUILD)/mp/soc%/Vtb_soc: $(MPSOC_SRC) tb/sim_soc.cpp
@@ -905,6 +920,7 @@ ooo:
 	$(OOO_MAKE) ooo-memlat
 	$(OOO_MAKE) ooo-smode-memlat
 	$(OOO_MAKE) ooo-l2
+	$(OOO_MAKE) ooo-l2s
 	$(OOO_MAKE) soc-test
 	$(OOO_MAKE) ooo-bench
 	$(OOO_MAKE) ooo-os
@@ -1165,6 +1181,15 @@ L2S_UNIT = rm -f $(BUILD)/l2s_unit/$(1).*.log && \
 	(verilator --binary --timing -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-MULTITOP --top-module tb_$(1) -Mdir $(BUILD)/l2s_unit/$(1) \
 		tb/tb_$(1).v $(OOO_DIR)/ooo_$(1).v > $(BUILD)/l2s_unit/$(1).verilate.txt 2>&1 || (cat $(BUILD)/l2s_unit/$(1).verilate.txt; exit 1)) && \
 	($(BUILD)/l2s_unit/$(1)/Vtb_$(1) > $(BUILD)/l2s_unit/$(1).verilator.log; grep "^$(2)" $(BUILD)/l2s_unit/$(1).verilator.log; grep -q "^$(2) PASS" $(BUILD)/l2s_unit/$(1).verilator.log)
+# The quick gate's share (called by q-ooo-mp-run): the two testbenches
+# whole, and 2 cores with 20 of the random programs. Left to check-long
+# (ooo-l2s): 4 cores, the other programs, the operating system on it.
+q-ooo-l2s: ref
+	@mkdir -p $(BUILD)/l2s_unit
+	$(call L2S_UNIT,memlat2,MEMLAT2)
+	$(call L2S_UNIT,l2s,L2S)
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/mp_l2s VEXTRA="-DOOO_MEM_LAT=9 -DOOO_L2S=4" $(BUILD)/mp_l2s/mp/sim2/Vtb_mp ref
+	BUILD=$(BUILD)/mp_l2s python3 scripts/run_mp.py --sim verilator --harts 2 --random-only --random 0:20 --ooo
 ooo-l2s: ref
 	@mkdir -p $(BUILD)/l2s_unit
 	$(call L2S_UNIT,memlat2,MEMLAT2)
@@ -1509,11 +1534,13 @@ chip2: ref
 # The layout flow's self-test (in the gate, about 2 minutes): asic/selftest.v,
 # a small block, through the same synthesis steps, asic/layout.tcl, the GDS,
 # the design-rule check and LVS, which must pass; then faults put into the
-# GDS and the schematic, which they must catch (scripts/chip_selftest.py).
+# GDS and the schematic, which they must catch (scripts/chip_selftest.py);
+# and the Netgen netlists' preparation on small netlists (scripts/lvs_prepare_test.py).
 chip-layout-selftest:
 	python3 scripts/chip_pdk.py --signoff
 	python3 scripts/chip_tools.py
 	python3 scripts/chip_selftest.py
+	python3 scripts/lvs_prepare_test.py
 
 # The chip's layout (roadmap X3, docs/CHIP.md): OpenROAD from conda
 # (scripts/chip_tools.py) on the netlist of `make chip`; then the GDS, the

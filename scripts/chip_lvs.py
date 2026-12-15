@@ -157,6 +157,15 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--threads", default="4")
     ap.add_argument("--sub", default="gf180mcu_gnd", help="name of the substrate net")
+    ap.add_argument("--comparer", choices=("klayout", "netgen"), default="klayout",
+                    help="what compares the two netlists once the deck has extracted the layout's: "
+                         "KLayout's comparer (asic/lvs_compare.py) or Netgen (apt's netgen-lvs) on the "
+                         "netlists prepared as asic/lvs_compare.py prepares them, by scripts/lvs_prepare.py")
+    ap.add_argument("--reuse-extraction", action="store_true",
+                    help="do not run the deck again: use the extracted netlist and schematic already in --out")
+    ap.add_argument("--netgen-selftest", action="store_true",
+                    help="with --comparer netgen: also compare three faulty copies of the layout's netlist "
+                         "(two pins of one cell swapped, two nets joined, one net cut, one transistor wider), each of which must not match")
     a = ap.parse_args()
     lib = "gf180mcu_fd_sc_mcu7t5v0"
     cdl = Path(a.pdk) / f"libs.ref/{lib}/cdl/{lib}.cdl"
@@ -247,8 +256,9 @@ def main():
     for k, v in sws.items():
         cmd += ["-rd", f"{k}={v}"]
     log = out / "lvs.log"
-    with open(log, "w") as lf:
-        subprocess.run(cmd, cwd=out, stdout=lf, stderr=subprocess.STDOUT)
+    if not a.reuse_extraction:
+        with open(log, "w") as lf:
+            subprocess.run(cmd, cwd=out, stdout=lf, stderr=subprocess.STDOUT)
     extracted = out / f"{top}_extracted.cir"
     text = log.read_text()
     if not extracted.exists() or "Errors encountered during netlist extraction" in text:
@@ -258,6 +268,9 @@ def main():
     deck_says = "match" if "Congratulations! Netlists match" in text else "do not match"
     print(f"chip_lvs: the deck extracted {extracted.name}; its own comparison: netlists {deck_says} "
           f"(expected not to: the wells, see asic/lvs_compare.py)")
+    if a.comparer == "netgen":
+        netgen(a, out, extracted, sch, top)
+        return
     # The verdict: the same two netlists compared with the transistors'
     # bodies tied to the supplies (asic/lvs_compare.py says why).
     r = subprocess.run(["klayout", "-b", "-r", str(Path(__file__).resolve().parent.parent / "asic/lvs_compare.py"),
@@ -271,6 +284,135 @@ def main():
         return
     print("LVS: netlists do not match")
     sys.exit(1)
+
+
+NETGEN_SETUP = """# Written by scripts/chip_lvs.py. A transistor's source and drain may be
+# exchanged. Device properties that the layout
+# and the CDL both give: W and L must agree to 1 part in 1000 (the deck's
+# own tolerance is exact on a 0.5 nm grid; this only absorbs rounding in
+# the SPICE text). Areas and perimeters of the diffusion are not compared
+# (the CDL has none). Parallel devices were combined before the netlists
+# were written (scripts/lvs_prepare.py), so none are combined here.
+foreach dev [list {devs}] {{
+    foreach c [list 1 2] {{
+        catch {{permute "-circuit$c $dev" drain source}}
+        catch {{property "-circuit$c $dev" tolerance {{l 0.001}} {{w 0.001}}}}
+        catch {{property "-circuit$c $dev" delete as ad ps pd nrd nrs sa sb sd nf m mult}}
+        catch {{property "-circuit$c $dev" parallel none}}
+        catch {{property "-circuit$c $dev" series none}}
+    }}
+}}
+"""
+
+
+def netgen_run(lay, sch, top, setup, report):
+    """Netgen's verdict on two SPICE netlists: (matched, summary lines)."""
+    r = subprocess.run(["netgen-lvs", "-batch", "lvs", f"{lay} {top}", f"{sch} {top}", str(setup), str(report)],
+                       capture_output=True, text=True)
+    text = r.stdout + r.stderr + (report.read_text(errors="replace") if report.exists() else "")
+    # Netgen lets a pin that one side lacks pass, "altering" the pin lists
+    # (a port whose wire is cut off in the layout loses its pin there): that
+    # is a failure here, as it is in asic/lvs_compare.py.
+    bad = ("do not match" in text or "Property errors were found" in text or "(no matching pin)" in text
+           or "mismatch" in text.lower() and "no mismatch" not in text.lower())
+    final = [l for l in r.stdout.splitlines() if l.startswith("Result:") or "match uniquely" in l
+             or "do not match" in l or "symmetr" in l]
+    ok = r.returncode == 0 and not bad and any("Circuits match" in l or "Netlists match" in l for l in final)
+    return ok, final[-6:]
+
+
+def netgen_compare(extracted, sch, top, sub, nd):
+    """Netgen on the two netlists as scripts/lvs_prepare.py prepares them (written
+    into nd). Returns (matched, summary lines, seconds, the files and top name)."""
+    import time
+    nd.mkdir(parents=True, exist_ok=True)
+    # Prepared in Python (scripts/lvs_prepare.py): asic/lvs_compare.py's
+    # preparation in KLayout did not finish on the second chip (its
+    # purge_nets() ran for more than 40 minutes).
+    r = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "lvs_prepare.py"),
+                        str(extracted), str(sch), top, str(nd)], capture_output=True, text=True)
+    print(r.stdout, end="")
+    if r.returncode != 0:
+        print(r.stdout[-2000:], r.stderr[-2000:])
+        sys.exit("LVS: could not prepare the netlists for Netgen")
+    lay, schn = nd / "layout.spice", nd / "schematic.spice"
+    devs = sorted({m.group(1) for m in re.finditer(r"^M\S*(?: \S+){4} (\S+)", lay.read_text(), flags=re.M)})
+    setup = nd / "setup.tcl"
+    setup.write_text(NETGEN_SETUP.format(devs=" ".join(devs)))
+    # KLayout writes names in capitals, and Netgen finds cells by exact name.
+    top = next(l.split()[1] for l in lay.read_text().splitlines()
+               if l.upper().startswith(".SUBCKT ") and l.split()[1].upper() == top.upper())
+    t0 = time.time()
+    ok, final = netgen_run(lay, schn, top, setup, nd / "report.txt")
+    return ok, final, time.time() - t0, (lay, schn, top, setup)
+
+
+def netgen(a, out, extracted, sch, top):
+    """The comparison by Netgen, on the netlists as scripts/lvs_prepare.py prepares them."""
+    nd = out / "netgen"
+    ok, final, took, (lay, schn, top, setup) = netgen_compare(extracted, sch, top, a.sub, nd)
+    (out / "compare.log").write_text("\n".join(final) + f"\nlvs_compare: Netgen, {took:.0f} s: "
+                                     + ("netlists match" if ok else "netlists do NOT match") + "\n")
+    print("\n".join(final))
+    print(f"chip_lvs: Netgen took {took:.0f} s ({nd / 'report.txt'})")
+    if a.netgen_selftest:
+        selftest(lay, schn, top, setup, nd)
+    if ok:
+        print("LVS: netlists match")
+        return
+    print("LVS: netlists do not match")
+    sys.exit(1)
+
+
+def selftest(lay, sch, top, setup, nd):
+    """Four faults put into the layout's netlist, each of which Netgen must
+    report: two signal pins of one cell instance swapped; two signal nets
+    joined (a short); one pin of a cell moved to a new net (an open); one
+    transistor made 20% wider."""
+    text = []
+    for l in lay.read_text().splitlines():       # continuation lines joined
+        if l.startswith("+") and text:
+            text[-1] += " " + l[1:].strip()
+        else:
+            text.append(l)
+    i0 = text.index(next(l for l in text if l.upper().startswith(f".SUBCKT {top.upper()} ")))
+    subs = [k for k in range(i0, len(text)) if text[k].startswith("X")]
+    power = {"VDD", "VSS", "GF180MCU_GND"}
+
+    def sig(k):
+        return [j for j, t in enumerate(text[k].split()[1:-1], 1) if t.upper() not in power]
+
+    k = next(k for k in subs if len(sig(k)) >= 2 and len({text[k].split()[j] for j in sig(k)}) == len(sig(k)))
+    f = text[k].split()
+    j1, j2 = sig(k)[:2]
+    swap = list(text)
+    f2 = list(f)
+    f2[j1], f2[j2] = f[j2], f[j1]
+    swap[k] = " ".join(f2)
+    short = list(text)
+    f3 = list(f)
+    f3[j2] = f[j1]
+    short[k] = " ".join(f3)
+    short = [l.replace(f" {f[j2]} ", f" {f[j1]} ") if l.startswith("X") else l for l in short]
+    opened = list(text)
+    f4 = list(f)
+    f4[j1] = "selftest_cut_net"
+    opened[k] = " ".join(f4)
+    wide = list(text)
+    kw = next(k for k, l in enumerate(text) if l.startswith("M") and re.search(r" W=[0-9.]+U", l))
+    wide[kw] = re.sub(r" W=([0-9.]+)U", lambda m: f" W={float(m.group(1)) * 1.2:.4g}U", text[kw], count=1)
+    caught = 0
+    for name, body in (("swap", swap), ("short", short), ("open", opened), ("width", wide)):
+        p = nd / f"selftest_{name}.spice"
+        p.write_text("\n".join(body) + "\n")
+        ok, final = netgen_run(p, sch, top, setup, nd / f"selftest_{name}.txt")
+        print(f"chip_lvs: selftest {name} at {f[0]} ({f[j1]}, {f[j2]}): "
+              + ("NOT caught" if ok else "caught, netlists do not match"))
+        caught += not ok
+    print(f"chip_lvs: selftest width: {wide[kw].split()[0]} made 20% wider")
+    if caught != 4:
+        sys.exit(f"chip_lvs: Netgen's selftest: {caught} of 4 faults caught")
+    print("chip_lvs: Netgen's selftest: 4 of 4 faults caught")
 
 
 if __name__ == "__main__":

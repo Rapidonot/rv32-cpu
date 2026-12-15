@@ -167,6 +167,12 @@ with its own integer network. Measured with `mcycle`:
 
 The same figures, cycle for cycle, on Verilator and on Icarus (`make npu-demo`).
 
+![The demo's 64 digits and what the network reads](npu-digits.png)
+
+The demo's digits as the engine sees them (16 x 16, 0..127) and the
+digit the network reads under each, red where it is wrong
+(`scripts/npu_train.py --picture docs/npu-digits.png`, from `net.h`).
+
 The engine itself is busy for 25,360 of the 83,178 cycles; the rest is
 the processor's part, mostly arranging the pixels into the engine's layout
 (eight digits interleaved; not measured separately). A DMA that could
@@ -265,8 +271,12 @@ check` for both):
 
 ## Not done
 
-- Its size and clock: not synthesized yet. 64 8 x 8 multipliers and 64
-  32-bit adders; the memories are 26 KiB.
+- Its clock: not known (no timing analysis). Its size, from `make
+  npu-synth-stat` (yosys, generic 4-input LUTs, no DSP blocks, 2026-12-14):
+  **28,649 LUT4 cells and 4,667 flip-flops**, plus its three memories (26
+  KiB); most of the LUTs are the 64 multipliers and 64 32-bit adders. That
+  is about three times the Tang Nano 9K's 8.6k LUTs; with an FPGA's DSP
+  blocks the multipliers would leave the LUTs.
 - A DMA with strides (to gather inputs without the processor), a
   double-buffered A (to load the next inputs while the grid works), and
   layers wider than the memories without the processor's help.
