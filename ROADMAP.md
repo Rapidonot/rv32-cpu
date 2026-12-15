@@ -1220,7 +1220,7 @@ few runs, its time stated.
   `90e1373` with `linux-smp` in it (2,341 s there: the model and four
   pipelines, the same figures), the gate's fifth piece run as three
   parts on that commit (`PROGRESS.md`, fifty-second run; `docs/GATE.md`).
-- [ ] **X11 - Performance and efficiency cores.** One SoC with 2
+- [x] **X11 - Performance and efficiency cores.** One SoC with 2
   out-of-order cores and 2 or 4 pipelines, coherent, as Apple's P- and
   E-cores: the OS (and Linux, as far as it goes) knows which is which, and
   the OS's scheduler puts the busy task on a fast core and the waiting
@@ -1251,6 +1251,14 @@ few runs, its time stated.
   and passed); every other target that ended passed; `pe`, and `ooo-mp`
   and `npu-soc-test` of `make ooo` had not ended when the run
   stopped. The box stays open until those three pass.
+  *Fifty-fifth run (2026-12-15): ticked.* The three passed on arrival, on
+  `70f4dd2` (which differs from `04f6112` in `PROGRESS.md`, `README.md`,
+  `ROADMAP.md` and `RUNLOCK` only), side by side on a new machine, 23:16
+  to 23:45 UTC: `make pe`, `make OOO=1 BUILD=build/ooo ooo-mp`, `make
+  OOO=1 BUILD=build/ooo npu-soc-test`. With them every target of `make
+  check-long` has passed on the merge of X11, in parts, over two runs
+  (PROGRESS.md, fifty-fourth and fifty-fifth runs, name which on which
+  commit).
   - Known limit: Linux is not told which core is which, and has never
     run on a machine of two kinds ("as far as it goes" went no further:
     `docs/MP.md` says what it would take). No lock-step comparison of a
