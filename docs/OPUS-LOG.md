@@ -36,7 +36,10 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   violations** (M2.3 181): dropped. **Kept: the whole flow again from the
   netlist with a diode beside each gate the previous check listed
   (`ANT_DIODES`, `ANT_LIST`): 5 nets -> 0 in one round, router 0, the
-  PDK's antenna deck 0**; its main DRC: see "Measured at the end".
+  PDK's antenna deck 0**; **but its DRC: 197 violations** (228 without
+  the pad buffers), M2.3 minimum-area via landings mostly at the core's
+  north-east corner, not at the diodes; the block laid out once without
+  diode rounds had 0. Not understood; not usable until it is.
 - **X7, LVS with pads: not working yet.** `chip_lvs.py --io`: each kind
   of pad flattened inside itself and its labels removed, so the deck
   extracts the padded layout (KLayout refused the pads' rail sub-cells:
@@ -44,12 +47,27 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   resistor and capacitor lines (the deck's own reader can). Flattening
   whole pads into the top instead: 750 MB, not finished in 25 minutes.
 - **The second chip in the ring** (`chip_layout.py --chip chip3`, 4.13 mm
-  die, launched 03:41 from dcf68bf, *before* the pad buffers and the
-  antenna rounds): see the end of this entry.
+  die, launched 03:41 from dcf68bf, before the pad buffers and the
+  antenna rounds): regions placed, **detailed route 0 violations**, then
+  it stopped (`wrong # args`): OpenROAD reads its script as it goes and I
+  had edited `asic/layout.tcl` under it. Nothing written out. My mistake;
+  `chip_layout.py` now runs a copy of the script (4b2c3a5).
 - **Also:** `chip_drc.py --deck antenna|density`; `chip_lvs.py`'s CDL
   reader no longer takes a device's continuation lines for pins;
   README/STATUS rows for X6 brought up to date; `make
-  chip-layout-selftest` passes after every change to the flow.
+  chip-layout-selftest` passes after every change to the flow (last on
+  ed6936d).
+- **Not merged into `claude/dev`** after X6: X7 is not done.
+- **Next:** (1) why the diode rounds' layouts have M2.3 via landings at
+  the core's corner (compare the DEF of build/padproto with
+  build/padproto5 there; the antenna cell's LEF; the power ring's
+  `-connect_to_pads` straps); (2) the padded second chip from the start
+  of a run, detached (`python3 scripts/chip_layout.py --chip chip3 run`
+  after `make chip2`), then GDS, fill, DRC with connectivity, density,
+  antenna, timing, pictures; (3) LVS with pads: read the pads' CDL as the
+  deck does and flatten the pads on both sides before comparing (or
+  Netgen); (4) fan-out and load; wells in LVS; the shuttle's rules.
+- **Blocked:** nothing.
 
 ## 2026-12-14/15, fifteenth backup run (23:44 UTC): chip2 laid out again, its DRC rerun alone; 26 more of the out-of-order core's untried bugs judged, the runner's blind spot for `ooo-l2` mended
 

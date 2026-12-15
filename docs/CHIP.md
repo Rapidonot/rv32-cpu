@@ -700,16 +700,23 @@ antenna violations`), with a margin of 20% and of 75% alike.
   netlist, which puts an antenna diode cell beside each listed gate on its
   pin's net right after placement, before the clock tree and routing (a
   gate listed twice gets two); at most three rounds. **On the self-test
-  block: 5 nets -> 0 in one round**, router 0 violations.
+  block: 5 nets -> 0 in one round** (with the pad buffers; without them 8
+  -> 5 -> 0 in two), router 0 violations, **the PDK's antenna deck 0**.
+  **But KLayout's DRC is not clean after it: 197 violations** with the
+  pad buffers (M2.3 187, M2.1 4, M2.2a 4, M3.3 2) and **228** without
+  them (M2.3 216, M3.3 6, M2.1 3, M2.2a 3), where the same block laid
+  out once without diodes had 0. The M2.3 (minimum Metal2 area) shapes
+  are bare via landings, 0.28 x 0.38 um, most of them at the core's
+  north-east corner (x 1,366 to 1,377 um, y 1,364 to 1,380 um), not at
+  the diodes; the router reports none of them. Not understood yet; the
+  next thing to look at (docs/OPUS-LOG.md).
 - What did not work on the way: re-routing in a fresh OpenROAD session
   that reads the routed design back (this OpenROAD's detailed router
   fails when run twice in one session, `vector::_M_range_check`): it
-  reached 0 antenna violations, but **KLayout's DRC of the result found
-  189 violations** (M2.3 minimum area 181, bare Metal2 landings on vias;
-  M2.1 and M2.2a 4 each where wires meet the north pads' pins) where the
-  block routed in one session had none; and routing only the diodes'
-  nets in such a session, keeping the other wires: the router refuses
-  kept wires that end on a pad's pin (`DRT-1010 Unsupported
+  reached 0 antenna violations, with 189 DRC violations of the same kinds
+  as above (so the session was not their cause); and routing only the
+  diodes' nets in such a session, keeping the other wires: the router
+  refuses kept wires that end on a pad's pin (`DRT-1010 Unsupported
   non-orthogonal wire`).
 
 **Metal fill** ([`asic/fill.py`](../asic/fill.py), KLayout): squares of

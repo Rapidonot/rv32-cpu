@@ -126,7 +126,7 @@ stage placement
 # PL_DENSITY overrides it; the self-test uses 0.5.)
 set density [expr {[info exists ::env(PL_DENSITY)] ? $::env(PL_DENSITY) : $util / 100.0 + 0.02}]
 global_placement -density $density -pad_left 0 -pad_right 0
-if {[info exists ::env(PADRING)]} { place_pad_buffers }
+if {[info exists ::env(PADRING)] && [info procs place_pad_buffers] ne ""} { place_pad_buffers }
 estimate_parasitics -placement
 repair_design
 if {[info exists ::env(REGIONS)]} { adopt_new_cells }
