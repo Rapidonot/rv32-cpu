@@ -1,7 +1,7 @@
 Run /init as init process
-starting pid 16, tty '': '/etc/init.d/rcS'
+starting pid 17, tty '': '/etc/init.d/rcS'
 rcS: BusyBox v1.36.1 with musl on rv32 Linux
-starting pid 25, tty '': '-/bin/sh'
+starting pid 26, tty '': '-/bin/sh'
 
 
 BusyBox v1.36.1 (2026-12-09 00:00:00 UTC) built-in shell (ash)
@@ -50,6 +50,20 @@ $ ls /bin | wc -l
 $ nosuchthing; echo status $?
 -/bin/sh: nosuchthing: not found
 status 127
+$ lua -v
+Lua 5.4.7  Copyright (C) 1994-2024 Lua.org, PUC-Rio
+$ lua -e 'local t = {} for i = 1, 10 do t[i] = (i * 7) % 11 end table.sort(t) print(table.concat(t, " "))'
+1 2 3 4 5 6 7 8 9 10
+$ lua -e 'local co = coroutine.wrap(function(a) local b = coroutine.yield(a + 1) print("got", b) return "end" end) print(co(1)) print(co(42))'
+2
+got	42
+end
+$ printf 'local s = 0\nfor w in io.lines("/tmp/fruit") do s = s + #w end\nprint(s, math.pi, 7 // 2, 7 / 2, 1 << 40, math.maxinteger)\nprint(("%%q"):format("a\\tb"), select("#", ...), ...)\n' > /tmp/t.lua; lua /tmp/t.lua x y
+12	3.1415926535898	3	3.5	1099511627776	9223372036854775807
+"a\9b"	2	x	y
+$ slip-answer
+<SLIP frame: UDP 10.0.0.2:7 -> 10.0.0.1:40000, checksums good, 92 bytes: b'rv32 Linux 6.12.0 on rv32 answers: hello from the host; the squares to 100 add up to 338350\n'>
+slip-answer: one datagram answered
 $ poweroff
 The system is going down NOW!
 Sent SIGTERM to all processes

@@ -1421,12 +1421,30 @@ what it needs changed there goes in `REQUESTS.md`.
   (towers stays at 4.06 times), 64-bit locals in registers; the
   self-compile test inside the OS now takes 3.42 of its 4 billion
   instructions (1.22 before).
-- [ ] **L2 - More Linux.** Networking through a simulated device the
+- [x] **L2 - More Linux.** Networking through a simulated device the
   reference model and the testbench both provide (only if it needs no
   change to `soc/` or the reference model's behaviour, otherwise a request),
   or else over the UART (SLIP); more programs under Linux (for example Lua,
   a small web server answering a request from the host); boot time measured
   and the biggest costs named.
+  *Done 2026-12-15 (backup run, Opus, nineteenth):* networking over the
+  UART as six-bit SLIP on the console's line (the SoC has one UART and
+  Linux reaches it only through SBI; IPv4 and SLIP in the one-hart
+  kernel, `slattach`, `ifconfig`, `nc` in BusyBox): the host's UDP
+  datagram, typed as a frame by `scripts/linux_slip.py`, is answered by a
+  Lua program under `nc`, and the reply's frame is decoded and its IPv4
+  and UDP checksums checked; Lua 5.4.7 under Linux (tables, coroutines,
+  a script reading a file); both in `make linux-boot`'s session on the
+  model (101,230,131 instructions) and the RTL (267,094,191 cycles), in
+  check-long. Boot time measured and its biggest costs named
+  (`make linux-boottime`, docs/LINUX.md "Boot time": 62.8 million
+  instructions to the first prompt, 54% in `pty_init`'s 512 legacy ptys,
+  24% BLAKE2s, 14% of the kernel's phase in OpenSBI emulating `rdtime`).
+  Not done: a web server or any TCP (a TCP handshake needs a live host
+  beside the simulation; fixed input can carry a datagram and its answer,
+  docs/LINUX.md "Networking"); the pipeline's RTL now types at the
+  board's rate (`+uart_pause=2300`; at the testbench's faster rate a
+  byte was lost once Lua was in the image).
 - [ ] **W2 - Linux in the browser.** Add to the browser demo (S6) a second
   page, or a switch on the first, that boots the L1 Linux image (OpenSBI,
   Linux, BusyBox) on the reference model compiled to WebAssembly, with a

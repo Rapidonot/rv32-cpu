@@ -1,0 +1,20 @@
+#!/bin/sh
+# Linux's side of a network over the console's line (ROADMAP L2): puts
+# the console under six-bit SLIP (scripts/linux_slip.py says why), gives
+# the link 10.0.0.2 (this machine) and 10.0.0.1 (the host), answers one
+# UDP datagram to port 7 with /usr/bin/answer, gives the console back and
+# says so. /dev/null is in the initramfs (scripts/linux_build.py).
+# scripts/linux_boot.py types the host's datagram as a SLIP frame and
+# decodes the answer's frame from what the console sends.
+# The host types its frame after a long silence on the line (30 million
+# cycles: linux_boot.py's +uart_idle_unasked), by which time the link is
+# up: nc listens before slattach starts, and ifconfig is tried until the
+# line is SLIP's.
+nc -u -l -p 7 -e /usr/bin/answer 2>/dev/null &
+nc=$!
+slattach -p slip6 /dev/console 2>/dev/null &
+until ifconfig sl0 10.0.0.2 pointopoint 10.0.0.1 up 2>/dev/null; do :; done
+wait $nc
+kill $!
+wait $! 2>/dev/null
+echo "slip-answer: one datagram answered"
