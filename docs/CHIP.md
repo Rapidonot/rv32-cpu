@@ -813,6 +813,30 @@ tied for one strength by `scripts/chip_padring.py`) or a slower assumed
 edge would settle it; not decided. Nothing inside the core is over a
 limit; fan-out: no violations (limit 10).
 
+**Which shuttle's rules, and what stands between this and a submission**
+(seventeenth backup run; nothing has been submitted anywhere). The
+checks here are the PDK's own: KLayout's GF180MCU DRC deck (all 53 rule
+tables, with its connectivity rules), its antenna deck and its density
+deck, and LVS by its extraction deck; OpenROAD's own antenna check.
+They have not been run against any shuttle's own check. The open GF180
+shuttle current in 2026 is wafer.space's (runs 1 to 3); a web search on
+2026-12-15 found that its pages ask for a local run of its
+`gf180mcu-precheck` tool ("the same DRC check" its submission platform
+runs), sign-off DRC, LVS, ERC and antenna checks, its pad and ESD
+guidelines, and a padframe from its project template sized to its slots
+(four slot sizes in run 3; the sizes changed between runs). Its pages
+could not be read from this machine (the session's network does not
+reach crowdsupply.com) and its precheck tool and template are not
+installed here (the owner's approval covers the PDK and OpenROAD only).
+So, still between this layout and a submission: (1) the shuttle's
+padframe and slot size in place of this ring of the PDK's pads; (2) its
+precheck, and ERC, neither run here; (3) the second chip through the
+whole padded flow (below); (4) the open items above: the output pads'
+edges, the ESD diodes the LVS deck does not extract, the substrate's tie
+to VSS unchecked. Sources: crowdsupply.com/wafer-space/gf180mcu-run-1,
+gf180mcu-run-2, gf180mcu-run-3 (search results' summaries, not read in
+full).
+
 **The second chip in the ring** (`python3 scripts/chip_layout.py --chip
 chip3 run`, after `make chip2`): `chip2_top` inside 26 signal pads and 16
 supply pads on a die of 4.13 mm (4,130 um: chip2's core of 3,290 um and
