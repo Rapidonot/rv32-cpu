@@ -151,10 +151,10 @@ Targets marked "aim" are goals to measure against, not gates.
     forwarding situations, 288 instruction pairs in the random programs'
     traces), and `make random-long` (5,000 more programs), which found a
     bus-protocol bug.
-  - [ ] Not done, for a later run if there is time: the M instructions with
-    a solver that can handle them, riscv-formal's CSR checks, a liveness
-    check, and one model per instruction shared between the check and its
-    reach job (a full run is eight minutes now).
+  - Known limit: the formal checks do not cover the M instructions
+    against a real multiplier, riscv-formal's CSR checks or liveness
+    (`docs/FORMAL.md`, under "What is proved", says what is not); a full run builds one
+    model for each check and one for its reach job.
   *Done when:* the riscv-formal instruction and consistency checks pass, with
   a `make formal` target, or the blocker is documented and the fallback is in.
 
@@ -186,12 +186,13 @@ Targets marked "aim" are goals to measure against, not gates.
     Both would add delay where the critical path ends, and M10 needs LUTs
     and block RAM first; there is room to reopen them after M10
     (`docs/FPGA.md`, "Other configurations").
-  - [ ] **Not done, and not the agent's to do: the design has never run on
-    a board.** `README.md`, "Needs owner". If it does not work there, this
+  - **Known limit, and not the agent's to do: the design has never run on
+    a board** (the one box the owner keeps open, for January). `README.md`, "Needs owner". If it does not work there, this
     milestone is open again.
-  - [ ] For a later run: the single-cycle multiplier on the board
-    (`MUL_FAST=1` is 210 LUT sites smaller, using a DSP block; it needs a
-    simulation model of that block first).
+  - Known limit: the board builds use the slow multiplier. The
+    single-cycle one (`MUL_FAST=1`) is 210 LUT sites smaller there, in a
+    DSP block, but no simulation model of that block was written, so it
+    was never switched on (`docs/FPGA.md`, "Other configurations").
   *Done when:* `make synth` produces a bitstream and reports LUTs, flip-flops,
   block RAMs and fmax for the GW1NR-9, the design fits with at least 15% of
   LUTs spare, timing is met at the chosen clock, and the README shows the
@@ -220,10 +221,10 @@ Targets marked "aim" are goals to measure against, not gates.
     RAMs, 36.68 MHz against 27. `make board-test` and `make board-gate`
     decode its HDMI pins with a DVI receiver in the testbench, as RTL and
     as netlist. Steps for the board in `docs/FPGA.md`, "Video".
-  - [ ] Not done: the whole demo has not been run on the board design in
-    simulation (it would take about an hour and a half there; `sw/fbtest`
-    is what runs on it), only on the SoC. And, as with M9, nothing has
-    been on a board.
+  - Known limit: the whole picture demo has not been run on the board
+    design in simulation (it would take about an hour and a half there;
+    `sw/fbtest` is what runs on it), only on the SoC. And, as with M9,
+    nothing has been on a board.
   *Done when:* `make demo` regenerates the frames from simulation, and the
   HDMI build passes synthesis, place-and-route and timing. If the HDMI build
   cannot be made to fit or meet timing, document why and keep the simulated
@@ -245,8 +246,13 @@ Targets marked "aim" are goals to measure against, not gates.
     2,048 x 8, no block RAM at all, half the clock; each built, and
     simulated as RTL (in the gate) and as netlist (`make fallback-gate`).
   - [x] `january/START_HERE.md` with the handoff section.
-  - [ ] To keep doing: `make january` after every change to the design
-    (the gate insists), and new ladder steps when the OS exists (S7).
+  - [x] `make january` after every change to the design: the gate
+    insists (`january-test` fails until the kit is rebuilt and
+    committed). The further ladder step came with S7: step 6, the
+    monitor from ROM (`january/bitstreams/step6_demo.fs`).
+  - Known limit: the operating system itself is not a ladder step; it
+    needs more memory than the board's block RAM (S7's notes in
+    `january/START_HERE.md`).
   *Done when:* every bitstream in `january/` is rebuilt by one make target,
   each ladder step passes in simulation as RTL and as synthesized netlist,
   and the fallbacks pass the same.
@@ -285,7 +291,7 @@ touched the OS).
     simulators, with and without bus wait states, and once more with a
     TLB of two entries. 49 bugs injected into the new logic are each
     caught (`tests/mutants.txt`, the `s_` ones).
-  - [ ] Not done, for later stages or if time remains: the supervisor
+  - Known limit: the supervisor
     timer and external interrupts have no inputs (they are `mip` bits for
     machine-mode software to set, which is what the firmware of S1 does);
     no address-space identifiers; nothing of this is covered by the formal
@@ -321,9 +327,11 @@ touched the OS).
     the RTL (Verilator; Icarus runs a short session, `os/user/smoke.c`).
     33 bugs injected into the kernel and firmware are each caught
     (`tests/os_mutants.txt`, `make os-mutants`).
-  - [ ] Not done, for later stages: signal handlers and job control (S3
-    needs them for the shell); control-C; the supervisor timer and
-    console go through firmware calls, a character at a time.
+  - [x] Done since, in S3: control-C (SIGINT to the foreground group),
+    process groups and `&` jobs (`docs/OS.md`, "Signals" and the shell).
+  - Known limit: a signal ends the process or is refused; no handler
+    is ever run. The supervisor timer and the console go through
+    firmware calls, a character at a time.
   *Done when:* scripted tests of every system call pass, and tests that
   deliberately crash and misbehave prove the isolation.
 
@@ -350,7 +358,7 @@ touched the OS).
     model, 18 on the RTL), log entries written by hand.
   - [x] 27 bugs injected into the filesystem are each caught
     (`tests/os_mutants.txt`, the `fs_` ones; `make os-mutants`).
-  - [ ] Not done: the checker does not repair anything the kernel would
+  - Known limit: the checker does not repair anything the kernel would
     not (a disk damaged otherwise is reported, not mended); no RTL
     mutants for the SoC's disk decoding; no SD card (S7).
   *Done when:* a test writes files, reboots the simulated machine, and
@@ -382,11 +390,11 @@ touched the OS).
     For it the testbench and the reference model learnt to type when the
     system is ready (`+uart_idle`, `tb/tb_soc.v`). 52 userland mutants
     (`u_`), each caught.
-  - [ ] Not done. (What S4 needed of the library was added there: see
-    S4.) The shell has no control-Z/`bg`, functions, `case` or
-    here-documents. There are no signal handlers and no `scanf`. Nobody
-    can sit at the system yet (S6): it has only been typed at from
-    files.
+  - [x] Done since, in S6: a person can sit at the system, in the
+    browser demo (`make web`; the reference model, not the Verilog).
+  - Known limit: the shell has no control-Z/`bg`, functions, `case` or
+    here-documents. There are no signal handlers and no `scanf`. (What
+    S4 needed of the library was added there: see S4.)
   *Done when:* `make os-test` boots, runs scripted sessions that use pipes,
   redirection and the editor, and checks the output.
 
@@ -423,13 +431,14 @@ touched the OS).
     enlarges a last block in place, and with that `locals.lua`,
     `cstack.lua` and `all.lua` run on the 64 MiB machine like the rest
     (until then they needed one that promised 256 MiB of heap).
-  - [ ] Not done, and what "pass" does not mean. The suite's own switches skip
+  - Known limit, and what "pass" does not mean. The suite's own switches skip
     everything that needs the Lua team's instrumented interpreter
     (`api.lua` and `code.lua` whole, blocks in ten other files),
     `main.lua` (needs a Unix shell's syntax), `big.lua`, and the
     non-portable parts of `files.lua` (`popen`, locales). Only six short
-    files have run on the RTL. Lua is not on the standard disk yet (S6
-    should put it there).
+    files have run on the RTL. Lua is not on the standard disk, nor on the
+    browser demo's (S6 did not put it there); Lua under Linux is the
+    backup builder's L2.
   *Done when:* the language's own test programs (or a meaningful subset,
   with the subset stated) pass inside the OS in simulation.
 
@@ -455,7 +464,7 @@ touched the OS).
     injected bugs. Captures in `docs/` (`os-console.png`, `os-editor.png`,
     `os-lamps.png`, `os-lamps.gif`) and the README, written by
     `scripts/os_gfx.py --docs` and checked by the gate.
-  - [ ] Not done, and what "done" does not mean. The screen has no
+  - Known limit, and what "done" does not mean. The screen has no
     keyboard: input is the UART. The font is crude and 40 columns are
     few. The game has only been played by a planner and by tests typing
     its keys; nobody has judged whether it is any good. The whole game
@@ -526,9 +535,10 @@ touched the OS).
     (a different rule for edges: the pixels that differ are counted by
     kind and the counts fixed). Frames per second for the three ways in
     the README.
-  - [ ] Through the C model in the browser demo: with S6 (the backup
-    builder's item, which says the same). G1 is ticked without it.
-  - Not done, and what the ticks above do not mean. Triangle setup is
+  - [x] Through the C model in the browser demo: done with S6
+    (2026-12-09; `make web-test` draws one picture by the GPU and
+    compares it with the model's).
+  - Known limit, and what the ticks above do not mean. Triangle setup is
     in the driver, not in the GPU, and is 80% of a frame's time with it
     on the benchmark's scene. Textures are not perspective-correct. The
     processor-alone side of the benchmark is the reference model's C; a
