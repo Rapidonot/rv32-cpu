@@ -90,7 +90,21 @@ next. Blockers go under **Blocked** at the bottom.
 4. **Merged** into `claude/dev` after that (`git diff --stat` of the
    merge: 30 files, the ones of item 2 and 3). After the gated commit
    only `README.md`, `ROADMAP.md` and `PROGRESS.md` changed.
-5. **Not done, plainly.**
+5. **Towards the long gate, by hand on the merge (`ca388a2`), in the
+   forty minutes that were left** (each a target of `make check-long`
+   or part of one; none of this is the gate): `make pe` whole: passed,
+   the same figures as in item 2 (so with the timer block's parameter
+   as merged). `make gfx-test` (the pictures on the model and on the
+   RTL, with the boot screen's 910 pages): passed. `make os-test` (the
+   shell's sessions on the model, Verilator and Icarus Verilog): passed.
+   `make os-mp`: **not finished, stopped by me at 19:53 for the run's
+   end**; passed up to there: everything on 2 processors, and on 4 the
+   kernel's 22 tests (35,802,252 clock cycles on the RTL), the short
+   session, the model's sessions and the first RTL sessions; not
+   reached: the rest of the RTL sessions on 4 and the parallel
+   workload's speed-up (`os_par.py`), which is what would show the
+   scheduler of one kind slower, if it were.
+6. **Not done, plainly.**
    - **`make check-long` on the merge.** It takes about three hours as
      five pieces and this run had one and a half left when the work was
      whole. `make pe` passed by hand (on the branch before the fix of
