@@ -1089,6 +1089,19 @@ few runs, its time stated.
   written). On four pipelines it boots and brings up 4 CPUs, then the
   first typed byte is lost and the session does not run: failing, not
   looked into. Nothing on out-of-order cores.
+  *Fifty-first run (2026-12-15): merged* (`abe6e5e`; the quick gate
+  passed on `ac144f5`). **The session passes on all three**, typed at
+  the board's rate on the RTL: the model (736,839,665 instructions),
+  four pipelines (278,411,732 cycles; four jobs at once 3.33 times as
+  fast as one after another) and four out-of-order cores (173,663,144
+  cycles; 3.25; the main builder's own run, started at 10:38 UTC,
+  before the owner's note above asked it not to: not to be repeated
+  here). `make linux-smp` (the model and four pipelines, the speed-up
+  at least 2.5) is in `make check-long`; four out-of-order cores are
+  `make linux-smp-ooo`, by hand, 56 minutes. An injected bug
+  (`mp_soc_msip_hart0`) fails the test on four pipelines. Figures in
+  the README and `docs/LINUX.md`, "Several harts". **Box open until
+  `make check-long` passes with `linux-smp` in it.**
 - [ ] **X11 - Performance and efficiency cores.** One SoC with 2
   out-of-order cores and 2 or 4 pipelines, coherent, as Apple's P- and
   E-cores: the OS (and Linux, as far as it goes) knows which is which, and
