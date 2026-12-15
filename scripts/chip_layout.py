@@ -66,7 +66,8 @@ def chip_env():
         return dict(NETLIST=str(pads / "pads.v"), TOP="chip_pads",
                     REGIONS=str(ROOT / "asic/regions2.tcl"), REGION_PREFIX="u_core/",
                     PADRING=str(pads / "padring.tcl"), IO_LEF=str(pads / "io_lef"),
-                    DIE=str(CHIP3_DIE), CORE_MARGIN=str(CHIP3_MARGIN), PL_DENSITY="0.5")
+                    DIE=str(CHIP3_DIE), CORE_MARGIN=str(CHIP3_MARGIN), PL_DENSITY="0.5",
+                    ANT_DIODES="1")
     if CHIP == "chip2":
         # Global placement with regions needs a higher target density than
         # the first chip's (its suggestion at 0.32: 0.47).
@@ -90,6 +91,18 @@ def run(a):
         r = subprocess.run([str(OPENROAD), "-exit", "-no_init", str(ROOT / "asic/layout.tcl")],
                            cwd=OUT, env=env, stdout=lf, stderr=subprocess.STDOUT)
     text = log.read_text()
+    # The antenna rounds (asic/layout.tcl, ANT_DIODES): each in a fresh
+    # OpenROAD session that takes up the routed design, at most three.
+    rnd = 1
+    while r.returncode == 0 and "chip-layout: == antenna_resume" in text and rnd <= 3:
+        log.rename(OUT / f"layout_{rnd}.log")
+        print(f"chip_layout: antenna round {rnd} (a fresh OpenROAD session)", flush=True)
+        with open(log, "w") as lf:
+            r = subprocess.run([str(OPENROAD), "-exit", "-no_init", str(ROOT / "asic/layout.tcl")],
+                               cwd=OUT, env=dict(env, ANT_RESUME=str(rnd)),
+                               stdout=lf, stderr=subprocess.STDOUT)
+        text = log.read_text()
+        rnd += 1
     if r.returncode != 0 or "chip-layout: == done" not in text:
         print("\n".join(text.splitlines()[-25:]))
         sys.exit(f"chip_layout: OpenROAD failed (exit {r.returncode})")

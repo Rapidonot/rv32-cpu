@@ -20,8 +20,11 @@ proc stage {name} {
 }
 
 # ---- technology, cells, netlist --------------------------------------------
+# (A resumed session, ANT_RESUME below, has the LEF in its database.)
+if {![info exists ::env(ANT_RESUME)]} {
 read_lef $ref/techlef/${lib}__nom.tlef
 read_lef $ref/lef/${lib}.lef
+}
 define_corners tt ss ff
 read_liberty -corner tt $ref/lib/${lib}__tt_025C_5v00.lib
 read_liberty -corner ss $ref/lib/${lib}__ss_125C_4v50.lib
@@ -31,13 +34,22 @@ set io   gf180mcu_fd_io
 set ioref $pdk/libs.ref/$io
 if {[info exists ::env(PADRING)]} {
     # The pads' LEF as scripts/chip_padring.py cut it (IO_LEF: its io_lef).
-    foreach f [glob $::env(IO_LEF)/${io}__*.lef] { read_lef $f }
+    if {![info exists ::env(ANT_RESUME)]} {
+        foreach f [glob $::env(IO_LEF)/${io}__*.lef] { read_lef $f }
+    }
     read_liberty -corner tt $ioref/lib/${io}__tt_025C_5v00.lib
     read_liberty -corner ss $ioref/lib/${io}__ss_125C_4v50.lib
     read_liberty -corner ff $ioref/lib/${io}__ff_n40C_5v50.lib
 }
+# ANT_RESUME (roadmap X7): a fresh session that takes up a routed design at
+# its antenna repair (below), since this OpenROAD's detailed router fails
+# when run twice in one session.
+if {[info exists ::env(ANT_RESUME)]} {
+    read_db $out/pre_ant.odb
+} else {
 read_verilog $::env(NETLIST)
 link_design [expr {[info exists ::env(TOP)] ? $::env(TOP) : "chip_top"}]
+}
 
 create_clock -name clk -period $period [get_ports clk]
 set_clock_uncertainty 0.25 [get_clocks clk]
@@ -59,6 +71,7 @@ set_wire_rc -clock -layer Metal4
 set_dont_use [list ${lib}__*sdff* ${lib}__icgt* ${lib}__antenna ${lib}__fill* ${lib}__endcap]
 
 # ---- floorplan -----------------------------------------------------------
+if {![info exists ::env(ANT_RESUME)]} {
 stage floorplan
 if {[info exists ::env(PADRING)]} {
     # The die's side is DIE um; the core starts CORE_MARGIN um inside it
@@ -172,6 +185,85 @@ set_thread_count $::env(THREADS)
 detailed_route -output_drc $out/route_drc.rpt -output_maze $out/maze.log \
     -bottom_routing_layer Metal2 -top_routing_layer Metal5 -verbose 1 \
     -droute_end_iter $::env(DRT_ITERS)
+}
+# (End of the part a resumed session skips.)
+
+if {[info exists ::env(ANT_DIODES)] && ![info exists ::env(ANT_RESUME)]} {
+    # Roadmap X7: the global route's antenna repair misses nets that the
+    # detailed route makes long on Metal2, and OpenROAD's repair after
+    # detailed routing fails in this build (GRT-0221 on nets that end on a
+    # pad's pin; docs/CHIP.md). If the check finds any, the design is kept
+    # for a fresh session (ANT_RESUME), which adds the diodes and routes
+    # again: this OpenROAD's detailed router fails when run twice in one.
+    if {[check_antennas -report_file $out/antenna_pre.rpt] > 0} {
+        write_db $out/pre_ant.odb
+        stage antenna_resume
+        exit
+    }
+}
+if {[info exists ::env(ANT_RESUME)]} {
+    stage "antenna round $::env(ANT_RESUME)"
+    set block [ord::get_db_block]
+    check_antennas -report_file $out/antenna_round$::env(ANT_RESUME).rpt
+    # A diode cell at each violated gate's cell, connected to its net.
+    set master [[ord::get_db] findMaster ${lib}__antenna]
+    set f [open $out/antenna_round$::env(ANT_RESUME).rpt]
+    set net ""
+    set pin ""
+    set done [dict create]
+    set n 0
+    while {[gets $f line] >= 0} {
+        if {[regexp {^Net: (\S+)} $line -> net]} continue
+        if {[regexp {^\s+Pin: (\S+)/(\S+) } $line -> iname pname]} {
+            set pin "$iname/$pname"
+            continue
+        }
+        if {[string match "*VIOLATED*" $line] && $pin ne "" && ![dict exists $done $pin]} {
+            dict set done $pin 1
+            set inst [$block findInst $iname]
+            set dbnet [$block findNet $net]
+            if {$inst eq "NULL" || $dbnet eq "NULL"} {
+                error "antenna: no instance $iname or net $net"
+            }
+            # Round r adds 2^(r-1) diodes: a gate still violated after one
+            # round needs more diode area than one cell gives.
+            for {set k 0} {$k < (1 << ($::env(ANT_RESUME) - 1))} {incr k} {
+                set d [odb::dbInst_create $block $master "ANTDIODE_$::env(ANT_RESUME)_$n"]
+                set loc [$inst getLocation]
+                $d setLocation [lindex $loc 0] [lindex $loc 1]
+                $d setPlacementStatus PLACED
+                [$d findITerm I] connect $dbnet
+                incr n
+            }
+        }
+    }
+    close $f
+    puts "chip-layout: antenna round $::env(ANT_RESUME): $n diodes added"
+    global_connect
+    detailed_placement
+    check_placement -verbose
+    # Routed again from the start: the global router makes no guides for
+    # nets that already have wires.
+    foreach dbn [$block getNets] {
+        if {![$dbn isSpecial] && [$dbn getWire] ne "NULL"} {
+            odb::dbWire_destroy [$dbn getWire]
+        }
+    }
+    set_routing_layers -signal Metal2-Metal5 -clock Metal2-Metal5
+    set_global_routing_layer_adjustment Metal2 $::env(GRT_ADJ_M2)
+    set_global_routing_layer_adjustment Metal3-Metal5 $::env(GRT_ADJ)
+    global_route -congestion_report_file $out/congestion_ant.rpt
+    set_thread_count $::env(THREADS)
+    detailed_route -output_drc $out/route_drc_ant.rpt \
+        -bottom_routing_layer Metal2 -top_routing_layer Metal5 -verbose 1 \
+        -droute_end_iter $::env(DRT_ITERS)
+    if {[check_antennas -report_file $out/antenna_after$::env(ANT_RESUME).rpt] > 0
+        && $::env(ANT_RESUME) < 3} {
+        write_db $out/pre_ant.odb
+        stage antenna_resume
+        exit
+    }
+}
 write_def $out/routed_nofill.def
 
 stage fill
