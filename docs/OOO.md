@@ -2094,8 +2094,18 @@ the time: four cores were slower than two. Both caches now compare the
 address (`x_gone` in `ooo_dcache.v`; the same in `ooo_l2.v`). No test
 could have failed on it, since emptying a place is never wrong; the
 injected bug `xmp_cache_place_emptied` is the old behaviour and only a
-bound on this figure can catch it. **There is no such bound in any
-check yet.**
+bound on this figure can catch it. **Since the forty-ninth run there
+is one** (`make ooo-mp-par`, in `make ooo-mp`; on two cores in the quick
+gate's `q-ooo-mp`): the memory part at least 1.45 times as fast on two
+cores and 1.3 on four, the part in registers 3.5 on four. Measured that
+day (the kernel has grown since the tables above): 2.00 and 1.54 on
+two, 3.95 and 1.47 on four; with the injected bug 1.37 and 1.24, so it
+fails both. The bounds are close under the figures because the bug is
+close under them, and the memory part moves with where the kernel puts
+the processes' pages (the tables above, a kernel a page smaller: 1.63
+and 1.35, the bug 1.32 and 1.24): a change to the kernel can trip a
+bound without anything being slower, and then both are to be measured
+again (the Makefile says so at the target).
 
 **Four cores are slower than two on the memory part** (46 ticks
 against 38 for the same four processes). The forty-second run guessed
@@ -2239,6 +2249,142 @@ and on two and four it moves by which pages the processes happen to
 get ("Where the bus's cycles go"), not by the memory's latency: 46, 41,
 43 and 45 ticks on four cores.
 
+### A second level the cores share
+
+The roadmap asks which pays: a second level for each core, or one that
+the cores share. The second exists to be measured against the first
+(`OOO_L2S=<n>`: 2^n lines of 32 bytes; no other build has it, and it
+is not with `OOO_L2`).
+
+**Where it stands.** `rtl_ooo/ooo_l2s.v`, in `rtl_mp/mp_cores.v`
+between the bus the cores share (`mp_bus.v`) and memory, and between
+every core's instruction port and memory. The store is the store of
+the cache in the core (`ooo_l2.v`): direct-mapped, lines of eight
+words, a valid bit a word, addressed by physical word. A read of plain
+memory whose word is there is answered there and is not passed on;
+everything else is passed on, and memory's answer to a read of plain
+memory is kept.
+
+**What is different from a cache in each core:**
+
+- A read on the data side takes its turn on the shared bus whether its
+  word is in the cache or not: the bus is in front of it. The cache in
+  the core answers its core without the bus. (The instruction ports do
+  not go over the bus in either arrangement.)
+- There is one copy and it sees every write with its data, in the
+  bus's order. So a write changes the word that is there, and nothing
+  is emptied because another core wrote; the cores' own second levels
+  lose the word (`x_en`). What one core's read brought in, the others'
+  reads find.
+- Every read of plain memory may be answered there (the retiring
+  instruction's own, the page table walker's), not only those a core
+  makes ahead of retirement: what it answers is the word as the bus's
+  order has it.
+
+**What keeps it right** (the header of `ooo_l2s.v`): a word comes in
+only from memory's answer, and only when that comes in the cycle after
+the request; a write the bus accepts changes the word in that cycle;
+an answer is not kept if its word is written in the cycle of the
+request or of the answer; a write that does not come over the bus (the
+SoC's neural engine) empties the word. At most one answer goes to a
+line in a cycle (two with different tags would leave one's word under
+the other's tag).
+
+**The latencies are a model, in the core, as before.** The buses of
+the SoC answer in the next cycle, and the memory model in each core
+hands the answer on later (`ooo_memlat.v`; "A memory with a latency").
+With the shared cache each answer says whether the cache gave it
+(`ibus_rsp_fast`, `dbus_rsp_fast`: two ports the core has only in this
+build), and `ooo_memlat2.v` hands the cache's on `OOO_L2_LAT` cycles
+after it came and memory's `OOO_MEM_LAT` cycles after, in the order
+they came, since the core knows whose an answer is by counting: the
+cache's answer behind one of memory's waits for it, as in
+`ooo_l2_side.v`. So a word in the shared cache costs a turn on the bus
+and `OOO_L2_LAT` + 1 cycles; in the core's own it costs
+`OOO_L2_LAT` + 1 cycles and no turn.
+
+**The checks** (`make OOO=1 BUILD=build/ooo ooo-l2s`):
+
+- `tb/tb_l2s.v`: the cache by itself, three instruction ports and the
+  data bus asking at random, a write behind its back now and then, a
+  reset half way with all of memory changed. Every answer must be the
+  word memory held when the request was accepted, in the next cycle,
+  marked as the cache's only if it may be and was not also passed on.
+- `tb/tb_memlat2.v`: the model of the two latencies by itself, six
+  pairs of latencies, against a queue kept in the testbench: every
+  answer in its cycle and in order.
+- 2 and 4 cores with a cache of sixteen lines and memory after ten
+  cycles: forty random programs against the model.
+- The operating system's kernel tests and short session on two cores
+  (memory after 30 cycles, a shared cache of 2^13 lines).
+
+Forty-eighth run (2026-12-15): the whole target passes (both
+testbenches on both simulators; 80 random programs, 160 runs, on 2 and
+4 cores; the kernel's 22 tests in 25,596,039 cycles and the short
+session). Since the forty-ninth run it is in the long gate (`make ooo`,
+piece 3 of `scripts/gate.sh --long`; 7 min 6 s by itself with one other
+job beside it), and the quick gate has its share (`q-ooo-l2s`, in
+`q-ooo-mp`: both testbenches whole, 2 cores with 20 of the random
+programs). `make lint` has the SoC with 2 and 4 of this core with the
+shared cache, and with 2 without it.
+
+**Its injected bugs** (`tests/ooo_mutants.txt`, `l2s_`, 24 of them: 20
+in the cache, 4 in the model of the latencies). By hand, each against
+the testbench of its file on Icarus Verilog: **24 of 24 fail it, the
+unchanged files pass.** As the testbench first stood, two passed: an
+answer with an error kept (the words that answer with an error were
+hardly ever read twice; eight of them are now read one time in 32) and
+the cache used before its lines are cleared after a reset (the
+testbench had one reset, at the start, when nothing is there; it now
+resets the cache half way and changes all of memory in that cycle). A
+25th, an answer kept before the lines are cleared, changed nothing (the
+line is cleared afterwards) and is not listed. **Through
+`scripts/run_mutants.py`** (`--ooo --match '^l2s_'`, which judges by
+the whole of `make ooo-l2s`; forty-ninth run): **24 of 24 caught.**
+Nothing is injected into the wiring in `mp_cores.v` or into the core's
+two ports, which only a bound on the figures below could catch.
+
+**The measurement** (`make OOO=1 BUILD=build/ooo ooo-mp-table-l2s`,
+with `OOO_L2S_BITS=15` for the larger; the parallel workload as in
+"The table over the memories", memory after 30 cycles, either second
+level after 4; ticks of 100,000 cycles, in brackets the speed-up over
+one core, which has its own second level in every row):
+
+| second level | cores | compute | memory | the whole run, clock cycles |
+|---|---|---|---|---|
+| (one core, its own, 2^13 lines) | 1 | 148 | 69 | 29,989,640 |
+| one for each core, 2^13 lines each | 2 | 75 (1.97) | 41 (1.68) | 19,780,037 |
+| | 4 | 38 (3.89) | 33 (2.09) | 15,377,460 |
+| shared, 2^13 lines | 2 | 75 (1.97) | 40 (1.73) | 19,774,572 |
+| | 4 | 39 (3.79) | 47 (1.47) | 16,778,458 |
+| shared, 2^15 lines | 2 | 75 (1.97) | 40 (1.73) | 19,774,376 |
+| | 4 | 39 (3.79) | 43 (1.60) | 16,374,702 |
+
+The rows for one each are the forty-seventh run's (`bb43dea`; "The
+table over the memories"); the shared rows are of the forty-eighth, on
+the branch `claude/wip-ooo-l2s`, whose kernel and one-core figures are
+the same (29,989,640 cycles on both days). Prompt wake-ups, printed and
+not judged: 40 of 40 on two cores and 39 and 40 of 40 on four with the
+shared cache (0 of 40 on one core, where the figure means nothing).
+
+**What it says: one for each core, with this bus.** On two cores the
+two arrangements are the same to a tick. On four the shared cache
+loses a third in the memory part (47 ticks against 33) and a tick in
+the compute part, and making it four times as large, as large as the
+four cores' own together, gives back four ticks of the fourteen: it
+is not the size. **Why, as far as it was looked into:** the one thing
+the shared cache cannot do is answer without the bus, and "Where the
+bus's cycles go" found the bus full on four cores in the memory part,
+half of what it carries being loads that miss the first level; with a
+cache in each core those loads stay off the bus when the word is
+there, with the shared one each takes a turn. That the turns are the
+whole of the difference is an inference from those two findings: the
+bus's counters (`make ooo-mp-where`) were not run with the shared
+cache. What the shared cache has for it (no word lost to another
+core's write, one core's reads found by the others) does not weigh
+against that on this workload. So the core keeps `OOO_L2`, and
+`OOO_L2S` stays as the measured alternative.
+
 ### Injected bugs
 
 In `tests/ooo_mutants.txt`: thirteen in the core and the data cache
@@ -2266,8 +2412,12 @@ second check and the baseline passing both: `xmp_stale_answer_cached` and `xmp_r
 by `ooo-mp-lat`** (and not by `mp-verilator`, again). `xmp_answer_of_the_cycle_cached`
 was third in the list and had not been judged when the run ended.
 
-`xmp_cache_place_emptied` was not tried: no check holds the speed-up to
-a bound.
+`xmp_cache_place_emptied` (forty-ninth run): through the runner it
+passes `mp-verilator` and `ooo-mp-lat`, as it must (emptying a place is
+never wrong), and with the bounds first tried (1.2 on four cores, none
+on two) it passed `ooo-mp-par` too: "SURVIVED", 1.37 and 1.24. With the
+bounds as they are now it fails that target, by hand (the bug in a copy
+of `rtl_ooo/`, `OOO_DIR=<copy>`): the runner was not run again on it.
 
 The second level's four against `tb/tb_l2.v` (which now has another
 core writing behind the cache's back, at least 500 times a case), by
@@ -2278,14 +2428,11 @@ the bug with it.
 
 ### Not done
 
-- **X9's table over the memories is not complete** ("The table over
-  the memories": the row behind the second level is to be run), and
-  there is no bound on the speed-up in a check.
 - What "Where the bus's cycles go" found is measured and not mended:
   the direct-mapped data cache, and the bus of one request a cycle.
-- The second level with several cores, since the caches compare
-  addresses; and whether a second level shared by the cores would pay
-  (the roadmap asks for a measurement; there is none).
+- The bus's counters were not run with the shared second level ("A
+  second level the cores share"), and nothing is injected into its
+  wiring in `mp_cores.v`.
 - The operating system's graphics, filesystem and Lua tests on several
   of this core.
 - Icarus Verilog beyond the one program above.

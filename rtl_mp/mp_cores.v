@@ -2,6 +2,11 @@
 // (mp_bus.v), with the ports one core has towards a SoC: an instruction
 // port for each core, one data bus for all of them (docs/MP.md).
 // soc/rv32_soc.v uses it in place of its core when compiled with SOC_MP.
+//
+// With OOO_L2S=<n> (out-of-order cores only: rtl_ooo/rv32_core.v has the
+// ports for it then) a second-level cache of 2^n lines that the cores
+// share stands between all of this and the ports below
+// (rtl_ooo/ooo_l2s.v; docs/OOO.md, "A second level the cores share").
 `default_nettype none
 
 module mp_cores #(
@@ -47,6 +52,65 @@ module mp_cores #(
     wire [4*N-1:0]  c_req_wstrb;
     wire [N-1:0]    c_lock_req, c_lock_grant, c_snoop_valid;
     wire [30*N-1:0] c_snoop_word;
+    // The cores' instruction ports and the bus's one port, which are this
+    // module's own unless a shared second level stands between.
+    wire [N-1:0]    ci_req_valid, ci_rsp_valid, ci_rsp_err;
+    wire [32*N-1:0] ci_req_addr, ci_rsp_rdata;
+    wire            b_req_valid, b_req_ready, b_rsp_valid, b_rsp_err;
+    wire [31:0]     b_req_addr, b_req_wdata, b_rsp_rdata;
+    wire [3:0]      b_req_wstrb;
+`ifdef OOO_L2S
+    wire [N-1:0]    ci_rsp_fast;
+    wire            b_rsp_fast;
+    ooo_l2s #(.N(N), .L2_BITS(`OOO_L2S)) l2s (
+        .clk          (clk),
+        .rst          (rst),
+        .c_req_valid  (b_req_valid),
+        .c_req_ready  (b_req_ready),
+        .c_req_addr   (b_req_addr),
+        .c_req_wdata  (b_req_wdata),
+        .c_req_wstrb  (b_req_wstrb),
+        .c_rsp_valid  (b_rsp_valid),
+        .c_rsp_fast   (b_rsp_fast),
+        .c_rsp_err    (b_rsp_err),
+        .c_rsp_rdata  (b_rsp_rdata),
+        .m_req_valid  (dbus_req_valid),
+        .m_req_ready  (dbus_req_ready),
+        .m_req_addr   (dbus_req_addr),
+        .m_req_wdata  (dbus_req_wdata),
+        .m_req_wstrb  (dbus_req_wstrb),
+        .m_rsp_valid  (dbus_rsp_valid),
+        .m_rsp_err    (dbus_rsp_err),
+        .m_rsp_rdata  (dbus_rsp_rdata),
+        .ci_req_valid (ci_req_valid),
+        .ci_req_addr  (ci_req_addr),
+        .ci_rsp_valid (ci_rsp_valid),
+        .ci_rsp_fast  (ci_rsp_fast),
+        .ci_rsp_err   (ci_rsp_err),
+        .ci_rsp_rdata (ci_rsp_rdata),
+        .mi_req_valid (ibus_req_valid),
+        .mi_req_addr  (ibus_req_addr),
+        .mi_rsp_valid (ibus_rsp_valid),
+        .mi_rsp_err   (ibus_rsp_err),
+        .mi_rsp_rdata (ibus_rsp_rdata),
+        .x_en         (x_snoop_valid),
+        .x_word       (x_snoop_word)
+    );
+`else
+    assign ibus_req_valid = ci_req_valid;
+    assign ibus_req_addr  = ci_req_addr;
+    assign ci_rsp_valid   = ibus_rsp_valid;
+    assign ci_rsp_err     = ibus_rsp_err;
+    assign ci_rsp_rdata   = ibus_rsp_rdata;
+    assign dbus_req_valid = b_req_valid;
+    assign b_req_ready    = dbus_req_ready;
+    assign dbus_req_addr  = b_req_addr;
+    assign dbus_req_wdata = b_req_wdata;
+    assign dbus_req_wstrb = b_req_wstrb;
+    assign b_rsp_valid    = dbus_rsp_valid;
+    assign b_rsp_err      = dbus_rsp_err;
+    assign b_rsp_rdata    = dbus_rsp_rdata;
+`endif
 
     genvar g;
     generate
@@ -63,12 +127,16 @@ module mp_cores #(
             ) core (
                 .clk            (clk),
                 .rst            (rst),
-                .ibus_req_valid (ibus_req_valid[g]),
+                .ibus_req_valid (ci_req_valid[g]),
                 .ibus_req_ready (1'b1),
-                .ibus_req_addr  (ibus_req_addr[32*g +: 32]),
-                .ibus_rsp_valid (ibus_rsp_valid[g]),
-                .ibus_rsp_err   (ibus_rsp_err[g]),
-                .ibus_rsp_rdata (ibus_rsp_rdata[32*g +: 32]),
+                .ibus_req_addr  (ci_req_addr[32*g +: 32]),
+                .ibus_rsp_valid (ci_rsp_valid[g]),
+                .ibus_rsp_err   (ci_rsp_err[g]),
+                .ibus_rsp_rdata (ci_rsp_rdata[32*g +: 32]),
+`ifdef OOO_L2S
+                .ibus_rsp_fast  (ci_rsp_fast[g]),
+                .dbus_rsp_fast  (b_rsp_fast),
+`endif
                 .dbus_req_valid (c_req_valid[g]),
                 .dbus_req_ready (c_req_ready[g]),
                 .dbus_req_addr  (c_req_addr[32*g +: 32]),
@@ -115,15 +183,15 @@ module mp_cores #(
         .c_snoop_valid (c_snoop_valid),
         .c_snoop_word  (c_snoop_word),
         .mask          ({N{1'b1}}),
-        .m_req_valid   (dbus_req_valid),
-        .m_req_ready   (dbus_req_ready),
-        .m_req_addr    (dbus_req_addr),
-        .m_req_wdata   (dbus_req_wdata),
-        .m_req_wstrb   (dbus_req_wstrb),
+        .m_req_valid   (b_req_valid),
+        .m_req_ready   (b_req_ready),
+        .m_req_addr    (b_req_addr),
+        .m_req_wdata   (b_req_wdata),
+        .m_req_wstrb   (b_req_wstrb),
         .m_req_core    (),
-        .m_rsp_valid   (dbus_rsp_valid),
-        .m_rsp_err     (dbus_rsp_err),
-        .m_rsp_rdata   (dbus_rsp_rdata)
+        .m_rsp_valid   (b_rsp_valid),
+        .m_rsp_err     (b_rsp_err),
+        .m_rsp_rdata   (b_rsp_rdata)
     );
     /* verilator lint_on PINCONNECTEMPTY */
 endmodule

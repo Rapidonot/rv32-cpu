@@ -39,7 +39,7 @@ not the Makefile's lists.
 | `q-mp` | 1 and 2 pipelines: `tests/mp` and 10 random programs (a few on Icarus Verilog), the bare program on the SoC, the kernel's tests and the short session on 2 processors on the model and the RTL, the parallel workload on 1 and 2 (at least 1.8 times as fast) | 4 cores everywhere, the other random programs, the shell's sessions on several processors |
 | `q-ooo-builds` | four of the out-of-order core's nine other builds (`ooo-small`, `ooo-late`, `ooo-memlat`, `ooo-l2`), with 40 random programs | `ooo-rob64`, `ooo-mulp`, `ooo-nomdp`, `ooo-noload2`, `ooo-nost2`, `ooo-smode-memlat`, the other seeds |
 | `q-ooo-soc` | the out-of-order core in the SoC: the programs as `q-soc`, the benchmarks' budgets on the core as it is and at 30 cycles behind the second level, the kernel's tests and the short session, `q-npu-soc` | the budgets of the other five builds, the shell's sessions and the pictures on it (`ooo-os`) |
-| `q-ooo-mp` | 2 out-of-order cores: `tests/mp` and 10 random programs, the bare program on the SoC, the kernel's tests and short session, 20 random programs with a memory after four cycles | 4 cores, the other random programs |
+| `q-ooo-mp` | 2 out-of-order cores: `tests/mp` and 10 random programs, the bare program on the SoC, the kernel's tests and short session, 20 random programs with a memory after four cycles; the second level the cores share (`q-ooo-l2s`): its two testbenches whole, 2 cores with 20 random programs | 4 cores, the other random programs; with the shared second level 4 cores, the other programs and the operating system (`ooo-l2s`) |
 
 **The injected bugs, by class** (which gate must catch them; the lists
 have not been run against the quick gate, so this is where each class's
@@ -132,6 +132,15 @@ was started again from `chip` at 18:13 (the script now tries four times).
 | 5 | 459 | 440 | `cc-test` |
 | 5 | 165 | 163 | `cc-rtl` |
 | 5 | **7365** | **5682** | the piece |
+
+The long gate since (`scripts/gate.sh --long` on `401c8d8`, forty-eighth
+run, 2026-12-15, 01:16:03 to 03:33:52 UTC, with `npu-test` and
+`npu-soc-test` in it; nothing beside it but lint and two small
+testbenches at the lowest priority; the machine was not kept, so only the
+pieces' totals): pieces 1 to 5 took 7,714, 7,365, 7,666, 7,351 and 8,265
+seconds of wall-clock time (6,070, 5,997, 5,998, 5,831 and 6,261 of
+processor time). `ooo-l2s` (the second level the cores share) joined
+piece 3 after that gate and is not in these times.
 
 ## The quick gate's first run (not complete)
 
