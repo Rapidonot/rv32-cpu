@@ -5,6 +5,44 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-14/15, fifteenth backup run (23:44 UTC): chip2 laid out again, its DRC rerun alone; 26 more of the out-of-order core's untried bugs judged, the runner's blind spot for `ooo-l2` mended
+
+- **Lock:** OPUSLOCK taken 23:44:47Z; `claude/dev` merged into the branch
+  (f371760; README conflict: the main builder cut the README to 16 KB and
+  moved the rows to `docs/STATUS.md`, so their README was kept and my N1
+  row's size figures moved into `docs/STATUS.md`; Makefile: their `.PHONY`
+  line kept, `npu-synth-stat` added).
+- **X6, layout again** (new machine; `make chip2-layout`, detached):
+  `make chip2` passed (RTL `sw/chip2gpu`, netlist `sw/tiny`); OpenROAD
+  00:02 to 00:45, router 0 violations; the same timing as the last two
+  layouts to the picosecond (50 ns: typical +11.127, slow −20.828, fast
+  +25.178 ns), so the same layout as the fourteenth run's, whose LVS
+  matched. DRC started at 00:48 inside the flow; **the session's worker
+  was restarted at about 01:09 and killed it** (and the mutant runner).
+  DRC restarted alone at 01:15 (`scripts/chip_drc.py`, 4 threads).
+- **The out-of-order core's untried bugs** (`run_mutants.py --ooo --first
+  --beside -j 1 --match <the 51>`, worktree of f371760, 23:48 to the
+  restart): baseline passed; **26 judged, 26 caught**: `mp_flush_first_stage`
+  mulp, `mp_flush_later_stage` mulp, `mp_flush_start` stall,
+  `mp_mulhsu_both_signed` isa, `mp_mulh_first_unsigned` isa,
+  `mp_low_half_always` isa, `md_no_check` isa, `md_replay_keeps_younger`
+  isa, `md_not_made_again` isa, `md_plain_store_unchecked` isa,
+  `md_odd_store_by_first_word` directed, `md_cached_not_marked` directed,
+  `md_bus_not_marked` directed, **`md_older_too` bench** (the twenty-seventh
+  run's survivor: caught now by a budget), `md_table_not_set` bench,
+  `md_table_ignored` bench; and the ten `l2_` ones (`l2_write_missed`,
+  `l2_old_answer_kept`, `l2_answer_in_write_cycle`,
+  `l2_fetch_in_write_cycle`, `l2_line_keeps_others_words`, `l2_error_kept`,
+  `l2_overtakes`, `l2_hit_at_once`, `l2_answers_unasked`, `l2_never`),
+  which the runner reported BROKEN: their check, `make ooo-l2`, ran and
+  failed on every one ("L2 FAIL ...: wrong word or error bit", "answer in
+  the wrong cycle", "answered from the cache unasked", "did not have
+  enough of each kind"), but its output has none of the signs the runner
+  takes as proof that a check ran. **Mended** (2f35125: "L2 FAIL" counts);
+  judged here from the logs, not yet by the mended runner. **25 still
+  untried:** `md_never_guess`, `md_guess_past_sc` and the 23 `ld2_` ones;
+  and the 17 `xmp_`/`l2_other_core_` ones.
+
 ## 2026-12-14, fourteenth backup run (20:44 UTC): LVS's preparation moved out of KLayout (chip2's in seconds, was >40 min); chip2 laid out again; 14 more of the out-of-order core's untried bugs judged
 
 - **Lock:** OPUSLOCK taken 20:44:3xZ; `claude/dev` merged into the branch
