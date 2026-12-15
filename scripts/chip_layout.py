@@ -153,12 +153,27 @@ def sta(a):
         for inst, pin in pins:
             m = re.search(r"(?:\\)?" + re.escape(inst) + r"\s+\((.*?)\);", v, flags=re.S)
             net = m and re.search(r"\." + pin + r"\(([^()]*)\)", m.group(1))
+            if m and (not net or not net.group(1).strip()):
+                continue                # the pin left unconnected: no load
+            # A pad's PAD terminal on a net that is a pin of the chip (chip3):
+            # its only load is the chip's pin, inside the pad cell; no wire.
+            if net and pin == "PAD" and re.search(r"\b(?:output|inout)\s+(?:\[[^\]]*\]\s*)?" + re.escape(net.group(1).strip().split("[")[0]) + r"\s*;", v):
+                continue
             # (an escaped name ends with a space, which may or may not be written)
             if not net or len(re.findall(r"[(,{\s]" + re.escape(net.group(1).strip()) + r"\s*[),}]", v)) != 1:
                 loaded.append(f"{inst}/{pin}")
+    # chip3: the chip's input pins, each of which reaches only its input
+    # pad's PAD terminal (inside the pad cell: no wire to extract).
+    ports = re.findall(r"^ (\w+)$", r.stdout, flags=re.M)
+    if ports:
+        v = (OUT / "chip_layout.v").read_text()
+        for p in ports:
+            uses = re.findall(r"\.(\w+)\(" + re.escape(p) + r"\)", v)
+            if not (CHIP == "chip3" and re.search(r"\binput\s+" + re.escape(p) + r"\s*;", v) and uses == ["PAD"]):
+                loaded.append(p)
     if loaded:
         print("chip_layout: unannotated drivers with a load: " + " ".join(loaded[:10]))
-    if unann and int(unann[0]) != len(pins):
+    if unann and int(unann[0]) != len(pins) + len(ports):
         loaded.append("the list of unannotated drivers")
     if r.returncode != 0 or len(lines) != 6 or len(unann) != 1 or loaded:
         print(r.stdout[-3000:], r.stderr[-2000:])
