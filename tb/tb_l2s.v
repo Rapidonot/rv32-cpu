@@ -283,9 +283,11 @@ module l2s_case #(
                 mem[d_w] <= (mem[d_w] & ~d_bits) | (d_wdata & d_bits);
             if (x_en)
                 mem[x_w] <= x_data;
+            // (Not a delayed assignment: Verilator has none to an array in
+            // a loop. Nothing else reads or writes memory in this cycle.)
             if (cyc == HALF)
                 for (k = 0; k < NW; k = k + 1)
-                    mem[k] <= mem[k] + 32'h01010101;
+                    mem[k] = mem[k] + 32'h01010101;
             // ---- what the data side's answer must be
             e_v    <= d_fire;
             e_read <= d_wstrb == 4'd0;

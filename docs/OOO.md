@@ -2305,7 +2305,39 @@ and `OOO_L2_LAT` + 1 cycles; in the core's own it costs
   answer in its cycle and in order.
 - 2 and 4 cores with a cache of sixteen lines and memory after ten
   cycles: forty random programs against the model.
-- The operating system's kernel tests and short session on two cores.
+- The operating system's kernel tests and short session on two cores
+  (memory after 30 cycles, a shared cache of 2^13 lines).
+
+Forty-eighth run (2026-12-15): the whole target passes (both
+testbenches on both simulators; 80 random programs, 160 runs, on 2 and
+4 cores; the kernel's 22 tests in 25,596,039 cycles and the short
+session). It is not in a gate yet.
+
+**Its injected bugs** (`tests/ooo_mutants.txt`, `l2s_`, 23 of them: 19
+in the cache, 4 in the model of the latencies). By hand, each against
+the testbench of its file on Icarus Verilog: **23 of 23 fail it, the
+unchanged files pass.** As the testbench first stood, two passed: an
+answer with an error kept (the words that answer with an error were
+hardly ever read twice; eight of them are now read one time in 32) and
+the cache used before its lines are cleared after a reset (the
+testbench had one reset, at the start, when nothing is there; it now
+resets the cache half way and changes all of memory in that cycle). A
+24th, an answer kept before the lines are cleared, changed nothing (the
+line is cleared afterwards) and is not listed. **Not through
+`scripts/run_mutants.py`** (`--ooo --match '^l2s_'`, which judges by
+the whole of `make ooo-l2s`); nothing injected into the wiring in
+`mp_cores.v` or into the core's two ports, which only a bound on the
+figures below could catch.
+
+**The measurement** (`make OOO=1 BUILD=build/ooo ooo-mp-table-l2s`,
+with `OOO_L2S_BITS=15` for the larger; the parallel workload as in
+"The table over the memories", memory after 30 cycles, either second
+level after 4; ticks of 100,000 cycles, in brackets the speed-up over
+one core, which has its own second level in every row):
+
+@@TABLE@@
+
+@@WHY@@
 
 ### Injected bugs
 
