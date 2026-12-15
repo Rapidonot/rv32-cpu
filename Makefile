@@ -503,7 +503,8 @@ linux-boot:
 # workload's four jobs at once at least 2.5 times as fast as one after
 # another on the RTL (measured 3.33; in simulated time, so the same every
 # run). In make check-long. linux-smp-ooo is the same on four out-of-order
-# cores: over an hour of simulation, so run by hand and not in either gate.
+# cores: most of an hour of simulation, so run by hand and not in either gate
+# (passed in the fifty-first run: 173,663,144 cycles, 3.25).
 linux-smp:
 	python3 scripts/linux_boot.py --harts 4 --min-speedup 2.5
 
