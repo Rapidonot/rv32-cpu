@@ -166,7 +166,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-table ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean
+.PHONY: npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-table ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean chip-padring-check
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -1480,6 +1480,15 @@ chip-layout-selftest:
 	python3 scripts/chip_tools.py
 	python3 scripts/chip_selftest.py
 	python3 scripts/lvs_prepare_test.py
+
+# The pad ring's check (roadmap X7, docs/CHIP.md, "The pad ring"; about 4
+# minutes, not in the gate yet): the self-test block inside the PDK's pad
+# cells, with the antenna rounds; the router clean, LVS with the pads must
+# match, and must not match with the supply pads' straps to the core cut.
+chip-padring-check:
+	python3 scripts/chip_pdk.py --io
+	python3 scripts/chip_tools.py
+	python3 scripts/chip_padproto.py --diodes --check
 
 # The chip's layout (roadmap X3, docs/CHIP.md): OpenROAD from conda
 # (scripts/chip_tools.py) on the netlist of `make chip`; then the GDS, the

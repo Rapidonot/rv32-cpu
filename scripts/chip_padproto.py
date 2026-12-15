@@ -5,7 +5,7 @@ PDK's pad cells on a die of 1.8 mm, through the same flow as the padded
 second chip (scripts/chip_layout.py --chip chip3), in minutes instead of
 hours. What the sixteenth backup run did by hand in build/padproto*.
 
-    chip_padproto.py [--out DIR] [--diodes] [--threads N] [--no-drc]
+    chip_padproto.py [--out DIR] [--diodes] [--threads N] [--no-drc] [--check]
 
 1. synthesis of asic/selftest.v as scripts/chip_selftest.py does it;
 2. scripts/chip_padring.py puts it in the ring (module chip_pads);
@@ -15,8 +15,15 @@ hours. What the sixteenth backup run did by hand in build/padproto*.
 4. the GDS (asic/def2gds.py) and KLayout's DRC with the connectivity
    rules (scripts/chip_drc.py), unless --no-drc.
 
+With --check (make chip-padring-check), instead of the DRC: the router
+must leave 0 violations, layout versus schematic with the pads
+(scripts/chip_lvs.py --io, Netgen) must match, and must not match on a
+copy of the layout whose Metal2 straps from the supply pads to the
+core's VDD ring are cut out (the open that DRC cannot see, which the
+seventeenth backup run found this way).
+
 Prints the router's last violation count, the antenna check's count and the
-DRC's count by rule. Nothing here is in the gate; it is a tool for X7.
+DRC's count by rule. Not in the gate yet; a tool for X7.
 """
 import argparse
 import os
@@ -48,6 +55,7 @@ def main():
     ap.add_argument("--diodes", action="store_true")
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--no-drc", action="store_true")
+    ap.add_argument("--check", action="store_true", help="LVS with the pads, and the fault of cut straps")
     a = ap.parse_args()
     out = Path(a.out).resolve()
     if out.exists():
@@ -103,12 +111,61 @@ write_verilog -noattr -noexpr {out}/selftest_synth.v
     sh(["klayout", "-b", "-r", ROOT / "asic/def2gds.py", "-rd", f"pdk={PDK}",
         "-rd", f"def_in={out / 'chip.def'}", "-rd", f"gds_out={out / 'chip.gds'}", "-rd", "png=",
         "-rd", f"io_lef={pads / 'io_lef'}"])
+    if a.check:
+        check(out, pads, viol[-1], a.threads)
+        return
     if a.no_drc:
         return
     drc = sh([sys.executable, ROOT / "scripts/chip_drc.py", "--pdk", PDK, "--gds", out / "chip.gds",
               "--out", out / "drc", "--top", "chip_pads", "--threads", a.threads])
     print(drc.strip().splitlines()[-1] if drc.strip() else "chip_padproto: DRC printed nothing")
     print(drc[-2000:])
+
+
+def lvs(out, gds, d, threads):
+    r = subprocess.run([sys.executable, str(ROOT / "scripts/chip_lvs.py"), "--pdk", str(PDK),
+                        "--verilog", str(out / "chip_layout_pwr.v"), "--def", str(out / "chip.def"),
+                        "--gds", str(gds), "--out", str(out / d), "--threads", str(threads),
+                        "--comparer", "netgen", "--io"], capture_output=True, text=True)
+    (out / f"{d}.log").write_text(r.stdout + r.stderr)
+    return r.returncode == 0 and "LVS: netlists match" in r.stdout, r.stdout
+
+
+def check(out, pads, viol, threads):
+    if viol != "0":
+        sys.exit(f"chip_padproto: FAILED: the router left {viol} violations")
+    ok, text = lvs(out, out / "chip.gds", "lvs", threads)
+    esd = re.findall(r"lvs_prepare: (\d+) diode_nd2ps_06v0", text)
+    print(f"chip_padproto: LVS with the pads: {'netlists match' if ok else 'netlists do NOT match'}"
+          f" ({esd[0] if esd else '?'} of the pads' ESD diodes left out of the schematic: the deck extracts none)")
+    if not ok:
+        print(text[-3000:])
+        sys.exit("chip_padproto: FAILED: LVS with the pads does not match")
+    # The fault: the VDD net's Metal2 straps (its only Metal2 wires; the
+    # vias stay) cut out of the DEF, the GDS made again, LVS again.
+    lines, cut, net = [], 0, None
+    for line in (out / "chip.def").read_text().splitlines():
+        m = re.match(r"\s*- (\S+)", line)
+        if m:
+            net = m.group(1)
+        if net == "VDD" and re.match(r"\s*NEW Metal2 \d+ \+ SHAPE STRIPE \( \S+ \S+ \) \( \S+ \S+ \)\s*$", line):
+            cut += 1
+            continue
+        lines.append(line)
+    if cut == 0:
+        sys.exit("chip_padproto: FAILED: no VDD straps found to cut")
+    bad = out / "cut"
+    bad.mkdir(exist_ok=True)
+    (bad / "chip.def").write_text("\n".join(lines) + "\n")
+    sh(["klayout", "-b", "-r", ROOT / "asic/def2gds.py", "-rd", f"pdk={PDK}",
+        "-rd", f"def_in={bad / 'chip.def'}", "-rd", f"gds_out={bad / 'chip.gds'}", "-rd", "png=",
+        "-rd", f"io_lef={pads / 'io_lef'}"])
+    ok, text = lvs(out, bad / "chip.gds", "lvs_cut", threads)
+    print(f"chip_padproto: the layout with the {cut} VDD straps cut out: "
+          f"{'netlists match' if ok else 'netlists do not match'}")
+    if ok:
+        sys.exit("chip_padproto: FAILED: LVS did not see the supply cut off")
+    print("chip_padproto: check passed")
 
 
 if __name__ == "__main__":
