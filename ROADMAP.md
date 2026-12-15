@@ -559,19 +559,24 @@ by **2026-12-20T12:00Z**. The owner wants no half-finished branch, no box left o
 no "not run yet". Fewer things, each whole:
 
 1. **What is left, and nothing else.** Main builder: close X4, X9, X10,
-   then X11. Second builder: X7, L2, W2. The items under "Set aside" below
-   are not to be started. No new items of your own.
+   then X11. Second builder: X7, L2, W2, then W3 (added by the owner later
+   the same day; below). The items under "Set aside" below are not to be
+   started. No new items of your own.
 2. **One item at a time.** Finish, gate, merge and tick one before starting
    the next. X11 is begun only once X9 and X10 are merged and ticked, and
    not after 2026-12-17T12:00Z; W2 only once X7 and L2 are closed, and not
-   after 2026-12-18T00:00Z. An item not begun by then goes to "Set aside".
+   after 2026-12-18T00:00Z (it was begun on 2026-12-15, so it is to be
+   finished). An item not begun by then goes to "Set aside". W3's parts
+   have dates of their own.
 3. **X4 is closed now:** check its *Done when* against what is there, run
    what is missing, tick it. What was never begun is named under "Set aside".
 4. **Nothing is ticked that is not true.** If part of an item cannot be
    finished, do not weaken its *Done when*, and do not tick it as a whole:
    split it. The part that works is gated, merged and ticked under its own
    words; the rest goes to "Set aside" with the reason and what was seen.
-5. **From 2026-12-19T00:00Z only finishing:** every injected bug judged and
+5. **From 2026-12-19T00:00Z only finishing** (W3's parts excepted, by the
+   dates in W3; this goes over `CLAUDE.md`'s "stop starting new features"
+   for W3 only): every injected bug judged and
    every survivor caught or explained; every `claude/wip-*` branch that is
    ahead of `claude/dev` either merged or listed in `docs/STATUS.md` as a
    closed experiment with its result (`wip-ooo-fill8`, `wip-ooo-hold` and
@@ -603,6 +608,56 @@ the commit and the command. For one long simulation of four out-of-order
 cores, Verilator's `--threads 3` was 1.4 times as fast there as one thread
 (2,000,000 cycles in 14.0 s against 19.5 s, the same output); four or more
 threads were slower.
+
+### W3, added by the owner (2026-12-15): second builder, after W2
+
+- [ ] **W3 - The browser demo as a playground.** The pages of S6 and W2 get
+  buttons, so that a visitor sees what the project does without knowing a
+  shell command. Five parts, in this order, each whole by itself: gated,
+  merged into `claude/dev` and named here as done before the next is begun.
+  A button appears on the page only when its part works; none says "soon".
+  1. **The buttons, with what is there already:** one click boots the
+     system and starts the game drawn by the GPU (`lamps -g`), with its
+     keys shown beside the picture; another runs the GPU's and the
+     framebuffer's pictures. A click types the command at the terminal, so
+     that the visitor sees what was run.
+  2. **Compile C with rcc:** `/bin/rcc` and a short example on the page's
+     disk; the button shows the source, compiles it inside the OS and runs
+     the result.
+  3. **Draw a digit:** a small drawing box; the drawing is centred and
+     scaled to the network's 16 x 16 input as its training pictures were,
+     handed to a program in the OS (an option of `os/bin/digits`, or one
+     beside it), read through the system call `npu`, and the answer shown.
+  4. **Linux** from the same page or a link to W2's page, one core.
+  5. **Linux on four cores:** X10's image with `+harts=4`, `nproc` saying 4.
+     It costs about four times the one-core boot's instructions (`/init`
+     starts at about 262 million for all four harts together, against 63
+     million to the one-core prompt): measure the wait, show the boot's
+     progress on the page and say how long it takes. If it is over three
+     minutes in headless Chromium on an idle machine, leave the button out
+     and write down the figure.
+
+  **What the page may say.** It runs the reference model, not the Verilog,
+  and goes on saying so. The model counts instructions, not clock cycles,
+  so no speed-up is shown as if measured live: the engine's 46.5 is quoted
+  as the RTL's measured figure, with that label. The digit network learned
+  from printed fonts (94.95% on held-out drawings, 91.10% on fonts never
+  seen), not from handwriting: the page says that it can be wrong, shows
+  its second guess too, and no accuracy is claimed for mouse drawings.
+
+  *Limits as for all of this track:* the kernel, the Verilog and the
+  reference model's behaviour are not changed; programs in `os/bin`,
+  `web/`, scripts and tests are yours. If a part needs more, it is dropped
+  with the reason. One self-contained page as now, no network, published
+  nowhere: that is the owner's to do.
+  *Done when, for each part:* headless Chromium clicks the button itself
+  (and, for part 3, draws fixed strokes with the mouse), the console equals
+  the command-line model's for the same input, the test is in a gate and
+  has been shown to fail on an injected fault, and `web/README.md` and the
+  README say what is there.
+  *Dates:* no part begun after 2026-12-19T12:00Z; the last merge by
+  2026-12-20T00:00Z. At that time the parts that are done are ticked as
+  W3, named one by one, and the others go to "Set aside" with the reason.
 
 ### Set aside (owner, 2026-12-15): not started, not owed
 
