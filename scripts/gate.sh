@@ -47,7 +47,7 @@ P4="isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc
 P5="os-check web-test linux-boot linux-smp board-demo chip chip-layout-selftest chip-padring-check cc-test cc-rtl npu-test npu-soc-test"
 # The quick gate's four (make check).
 Q1="lint mutants-apply isa-ref mp-ref q-core q-smode q-soc q-board q-formal q-gpu npu-test q-npu-soc"
-Q2="q-os q-web q-cc q-mp"
+Q2="q-os q-web q-cc q-mp q-pe"
 Q3="q-ooo q-ooo-builds q-ooo-soc"
 Q4="q-ooo-smode q-ooo-mp"
 

@@ -279,7 +279,9 @@ def main():
     # (And for the out-of-order core's xmp_ mutants: several of that core.)
     xmp_only = a.ooo and bool(mutants) and all(m["name"].startswith("xmp_") for m in mutants)
     npu_only = bool(mutants) and all(m["name"].startswith("socnpu_") for m in mutants)
-    base_m = {"name": "socnpu_" + BASELINE if npu_only else
+    # (And for the SoC of two kinds of core.)
+    pe_only = bool(mutants) and all(m["name"].startswith("pe_soc_") for m in mutants)
+    base_m = {"name": "pe_soc_" + BASELINE if pe_only else "socnpu_" + BASELINE if npu_only else
                       "socgpu_" + BASELINE if gpu_only else "mp_" + BASELINE if mp_only else
                       "xmp_" + BASELINE if xmp_only else BASELINE,
               "desc": "the RTL as it is",

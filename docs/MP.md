@@ -360,6 +360,77 @@ Eight bugs injected into this part of the kernel (`tests/os_mutants.txt`,
 names `pe_...`; `scripts/os_mutants.py` judges them by that workload on
 the model): **8 of 8 caught**.
 
+**On the RTL** (fifty-third run). Three things, each in a gate:
+
+- *The register is true of the hardware* (`make pe-soc`, in `make check`;
+  `sw/pesoc`, `scripts/run_pe_soc.py`). On the SoC of two out-of-order
+  cores and two pipelines every hart does the same work alone (a
+  generator, a multiplication, a table of 256 words read and written)
+  and times it by `mtime`. The result is the same on every hart and is
+  the one the script computes for itself; the harts the register calls
+  fast took 140,742 and 140,847 clock cycles, the others 361,038 each:
+  **a small core takes 2.56 times as long**, and the check requires at
+  least 1.5. Before that all four add to shared words at once by AMO and
+  by LR/SC and keep a pair of words under a lock: nothing lost, nothing
+  torn, between the two kinds as between cores of one. `sw/mpsoc`,
+  unchanged, passes on the same machine (an interrupt from hart to hart
+  and a timer for each, whatever the kinds). Both also on the model with
+  `+big=2`, in turns and under ten random orders.
+- *The operating system on it* (`make pe`, in `make check-long`): the
+  kernel's 22 tests on two fast cores and two small in 21,447,260 clock
+  cycles, the short session, and the mixed workload on three machines of
+  four cores.
+
+  | machine | the workload, ticks of 100,000 cycles | busy turns on fast cores | waiters' turns on small cores |
+  |---|---|---|---|
+  | four pipelines (`4`) | 60 | | |
+  | two out-of-order cores and two pipelines (`4b2`) | 40 | 72 of 77 (94%) | 64 of 64 |
+  | four out-of-order cores (`4b4`) | 38 | | |
+
+  **Two fast cores and two small do the mixed workload in 0.67 of the
+  time of four small ones, and take 1.05 times as long as four fast
+  ones** (the check allows 1.2). What that says and does not: the
+  workload has exactly two processes that compute, so two fast cores are
+  all it can use, and the two cores that cost the most are the two that
+  were left out. The time is counted in whole ticks, so 40 against 38 is
+  two ticks and no finer. With three busy processes the mixed machine
+  would fall behind four fast cores by more; that was not measured.
+- *Its cost.* SIZE_TEXT (the count is running as this is committed to the branch)
+
+**Injected bugs in the hardware's part** (`tests/mutants.txt`, names
+`pe_soc_...`, judged by `make pe-soc` through `scripts/run_mutants.py
+--only pe_soc_`): the register missing, naming the pipelines, naming
+every hart, naming only hart 0, and answering at every address of the
+timer block. **5 of 5 caught** by the runner in the fifty-third run
+(the baseline, the unchanged RTL, passing in the same machinery): the
+missing register by hart 0's trap, the two that name the wrong number of
+harts by the output, and the one that names the pipelines by the times
+alone (the output is as expected; the harts it calls fast are the slower
+ones).
+
+**Not done, and why.**
+
+- *Linux is not told which core is which.* It would take a device tree
+  with `capacity-dmips-mhz` for each hart and a `cpu-map`, an image built
+  for it and a boot on the mixed machine's RTL (the four-hart boot on
+  out-of-order cores is most of an hour of simulation, and Linux's
+  scheduler would then have to be shown to act on it). There was not the
+  time before the project's end; Linux has never been started on a
+  machine of two kinds here, on the model or on the RTL.
+- *No lock-step comparison of a mixed machine with the model.*
+  `tb/tb_mp.v` compares every retired instruction of several cores with
+  the model, but for cores of one kind: the order of effects it writes
+  for the model follows one core's rules (when a store is visible, when
+  an interrupt is taken), and a testbench for both at once was not
+  written. The mixed machine is judged by programs whose output does not
+  depend on how the harts' steps fall (`sw/pesoc`, `sw/mpsoc`, the
+  kernel's tests, the workload), each compared with what the model
+  prints; each kind of core by itself is compared in lock-step as before.
+- *Only one mixed shape on the RTL* (two and two). Two and four passes
+  on the model only.
+- *Nothing about power*, which is what efficiency cores are for in a
+  phone: there is no model of it here. What is measured is time and size.
+
 ## Injected bugs in the bus and the SoC
 
 `tests/mutants.txt`, names `mp_...`: 18 from the thirty-eighth run (the
