@@ -200,6 +200,10 @@ if {[info exists ::env(ANT_LIST)] && [file exists $::env(ANT_LIST)]} {
     close $f
     puts "chip-layout: antenna diodes from the list: $n placed, $missed gates not found at this stage"
     global_connect
+    # On a chip with regions the diodes join the region they were put in,
+    # as the repairs' new cells do; without, detailed placement could not
+    # place 170 of chip3's 378 (DPL-0036, eighteenth backup run).
+    if {[info exists ::env(REGIONS)]} { adopt_new_cells }
     detailed_placement
     check_placement -verbose
 }
