@@ -118,7 +118,7 @@ def wrapper(ports, top):
         else:
             lines.append(f"    {LIB}__buf_2 padbuf_{inst[4:]} (.I({core}), .Z({pw}));")
             lines.append(f"    {IO}__bi_t {inst} (.PAD({ref}), .A({pw}), .OE(1'b1), .IE(1'b0),"
-                         f" .CS(1'b0), .SL(1'b0), .PU(1'b0), .PD(1'b0), .PDRV0(1'b1), .PDRV1(1'b0), .Y());")
+                         f" .CS(1'b0), .SL(1'b0), .PU(1'b0), .PD(1'b0), .PDRV0(1'b1), .PDRV1(1'b1), .Y());")
     # The supply pads have no signal pins: padring.tcl creates them.
     lines += ["endmodule", "`default_nettype wire", ""]
     return "\n".join(lines)
