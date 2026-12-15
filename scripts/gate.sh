@@ -42,7 +42,7 @@ REPO=$(pwd)
 P1="lint mutants-apply mp"
 P1O="isa isa-iverilog directed random coverage stall|mulslow norvc|ooo-mp"
 P2O="smode"
-P3O="ooo-rob64|ooo-small|ooo-late|ooo-mulp|ooo-nomdp|ooo-noload2|ooo-nost2|ooo-memlat|ooo-smode-memlat|ooo-l2|soc-test|ooo-bench|ooo-os|npu-soc-test"
+P3O="ooo-rob64|ooo-small|ooo-late|ooo-mulp|ooo-nomdp|ooo-noload2|ooo-nost2|ooo-memlat|ooo-smode-memlat|ooo-l2|ooo-l2s|soc-test|ooo-bench|ooo-os|npu-soc-test"
 P4="isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test"
 P5="os-check web-test linux-boot board-demo chip chip-layout-selftest cc-test cc-rtl npu-test npu-soc-test"
 # The quick gate's four (make check).

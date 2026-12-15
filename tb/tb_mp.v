@@ -99,6 +99,19 @@ module tb_mp (
     reg  [63:0]          mtime;
     wire [NHARTS-1:0]    mtip;
     wire [NHARTS-1:0]    d_changed;
+`ifdef OOO_L2S
+    // A second level the cores share (rtl_ooo/ooo_l2s.v, further down)
+    // stands between the cores and this testbench's memory: the cores'
+    // instruction ports (ci_*) and what is left of them for memory (mi_*).
+    wire [NHARTS-1:0]    ci_req_valid, ci_rsp_valid, ci_rsp_fast, ci_rsp_err;
+    wire [32*NHARTS-1:0] ci_req_addr, ci_rsp_rdata;
+    wire [NHARTS-1:0]    mi_req_valid, mi_rsp_valid, mi_rsp_err;
+    wire [32*NHARTS-1:0] mi_req_addr, mi_rsp_rdata;
+    // ... and the bus's port towards memory (b_*).
+    wire                 b_req_valid, b_req_ready, b_rsp_valid, b_rsp_fast, b_rsp_err;
+    wire [31:0]          b_req_addr, b_req_wdata, b_rsp_rdata;
+    wire [3:0]           b_req_wstrb;
+`endif
 `ifdef TB_OOO
 `ifndef OOO_RETIRE_W
 `define OOO_RETIRE_W 4
@@ -130,6 +143,13 @@ module tb_mp (
                 i_rsp_err   <= !i_ok;
                 i_rsp_rdata <= i_ok ? mem[i_off[19:2]] : 32'h0000_0013;
             end
+`ifdef OOO_L2S
+            assign i_req_valid = mi_req_valid[g];
+            assign i_req_addr  = mi_req_addr[32*g +: 32];
+            assign mi_rsp_valid[g]          = i_rsp_valid;
+            assign mi_rsp_err[g]            = i_rsp_valid ? i_rsp_err : 1'b1;
+            assign mi_rsp_rdata[32*g +: 32] = i_rsp_valid ? i_rsp_rdata : 32'hffff_ffff;
+`endif
             assign mtip[g] = mtime >= mtimecmp[g];
 
             // A request that was not accepted must be there, unchanged, in
@@ -148,12 +168,23 @@ module tb_mp (
             rv32_core #(.RESET_PC(RAM_BASE), .HARTID(g)) core (
                 .clk            (clk),
                 .rst            (rst),
+`ifdef OOO_L2S
+                .ibus_req_valid (ci_req_valid[g]),
+                .ibus_req_ready (1'b1),
+                .ibus_req_addr  (ci_req_addr[32*g +: 32]),
+                .ibus_rsp_valid (ci_rsp_valid[g]),
+                .ibus_rsp_err   (ci_rsp_valid[g] ? ci_rsp_err[g] : 1'b1),
+                .ibus_rsp_rdata (ci_rsp_valid[g] ? ci_rsp_rdata[32*g +: 32] : 32'hffff_ffff),
+                .ibus_rsp_fast  (ci_rsp_fast[g]),
+                .dbus_rsp_fast  (b_rsp_fast),
+`else
                 .ibus_req_valid (i_req_valid),
                 .ibus_req_ready (1'b1),
                 .ibus_req_addr  (i_req_addr),
                 .ibus_rsp_valid (i_rsp_valid),
                 .ibus_rsp_err   (i_rsp_valid ? i_rsp_err : 1'b1),
                 .ibus_rsp_rdata (i_rsp_valid ? i_rsp_rdata : 32'hffff_ffff),
+`endif
                 .dbus_req_valid (c_req_valid[g]),
                 .dbus_req_ready (c_req_ready[g]),
                 .dbus_req_addr  (c_req_addr[32*g +: 32]),
@@ -327,11 +358,38 @@ module tb_mp (
         .c_lock_req(c_lock_req), .c_lock_grant(c_lock_grant),
         .c_snoop_valid(c_snoop_valid), .c_snoop_word(c_snoop_word),
         .mask(mask),
+`ifdef OOO_L2S
+        .m_req_valid(b_req_valid), .m_req_ready(b_req_ready), .m_req_addr(b_req_addr),
+        .m_req_wdata(b_req_wdata), .m_req_wstrb(b_req_wstrb), .m_req_core(m_req_core),
+        .m_rsp_valid(b_rsp_valid), .m_rsp_err(b_rsp_valid ? b_rsp_err : 1'b1),
+        .m_rsp_rdata(b_rsp_valid ? b_rsp_rdata : 32'hbad0_bad0)
+`else
         .m_req_valid(m_req_valid), .m_req_ready(1'b1), .m_req_addr(m_req_addr),
         .m_req_wdata(m_req_wdata), .m_req_wstrb(m_req_wstrb), .m_req_core(m_req_core),
         .m_rsp_valid(m_rsp_valid), .m_rsp_err(m_rsp_valid ? d_err : 1'b1),
         .m_rsp_rdata(m_rsp_valid ? d_data : 32'hbad0_bad0)
+`endif
     );
+`ifdef OOO_L2S
+    // The shared second level, between the bus and the memory below
+    // (m_*: what it passes on) and between the instruction ports and
+    // memory. Nothing but the cores writes this memory.
+    ooo_l2s #(.N(NHARTS), .L2_BITS(`OOO_L2S)) l2s (
+        .clk(clk), .rst(rst),
+        .c_req_valid(b_req_valid), .c_req_ready(b_req_ready), .c_req_addr(b_req_addr),
+        .c_req_wdata(b_req_wdata), .c_req_wstrb(b_req_wstrb),
+        .c_rsp_valid(b_rsp_valid), .c_rsp_fast(b_rsp_fast), .c_rsp_err(b_rsp_err), .c_rsp_rdata(b_rsp_rdata),
+        .m_req_valid(m_req_valid), .m_req_ready(1'b1), .m_req_addr(m_req_addr),
+        .m_req_wdata(m_req_wdata), .m_req_wstrb(m_req_wstrb),
+        .m_rsp_valid(m_rsp_valid), .m_rsp_err(m_rsp_valid ? d_err : 1'b1),
+        .m_rsp_rdata(m_rsp_valid ? d_data : 32'hbad0_bad0),
+        .ci_req_valid(ci_req_valid), .ci_req_addr(ci_req_addr),
+        .ci_rsp_valid(ci_rsp_valid), .ci_rsp_fast(ci_rsp_fast), .ci_rsp_err(ci_rsp_err), .ci_rsp_rdata(ci_rsp_rdata),
+        .mi_req_valid(mi_req_valid), .mi_req_addr(mi_req_addr),
+        .mi_rsp_valid(mi_rsp_valid), .mi_rsp_err(mi_rsp_err), .mi_rsp_rdata(mi_rsp_rdata),
+        .x_en(1'b0), .x_word(30'd0)
+    );
+`endif
 
     localparam [31:0] MSIP_ADDR = 32'h0200_0000, MTIMECMP_ADDR = 32'h0200_4000,
                       MTIME_ADDR = 32'h0200_bff8, EXTIRQ_ADDR  = 32'h0300_0000;

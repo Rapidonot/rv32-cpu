@@ -542,6 +542,84 @@ touched the OS).
   bugs in the GPU are caught, and the README gives frames per second in
   simulated time with and without it.
 
+## Ending finished (owner, 2026-12-15) - both builders, over anything below
+
+The subscription ends on 2026-12-21, so everything below is done and pushed
+by **2026-12-20T12:00Z**. The owner wants no half-finished branch, no box left open and
+no "not run yet". Fewer things, each whole:
+
+1. **What is left, and nothing else.** Main builder: close X4, X9, X10,
+   then X11. Second builder: X7, L2, W2. The items under "Set aside" below
+   are not to be started. No new items of your own.
+2. **One item at a time.** Finish, gate, merge and tick one before starting
+   the next. X11 is begun only once X9 and X10 are merged and ticked, and
+   not after 2026-12-17T12:00Z; W2 only once X7 and L2 are closed, and not
+   after 2026-12-18T00:00Z. An item not begun by then goes to "Set aside".
+3. **X4 is closed now:** check its *Done when* against what is there, run
+   what is missing, tick it. What was never begun is named under "Set aside".
+4. **Nothing is ticked that is not true.** If part of an item cannot be
+   finished, do not weaken its *Done when*, and do not tick it as a whole:
+   split it. The part that works is gated, merged and ticked under its own
+   words; the rest goes to "Set aside" with the reason and what was seen.
+5. **From 2026-12-19T00:00Z only finishing:** every injected bug judged and
+   every survivor caught or explained; every `claude/wip-*` branch that is
+   ahead of `claude/dev` either merged or listed in `docs/STATUS.md` as a
+   closed experiment with its result (`wip-ooo-fill8`, `wip-ooo-hold` and
+   `wip-ooo-ld2` are such; delete no branch); no "not run", "to be measured"
+   or "not gated" left in README or `docs/` for something in `claude/dev`:
+   run it, or say plainly that it was not done and why.
+6. **The old open sub-boxes** under M0 to S5, K1 and G1 ("Not done", "For a
+   later run"): go through them once. Done since: tick it and say where. Not
+   done: make it a plain line "Known limit: ..." without a box. They are
+   limits to state, not work to take up.
+7. **The last state:** `make check` and `make check-long` green on the last
+   commit of `claude/dev` that changes more than documents, named in the
+   README; `RUNLOCK` and `OPUSLOCK` gone; `REQUESTS.md` empty or answered.
+   Once that state is reached, or after 2026-12-20T12:00Z, a run that finds
+   nothing red and nothing unmerged stops without changing anything.
+
+The one box that stays open is the run on the real board: it arrives in
+January and is the owner's to do.
+
+### Set aside (owner, 2026-12-15): not started, not owed
+
+- **X12 - A vector unit.** A subset of the RISC-V "V" extension
+  (Zve32x: integer vectors; VLEN a parameter, 128 by default) on the
+  out-of-order core (or on the pipeline first, if quicker; say which), the
+  reference model taught it, the official tests where they exist, gcc's
+  vector code; a speed-up on benchmarks with vector loops (memcpy, vvadd,
+  a picture filter), as a table over the memories.
+- **X13 - Floating point.** F (and D if it pays), on both cores and
+  the model, riscv-tests rv32uf (and rv32ud), Linux with the FPU in
+  use, a floating-point benchmark.
+- **X8 - A die shot of the out-of-order core.** Lay out the
+  out-of-order core (`rtl_ooo/`, read only) as a chip of its own on GF180,
+  at a commit the main builder has marked stable in PROGRESS.md, or else at
+  the newest `claude/dev` commit whose gate passed (say which). Use its
+  parameters to fit the cloud machine (smaller caches or predictor tables
+  are allowed; say which sizes and why), never edits. Regions for its main
+  parts (fetch and instruction cache, branch predictor, rename, reorder
+  buffer and issue queue, ALUs, load/store unit and data cache) drawn from
+  the placer's boxes, as X6 did, in `docs/chip3-layout.png`; its transistor
+  count as for the others; the routed netlist runs at least the official
+  tests' smoke set. If it cannot be done on the machine, say so with figures.
+- **S8 - A tour for people who are not engineers.** `docs/TOUR.md`: one
+  page that shows what the project is and has, in plain words, with the
+  pictures the repo already makes (chips, OS, game, GPU, Linux session,
+  browser demo) and short animations (GIF or APNG, each under 3 MB) made
+  from simulation output: the OS booting, the game played, the GPU drawing.
+  Each claim links to the place in the repo that proves it. No numbers
+  that are not in the README.
+- **X2c - rcc compiles real programs.** Structs passed and returned by
+  value; then Lua 5.4.7 and Dhrystone (with a K&R-to-ANSI front only if
+  needed, documented) built by rcc, Lua's own test suite passing inside the
+  OS as it does with gcc's build; the results on the RTL.
+- **O1 - New programs for the OS.** Original programs only (no ports of
+  existing games or their art): a calculator with history, a paint program
+  that uses the GPU, a small text adventure written for this project, a
+  `top`-like process viewer. Each with a typed session in the gate on the
+  model and one on the RTL, and a picture for the tour.
+
 ## From here on: two tracks, never at the same time
 
 *Owner, 2026-12-14: the two builders now work at the same time.* The main
@@ -555,7 +633,8 @@ and its branch passes the whole gate, it merges that branch into
 `claude/dev` (a merge commit, never a force-push) and says so in a short
 `PROGRESS.md` entry headed "backup builder (Opus), merge". The main builder:
 leave `claude/wip-opus` alone; treat such a merge like any change to
-`claude/dev` (the gate on arrival applies); answer its `REQUESTS.md` items as
+`claude/dev` (the gate on arrival applies, and so does CLAUDE.md's
+exception, from the gated commit its `PROGRESS.md` entry names); answer its `REQUESTS.md` items as
 before. Where the text below says "never at the same time", this note
 overrides it.
 
@@ -905,7 +984,7 @@ four out-of-order cores is too slow for `make check`, a smaller one goes in
 the gate and the full one is a make target of its own, run and logged every
 few runs, its time stated.
 
-- [ ] **X9 - The out-of-order core, multi-core.** 2 and 4 out-of-order cores
+- [x] **X9 - The out-of-order core, multi-core.** 2 and 4 out-of-order cores
   (`SOC_MP` with `OOO=1`) sharing memory, their caches kept coherent: a
   protocol of the MSI/MESI kind on the shared bus or a directory, the
   second level shared or per core (measure, say why), LR/SC and the AMOs
@@ -958,6 +1037,15 @@ few runs, its time stated.
   with a cache four times as large) against 33 with one each, so one
   for each core (`docs/OOO.md` on the branch, "A second level the
   cores share"). Box open: the merge, the bound in a check.
+  *Forty-ninth run (2026-12-15):* merged (`789d57a`; the quick gate on
+  `51ce69c`): the shared second level with `make ooo-l2s` in both
+  gates and its 24 injected bugs caught through the runner; the bound
+  on the speed-up (`make ooo-mp-par`, in `make ooo-mp` and on two
+  cores in the quick gate), which `xmp_cache_place_emptied` fails.
+  Nothing of the *Done when* is left.
+  *Fiftieth run (2026-12-15): done.* `make check-long` passed on
+  `3f8a909` (the merge `789d57a` and record files; five pieces, 07:17:00
+  to 09:15:38 UTC, nothing beside it; `PROGRESS.md`, fiftieth run).
 - [ ] **X10 - Linux on several cores.** L1's Linux with SMP: OpenSBI
   starting every hart, the timer and the inter-processor interrupts it
   needs, `nproc` saying 4. On the model, on 4 pipelines (in the gate if it
@@ -969,6 +1057,11 @@ few runs, its time stated.
   gated:* the build for four harts; on the model Linux brings up 4 CPUs
   and `nproc` says 4; the workload has not run right yet; nothing on
   the RTL.
+  *Forty-ninth run (2026-12-15), on the branch:* the session passes
+  whole on the model (4 CPUs, the workload ends, `smp.expected`
+  written). On four pipelines it boots and brings up 4 CPUs, then the
+  first typed byte is lost and the session does not run: failing, not
+  looked into. Nothing on out-of-order cores.
 - [ ] **X11 - Performance and efficiency cores.** One SoC with 2
   out-of-order cores and 2 or 4 pipelines, coherent, as Apple's P- and
   E-cores: the OS (and Linux, as far as it goes) knows which is which, and
@@ -978,15 +1071,6 @@ few runs, its time stated.
   count, if the LUT mapping still fails) as the cost.
   *Done when:* its tests pass against the model and the figures are in
   the README.
-- [ ] **X12 - A vector unit.** A subset of the RISC-V "V" extension
-  (Zve32x: integer vectors; VLEN a parameter, 128 by default) on the
-  out-of-order core (or on the pipeline first, if quicker; say which), the
-  reference model taught it, the official tests where they exist, gcc's
-  vector code; a speed-up on benchmarks with vector loops (memcpy, vvadd,
-  a picture filter), as a table over the memories.
-- [ ] **X13 - Floating point.** F (and D if it pays), on both cores and
-  the model, riscv-tests rv32uf (and rv32ud), Linux with the FPU in
-  use, a floating-point benchmark.
 - [x] **X14 - The neural engine joined.** When the backup builder's N1
   leaves its request in `REQUESTS.md`, before the next of these: the
   engine on the SoC's bus, the reference model's device, an OS driver
@@ -1165,7 +1249,7 @@ what it needs changed there goes in `REQUESTS.md`.
   *Done when:* the engine's tests and injected bugs pass in a make
   target in the gate, the demo runs on the RTL with its speed-up and
   accuracy in the README, and `docs/NPU.md` says what it is, with a
-  diagram. Its region on a chip is for later (with X7 or X8).
+  diagram. Its region on a chip is for later (not planned now).
   *Done 2026-12-14 (backup run, Opus, twelfth; on `claude/wip-opus`,
   reaching `claude/dev` with its merge):* `npu/npu.v` (8 x 8, int8,
   A/W/O memories of 8, 16 and 2 KiB, DMA, registers at `0x2005_0000`),
@@ -1270,30 +1354,3 @@ what it needs changed there goes in `REQUESTS.md`.
   the gate types a short session and compares it with the command line's.
   State the boot time in a common browser. Nothing is published anywhere:
   the page is built by `make web`, as now.
-- [ ] **X8 - A die shot of the out-of-order core.** Lay out the
-  out-of-order core (`rtl_ooo/`, read only) as a chip of its own on GF180,
-  at a commit the main builder has marked stable in PROGRESS.md, or else at
-  the newest `claude/dev` commit whose gate passed (say which). Use its
-  parameters to fit the cloud machine (smaller caches or predictor tables
-  are allowed; say which sizes and why), never edits. Regions for its main
-  parts (fetch and instruction cache, branch predictor, rename, reorder
-  buffer and issue queue, ALUs, load/store unit and data cache) drawn from
-  the placer's boxes, as X6 did, in `docs/chip3-layout.png`; its transistor
-  count as for the others; the routed netlist runs at least the official
-  tests' smoke set. If it cannot be done on the machine, say so with figures.
-- [ ] **S8 - A tour for people who are not engineers.** `docs/TOUR.md`: one
-  page that shows what the project is and has, in plain words, with the
-  pictures the repo already makes (chips, OS, game, GPU, Linux session,
-  browser demo) and short animations (GIF or APNG, each under 3 MB) made
-  from simulation output: the OS booting, the game played, the GPU drawing.
-  Each claim links to the place in the repo that proves it. No numbers
-  that are not in the README.
-- [ ] **X2c - rcc compiles real programs.** Structs passed and returned by
-  value; then Lua 5.4.7 and Dhrystone (with a K&R-to-ANSI front only if
-  needed, documented) built by rcc, Lua's own test suite passing inside the
-  OS as it does with gcc's build; the results on the RTL.
-- [ ] **O1 - New programs for the OS.** Original programs only (no ports of
-  existing games or their art): a calculator with history, a paint program
-  that uses the GPU, a small text adventure written for this project, a
-  `top`-like process viewer. Each with a typed session in the gate on the
-  model and one on the RTL, and a picture for the tour.

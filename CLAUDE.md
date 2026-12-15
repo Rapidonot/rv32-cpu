@@ -15,7 +15,8 @@ processors use. The same
 verification rules apply to all of it: no stage is done without tests that
 can fail.
 
-Hard deadline: **2026-12-22**. From 2026-12-20 on, stop starting new features.
+Hard deadline: **2026-12-20T12:00Z** (owner, 2026-12-15: the subscription these
+runs use ends on 2026-12-21). From 2026-12-19 on, stop starting new features.
 Spend those runs leaving the repo finished: `make check` green, README numbers
 current, docs accurate, known issues listed.
 
@@ -31,7 +32,9 @@ current, docs accurate, known issues listed.
    *Exception (owner, 2026-12-14):* the gate on arrival may be skipped when
    `PROGRESS.md` names a commit on which the whole of `make check` passed,
    and `git diff --stat <that commit> HEAD` shows changes to no files but
-   `README.md`, `ROADMAP.md`, `PROGRESS.md` and `RUNLOCK`. Run
+   `README.md`, `ROADMAP.md`, `PROGRESS.md`, `RUNLOCK` and `OPUSLOCK` (the
+   second builder's lock file, which its merges leave out; owner,
+   2026-12-15, in answer to README Needs owner 14). Run
    `scripts/setup.sh` all the same, say in this run's PROGRESS entry which
    commit's gate was taken and paste the `git diff --stat`. Any other file
    changed, or any doubt: run the gate as above. This covers only the gate on
