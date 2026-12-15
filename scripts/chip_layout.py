@@ -67,7 +67,7 @@ def chip_env():
                     REGIONS=str(ROOT / "asic/regions2.tcl"), REGION_PREFIX="u_core/",
                     PADRING=str(pads / "padring.tcl"), IO_LEF=str(pads / "io_lef"),
                     DIE=str(CHIP3_DIE), CORE_MARGIN=str(CHIP3_MARGIN), PL_DENSITY="0.5",
-                    ANT_DIODES="1")
+                    ANT_DIODES="1", ANT_LIST=str(OUT / "antenna_list.txt"))
     if CHIP == "chip2":
         # Global placement with regions needs a higher target density than
         # the first chip's (its suggestion at 0.32: 0.47).
@@ -101,16 +101,16 @@ def run(a):
         r = subprocess.run([str(OPENROAD), "-exit", "-no_init", str(flow / "layout.tcl")],
                            cwd=OUT, env=env, stdout=lf, stderr=subprocess.STDOUT)
     text = log.read_text()
-    # The antenna rounds (asic/layout.tcl, ANT_DIODES): each in a fresh
-    # OpenROAD session that takes up the routed design, at most three.
+    # The antenna rounds (asic/layout.tcl, ANT_DIODES): while the check
+    # after routing lists violated gates, the whole flow again, with a
+    # diode beside each listed gate; at most three times.
     rnd = 1
-    while r.returncode == 0 and "chip-layout: == antenna_resume" in text and rnd <= 3:
+    while r.returncode == 0 and "chip-layout: == antenna_again" in text and rnd <= 3:
         log.rename(OUT / f"layout_{rnd}.log")
-        print(f"chip_layout: antenna round {rnd} (a fresh OpenROAD session)", flush=True)
+        print(f"chip_layout: antenna round {rnd}: the flow again with diodes", flush=True)
         with open(log, "w") as lf:
             r = subprocess.run([str(OPENROAD), "-exit", "-no_init", str(flow / "layout.tcl")],
-                               cwd=OUT, env=dict(env, ANT_RESUME=str(rnd)),
-                               stdout=lf, stderr=subprocess.STDOUT)
+                               cwd=OUT, env=env, stdout=lf, stderr=subprocess.STDOUT)
         text = log.read_text()
         rnd += 1
     if r.returncode != 0 or "chip-layout: == done" not in text:
