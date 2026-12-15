@@ -22,6 +22,8 @@
                             netlist of make chip2, the blocks' regions of
                             asic/regions2.tcl, and docs/chip2-layout.png
                             with the regions named
+    --chip chip3            the second chip in a ring of pad cells (roadmap
+                            X7, scripts/chip_padring.py): build/chip3_layout
 
 Everything is under build/chip_layout (build/chip2_layout). `run` fails if a step fails to run,
 if the routed design is not complete (unrouted nets, cells not placed) or if
@@ -39,10 +41,15 @@ ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
 OUT = BUILD / "chip_layout"
 CHIP = "chip"
+KEEP_LIST = False
+ROUNDS = 3          # --rounds: chip3's antenna rounds at most (each is the whole flow again)
 PDK = BUILD / "pdk/gf180mcuC"
 OPENROAD = BUILD / "eda/env/bin/openroad"
 PERIOD = 40.0       # ns: the clock the layout is built for (25 MHz)
 CHIP2_PERIOD = 50.0 # ns: the same for the second chip (20 MHz)
+CHIP3_PERIOD = 72.0 # ns: the second chip in a pad ring (13.89 MHz, where chip2 met timing)
+CHIP3_DIE = 4130    # um: chip2's core (3,288 um at UTIL) and 420 um each side for the pads
+CHIP3_MARGIN = 420  # um from the die's edge to the core: pads 350 deep, then room to route
 UTIL = 30           # % of the core area filled with cells (40 routes worse: docs/CHIP.md)
 DRT_ITERS = 30      # passes of the detailed router at most (OpenROAD's default: 64)
 GRT_ADJ_M2 = 0.3    # share of Metal2's tracks the global router may not use
@@ -50,7 +57,21 @@ GRT_ADJ = 0.2       # the same for Metal3 to Metal5
 
 
 def chip_env():
-    """What differs between the two chips."""
+    """What differs between the chips."""
+    if CHIP == "chip3":
+        # The second chip inside a ring of the PDK's pad cells (roadmap X7,
+        # scripts/chip_padring.py): its netlist wrapped as chip_pads.
+        pads = OUT / "pads"
+        # The pad cells are not in the PDK files `make chip2` fetches.
+        subprocess.run([sys.executable, str(ROOT / "scripts/chip_pdk.py"), "--io"], check=True)
+        subprocess.run([sys.executable, str(ROOT / "scripts/chip_padring.py"),
+                        "--netlist", str(BUILD / "chip2/chip2_synth.v"), "--top", "chip2_top",
+                        "--out", str(pads), "--die", str(CHIP3_DIE)], check=True)
+        return dict(NETLIST=str(pads / "pads.v"), TOP="chip_pads",
+                    REGIONS=str(ROOT / "asic/regions2.tcl"), REGION_PREFIX="u_core/",
+                    PADRING=str(pads / "padring.tcl"), IO_LEF=str(pads / "io_lef"),
+                    DIE=str(CHIP3_DIE), CORE_MARGIN=str(CHIP3_MARGIN), PL_DENSITY="0.5",
+                    ANT_DIODES="1", ANT_LIST=str(OUT / "antenna_list.txt"))
     if CHIP == "chip2":
         # Global placement with regions needs a higher target density than
         # the first chip's (its suggestion at 0.32: 0.47).
@@ -62,18 +83,42 @@ def chip_env():
 def run(a):
     OUT.mkdir(parents=True, exist_ok=True)
     for f in OUT.glob("*"):
-        if f.is_file():
+        # --keep-list: the gates the last run's antenna check listed get
+        # their diodes from the first pass of this one.
+        if f.is_file() and not (KEEP_LIST and f.name == "antenna_list.txt"):
             f.unlink()
     env = dict(os.environ, PDK=str(PDK), OUT=str(OUT), UTIL=str(UTIL), PERIOD=str(PERIOD), DRT_ITERS=str(DRT_ITERS),
                GRT_ADJ_M2=str(GRT_ADJ_M2), GRT_ADJ=str(GRT_ADJ),
                THREADS=str(a.threads), **chip_env(),
                RCX_RULES=str(PDK / "libs.tech/openlane/rules.openrcx.gf180mcuC.nom"))
     log = OUT / "layout.log"
-    print(f"chip_layout: OpenROAD, asic/layout.tcl (log {log})", flush=True)
+    # OpenROAD reads its script as it goes: a change to asic/layout.tcl
+    # during a run of an hour reached the running layout and stopped it
+    # just after routing (sixteenth backup run). So it runs a copy, taken
+    # now, with the regions' script beside it.
+    flow = OUT / "flow"
+    flow.mkdir(exist_ok=True)
+    for f in ("layout.tcl", "regions2.tcl"):
+        (flow / f).write_bytes((ROOT / "asic" / f).read_bytes())
+    if "REGIONS" in env:
+        env["REGIONS"] = str(flow / "regions2.tcl")
+    print(f"chip_layout: OpenROAD, asic/layout.tcl (a copy in {flow}; log {log})", flush=True)
     with open(log, "w") as lf:
-        r = subprocess.run([str(OPENROAD), "-exit", "-no_init", str(ROOT / "asic/layout.tcl")],
+        r = subprocess.run([str(OPENROAD), "-exit", "-no_init", str(flow / "layout.tcl")],
                            cwd=OUT, env=env, stdout=lf, stderr=subprocess.STDOUT)
     text = log.read_text()
+    # The antenna rounds (asic/layout.tcl, ANT_DIODES): while the check
+    # after routing lists violated gates, the whole flow again, with a
+    # diode beside each listed gate; at most three times.
+    rnd = 1
+    while r.returncode == 0 and "chip-layout: == antenna_again" in text and rnd <= ROUNDS:
+        log.rename(OUT / f"layout_{rnd}.log")
+        print(f"chip_layout: antenna round {rnd}: the flow again with diodes", flush=True)
+        with open(log, "w") as lf:
+            r = subprocess.run([str(OPENROAD), "-exit", "-no_init", str(flow / "layout.tcl")],
+                               cwd=OUT, env=env, stdout=lf, stderr=subprocess.STDOUT)
+        text = log.read_text()
+        rnd += 1
     if r.returncode != 0 or "chip-layout: == done" not in text:
         print("\n".join(text.splitlines()[-25:]))
         sys.exit(f"chip_layout: OpenROAD failed (exit {r.returncode})")
@@ -92,7 +137,8 @@ def sta(a):
     for one clock achieves at another. Writes OUT/sta_<period>.txt."""
     if not (OUT / "chip.odb").exists() or not (OUT / "chip.spef").exists():
         sys.exit(f"chip_layout: no {OUT / 'chip.odb'} and chip.spef: run the layout first")
-    env = dict(os.environ, PDK=str(PDK), OUT=str(OUT), PERIOD=f"{a.period:g}")
+    env = dict(os.environ, PDK=str(PDK), OUT=str(OUT), PERIOD=f"{a.period:g}",
+               **({"IO": "1"} if CHIP == "chip3" else {}))
     r = subprocess.run([str(OPENROAD), "-exit", "-no_init", str(ROOT / "asic/sta.tcl")],
                        cwd=OUT, env=env, capture_output=True, text=True)
     lines = [l for l in r.stdout.splitlines() if l.startswith("chip-sta:")]
@@ -107,12 +153,27 @@ def sta(a):
         for inst, pin in pins:
             m = re.search(r"(?:\\)?" + re.escape(inst) + r"\s+\((.*?)\);", v, flags=re.S)
             net = m and re.search(r"\." + pin + r"\(([^()]*)\)", m.group(1))
+            if m and (not net or not net.group(1).strip()):
+                continue                # the pin left unconnected: no load
+            # A pad's PAD terminal on a net that is a pin of the chip (chip3):
+            # its only load is the chip's pin, inside the pad cell; no wire.
+            if net and pin == "PAD" and re.search(r"\b(?:output|inout)\s+(?:\[[^\]]*\]\s*)?" + re.escape(net.group(1).strip().split("[")[0]) + r"\s*;", v):
+                continue
             # (an escaped name ends with a space, which may or may not be written)
             if not net or len(re.findall(r"[(,{\s]" + re.escape(net.group(1).strip()) + r"\s*[),}]", v)) != 1:
                 loaded.append(f"{inst}/{pin}")
+    # chip3: the chip's input pins, each of which reaches only its input
+    # pad's PAD terminal (inside the pad cell: no wire to extract).
+    ports = re.findall(r"^ (\w+)$", r.stdout, flags=re.M)
+    if ports:
+        v = (OUT / "chip_layout.v").read_text()
+        for p in ports:
+            uses = re.findall(r"\.(\w+)\(" + re.escape(p) + r"\)", v)
+            if not (CHIP == "chip3" and re.search(r"\binput\s+" + re.escape(p) + r"\s*;", v) and uses == ["PAD"]):
+                loaded.append(p)
     if loaded:
         print("chip_layout: unannotated drivers with a load: " + " ".join(loaded[:10]))
-    if unann and int(unann[0]) != len(pins):
+    if unann and int(unann[0]) != len(pins) + len(ports):
         loaded.append("the list of unannotated drivers")
     if r.returncode != 0 or len(lines) != 6 or len(unann) != 1 or loaded:
         print(r.stdout[-3000:], r.stderr[-2000:])
@@ -134,7 +195,8 @@ def check(a):
     print("chip_layout: GDS and pictures (KLayout, asic/def2gds.py)", flush=True)
     subprocess.run(["klayout", "-b", "-r", str(ROOT / "asic/def2gds.py"),
                     "-rd", f"pdk={PDK}", "-rd", f"def_in={OUT / 'chip.def'}",
-                    "-rd", f"gds_out={OUT / 'chip.gds'}", "-rd", f"png={OUT / 'chip'}"],
+                    "-rd", f"gds_out={OUT / 'chip.gds'}", "-rd", f"png={OUT / 'chip'}"]
+                   + (["-rd", f"io_lef={OUT / 'pads/io_lef'}"] if CHIP == "chip3" else []),
                    check=True)
     pictures(OUT)
     # Without the deck's connectivity rules (well and diffusion checks that
@@ -143,7 +205,7 @@ def check(a):
     print("chip_layout: design-rule check (KLayout, GF180MCU deck)", flush=True)
     subprocess.run([sys.executable, str(ROOT / "scripts/chip_drc.py"), "--pdk", str(PDK),
                     "--gds", str(OUT / "chip.gds"), "--out", str(OUT / "drc"),
-                    "--top", "chip2_top" if CHIP == "chip2" else "chip_top",
+                    "--top", {"chip2": "chip2_top", "chip3": "chip_pads"}.get(CHIP, "chip_top"),
                     "--threads", str(a.threads), "--no-connectivity"], check=True)
     print("chip_layout: layout versus schematic (KLayout, GF180MCU deck)", flush=True)
     subprocess.run([sys.executable, str(ROOT / "scripts/chip_lvs.py"), "--pdk", str(PDK),
@@ -153,7 +215,8 @@ def check(a):
                    # KLayout's comparer did not finish the second chip's top
                    # level in 2 h 20 min; Netgen compares the same netlists
                    # (scripts/chip_lvs.py, docs/CHIP.md).
-                   + (["--comparer", "netgen"] if CHIP == "chip2" else []), check=True)
+                   + (["--comparer", "netgen"] if CHIP in ("chip2", "chip3") else [])
+                   + (["--io"] if CHIP == "chip3" else []), check=True)
 
 
 def pictures(out):
@@ -290,16 +353,38 @@ def main():
     ap.add_argument("what", choices=["run", "check", "pictures", "report", "sta"])
     ap.add_argument("--period", type=float, help="sta: the clock period in ns")
     ap.add_argument("--threads", type=int, default=4)
-    ap.add_argument("--chip", choices=["chip", "chip2"], default="chip")
+    ap.add_argument("--chip", choices=["chip", "chip2", "chip3"], default="chip")
+    ap.add_argument("--rounds", type=int, default=3,
+                    help="chip3: antenna rounds at most (0: one pass of the flow; its check still lists the gates)")
+    ap.add_argument("--no-diodes", action="store_true", help="the same as --rounds 0")
+    ap.add_argument("--keep-list", action="store_true",
+                    help="chip3: keep the antenna list the last run left (its diodes from the first pass)")
+    ap.add_argument("--antenna-list", metavar="FILE",
+                    help="chip3: start from this antenna list (e.g. asic/chip3_antenna.txt, which an earlier "
+                         "run's check wrote): its diodes from the first pass, as with --keep-list")
     a = ap.parse_args()
-    global OUT, CHIP, PERIOD
+    global OUT, CHIP, PERIOD, ROUNDS, KEEP_LIST
     CHIP = a.chip
+    ROUNDS = 0 if a.no_diodes else a.rounds
+    KEEP_LIST = a.keep_list
     if CHIP == "chip2":
         OUT = BUILD / "chip2_layout"
         # The second chip is built for 20 MHz: at 25 MHz its routed layout
         # missed the slow corner (21.6 MHz at most, ninth backup run,
         # PROGRESS.md); the clock is the layout's constraint, not the design's.
         PERIOD = CHIP2_PERIOD
+    if CHIP == "chip3":
+        OUT = BUILD / "chip3_layout"
+        PERIOD = CHIP3_PERIOD
+        if a.antenna_list and a.what == "run":
+            # A fresh machine has no list from a run before: one kept in the
+            # repository saves the flow's first pass (about 45 minutes) whose
+            # only use would be to write it again. Gates it names that the
+            # netlist lacks are counted as missed by asic/layout.tcl; gates
+            # it lacks are listed again by the check after routing.
+            OUT.mkdir(parents=True, exist_ok=True)
+            (OUT / "antenna_list.txt").write_bytes(Path(a.antenna_list).read_bytes())
+            KEEP_LIST = True
     if a.what == "pictures":
         if not (OUT / "chip.gds").exists():
             sys.exit(f"chip_layout: no {OUT / 'chip.gds'}: run make {CHIP}-layout first")

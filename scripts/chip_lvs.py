@@ -128,15 +128,19 @@ def parse_cdl_pins(path):
     """{cell: pins} and the set of cells that contain no devices."""
     pins, empty = {}, set()
     cur = None
+    header = False          # in the .SUBCKT line or its continuations
     for line in Path(path).read_text().splitlines():
-        if cur and line.startswith("+"):
-            pins[cur] += line[1:].split()
-            continue
+        if line.startswith("+"):
+            if cur and header:
+                pins[cur] += line[1:].split()
+            continue        # (a device's continuation: the pad cells' CDL has them)
+        header = False
         if line.upper().startswith(".SUBCKT"):
             w = line.split()
             cur = w[1]
             pins[cur] = w[2:]
             empty.add(cur)
+            header = True
         elif line.upper().startswith(".ENDS"):
             cur = None
         elif cur and line.strip() and not line.startswith("*"):
@@ -166,6 +170,9 @@ def main():
     ap.add_argument("--netgen-selftest", action="store_true",
                     help="with --comparer netgen: also compare three faulty copies of the layout's netlist "
                          "(two pins of one cell swapped, two nets joined, one net cut, one transistor wider), each of which must not match")
+    ap.add_argument("--io", action="store_true",
+                    help="the chip has a pad ring (roadmap X7): the PDK's pad cells' CDL too, "
+                         "their DVDD and DVSS on VDD and VSS (one supply)")
     a = ap.parse_args()
     lib = "gf180mcu_fd_sc_mcu7t5v0"
     cdl = Path(a.pdk) / f"libs.ref/{lib}/cdl/{lib}.cdl"
@@ -177,6 +184,10 @@ def main():
     cells = out / f"{lib}.cdl"
     cells.write_text(re.sub(r"^d(\d+) (\S+) (\S+) (\S+) (\S+) (\S+) \$m=1$",
                             r"D\1 \2 \3 \4 A=\5 P=\6", cdl.read_text(), flags=re.M))
+    if a.io:
+        io = "gf180mcu_fd_io"
+        with open(cells, "a") as f:
+            f.write("\n" + (Path(a.pdk) / f"libs.ref/{io}/cdl/{io}.cdl").read_text())
     cdl = cells
     pins, empty = parse_cdl_pins(cdl)
     top, ports, insts, joins = parse_verilog(a.verilog)
@@ -204,7 +215,7 @@ def main():
     logical = {i for _, i, _ in insts}
     phys = [(i, c) for i, c in parse_def_components(a.def_) if i not in logical]
     for i, c in phys:
-        if set(pins[c]) - {"VDD", "VNW", "VPW", "VSS"}:
+        if set(pins[c]) - {"VDD", "VNW", "VPW", "VSS", "DVDD", "DVSS"}:
             sys.exit(f"chip_lvs: {i} ({c}) is in the DEF but not in the netlist, "
                      f"and has signal pins")
     # The deck extracts the p-substrate, the n-transistors' body, as one
@@ -213,7 +224,7 @@ def main():
     # it is a pin of the chip like VDD and VSS. (Naming it VSS instead makes
     # KLayout require each cell's VSS and substrate to be joined above it,
     # which it then reports as broken at some cells.)
-    power = {"VDD": "VDD", "VNW": "VDD", "VSS": "VSS", "VPW": a.sub}
+    power = {"VDD": "VDD", "VNW": "VDD", "VSS": "VSS", "VPW": a.sub, "DVDD": "VDD", "DVSS": "VSS"}
     lines = [f"* {top}: {a.verilog} and the physical cells of {a.def_}",
              f".INCLUDE \"{cdl}\"",
              f".SUBCKT {top} " + " ".join(spice_name(p) for p in ports) + f" VDD VSS {a.sub}"]
@@ -244,7 +255,45 @@ def main():
           f"without devices left out")
 
     deck = Path(a.pdk).resolve() / "libs.tech/klayout/lvs/gf180mcu.lvs"
-    sws = dict(input=str(Path(a.gds).resolve()), report=str(out / "lvs.lvsdb"),
+    gds = Path(a.gds).resolve()
+    if a.io and not a.reuse_extraction:
+        # The pad cells' supply rails are sub-cells whose pieces of one net
+        # are joined only above the pad (by the ring of pads); KLayout
+        # refuses such a sub-cell ("must-connect nets ... not connected"
+        # in 5LM_METAL_RAIL_PAD_60).
+        flat = out / "flat_pads.gds"
+        fl = out / "flatten_pads.py"
+        # Each kind of pad is flattened inside itself, once: its rail
+        # pieces become the pad cell's own shapes, which KLayout requires
+        # joined only in the pad's parent (the top), where the ring of pads
+        # joins them. The pads stay cells. Their labels are removed: the
+        # pads' layouts label internal nets (EN, ENB, Z, VRC) and pins (A,
+        # PD) on pieces that are joined only through devices, which KLayout
+        # then also refuses ("not connected to outside"); without labels a
+        # pad's pins are found from what connects to it.
+        fl.write_text("""import pya
+ly = pya.Layout(); ly.read(src); top = ly.top_cell()
+n = 0
+for ci in {inst.cell_index for inst in top.each_inst()}:
+    c = ly.cell(ci)
+    if not c.name.startswith("gf180mcu_fd_io__"):
+        continue
+    if c.child_cells() > 0:
+        c.flatten(True); n += 1
+    for li in ly.layer_indexes():
+        for sh in list(c.shapes(li).each(pya.Shapes.STexts)):
+            c.shapes(li).erase(sh)
+ly.cleanup()
+ly.write(dst)
+print(f"flatten_pads: {n} kinds of pad flattened inside themselves, the pads' labels removed")
+""")
+        r = subprocess.run(["klayout", "-b", "-r", str(fl), "-rd", f"src={gds}", "-rd", f"dst={flat}"],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.exit("chip_lvs: flattening the pads failed: " + r.stdout[-1000:] + r.stderr[-1000:])
+        print("chip_lvs: " + r.stdout.strip())
+        gds = flat
+    sws = dict(input=str(gds), report=str(out / "lvs.lvsdb"),
                schematic=str(sch), target_netlist=str(out / f"{top}_extracted.cir"),
                thr=a.threads, run_mode="deep", lvs_sub=a.sub, topcell=top,
                spice_net_names="true", spice_comments="false", scale="false",
@@ -265,9 +314,18 @@ def main():
         print(f"LVS: the deck could not extract the layout's netlist ({log})")
         print("\n".join(text.splitlines()[-10:]))
         sys.exit(1)
+    wells_ok = wells(extracted, top, a.sub)
     deck_says = "match" if "Congratulations! Netlists match" in text else "do not match"
     print(f"chip_lvs: the deck extracted {extracted.name}; its own comparison: netlists {deck_says} "
           f"(expected not to: the wells, see asic/lvs_compare.py)")
+    # The substrate's tie to VSS, which the deck does not join (its own
+    # net, --sub): traced on the GDS by scripts/chip_subtie.py.
+    r = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "chip_subtie.py"),
+                        "--gds", str(a.gds), "--top", top], capture_output=True, text=True)
+    print(r.stdout, end="")
+    if not wells_ok or r.returncode != 0:
+        print("LVS: netlists do not match (wells or substrate not tied)")
+        sys.exit(1)
     if a.comparer == "netgen":
         netgen(a, out, extracted, sch, top)
         return
@@ -286,8 +344,36 @@ def main():
     sys.exit(1)
 
 
+def wells(extracted, top, sub):
+    """The well and substrate ties (roadmap X7). The comparison ties every
+    transistor's body to its supply (scripts/lvs_prepare.py), so it cannot
+    see a well left without a tap. Here the extracted netlist is flattened
+    and every p-channel transistor's body must be on VDD (its n-well
+    reached VDD through a tap) and every n-channel one's on the substrate
+    net; a well without a tap is a net of its own. (The deck keeps the
+    substrate as a net apart from VSS, so its ties to VSS are not seen
+    here.)"""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import lvs_prepare
+    cs = lvs_prepare.keep_top(lvs_prepare.read(extracted), top.upper())
+    T = top.upper()
+    lvs_prepare.dissolve_tree(cs, {n for n in cs if n != T})
+    bad, n = {}, 0
+    for e in cs[T].elems:
+        if e[0] != "M":
+            continue
+        n += 1
+        want = "VDD" if "PFET" in e[3] else sub.upper()
+        if e[2][3] != want:
+            bad[e[2][3]] = bad.get(e[2][3], 0) + 1
+    print(f"chip_lvs: wells: {n} transistors, {sum(bad.values())} with their body on a net other than "
+          f"VDD (p-channel) or {sub} (n-channel)" + (f"; e.g. {sorted(bad.items())[:5]}" if bad else ""))
+    return not bad
+
+
 NETGEN_SETUP = """# Written by scripts/chip_lvs.py. A transistor's source and drain may be
-# exchanged. Device properties that the layout
+# exchanged, and so may a resistor's or capacitor's two ends (the pad
+# cells': their CDL and the extraction name the ends in either order). Device properties that the layout
 # and the CDL both give: W and L must agree to 1 part in 1000 (the deck's
 # own tolerance is exact on a 0.5 nm grid; this only absorbs rounding in
 # the SPICE text). Areas and perimeters of the diffusion are not compared
@@ -296,8 +382,10 @@ NETGEN_SETUP = """# Written by scripts/chip_lvs.py. A transistor's source and dr
 foreach dev [list {devs}] {{
     foreach c [list 1 2] {{
         catch {{permute "-circuit$c $dev" drain source}}
-        catch {{property "-circuit$c $dev" tolerance {{l 0.001}} {{w 0.001}}}}
-        catch {{property "-circuit$c $dev" delete as ad ps pd nrd nrs sa sb sd nf m mult}}
+        catch {{permute "-circuit$c $dev" end_a end_b}}
+        catch {{permute "-circuit$c $dev" top bottom}}
+        catch {{property "-circuit$c $dev" tolerance {{l 0.001}} {{w 0.001}} {{a 0.001}} {{p 0.001}}}}
+        catch {{property "-circuit$c $dev" delete as ad ps pd nrd nrs sa sb sd nf m mult dtemp par d_sab s_sab}}
         catch {{property "-circuit$c $dev" parallel none}}
         catch {{property "-circuit$c $dev" series none}}
     }}
@@ -321,7 +409,7 @@ def netgen_run(lay, sch, top, setup, report):
     return ok, final[-6:]
 
 
-def netgen_compare(extracted, sch, top, sub, nd):
+def netgen_compare(extracted, sch, top, sub, nd, io=False):
     """Netgen on the two netlists as scripts/lvs_prepare.py prepares them (written
     into nd). Returns (matched, summary lines, seconds, the files and top name)."""
     import time
@@ -330,13 +418,16 @@ def netgen_compare(extracted, sch, top, sub, nd):
     # preparation in KLayout did not finish on the second chip (its
     # purge_nets() ran for more than 40 minutes).
     r = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "lvs_prepare.py"),
-                        str(extracted), str(sch), top, str(nd)], capture_output=True, text=True)
+                        str(extracted), str(sch), top, str(nd)] + (["--pad-esd-unextracted"] if io else []),
+                       capture_output=True, text=True)
     print(r.stdout, end="")
     if r.returncode != 0:
         print(r.stdout[-2000:], r.stderr[-2000:])
         sys.exit("LVS: could not prepare the netlists for Netgen")
     lay, schn = nd / "layout.spice", nd / "schematic.spice"
-    devs = sorted({m.group(1) for m in re.finditer(r"^M\S*(?: \S+){4} (\S+)", lay.read_text(), flags=re.M)})
+    devs = sorted({m.group(1) for m in re.finditer(r"^M\S*(?: \S+){4} (\S+)", lay.read_text(), flags=re.M)}
+                  # the pad cells' resistors and capacitors (roadmap X7)
+                  | {m.group(1) for m in re.finditer(r"^[CR]\S* \S+ \S+ (\S+)", lay.read_text(), flags=re.M)})
     setup = nd / "setup.tcl"
     setup.write_text(NETGEN_SETUP.format(devs=" ".join(devs)))
     # KLayout writes names in capitals, and Netgen finds cells by exact name.
@@ -350,7 +441,7 @@ def netgen_compare(extracted, sch, top, sub, nd):
 def netgen(a, out, extracted, sch, top):
     """The comparison by Netgen, on the netlists as scripts/lvs_prepare.py prepares them."""
     nd = out / "netgen"
-    ok, final, took, (lay, schn, top, setup) = netgen_compare(extracted, sch, top, a.sub, nd)
+    ok, final, took, (lay, schn, top, setup) = netgen_compare(extracted, sch, top, a.sub, nd, a.io)
     (out / "compare.log").write_text("\n".join(final) + f"\nlvs_compare: Netgen, {took:.0f} s: "
                                      + ("netlists match" if ok else "netlists do NOT match") + "\n")
     print("\n".join(final))

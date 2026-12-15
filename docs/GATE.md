@@ -28,7 +28,7 @@ not the Makefile's lists.
 | `q-smode` | the supervisor build: official tests (with the `v` environment) and directed tests on both simulators, 40 random and 30 random paging programs (`QPSEEDS`) on Verilator, 6 paging programs on Icarus Verilog, the TLB of two entries | the other seeds; official, directed and random tests with wait states on this build |
 | `q-ooo-smode` | the out-of-order core's supervisor build: the same on Verilator; on Icarus Verilog 2 paging programs only; the TLB of two entries with 10 paging programs (`QPSEEDS_TLB2`) | what `q-smode` leaves, and this build's official and directed tests on Icarus Verilog, the other paging programs with the small TLB |
 | `q-soc` | the SoC's four programs on Verilator and `hello` on Icarus Verilog; `video-test`, `demo-quick`, `bench` whole | the other programs on Icarus Verilog |
-| `q-board` | `board-test`, `january-test` whole | synthesis and the netlists (`board-gate`), `board-demo`, `chip`, `chip-layout-selftest` |
+| `q-board` | `board-test`, `january-test` whole | synthesis and the netlists (`board-gate`), `board-demo`, `chip`, `chip-layout-selftest`, `chip-padring-check` |
 | `q-formal` | the 5 consistency checks and 12 of the 62 instruction checks, each with its proof of not being empty | the other 50 instructions |
 | `q-gpu` | `gpu-test`, `gpu-soc-test` whole | nothing |
 | `npu-test` | whole (the neural engine, merged 2026-12-14) | nothing |

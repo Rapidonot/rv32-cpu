@@ -603,6 +603,20 @@ January and is the owner's to do.
   the placer's boxes, as X6 did, in `docs/chip3-layout.png`; its transistor
   count as for the others; the routed netlist runs at least the official
   tests' smoke set. If it cannot be done on the machine, say so with figures.
+- **X7b - The second chip through the pad-ring sign-off** *(set aside by
+  the backup builder, 2026-12-15, under the owner's rule 4)*. X7 as
+  written: the X6 chip in the pad ring with every warning fixed and every
+  deck clean. What was seen (docs/CHIP.md, "The second chip in the ring"):
+  chip3 (4.13 mm die) laid out twice, router 0 violations, every corner
+  met at 13.89 MHz; one full pass leaves 348 nets over the antenna
+  ratios, whose 378 gates are kept in `asic/chip3_antenna.txt` for a diode
+  pass; fan-out: 595 pins over 10, of which 93 are clock-tree buffers (11
+  to 22 loads) and 502 count antenna diodes as loads, none over 10 logic
+  loads (`scripts/chip_fanout.py`); DRC of the whole padded chip without
+  the connectivity rules did not finish in 80 minutes, with them it was
+  never started; LVS not run. Why set aside: one pass of the flow, the DRC
+  and the LVS of this chip need about five hours on the machine the runs
+  get, longer than a run, and each run starts on a fresh machine.
 - **S8 - A tour for people who are not engineers.** `docs/TOUR.md`: one
   page that shows what the project is and has, in plain words, with the
   pictures the repo already makes (chips, OS, game, GPU, Linux session,
@@ -1315,14 +1329,27 @@ what it needs changed there goes in `REQUESTS.md`.
   *Fifteenth backup run (2026-12-15):* laid out again (the same timing to
   the picosecond); **DRC: 0 violations** (53 rule tables, without the
   connectivity rules, as X3). The routed netlist on this build passes `sw/tiny` (327,270 cycles) and `sw/chip2gpu` (the model's picture, 3,611,652 cycles). LVS matched on the fourteenth run's build, whose timing was identical to the picosecond. **Done** on `claude/wip-opus`; not yet merged (the gate on the branch is next).
-- [ ] **X7 - A chip ready to be made.** Take the X6 chip (or X3's, if X6
-  could not be finished) to what an open shuttle for GF180 would accept:
-  an I/O ring with the PDK's pad cells, the antenna, fan-out and load
-  warnings fixed, metal fill, density checks, the PDK's full DRC deck
-  including its connectivity rules, LVS including well and substrate ties.
-  Write in `docs/CHIP.md` which shuttle rules it was checked against and
-  what, if anything, would still stand between it and a submission. Do not
-  submit anything anywhere.
+- [x] **X7a - The pad ring, signed off on a block.** *(Split from X7
+  by the backup builder on 2026-12-15 under the owner's rule 4: X7 as
+  written, under "Set aside" above as X7b, could not be finished.)* The
+  layout flow with a ring of the PDK's own pad cells (`gf180mcu_fd_io`),
+  shown on the self-test block (`asic/selftest.v`, 27 signal pads, a die
+  of 1.8 mm): router 0 violations; antenna 0 after the diode rounds
+  (OpenROAD's check and the PDK's antenna deck); fan-out 0; metal fill;
+  the PDK's density deck 0; the PDK's full DRC deck with its connectivity
+  rules 0 on the filled layout; LVS with the pads matching, with the well
+  ties and the substrate's tie to VSS checked; each LVS check shown to fail
+  on a fault (supply straps cut, well taps removed, substrate taps'
+  contacts cut). `docs/CHIP.md` says which shuttle's rules it was checked
+  against (the PDK's decks; not wafer.space's precheck) and what stands
+  between it and a submission. Nothing submitted anywhere.
+  *Done 2026-12-15 (eighteenth backup run):* `make chip-padring-check`,
+  in check-long (gate piece 5), about 25 minutes on two threads.
+  Known limits, stated in `docs/CHIP.md`: the 17 output pads' edges into
+  an assumed 5 pF are 1.13 ns at the worst corner at the pads' strongest
+  drive, over the pad library's 1 ns (which no drive meets with a board
+  load); the pads' n+ ESD diodes are not compared (the deck has no device
+  for an n+ to bare-substrate diode).
 - [x] **X2b - rcc optimises.** Register allocation, constant folding,
   better branches and whatever the measurements point to; the aim is about
   twice gcc -O2's cycles on `make cc-bench` (now about 6.5 times). Every

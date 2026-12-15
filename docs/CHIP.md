@@ -603,6 +603,319 @@ the die's centre), written by `make chip2-pictures` from the GDS.
 
 
 
+## The pad ring (X7a done; X7b, the second chip in it, set aside)
+
+Roadmap X7 asks for the chip of X6 made ready for a GF180 shuttle, the
+first part being a ring of the PDK's own pad cells (`gf180mcu_fd_io`,
+unpacked by `scripts/chip_pdk.py --io` from the package already in use).
+State on 2026-12-15 (eighteenth backup run): **X7a done: on the
+self-test block the padded flow is signed off by `make chip-padring-check`
+(in check-long)**: router 0, antenna 0 after the diode rounds, fan-out 0,
+LVS with the pads matching with the wells and the substrate's tie checked
+(and failing on three faults), then metal fill and the PDK's DRC deck
+with its connectivity rules, density deck and antenna deck, each 0 on the
+filled layout. LVS with the pads found the core's supply not joined to
+the pads' (mended: "The supply straps"). The second chip in the ring
+(X7b) is set aside: what was reached is at the end of this section.
+
+**How it is built** ([`scripts/chip_padring.py`](../scripts/chip_padring.py)):
+
+- The synthesized core is wrapped as `chip_pads`: each input through an
+  input pad (`in_c`: Schmitt trigger, no pull), each output through a
+  bidirectional pad used as an output (`bi_t`: OE=1, IE=0, 4 mA, fast
+  slew). The chip's pins keep the core's port names. The wrapper and the
+  core are flattened into one netlist by yosys; the pads' constant control
+  pins come from tie cells.
+- **One 5 V supply.** The pad library has four supply rings (DVDD and DVSS
+  for the pads' drivers, VDD and VSS for the core side). Its LEF shows
+  that the DVDD supply pad (`dvdd`) has the VDD ring's tracks as part of
+  its DVDD pin, and the DVSS pad (`dvss`) the VSS ring's as part of DVSS:
+  with both kinds in the ring the four rings are two nets, VDD and VSS
+  (the standard cells are 5 V cells too). Two of each on every side:
+  sixteen supply pads.
+- **The supply straps** (seventeenth backup run). The supply pads' only
+  pins towards the core are six Metal2 fingers, about 10 um wide, at their
+  core-side edge (LEF: DVDD of `dvdd` at y 345.3 to 350 um, DVSS of `dvss`
+  at 349 to 350 um); their VDD and VSS bands lie deep inside the pad,
+  between DVDD and DVSS bands on the same layers. The core's ring is on
+  Metal4 and Metal5, and `add_pdn_ring -connect_to_pads` made no straps
+  at all. DRC cannot see an open: **LVS with the pads found it** (the
+  extracted core's VDD held the standard cells and nothing of the pads;
+  the pads' supply was a net of its own). `connect_supply_pads` in
+  `padring.tcl`, called by `asic/layout.tcl` right after `pdngen`, draws
+  for each finger a Metal2 strap of its width from 1 um inside the finger
+  across the gap to its own net's ring (under the other ring), and there
+  single-cut vias on a 1 um grid up to the ring's layer (Via2, Via3, and
+  Via4 where the ring is on Metal5), with Metal3/Metal4 plates. A finger
+  whose plates would come within 1 um of another net's special wiring is
+  left out: 78 of 96 straps on the self-test block, 96 of 96 on the
+  second chip. With them LVS with the pads matches.
+- `padring.tcl`, sourced by [`asic/layout.tcl`](../asic/layout.tcl) when
+  `PADRING` is set (nothing changes for the other chips): I/O rows round
+  the die, the pads spread evenly on the four sides with the supply pads at
+  both ends of each, corner cells, the PDK's filler pads (10, 5 and 1 um)
+  in every gap, the rings joined by abutment, the pads' bond openings as
+  the chip's pins. The core's power ring is wider (10 um) and joined to
+  the supply pads' pins on the core side (`add_pdn_ring -connect_to_pads`).
+- Two things the PDK's files lack or get in the way of, and what is done:
+  the sites the pad cells name (`GF_IO_Site`, `GF_COR_Site`) are defined
+  nowhere in the package, so [`asic/io_sites.lef`](../asic/io_sites.lef)
+  defines them (1 x 350 um, 355 x 355 um, from the cells' sizes); and the
+  pads' signal pins are Metal2 strips reaching 86 um into the pad, under
+  obstructions on every layer but a 1.6 um strip along the core-side edge,
+  so the global router aimed at their middles, found no room and gave up
+  (GRT-0119). The router is given a copy of the pads' LEF with those pins
+  cut to their last 2 um at the edge; the layout and the checks use the
+  PDK's own GDS of the pads, unchanged.
+- **LVS with pads** (`scripts/chip_lvs.py --io --comparer netgen`;
+  seventeenth backup run: **matches** on the self-test block). The pads'
+  CDL is added to the cells', their DVDD and DVSS pins put on VDD and VSS.
+  The pads' supply rails are sub-cells whose pieces of one net are joined
+  only above the pad, which KLayout refuses ("must-connect nets ... not
+  connected" in `5LM_METAL_RAIL_PAD_60`); so each kind of pad is
+  flattened inside itself (the pads stay cells) and the pads' labels are
+  removed (they label internal nets on pieces joined only through
+  devices); the deck then extracts the padded layout (about a minute).
+  Flattening every pad into the top made a GDS of 750 MB and an
+  extraction that had not finished in 25 minutes. The comparison is
+  Netgen's on the netlists `scripts/lvs_prepare.py` prepares, which now
+  also: reads the pads' resistors and capacitors (CDL's `$[model]`,
+  `$W=`, `$L=`; the extraction's value and model; a resistor's body,
+  `$SUB=`, is not compared), applies multiplicities (`m=`: widths, areas
+  and perimeters times m) and CDL's `AREA`/`PJ`, joins resistors in a
+  chain through a net that joins only the two (the CDL and the
+  extraction cut the pads' long resistors at different places), and
+  dissolves the pad cells into the top on both sides (an extracted pad
+  without labels has a pin for every piece of its rails: 40 for `dvdd`
+  against 3 in its CDL). Netgen may exchange a resistor's or capacitor's
+  two ends, and ignores the CDL-only properties (`dtemp`, `par`,
+  `d_sab`, `s_sab`). **One exception, counted and printed: the pads' n+
+  to substrate diodes (`diode_nd2ps_06v0`, 43 in the self-test block's
+  pads) are left out of the schematic, because the deck extracts none of
+  them from the pads' layouts**, although they carry the diode marker
+  (115/5) and no exclusion layer the deck names (ESD 24/0, SAB, poly2,
+  resistor, n-well) touches them. **The cause (eighteenth backup run):**
+  the deck extracts `diode_nd2ps_06v0` between its n+ terminal and
+  `lvpwell_con`, the LV p-well layer (204/0) (`diode_extraction.lvs`), so
+  a diode needs LVPWELL under it; the pads' diodes sit in the plain
+  p-substrate. Measured on the pad library's GDS (KLayout, the deck's own
+  layer arithmetic): `bi_t` and `in_c` have 2 n+ terminals each under the
+  marker, `dvdd` and `dvss` 4 each, and none of them inside LVPWELL. The
+  deck has no device for an n+ to substrate diode, so they are not
+  extracted, which is a limit of the deck, not a fault of the pads. The exception
+  is refused if the layout has any such diode in its pads. Everything
+  else matches device for device: on the self-test block (no diode
+  rounds) Netgen's top has 5,698 devices after combining (2,283 p- and
+  2,337 n-channel transistors, 216 + 216 of the DSS kind, 98 poly
+  resistors, 25 MOS capacitors, 170 p+/n-well diodes, and the standard
+  cells as subcircuits) and 2,491 nets on both sides. **That it fails:** the same layout before
+  the supply straps, and the strapped layout with its VDD straps cut out
+  of the DEF, do not match (`make chip-padring-check` does the second).
+  Not compared: the resistors' bodies and the ESD diodes above.
+- **The wells and the substrate in LVS** (seventeenth backup run; every
+  chip, `scripts/chip_lvs.py`'s well check). The comparison ties each
+  transistor's body to its supply, so it cannot see a well without a tap.
+  So, before comparing, the extracted netlist is flattened and every
+  p-channel transistor's body must be on VDD (its n-well reached VDD
+  through a tap) and every n-channel one's on the substrate net; a well
+  without a tap is a net of its own. On the padded self-test block:
+  213,481 transistors, all tied. **That it fails:** the same GDS without
+  its 5,908 well-tap cells still passes (each row's end cells carry taps
+  too, so every well is still tied: a correct verdict); without the taps
+  and the end cells, 101,579 bodies are on untied wells and LVS fails
+  (`make chip-padring-check`). **The substrate's tie to VSS** (eighteenth
+  backup run; every chip's LVS, `scripts/chip_subtie.py`): the deck keeps
+  the substrate as a net of its own and does not join it to VSS through
+  the p+ taps, so the GDS is traced apart from the deck: every substrate
+  tap (p+ diffusion outside the n-wells and deep n-wells: the tap cells',
+  the end cells' and the pads' guard rings') through contact, Metal1 to
+  Metal5 and the vias to a net named by the top cell's labels. It passes
+  when at least one tap is on VSS, none on another named net, none on an
+  unnamed one. On the padded self-test block: 19,283 tap shapes, all on
+  VSS (8 seconds); the self-test block without pads: 126, all on VSS.
+  **That it fails:** the same GDS with every contact on a tap removed
+  (`--fault cut`): none on VSS, it fails (`make chip-padring-check` does
+  this). Not checked: the taps' spacing for latch-up beyond what the DRC
+  deck's rules check.
+
+**On the self-test block** (`asic/selftest.v`, 27 signal pads, a die of
+1.8 mm; by hand, build/padproto): OpenROAD placed the ring and routed with
+**0 violations**; the GDS has 54 kinds of cell; **DRC: 0 violations** in
+the 53 rule tables with the connectivity rules (18 minutes on two
+threads); **the density deck: 0 violations** (every metal already above
+its 30%: the pads carry a lot of metal); **the antenna deck: 8
+violations**, all ANT.16_ii_ANT.3 (Metal2 side area over 400 times the
+gate area it reaches), on wires of 400 to 850 um between the pads and the
+core. OpenROAD's own check after routing finds the same 8 nets; its
+repair, which works on the global route, found none (`GRT-0012 Found 0
+antenna violations`), with a margin of 20% and of 75% alike.
+
+**Antenna: what was tried** (the self-test block, by hand):
+
+- A buffer between each pad and the core, moved to the core's edge in
+  front of its pad after global placement (`place_pad_buffers` in
+  `padring.tcl`), so that the long wire is a net between standard cells:
+  **8 nets down to 5** (kept). The 5 left are ordinary nets inside the
+  core (the block is spread thin over a core far larger than it needs),
+  and the global route's estimate still finds none of them.
+- Repair after detailed routing, as OpenROAD's own flow scripts do it
+  (`check_antennas`, `repair_antennas`, route again): **fails in this
+  OpenROAD build** with `GRT-0221 Cannot create wire for net _000_`, a
+  net from a tie cell to a pad's OE pin that ends on the pad's pin.
+  Not kept.
+- **Diodes of our own, then the flow again** (`asic/layout.tcl`,
+  `ANT_DIODES` and `ANT_LIST`; kept): if OpenROAD's check after routing
+  finds violated gates, it appends each (instance, pin) to a list and the
+  run stops; `scripts/chip_layout.py` runs the whole flow again from the
+  netlist, which puts an antenna diode cell beside each listed gate on its
+  pin's net right after placement, before the clock tree and routing (a
+  gate listed twice gets two); at most three rounds. **On the self-test
+  block: 5 nets -> 0 in one round** (with the pad buffers; without them 8
+  -> 5 -> 0 in two), router 0 violations, **the PDK's antenna deck 0**.
+  **But KLayout's DRC is not clean after it: 197 violations** with the
+  pad buffers (M2.3 187, M2.1 4, M2.2a 4, M3.3 2) and **228** without
+  them (M2.3 216, M3.3 6, M2.1 3, M2.2a 3), where the same block laid
+  out once without diodes had 0. The M2.3 (minimum Metal2 area) shapes
+  are bare via landings, 0.28 x 0.38 um, most of them at the core's
+  north-east corner (x 1,366 to 1,377 um, y 1,364 to 1,380 um), not at
+  the diodes; the router reports none of them. That corner holds a clump
+  of the tie cells that give the pads' control pins their constants (one
+  tie cell for each such pin). The same block laid out by the same
+  flow without the diode rounds (build/padproto6, 05:17) is **DRC 0**:
+  so the diodes bring them, though not at their own places.
+  **Found and mended in the seventeenth backup run:** in the antenna
+  rounds `check_antennas` ran before `write_def`, and OpenROAD's antenna
+  checker reorders the routed wires and loses the patches the router
+  adds for Metal2's minimum area (the DEF's `RECT`s in the nets: 252 of
+  them in the layout without diodes, 0 in the one with). The M2.3
+  shapes were the via landings those patches had covered. `check_antennas`
+  now runs only at sign-off, after everything is written, and lists the
+  gates for the next round from there. The block with one diode round:
+  router 0 violations, antenna check 0, 0 Metal2 shapes under the
+  minimum area (a KLayout count), DRC below.
+- What did not work on the way: re-routing in a fresh OpenROAD session
+  that reads the routed design back (this OpenROAD's detailed router
+  fails when run twice in one session, `vector::_M_range_check`): it
+  reached 0 antenna violations, with 189 DRC violations of the same kinds
+  as above (so the session was not their cause); and routing only the
+  diodes' nets in such a session, keeping the other wires: the router
+  refuses kept wires that end on a pad's pin (`DRT-1010 Unsupported
+  non-orthogonal wire`).
+
+**Metal fill** ([`asic/fill.py`](../asic/fill.py), KLayout): squares of
+3 um on a 4.5 um grid on each metal's dummy datatype (34/4, 36/4, 42/4,
+46/4, 81/4, which the decks count with the drawn metal), at least 2 um
+from every drawn shape and blockage of that metal and outside the pads.
+On the self-test block: Metal1 38.3 -> 41.6%, Metal2 33.2 -> 45.2%,
+Metal3 47.7 -> 61.0%, Metal4 49.4 -> 63.0%, Metal5 50.3 -> 64.0% of the
+die. **The filled layout: DRC 0 violations** (the 53 rule tables with
+the connectivity rules) **and the density deck 0 violations**. That the
+check would see a bad fill: the same block filled with the squares 0.15
+um from the wiring (`-rd keep=-0.6`, less the squares' half gap of 0.75
+um) gives **129,653 violations** (M1.2a 119,309, M1.1 6,652, M2.2a 1,599,
+M3.2a 966, MT.2a 748, MT.2b 226, M2.1 75, M3.1 58) against 20 for the
+block without fill (NW.2b_MV, both without the connectivity rules, under
+which that well rule is checked without knowing the wells' nets).
+
+**Load and fan-out** (seventeenth backup run; `drv.rpt` of the layout,
+`report_check_types -max_slew -max_capacitance -max_fanout`). The
+constraints of the chips without pads model each input as driven by the
+library's smallest inverter and each output as loading one gate input
+(0.073 pF): right for a block whose pins meet other logic, wrong for pad
+terminals that meet a board. On the padded self-test block that gave 9
+input pins with edges of 87 ns into the input pads' 3.1 pF, and 9 ports
+over the inverter's 0.24 pF: 27 violations, all at the PAD terminals,
+none inside the core. With pads (`PADRING` in `asic/layout.tcl`, `IO` in
+`asic/sta.tcl`) the inputs now arrive with edges of 0.5 ns and each output
+pad drives 5 pF (a board trace and one CMOS input; assumed, not taken from
+any board). With the pads' drive pins tied for 8 mA
+(`PDRV0` 1, `PDRV1` 0) the 17 output pads' edges into 5 pF were 1.93 ns;
+**the strongest drive (`PDRV0` and `PDRV1` both 1, eighteenth backup run)
+gives 1.13 ns, still over the 1 ns `max_transition`** that the pad library
+gives every pin of the cell. That limit cannot be met at the PAD pin with
+much of a board load: the same library lets PAD drive 30 pF
+(`max_capacitance`), and its own table for the strongest drive (typical
+corner, rising) gives 1.08 ns at 14.8 pF and 2.26 ns at 32.8 pF; the
+1.13 ns is the worst of the three corners. So 17 slew violations remain, all at output pads' PAD
+terminals, whose real edge is set by the board, not the chip; nothing
+inside the core is over a limit. A smaller assumed load was not used: it
+would only be chosen to pass. Fan-out: no violations (limit 10) on the
+self-test block; on chip3 the clock tree had 2,174 (leaf buffers driving
+up to about 25 flip-flops), so `clock_tree_synthesis` now makes clusters
+of at most 10 sinks and `repair_clock_nets` and `repair_design` run again
+after the clock tree (eighteenth backup run).
+
+**Which shuttle's rules, and what stands between this and a submission**
+(seventeenth backup run; nothing has been submitted anywhere). The
+checks here are the PDK's own: KLayout's GF180MCU DRC deck (all 53 rule
+tables, with its connectivity rules), its antenna deck and its density
+deck, and LVS by its extraction deck; OpenROAD's own antenna check.
+They have not been run against any shuttle's own check. The open GF180
+shuttle current in 2026 is wafer.space's (runs 1 to 3); a web search on
+2026-12-15 found that its pages ask for a local run of its
+`gf180mcu-precheck` tool ("the same DRC check" its submission platform
+runs), sign-off DRC, LVS, ERC and antenna checks, its pad and ESD
+guidelines, and a padframe from its project template sized to its slots
+(four slot sizes in run 3; the sizes changed between runs). Its pages
+could not be read from this machine (the session's network does not
+reach crowdsupply.com) and its precheck tool and template are not
+installed here (the owner's approval covers the PDK and OpenROAD only).
+So, still between this layout and a submission: (1) the shuttle's
+padframe and slot size in place of this ring of the PDK's pads; (2) its
+precheck, and ERC, neither run here; (3) the second chip through the
+whole padded flow (below); (4) the open items above: the output pads'
+edges (1.13 ns, see above), the ESD diodes the LVS deck has no device for. Sources: crowdsupply.com/wafer-space/gf180mcu-run-1,
+gf180mcu-run-2, gf180mcu-run-3 (search results' summaries, not read in
+full).
+
+**The second chip in the ring** (`python3 scripts/chip_layout.py --chip
+chip3 --rounds 0 run`, after `make chip2`): `chip2_top` inside 26 signal
+pads and 16 supply pads on a die of 4.13 mm (4,130 um: chip2's core of
+3,290 um and 420 um a side for the pads), built for 72 ns. **Laid out
+in the seventeenth backup run** (from 122a2c7's flow; OpenROAD 06:09
+to 06:53 beside other jobs, 3 threads): all 96 supply straps made;
+**detailed route 0 violations**; **timing after routing, every corner
+met at 13.89 MHz** (typical +32.303 ns setup, at most 25.2 MHz; slow
++0.262 ns, at most 13.9 MHz; fast +46.478 ns; hold +0.438, +1.033,
++0.172 ns); GDS of 210 MB, 144 kinds of cell. **Antenna: 329 nets over
+the ratios** (352 gates listed for a diode round; this pass had none).
+Load and fan-out (`drv.rpt`, with the pad constraints above): **2,174
+pins over the fan-out limit of 10** (the clock tree's buffers drive
+about 20 each, and the like), **82 over the slew limit** (3 ns: e.g. the
+long wires to the output pads' buffers, which on this chip are not moved
+to the core's edge, 6.48 ns) **and 22 over a capacitance limit**: not
+fixed yet. Two false starts first: one begun
+before the supply straps (stopped), one that failed in detailed
+placement (the pad buffers moved into the blocks' regions, DPL-0036;
+on a chip with regions they now stay where global placement puts them).
+DRC and LVS of that layout: **not finished** (the DRC, without the connectivity rules, 4 threads, was still running after 80 minutes when the run ended; the machine's build is not kept).
+
+**Eighteenth backup run** (OpenROAD 2.0 from the same flow with this
+run's changes: clock sink clusters of 10, `repair_clock_nets` and
+`repair_design` after CTS, the antenna diodes placed after CTS and
+adopted by their regions): the first pass (09:05 to 09:43) routed with
+**0 violations** and met timing at every corner (in-session slack at
+13.89 MHz: typical +45.5 ns, slow +23.2 ns, fast +49.5 ns; hold +0.36,
++1.06, +0.15 ns); **348 nets over the antenna ratios**, whose 378 gates are
+now kept in `asic/chip3_antenna.txt` (`chip_layout.py --antenna-list`
+starts the next pass from them on a fresh machine). Load and fan-out
+(`drv.rpt`): **595 fan-out violations**, which `scripts/chip_fanout.py`
+sorts as **93 clock-tree buffers** (11 to 22 loads, from 2,174 with the
+default clusters) and **502 that count antenna diodes as loads**; **none
+has more than 10 logic loads**; 74 slew violations (most in the video
+device's block, 3.69 ns against 3 ns, and the output pads') and 3
+capacitance (0.10 pF against 0.09). The pass with the diodes failed in
+detailed placement at first (170 of the 378 diodes outside their
+regions' cells; mended: they join their region) and was started again
+at the lowest priority beside the merge gate; its figures, if it
+finished, are in docs/OPUS-LOG.md. Set aside as X7b (ROADMAP.md): a pass
+of the flow, the whole chip's DRC and its LVS need about five hours,
+more than one run on a fresh machine.
+
+![The second chip inside its ring of pads](chip3-layout.png)
+
+![25 um at the second chip's centre, in the ring](chip3-closeup.png)
+
 ## How many transistors (`make chip-transistors`)
 
 Counted on 2026-12-11 (eleventh backup run) by

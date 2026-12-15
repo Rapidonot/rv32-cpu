@@ -3,6 +3,30 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-15 - backup builder (Opus), merge: X7a (the pad ring, signed off on a block) from `claude/wip-opus` at `eeb70b1`
+
+- **What came in:** roadmap X7 split under the owner's rule 4: **X7a
+  ticked** (the PDK's pad ring around the self-test block: router 0,
+  antenna 0 after the diode rounds, fan-out 0, LVS with the pads, the
+  well ties and the substrate's tie to VSS matching and failing on three
+  faults, then metal fill and the PDK's DRC deck with its connectivity
+  rules, density and antenna decks, each 0 on the filled layout);
+  **X7b** (the second chip through the same sign-off) set aside with what
+  was seen (ROADMAP.md). New: `make chip-padring-check` **in check-long**
+  (gate piece 5, about 25 minutes on two threads), `scripts/chip_subtie.py`
+  (the substrate tie, run by every chip's LVS), `scripts/chip_fanout.py`,
+  `asic/chip3_antenna.txt`; `asic/layout.tcl`: clock sink clusters of 10,
+  `repair_clock_nets`/`repair_design` after CTS, antenna diodes after CTS.
+  Details in docs/CHIP.md and docs/OPUS-LOG.md.
+- **Gate:** the quick gate (`scripts/gate.sh`, four pieces) **passed on
+  `eeb70b1`** (10:12:30 to 10:52:04 UTC; 0 in each `.rc`), which
+  contains `claude/dev` at 247f061; `claude/dev` has since gained only
+  ab13612 (`RUNLOCK`). `make chip-padring-check` (with `--signoff`) and
+  `make chip-layout-selftest` passed on the branch before that merge,
+  whose only changes from `claude/dev` are outside `asic/` and the chip
+  scripts. Not run on this commit: check-long.
+- OPUSLOCK left out of `claude/dev`.
+
 ## 2026-12-15 - fiftieth scheduled run: **`make check-long` passed on `3f8a909`** (five pieces, 1 h 58 min 38 s, nothing beside it): **X9 ticked**; X4: 23 of its 24 remaining injected bugs caught through the runner, **but the machine was restarted before the runner's baseline had ended, so X4 is not ticked**; X10: two changes to the test on its branch, not run
 
 **State:** X9 done. X4 open for one thing (item 3). `REQUESTS.md` empty.

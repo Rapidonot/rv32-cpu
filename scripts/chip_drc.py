@@ -32,6 +32,9 @@ def main():
     ap.add_argument("--no-connectivity", action="store_true",
                     help="leave out the rules that need the layout's connectivity (as the "
                          "PDK driver's --no_connectivity); on the whole chip they are much slower")
+    ap.add_argument("--deck", choices=("main", "antenna", "density"), default="main",
+                    help="antenna or density: the PDK's separate antenna or density deck "
+                         "(its driver's --antenna_only and --density_only) instead of the rule tables")
     a = ap.parse_args()
     decks = Path(a.pdk) / "libs.tech/klayout/drc/rule_decks"
     out = Path(a.out).resolve()
@@ -40,19 +43,26 @@ def main():
     tables = sorted(p.name for p in decks.glob("*.drc") if not any(s in p.name for s in skip))
     deck = out / "main.drc"
     (out / "layers_def.drc").write_bytes((decks / "layers_def.drc").read_bytes())
-    with open(deck, "wb") as f:
-        for t in ["main.drc"] + tables + ["tail.drc"]:
-            f.write((decks / t).read_bytes())
-    report = out / "drc.lyrdb"
+    if a.deck != "main":
+        # A deck of its own, run as the PDK's driver runs it (run_check).
+        tables = [f"{a.deck}.drc"]
+        deck = out / f"{a.deck}.drc"
+        deck.write_bytes((decks / f"{a.deck}.drc").read_bytes())
+    else:
+        with open(deck, "wb") as f:
+            for t in ["main.drc"] + tables + ["tail.drc"]:
+                f.write((decks / t).read_bytes())
+    report = out / ("drc.lyrdb" if a.deck == "main" else f"drc_{a.deck}.lyrdb")
     sws = dict(thr=a.threads, run_mode="deep", metal_top="9K", mim_option="B",
                metal_level="5LM", verbose="false", feol="true", beol="true",
-               offgrid="true", conn_drc="false" if a.no_connectivity else "true", density="false", split_deep="false",
+               offgrid="true", conn_drc="false" if a.no_connectivity else "true",
+               density="true" if a.deck == "density" else "false", split_deep="false",
                slow_via="false", topcell=a.top, input=str(Path(a.gds).resolve()),
                report=str(report), table_name="main")
     cmd = ["klayout", "-b", "-r", str(deck)]
     for k, v in sws.items():
         cmd += ["-rd", f"{k}={v}"]
-    log = out / "drc.log"
+    log = out / ("drc.log" if a.deck == "main" else f"drc_{a.deck}.log")
     with open(log, "w") as lf:
         r = subprocess.run(cmd, cwd=out, stdout=lf, stderr=subprocess.STDOUT)
     if r.returncode != 0 or not report.exists():
@@ -61,12 +71,12 @@ def main():
     root = ET.parse(report).getroot()
     count = Counter(item.findtext("category").strip("'") for item in root.iter("item"))
     total = sum(count.values())
-    lines = [f"DRC (KLayout, GF180MCU deck, variant C): {total} violations, "
-             f"{len(tables)} rule tables"
+    lines = [f"DRC (KLayout, GF180MCU {'deck' if a.deck == 'main' else a.deck + ' deck'}, variant C): "
+             f"{total} violations, {len(tables)} rule tables"
              + (", without the connectivity rules" if a.no_connectivity else "")]
     for rule, n in sorted(count.items(), key=lambda x: -x[1]):
         lines.append(f"  {rule}: {n}")
-    (out / "drc_summary.txt").write_text("\n".join(lines) + "\n")
+    (out / f"drc_summary{'' if a.deck == 'main' else '_' + a.deck}.txt").write_text("\n".join(lines) + "\n")
     print("\n".join(lines[:30]))
 
 
