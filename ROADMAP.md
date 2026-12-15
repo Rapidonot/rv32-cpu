@@ -1319,6 +1319,20 @@ what it needs changed there goes in `REQUESTS.md`.
   second chip in the ring (`chip_layout.py --chip chip3`: routed clean
   once, then stopped before writing anything), fan-out and load, the
   wells in LVS, the shuttle's rules (docs/CHIP.md, "The pad ring").
+  *Seventeenth backup run (2026-12-15):* the antenna rounds' DRC
+  violations explained and gone (OpenROAD's antenna check dropped the
+  router's minimum-area patches; it now runs after the design is
+  written); **LVS with the pads works and matches** on the self-test
+  block (`make chip-padring-check`, which also shows it failing with the
+  supply cut), after it found **the core's supply not joined to the
+  pads'** (`connect_supply_pads`: Metal2 straps from the supply pads'
+  fingers to the ring); one counted exception, the pads' n+ ESD diodes,
+  which the deck does not extract. The padded self-test block with one
+  diode round: router 0, antenna 0 (OpenROAD and the PDK's deck), DRC 0
+  with the connectivity rules, density 0 after fill. Load and fan-out:
+  the pad terminals now modelled as a board's; 17 output pads' edges into
+  5 pF over the library's 1 ns, left open. Not yet: the second chip in
+  the ring through the whole flow, the wells in LVS, the shuttle's rules.
 - [x] **X2b - rcc optimises.** Register allocation, constant folding,
   better branches and whatever the measurements point to; the aim is about
   twice gcc -O2's cycles on `make cc-bench` (now about 6.5 times). Every
