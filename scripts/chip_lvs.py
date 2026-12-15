@@ -314,9 +314,13 @@ print(f"flatten_pads: {n} kinds of pad flattened inside themselves, the pads' la
         print(f"LVS: the deck could not extract the layout's netlist ({log})")
         print("\n".join(text.splitlines()[-10:]))
         sys.exit(1)
+    wells_ok = wells(extracted, top, a.sub)
     deck_says = "match" if "Congratulations! Netlists match" in text else "do not match"
     print(f"chip_lvs: the deck extracted {extracted.name}; its own comparison: netlists {deck_says} "
           f"(expected not to: the wells, see asic/lvs_compare.py)")
+    if not wells_ok:
+        print("LVS: netlists do not match (wells or substrate not tied)")
+        sys.exit(1)
     if a.comparer == "netgen":
         netgen(a, out, extracted, sch, top)
         return
@@ -333,6 +337,33 @@ print(f"flatten_pads: {n} kinds of pad flattened inside themselves, the pads' la
         return
     print("LVS: netlists do not match")
     sys.exit(1)
+
+
+def wells(extracted, top, sub):
+    """The well and substrate ties (roadmap X7). The comparison ties every
+    transistor's body to its supply (scripts/lvs_prepare.py), so it cannot
+    see a well left without a tap. Here the extracted netlist is flattened
+    and every p-channel transistor's body must be on VDD (its n-well
+    reached VDD through a tap) and every n-channel one's on the substrate
+    net; a well without a tap is a net of its own. (The deck keeps the
+    substrate as a net apart from VSS, so its ties to VSS are not seen
+    here.)"""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import lvs_prepare
+    cs = lvs_prepare.keep_top(lvs_prepare.read(extracted), top.upper())
+    T = top.upper()
+    lvs_prepare.dissolve_tree(cs, {n for n in cs if n != T})
+    bad, n = {}, 0
+    for e in cs[T].elems:
+        if e[0] != "M":
+            continue
+        n += 1
+        want = "VDD" if "PFET" in e[3] else sub.upper()
+        if e[2][3] != want:
+            bad[e[2][3]] = bad.get(e[2][3], 0) + 1
+    print(f"chip_lvs: wells: {n} transistors, {sum(bad.values())} with their body on a net other than "
+          f"VDD (p-channel) or {sub} (n-channel)" + (f"; e.g. {sorted(bad.items())[:5]}" if bad else ""))
+    return not bad
 
 
 NETGEN_SETUP = """# Written by scripts/chip_lvs.py. A transistor's source and drain may be

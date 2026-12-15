@@ -20,7 +20,8 @@ must leave 0 violations, layout versus schematic with the pads
 (scripts/chip_lvs.py --io, Netgen) must match, and must not match on a
 copy of the layout whose Metal2 straps from the supply pads to the
 core's VDD ring are cut out (the open that DRC cannot see, which the
-seventeenth backup run found this way).
+seventeenth backup run found this way), nor on a copy without its well
+taps and the rows' end cells (chip_lvs.py's well check).
 
 Prints the router's last violation count, the antenna check's count and the
 DRC's count by rule. Not in the gate yet; a tool for X7.
@@ -165,6 +166,26 @@ def check(out, pads, viol, threads):
           f"{'netlists match' if ok else 'netlists do not match'}")
     if ok:
         sys.exit("chip_padproto: FAILED: LVS did not see the supply cut off")
+    # The second fault: the well taps and the rows' end cells (which
+    # carry taps too) taken out of the GDS: LVS's well check must fail.
+    notap = out / "notap"
+    notap.mkdir(exist_ok=True)
+    script = notap / "notap.py"
+    script.write_text("""import pya
+ly = pya.Layout(); ly.read(src)
+n = 0
+for c in [c for c in ly.each_cell() if c.name.endswith(("__filltie", "__endcap"))]:
+    n += len(list(c.each_parent_inst())); ly.delete_cell(c.cell_index())
+ly.write(dst); print(n)
+""")
+    n = sh(["klayout", "-b", "-r", script, "-rd", f"src={out / 'chip.gds'}", "-rd", f"dst={notap / 'chip.gds'}"]).strip()
+    ok, text = lvs(out, notap / "chip.gds", "lvs_notap", threads)
+    w = re.findall(r"chip_lvs: wells: (\d+) transistors, (\d+) with", text)
+    print(f"chip_padproto: the layout without its {n} well taps and end cells: "
+          f"{w[0][1] if w else '?'} transistors' bodies not tied; "
+          f"{'netlists match' if ok else 'netlists do not match'}")
+    if ok or not w or w[0][1] == "0":
+        sys.exit("chip_padproto: FAILED: LVS did not see the wells untied")
     print("chip_padproto: check passed")
 
 

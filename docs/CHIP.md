@@ -700,9 +700,21 @@ section).
   cells as subcircuits) and 2,491 nets on both sides. **That it fails:** the same layout before
   the supply straps, and the strapped layout with its VDD straps cut out
   of the DEF, do not match (`make chip-padring-check` does the second).
-  Not compared: the resistors' bodies, the ESD diodes above, and the
-  wells (the bodies are tied to the supplies, as for the chip without
-  pads: `scripts/lvs_prepare.py`).
+  Not compared: the resistors' bodies and the ESD diodes above.
+- **The wells and the substrate in LVS** (seventeenth backup run; every
+  chip, `scripts/chip_lvs.py`'s well check). The comparison ties each
+  transistor's body to its supply, so it cannot see a well without a tap.
+  So, before comparing, the extracted netlist is flattened and every
+  p-channel transistor's body must be on VDD (its n-well reached VDD
+  through a tap) and every n-channel one's on the substrate net; a well
+  without a tap is a net of its own. On the padded self-test block:
+  213,481 transistors, all tied. **That it fails:** the same GDS without
+  its 5,908 well-tap cells still passes (each row's end cells carry taps
+  too, so every well is still tied: a correct verdict); without the taps
+  and the end cells, 101,579 bodies are on untied wells and LVS fails
+  (`make chip-padring-check`). Not checked: that the substrate reaches
+  VSS (the deck keeps the substrate as a net of its own and does not join
+  it to VSS through the p+ taps).
 
 **On the self-test block** (`asic/selftest.v`, 27 signal pads, a die of
 1.8 mm; by hand, build/padproto): OpenROAD placed the ring and routed with
