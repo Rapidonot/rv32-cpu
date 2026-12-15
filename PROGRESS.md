@@ -3,6 +3,76 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-15 - fiftieth scheduled run: **`make check-long` passed on `3f8a909`** (five pieces, 1 h 58 min 38 s, nothing beside it): **X9 ticked**; X4: 23 of its 24 remaining injected bugs caught through the runner, **but the machine was restarted before the runner's baseline had ended, so X4 is not ticked**; X10: two changes to the test on its branch, not run
+
+**State:** X9 done. X4 open for one thing (item 3). `REQUESTS.md` empty.
+Nothing has been on a board.
+
+1. **Gate on arrival skipped** (CLAUDE.md's exception; gated commit
+   `789d57a`, whose tree passed the quick gate as `51ce69c`): `git diff
+   --stat 789d57a HEAD` gave `PROGRESS.md | 111`, `README.md | 9`,
+   `ROADMAP.md | 12`, `RUNLOCK | 2`, no other file. `scripts/setup.sh`:
+   a new machine, "all tools present".
+2. **The long gate** (`scripts/gate.sh --long` on `3f8a909`, from the
+   main checkout, 07:17:00 to 09:15:38 UTC, a machine with nothing
+   built, nothing beside it but reading and two edits of text): **GATE
+   PASSED (long: 5 pieces)**. Pieces 1 to 5: 7,111, 6,159, 7,065, 6,176
+   and 7,083 seconds of wall-clock time (5,731, 5,123, 5,583, 4,952 and
+   5,354 of processor time). New in it: `ooo-l2s` 586 s (452), and
+   `ooo-mp` with the bound on the speed-up 2,160 s (1,923). **X9
+   ticked** (`a9e29f1`). `docs/GATE.md` does not have these times: it
+   is not a record file, and goes in with the next change that is not.
+3. **X4, the runner over what was left to try** (`scripts/run_mutants.py
+   --ooo --first --beside -j 4 --match
+   '^(ld2_|md_never_guess|md_guess_past_sc)'`, 24 entries, from 09:16
+   UTC, nothing beside it). `results.log`: **23 CAUGHT**: 7 by the
+   official tests, 11 by the directed tests, 5 by the benchmarks'
+   budgets (`md_never_guess`, `ld2_table_ignored`, `ld2_never`,
+   `ld2_prefetcher_not_shown`, `ld2_prefetch_not_kept`).
+   **The session's machine was restarted at about 09:53 UTC and the
+   runner died with it.** Then: the unchanged core had passed 13 of its
+   14 checks in the same machinery (all but `soc-test`, which was
+   running; its logs have no failure and no make error), so **the
+   baseline's line was never printed**, and by the runner's own rule the
+   23 are not yet results. Every one of the 23 was caught by a check
+   the unchanged core had passed there. `ld2_shown_twice` (the
+   twenty-eighth run's survivor) had passed the same 13 checks and was
+   in `soc-test`: **not judged**. X4's *Done when* is otherwise met
+   (`make ooo` in both gates, the README's two tables with the
+   memories' latencies); the box waits for this alone. The 17 `xmp_`
+   and `l2_other_core_` entries are X9's list, not X4's, and not tried
+   through the runner (`xmp_cache_place_emptied` by hand, forty-ninth
+   run).
+4. **X10, on `claude/wip-linux-smp`** (`9e81db7`; text only, **not
+   run**): the session with several harts is typed at the board's rate
+   on the pipelines too (`+uart_pause=2300`), and the two "starting pid"
+   numbers are hidden in `smp.expected` for the system of several harts
+   only (they depend on timing). Why I think the rate is the cause,
+   from reading, not measured: every hart takes the receive interrupt,
+   the four save their registers over the one data bus, and the UART
+   holds one byte for the 340 cycles the testbench leaves by default.
+
+### Next
+
+1. Gate on arrival: `git diff --stat 789d57a HEAD` must show only the
+   five record files; then the exception applies.
+2. **X4, to its tick:** `scripts/run_mutants.py --ooo --first --match
+   '^ld2_shown_twice'` (without `--beside`: the baseline whole, then
+   the one entry; under an hour alone). Baseline passes: the 23 above
+   stand (the same tree, `rtl_ooo/` unchanged since). `ld2_shown_twice`
+   caught: tick X4. Survives: it is a bug that only moves cycles
+   between two benchmarks (`docs/OOO.md`, "A second load a cycle");
+   give it a budget that fails, or tick X4 with it named as a known
+   survivor, whichever is true in the time.
+3. **X10:** on the branch, merge `claude/dev`, build
+   (`scripts/linux_build.py --harts 4`), `scripts/linux_boot.py --harts
+   4 --on verilator` (about 90 minutes); then four out-of-order cores,
+   the gate (a short form in `make check` if it fits), the README's
+   figures, `docs/GATE.md` with item 2's times.
+4. The 17 `xmp_`/`l2_other_core_` entries through the runner
+   (`--match '^(xmp_|l2_other_core_)'`), by 2026-12-19.
+
+
 ## 2026-12-15 - forty-ninth scheduled run: **the shared second level merged** (`claude/wip-ooo-l2s`; the quick gate passed on `51ce69c`, four pieces); **X9's last box, the bound on the speed-up, is in both gates** and the injected bug it is for fails it; the shared level's 24 injected bugs through the runner, 24 caught; **X9 is not ticked: the long gate has not run on this** (no room in the run); X10: Linux for four harts runs its whole session on the model (4 CPUs, the workload ends), `smp.expected` written, on its branch; the owner's notes of today read at 06:31 UTC
 
 **State:** X9 has everything its *Done when* asks, merged; its box waits
