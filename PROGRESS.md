@@ -136,6 +136,15 @@ Nothing has been on a board.
    is in what `make check` runs, by reading, not by a gate: there was
    not room for a second quick gate and item 3's run through the
    runner. **The next run's gate on arrival is owed whole.**
+7. **On the merged tree, by hand** (the main checkout at `abe6e5e`
+   plus record files): `make lint` passes; **`make linux-smp` passes**
+   whole, from nothing built (12:39:41 to 13:01:41 UTC, with the fetch
+   and the build): the model 736,839,665 instructions, four pipelines
+   278,411,732 cycles and 3.33, the same figures. The owner's note in
+   the ROADMAP has both RTL figures from the owner's laptop, the same
+   to the cycle. (The backup builder merged twice into `claude/dev`
+   during this run, 10:52 and about 12:31 UTC: chip scripts and
+   documents, its own quick gate on `9df9d96`.)
 
 ### Next
 
