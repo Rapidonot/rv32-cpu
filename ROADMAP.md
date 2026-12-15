@@ -1235,6 +1235,28 @@ few runs, its time stated.
   and a mixed workload; on the model the busy processes' turns are on
   fast cores 92 to 99% of the time, and 8 of 8 injected bugs in the
   scheduler are caught. On the RTL: lint only. No figures yet.
+  *Then, shown plainly (owner, 2026-12-15): a small last step of X11, not
+  an item of its own.* Begun only once X11 is merged and ticked by its
+  *Done when* above, which this does not change. One command in the OS
+  (`pe` made a program of `os/bin`, or a live view beside `ps`; whichever
+  is less) that anyone can run and understand:
+  - a line for each core, named fast (P) or small (E), with what runs on it
+    now, drawn again a few times a second while the mixed workload runs, so
+    that the busy processes are seen on the P-cores and the waiting ones on
+    the E-cores; at the end each process's share of turns on each kind,
+    from the counts the kernel already keeps (`procinfo`);
+  - a before and after: the same workload on the same cores with the
+    scheduler blind to the kinds (as it was before X11) and then aware of
+    them, both times and the ratio. The figures are the RTL's, in clock
+    cycles or ticks, and stand in the README beside X11's against all small
+    and all large. The model has no speed: run there, the command shows
+    where processes run and says that it measures no time. Whatever the
+    ratio is, it is the one given; the workload is not tuned for it.
+  A typed session with it on the model in the gate, shown to fail with one
+  of the `pe_` bugs; a picture or short text capture of it in `docs/MP.md`.
+  Not begun after 2026-12-19T00:00Z; merged by 2026-12-19T18:00Z, or a
+  plain line here says that it was not done and why. X11 stays ticked
+  either way.
 - [x] **X14 - The neural engine joined.** When the backup builder's N1
   leaves its request in `REQUESTS.md`, before the next of these: the
   engine on the SoC's bus, the reference model's device, an OS driver
