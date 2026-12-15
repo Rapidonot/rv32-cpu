@@ -38,6 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import linux_build  # noqa: E402
+import linux_slip  # noqa: E402
 import os_session  # noqa: E402
 
 ROOT = linux_build.ROOT
@@ -45,6 +46,10 @@ OUT = linux_build.OUT
 TESTS = ROOT / "linux/tests"
 OOO_OUT = linux_build.BUILD / "linux_ooo"
 IDLE = 2_000_000                # cycles (instructions on the model) of silence after a prompt
+# ... and before a line no prompt asks for (^~): only the host's SLIP frame
+# (linux_slip.py), which must not come before Linux's link is up, and
+# nothing says when it is but the silence after it.
+IDLE_UNASKED = 30_000_000
 MAX_CYCLES = 400_000_000     # a whole session takes under 100 million on the RTL
 VEXTRA = (f"-GSUPERVISOR=1 -GPMP_ENTRIES=4 -GRAM_WORDS={linux_build.RAM_BYTES // 4} "
           f"-GRAM_AW={(linux_build.RAM_BYTES // 4).bit_length() - 1}")
@@ -52,7 +57,7 @@ VEXTRA = (f"-GSUPERVISOR=1 -GPMP_ENTRIES=4 -GRAM_WORDS={linux_build.RAM_BYTES //
 
 def run(on, hexf, typed, timeout, harts=1):
     args = [f"+hex={hexf}", f"+max_cycles={MAX_CYCLES * harts}", f"+uart_in={typed}",
-            f"+uart_idle={IDLE}", "+uart_prompt=$", f"+uart_idle_unasked={IDLE}"]
+            f"+uart_idle={IDLE}", "+uart_prompt=$", f"+uart_idle_unasked={IDLE_UNASKED}"]
     if on == "ref":
         cmd = [linux_build.BUILD / "ref/rv32_ref", "+soc=1", "+smode=1", f"+ram={linux_build.RAM_BYTES}"] + args
         if harts > 1:
@@ -96,6 +101,7 @@ def after_init(output, smp=False):
     if at < 0:
         return None
     shown = re.sub(r"\r+\n", "\n", output[at:])
+    shown = linux_slip.summarize(shown)     # frames sent over SLIP (L2), as lines saying what they carried
     shown = re.sub(r"^TIMES \d+ \d+$", "TIMES <one after another> <at once>", shown, flags=re.M)
     if smp:
         # With several harts the number of the first process depends on
@@ -125,7 +131,7 @@ def main():
         subprocess.run(["make", "--no-print-directory", "-s", "OOO=1", f"BUILD={OOO_OUT}", f"VEXTRA={VEXTRA}"]
                        + sim, cwd=ROOT, check=True)
     name = "smp" if smp else "session"
-    typed = os_session.typed_text((TESTS / f"{name}.txt").read_text())
+    typed = linux_slip.fill(os_session.typed_text((TESTS / f"{name}.txt").read_text()))
     expected = TESTS / f"{name}.expected"
     failed = False
     for on in ons:

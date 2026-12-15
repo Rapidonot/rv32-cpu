@@ -3,7 +3,9 @@
 ## BusyBox's ash and programs, linked with musl: pipes, redirection, files
 ## in tmpfs, awk and sed, shell arithmetic, a program that is not there;
 ## then Lua 5.4.7 (ROADMAP L2): tables, closures, coroutines, a script
-## that reads a file, integers and floats.
+## that reads a file, integers and floats; then a UDP datagram from the
+## host over six-bit SLIP on the console's line, answered (<SLIP> is the
+## host's frame, made by scripts/linux_slip.py).
 uname -a
 ls /
 cat /proc/cpuinfo
@@ -22,4 +24,6 @@ lua -v
 lua -e 'local t = {} for i = 1, 10 do t[i] = (i * 7) % 11 end table.sort(t) print(table.concat(t, " "))'
 lua -e 'local co = coroutine.wrap(function(a) local b = coroutine.yield(a + 1) print("got", b) return "end" end) print(co(1)) print(co(42))'
 printf 'local s = 0\nfor w in io.lines("/tmp/fruit") do s = s + #w end\nprint(s, math.pi, 7 // 2, 7 / 2, 1 << 40, math.maxinteger)\nprint(("%%q"):format("a\\tb"), select("#", ...), ...)\n' > /tmp/t.lua; lua /tmp/t.lua x y
+slip-answer
+<SLIP>
 poweroff

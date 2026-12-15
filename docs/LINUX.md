@@ -20,6 +20,9 @@ core, and on four of either core, see "Not done" and "Several harts".
 | `linux/busybox.config` | BusyBox's configuration: `allnoconfig` plus these values (init, ash, about 55 programs), static |
 | `linux/rootfs/` | copied into the initramfs: init's table, the boot script (mounts `/proc`, `/sys`, a tmpfs on `/tmp`), the shell's profile |
 | `scripts/linux_boot.py` (`make linux-boot`) | boots the image on the reference model and on the RTL (Verilator) and types `linux/tests/session.txt`; the output from `/init` on must equal `linux/tests/session.expected` |
+| `linux/kernel-net.config`, `linux/busybox-net.config`, `linux/rootfs-net/` | networking in the one-hart system (L2): IPv4 and six-bit SLIP; `slattach`, `ifconfig`, `nc`; `slip-answer` and its Lua `answer` ("Networking") |
+| `scripts/linux_slip.py` | the host's end of the SLIP link: its frame for the session, the decoding and checking of Linux's |
+| `scripts/linux_boottime.py` (`make linux-boottime`) | where the boot's instructions go, from the model's trace ("Boot time") |
 
 ## How the pieces fit the SoC
 
@@ -75,13 +78,19 @@ core, and on four of either core, see "Not done" and "Several harts".
 ## Measured
 
 `make linux-boot` (image `build/linux/linux.hex` md5
-50b08a8e75449bc7654574295d8f02f8, with Lua; the build is reproducible, so
-the same tree gives the same image and the same counts), 2026-12-15:
+44d8e056a7bd39e179a89f27475e13bf, with Lua and networking; the build is
+reproducible, so the same tree gives the same image and the same counts),
+2026-12-15:
 
-| | to boot, run the 24-line session and power off |
+| | to boot, run the 26-line session (with the SLIP exchange) and power off |
 |---|---|
-| reference model | 85,783,665 instructions |
-| RTL (the pipeline), Verilator, 32 MiB of RAM, typed at the board's rate | 196,048,356 clock cycles; 0 typed bytes lost |
+| reference model | 101,230,131 instructions |
+| RTL (the pipeline), Verilator, 32 MiB of RAM, typed at the board's rate | 267,094,191 clock cycles; 0 typed bytes lost |
+
+Both include the 30 million cycles (instructions on the model) of
+silence before the host's frame ("Networking"). With Lua but before
+networking (md5 50b08a8e75449bc7654574295d8f02f8, 24 lines): 85,783,665
+instructions and 196,048,356 cycles.
 
 The image before Lua (md5 8569af0d6f7346966473c2c1928ea0cb, the 20-line
 session) took 78,428,222 instructions and 177,474,670 cycles, typed at
@@ -90,7 +99,7 @@ typed bytes were lost (`REQUESTS.md`, 1, answered: the rate, not the
 core). With Lua in the image the pipeline too lost a byte at that rate
 (at the first typed line, while an SBI call was under way), so since
 2026-12-15 `linux_boot.py` types at the board's rate (`+uart_pause=2300`)
-on both cores. The RTL's run took 3 min 35 s of wall-clock time at the
+on both cores. The RTL's run took 5 min 10 s of wall-clock time at the
 lowest priority beside the quick gate; a build from nothing (fetching,
 musl, BusyBox, Lua, the kernel, OpenSBI) about 8 minutes beside it.
 
@@ -123,49 +132,104 @@ fails unless the phases are found on the console in order, add up to
 the trace and each spends something in its own part of the system;
 shown to fail with the mark "Run /init as init process" misspelt.
 
-To the first prompt, measured 2026-12-15 on the image above:
+To the first prompt, measured 2026-12-15 on the image above (with
+networking):
 
 | phase | instructions (model) | in OpenSBI | in the kernel | in user mode |
 |---|---:|---:|---:|---:|
-| OpenSBI, to the kernel's first line | 560,954 | 295,248 | 265,706 | 0 |
-| the kernel, to "Run /init" | 52,083,721 | 7,651,272 | 44,432,449 | 0 |
-| BusyBox's init and boot script, to the first prompt | 4,856,100 | 669,179 | 3,857,357 | 329,564 |
-| **to the first prompt** | **57,500,775** | | | |
+| OpenSBI, to the kernel's first line | 569,601 | 295,248 | 274,353 | 0 |
+| the kernel, to "Run /init" | 57,263,707 | 8,191,859 | 49,071,848 | 0 |
+| BusyBox's init and boot script, to the first prompt | 4,941,359 | 669,013 | 3,943,654 | 328,692 |
+| **to the first prompt** | **62,774,667** | | | |
 
-On the RTL the kernel stamps "Run /init" at 2.312141 s, which is
-62.4 million clock cycles from reset (1.876170 s on the model, where the
-timer counts instructions: 50.7 million); so the pipeline boots the
-kernel at about 1.23 cycles per instruction.
+On the RTL the kernel stamps "Run /init" at 2.566977 s, which is
+69.3 million clock cycles from reset (2.066984 s on the model, where the
+timer counts instructions: 55.8 million); so the pipeline boots the
+kernel at about 1.24 cycles per instruction. Before networking the
+kernel's phase was 52.1 million instructions: IPv4, netlink, SLIP and
+the rest of the network's initcalls add 5.2 million (8%).
 
 **The biggest costs:**
 
-1. **`pty_init`: 32.4 million instructions, 56% of the boot.** tinyconfig
+1. **`pty_init`: 34.2 million instructions, 54% of the boot.** tinyconfig
    leaves `CONFIG_LEGACY_PTYS=y` with 256 pairs, so the kernel registers
    512 BSD pseudo-terminal devices that nothing here uses (the shell has
    the console; Unix98 ptys are separate). Measured by building with
-   `CONFIG_LEGACY_PTYS=n` (an experiment, not committed): the kernel's
-   phase falls from 52.1 to 23.4 million instructions, `pty_init` to
-   3.8 million, the stamp at "Run /init" from 1.88 to 0.82 s on the model.
-   Not changed in `linux/kernel.config` because the four-hart system
-   (X10) merges the same file and its figures stand for that image.
-2. **BLAKE2s, the random pool's hash: 14.3 million instructions, 25% of
-   the boot**, spread over every initcall that registers devices (21% of
-   `pty_init`, 20% of `chr_dev_init`) and, as 8.7 million (15%),
-   `blake2s_mod_init`, which runs BLAKE2s's self-test at boot
-   (`CONFIG_CRYPTO_MANAGER_DISABLE_TESTS` cannot be set without the
-   crypto manager, which tinyconfig leaves out).
-3. **OpenSBI during the kernel's boot: 7.7 million instructions (15% of
+   `CONFIG_LEGACY_PTYS=n` (an experiment on the image before networking,
+   not committed): the kernel's phase fell from 52.1 to 23.4 million
+   instructions, `pty_init` to 3.8 million, the stamp at "Run /init" from
+   1.88 to 0.82 s on the model. Not changed in `linux/kernel.config`
+   because the four-hart system (X10) merges the same file and its
+   figures stand for that image.
+2. **BLAKE2s, the random pool's hash: 14.9 million instructions, 24% of
+   the boot**, spread over every initcall that registers devices (20% of
+   `pty_init`, 19% of `chr_dev_init`, 54% of `netlink_proto_init`) and,
+   as 8.7 million (14%), `blake2s_mod_init`, which runs BLAKE2s's
+   self-test at boot (`CONFIG_CRYPTO_MANAGER_DISABLE_TESTS` cannot be set
+   without the crypto manager, which tinyconfig leaves out).
+3. **OpenSBI during the kernel's boot: 8.2 million instructions (14% of
    that phase)**, mostly its trap handler: the core has no `time` CSR, so
    every `rdtime` traps to OpenSBI and is emulated, as are misaligned
    accesses (the kernel's own probe of them, `check_unaligned_access`,
    is 0.7 million).
-4. `chr_dev_init` (the memory devices, 4.4 million, 8%); everything else
-   under 2% each: `memset`/`memcpy` (5% each, over the whole boot),
-   `printk`'s formatting (`format_decode`, `vsnprintf`, 5%), the early
-   page tables (`create_pgd_mapping`, 0.3 million).
+4. `chr_dev_init` (the memory devices, 4.7 million, 7%); everything else
+   under 2% each: `inet_init` 0.9 million, `memset`/`memcpy` (5% each,
+   over the whole boot), `printk`'s formatting (`format_decode`,
+   `vsnprintf`, 5%), the early page tables (`create_pgd_mapping`, 0.3
+   million).
 
 BusyBox's init and the boot script (`mount`, `hostname`, the banner
 line, which runs `busybox | head | cut`) are 4.9 million, 8%.
+
+## Networking (ROADMAP L2)
+
+Linux on this SoC has one line to the world: the UART, which it reaches
+only through SBI as its console (`hvc0`). A device of its own would be a
+change to `soc/` and the reference model, so the network runs over that
+line, as SLIP, the serial-line IP of the 1980s:
+
+- **Linux's side** (`linux/kernel-net.config`, `linux/busybox-net.config`,
+  `linux/rootfs-net/`, in the one-hart system only; the four-hart system
+  of X10 is left as it was): IPv4 (no IPv6) and SLIP in its six-bit form
+  (`CONFIG_SLIP_MODE_SLIP6`). The session's line `slip-answer` starts
+  `nc -u -l -p 7 -e /usr/bin/answer`, then `slattach -p slip6
+  /dev/console` (the console's line now carries SLIP), gives `sl0` the
+  addresses 10.0.0.2 (Linux) and 10.0.0.1 (the host), waits for nc, gives
+  the line back and prints `slip-answer: one datagram answered`.
+  `/usr/bin/answer` is a Lua script: it reads the datagram, and writes
+  one back with the kernel's release, the host name, the request and
+  the sum of the squares to 100.
+- **The host's side** (`scripts/linux_slip.py`) is no live program: the
+  simulation's input is fixed before it starts. So the host sends what
+  needs no answer from Linux to be built, a UDP datagram ("hello from the
+  host", 10.0.0.1:40000 to 10.0.0.2:7, both checksums set), as a SLIP
+  frame typed where `session.txt` has the line `<SLIP>`, after 30
+  million cycles of silence (the testbench's and the model's
+  `+uart_idle_unasked`: nothing on the line says when the link is up but
+  the silence after it). Linux's frames are found in the console's
+  output afterwards, decoded, their IPv4 and UDP checksums checked, and
+  each replaced by a line saying what it carried; that line is in
+  `session.expected`, the same on the model and the RTL (a frame's text
+  is not: the IPv4 identifier comes from the kernel's random numbers).
+- **Why six-bit SLIP:** the line is a console too. The testbench and
+  the model end the run at the byte 0x04, OpenSBI puts a carriage return
+  before every newline it sends, and the typed notation cannot give
+  every byte; six-bit frames (`p`, then each 6 bits as a character from
+  `0` to `o`, then `p`) are printable both ways.
+- **Why UDP, not a web server:** a TCP connection needs the host to
+  answer Linux's SYN-ACK, which holds a random sequence number, so the
+  host's side would have to be a live program beside the simulation
+  (a change to the testbench and the model's input). A datagram answered
+  is the most that fixed input can carry.
+- **Shown to fail** (2026-12-15): with one bit of the host's UDP checksum
+  flipped, Linux drops the datagram (no answer, the run times out at 400
+  million instructions and the comparison fails at the frame's line);
+  `linux_slip.describe` reports a reply with a flipped bit as "bad UDP
+  checksum" (tried on a frame it made). Two mistakes on the way, both
+  caught by the run: the shell's `read` takes a datagram one byte at a
+  time and the rest of it is lost (hence Lua), and the host's frame came
+  before the link was up when the silence before it was the prompt's 2
+  million cycles.
 
 ## How the test can fail
 
@@ -269,5 +333,6 @@ speed-up by itself.
   again since, nor with the longer session that has Lua in it.
 - Four out-of-order cores under Linux are not in a gate either (`make
   linux-smp-ooo`, by hand: "Several harts").
-- No disk, no network, no framebuffer under Linux; no drivers were written.
-  Networking (L2) is not done yet.
+- No disk and no framebuffer under Linux; no drivers were written. The
+  network is UDP over SLIP on the console's line, with a fixed host
+  ("Networking"); no TCP, no live host.

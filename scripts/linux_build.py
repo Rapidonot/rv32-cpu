@@ -143,7 +143,7 @@ def userland(env, smp=""):
     bb.mkdir(parents=True, exist_ok=True)
     bmake = ["make", "-s", f"O={bb}", f"CC={cc}", "HOSTCC=cc", "AR=llvm-ar", "STRIP=llvm-strip"]
     bsrc = SRC / "busybox"
-    bfiles = ["linux/busybox.config"] + (["linux/busybox-smp.config"] if smp else [])
+    bfiles = ["linux/busybox.config"] + (["linux/busybox-smp.config"] if smp else ["linux/busybox-net.config"])
     frag = fragment(*bfiles)
     wanted = [f"{k}=y" for k, v in frag.items() if v == "y"]
     sh(bmake + ["allnoconfig"], cwd=bsrc, env=env)
@@ -182,12 +182,12 @@ def userland(env, smp=""):
     # boot script, the shell's profile). /init is BusyBox's init.
     entries = ["dir /dev 0755 0 0", "nod /dev/console 0600 0 0 c 5 1", "dir /proc 0555 0 0",
                "dir /sys 0555 0 0", "dir /tmp 1777 0 0", "dir /root 0700 0 0"]
-    if smp:
-        # The shell gives a background job /dev/null to read from, and
-        # nothing mounts devtmpfs over an initramfs's /dev.
-        entries.append("nod /dev/null 0666 0 0 c 1 3")
+    # The shell gives a background job /dev/null to read from (on several
+    # harts, and slip-answer's slattach on one), and nothing mounts
+    # devtmpfs over an initramfs's /dev.
+    entries.append("nod /dev/null 0666 0 0 c 1 3")
     dirs = {"/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin"}
-    roots = [ROOT / "linux/rootfs"] + ([ROOT / "linux/rootfs-smp"] if smp else [])
+    roots = [ROOT / "linux/rootfs"] + ([ROOT / "linux/rootfs-smp"] if smp else [ROOT / "linux/rootfs-net"])
     for rootfs in roots:
         for p in sorted(rootfs.rglob("*")):
             rel = "/" + p.relative_to(rootfs).as_posix()
@@ -234,7 +234,9 @@ def build(harts=1):
         kfrag["CONFIG_NR_CPUS"] = str(harts)
         ktext = "".join(f"{k}={v}\n" for k, v in kfrag.items())
     else:
-        ktext = (ROOT / "linux/kernel.config").read_text()
+        # Networking over the console's line (ROADMAP L2, SLIP) is in the
+        # one-hart system only, with its BusyBox programs and linux/rootfs-net/.
+        ktext = (ROOT / "linux/kernel.config").read_text() + (ROOT / "linux/kernel-net.config").read_text()
     wanted = [line for line in ktext.splitlines() if line.startswith("CONFIG_") and line.endswith("=y")]
     frag.write_text(ktext + f'CONFIG_INITRAMFS_SOURCE="{initramfs}"\n')
     kmake = ["make", "-s", "ARCH=riscv", "LLVM=1", f"O={kout}"]

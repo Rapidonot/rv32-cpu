@@ -48,6 +48,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import linux_boot  # noqa: E402
 import linux_build  # noqa: E402
+import linux_slip  # noqa: E402
 import os_session  # noqa: E402
 
 ROOT = linux_build.ROOT
@@ -94,7 +95,7 @@ def trace_run(hexf, typed, doi=None):
     os.mkfifo(fifo)
     cmd = [str(linux_build.BUILD / "ref/rv32_ref"), "+soc=1", "+smode=1", f"+ram={linux_build.RAM_BYTES}",
            f"+hex={hexf}", f"+max_cycles={linux_boot.MAX_CYCLES}", f"+uart_in={typed}",
-           f"+uart_idle={linux_boot.IDLE}", "+uart_prompt=$", f"+uart_idle_unasked={linux_boot.IDLE}",
+           f"+uart_idle={linux_boot.IDLE}", "+uart_prompt=$", f"+uart_idle_unasked={linux_boot.IDLE_UNASKED}",
            f"+trace={fifo}"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     stdout = []
@@ -177,7 +178,7 @@ def main():
             return "opensbi", s_name[i]
         return "user", "user mode"
 
-    typed = os_session.typed_text((linux_boot.TESTS / "session.txt").read_text())
+    typed = linux_slip.fill(os_session.typed_text((linux_boot.TESTS / "session.txt").read_text()))
     i = k_name.index("do_one_initcall")
     doi = (f"{k_addr[i]:08x}", f"{k_addr[i + 1]:08x}")
     phases, stretches, initcalls, text, result, total = trace_run(hexf, typed, doi)
