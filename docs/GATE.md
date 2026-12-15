@@ -34,7 +34,7 @@ not the Makefile's lists.
 | `npu-test` | whole (the neural engine, merged 2026-12-14) | nothing |
 | `q-npu-soc` (and in `q-ooo-soc`: the same on the out-of-order core) | the engine in the SoC (X14): `sw/nputest` on the model and on both simulators, the demo on the model and on Verilator | the demo on Icarus Verilog (`npu-soc-test`) |
 | `q-os` | the kernel's tests on the model and the RTL, the short session on both simulators, the filesystem's tests with 6 power cuts restarted and 12 checked on the host (`Q_FS_CUTS`, `Q_FS_QUICK_CUTS`; the long gate: 24 and 40) and the shell sessions on the model, one shell session and two picture sessions on the RTL | the other power cuts on the model, the filesystem and the other sessions on the RTL, the other picture sessions, Lua |
-| `q-web` | `web-test` whole | Linux's boots (`linux-boot`) |
+| `q-web` | `web-test` whole | Linux's boots (`linux-boot`, and `linux-smp`: four harts on the model and on four pipelines) |
 | `q-cc` | rcc's own tests and its bootstrap | the operating system's sessions with rcc's programs, on the model and on the RTL (`cc-rtl`) |
 | `q-mp` | 1 and 2 pipelines: `tests/mp` and 10 random programs (a few on Icarus Verilog), the bare program on the SoC, the kernel's tests and the short session on 2 processors on the model and the RTL, the parallel workload on 1 and 2 (at least 1.8 times as fast) | 4 cores everywhere, the other random programs, the shell's sessions on several processors |
 | `q-ooo-builds` | four of the out-of-order core's nine other builds (`ooo-small`, `ooo-late`, `ooo-memlat`, `ooo-l2`), with 40 random programs | `ooo-rob64`, `ooo-mulp`, `ooo-nomdp`, `ooo-noload2`, `ooo-nost2`, `ooo-smode-memlat`, the other seeds |
@@ -141,6 +141,14 @@ pieces' totals): pieces 1 to 5 took 7,714, 7,365, 7,666, 7,351 and 8,265
 seconds of wall-clock time (6,070, 5,997, 5,998, 5,831 and 6,261 of
 processor time). `ooo-l2s` (the second level the cores share) joined
 piece 3 after that gate and is not in these times.
+
+With it, and with the bound on the speed-up of several out-of-order cores
+in `ooo-mp` (`scripts/gate.sh --long` on `3f8a909`, fiftieth run,
+2026-12-15, 07:17:00 to 09:15:38 UTC, 1 h 58 min 38 s, a machine with
+nothing built and nothing beside it): pieces 1 to 5 took 7,111, 6,159,
+7,065, 6,176 and 7,083 seconds of wall-clock time (5,731, 5,123, 5,583,
+4,952 and 5,354 of processor time); `ooo-l2s` 586 s (452), `ooo-mp` 2,160
+s (1,923).
 
 ## The quick gate's first run (not complete)
 

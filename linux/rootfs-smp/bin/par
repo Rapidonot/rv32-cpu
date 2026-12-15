@@ -1,0 +1,26 @@
+#!/bin/sh
+# The parallel workload of the system with several harts (ROADMAP X10;
+# only in that system's initramfs; typed by linux/tests/smp.txt).
+#
+#   par ROUNDS
+#
+# Four jobs one after another, then the same four at once, each ROUNDS
+# turns of a loop in the shell; what they compute is printed (the same
+# both times, whatever the timing), and then the two times in hundredths
+# of a second as /proc/uptime gives them: scripts/linux_boot.py reads that
+# line for the speed-up and does not compare it.
+burn() {
+	i=0; n=$2
+	while [ $i -lt $1 ]; do n=$((n * 3 % 1000003)); i=$((i + 1)); done
+	echo "job $2: $n" > /tmp/par.$3
+}
+now() { read up idle < /proc/uptime; echo ${up%.*}${up#*.}; }
+t0=$(now)
+for j in 1 2 3 4; do burn $1 $j a$j; done
+t1=$(now)
+for j in 1 2 3 4; do burn $1 $j b$j & done
+wait
+t2=$(now)
+echo "one after another:"; cat /tmp/par.a1 /tmp/par.a2 /tmp/par.a3 /tmp/par.a4
+echo "at once:"; cat /tmp/par.b1 /tmp/par.b2 /tmp/par.b3 /tmp/par.b4
+echo "TIMES $((t1 - t0)) $((t2 - t1))"

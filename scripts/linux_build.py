@@ -2,6 +2,8 @@
 """Build Linux for this SoC (ROADMAP L1): OpenSBI, the kernel, a first process.
 
 Usage: scripts/linux_build.py            (make linux; everything in build/linux)
+       scripts/linux_build.py --harts 4  (ROADMAP X10: the system for the SoC
+                                          with four cores, build/linux/linux-smp.hex)
 
 1. Fetches the sources at fixed commits into build/linux/src (shallow git
    clones from GitHub; kernel.org cannot be reached from the cloud machines)
@@ -18,6 +20,13 @@ Usage: scripts/linux_build.py            (make linux; everything in build/linux)
 5. Writes build/linux/linux.hex: fw_payload.bin as words for RAM at
    0x8000_0000, padded to RAM_BYTES (the testbench and the model load it
    with +hex like any program for the SoC).
+
+With --harts 4 the sources and musl are the same ones, and beside the
+one-hart system's (which this leaves alone: its image must not change)
+there are a BusyBox with nproc (linux/busybox-smp.config added), an
+initramfs with linux/rootfs-smp/ added, a kernel with linux/kernel-smp.config
+added, linux/rv32soc-smp.dts, and OpenSBI's platform compiled with
+SOC_HARTS=4; their directories in build/linux end in -smp.
 
 Tools: LLVM/clang 15 (Ubuntu's elf binutils cannot link the position-
 independent OpenSBI), flex, bison, bc, dtc (scripts/setup.sh installs them).
@@ -74,8 +83,21 @@ def fetch():
             sys.exit(f"linux: {d} has been changed; it must stay as fetched")
 
 
-def userland(env):
-    """musl, BusyBox, and the initramfs's list; returns the list's path."""
+def fragment(*files):
+    """The CONFIG_ lines of configuration fragments as one dictionary, a
+    later file's value replacing an earlier one's."""
+    frag = {}
+    for f in files:
+        for line in (ROOT / f).read_text().splitlines():
+            if line.startswith("CONFIG_"):
+                k, v = line.split("=", 1)
+                frag[k] = v
+    return frag
+
+
+def userland(env, smp=""):
+    """musl, BusyBox, and the initramfs's list; returns the list's path.
+    smp is "" or "-smp" (the system for several harts)."""
     sysroot = OUT / "sysroot"
     # Ubuntu's libgcc carries debug relocations lld 15 cannot read; a copy
     # without debug information is the compiler's runtime for the userland.
@@ -116,15 +138,13 @@ def userland(env):
 
     # BusyBox: allnoconfig, then linux/busybox.config's values, then
     # oldconfig for what they bring with them; every value must have taken.
-    bb = OUT / "busybox"
+    bb = OUT / f"busybox{smp}"
     bb.mkdir(parents=True, exist_ok=True)
     bmake = ["make", "-s", f"O={bb}", f"CC={cc}", "HOSTCC=cc", "AR=llvm-ar", "STRIP=llvm-strip"]
     bsrc = SRC / "busybox"
-    frag = {}
-    for line in (ROOT / "linux/busybox.config").read_text().splitlines():
-        if line.startswith("CONFIG_"):
-            k, v = line.split("=", 1)
-            frag[k] = v
+    bfiles = ["linux/busybox.config"] + (["linux/busybox-smp.config"] if smp else [])
+    frag = fragment(*bfiles)
+    wanted = [f"{k}=y" for k, v in frag.items() if v == "y"]
     sh(bmake + ["allnoconfig"], cwd=bsrc, env=env)
     lines = []
     for line in (bb / ".config").read_text().splitlines():
@@ -139,8 +159,7 @@ def userland(env):
     if r.returncode != 0:
         sys.exit(f"linux: BusyBox's oldconfig failed\n{(r.stdout + r.stderr)[-2000:]}")
     have = set((bb / ".config").read_text().splitlines())
-    missing = [ln for ln in (ROOT / "linux/busybox.config").read_text().splitlines()
-               if ln.startswith("CONFIG_") and ln.endswith("=y") and ln not in have]
+    missing = [ln for ln in wanted if ln not in have]
     if missing:
         sys.exit(f"linux: BusyBox's configuration did not take {', '.join(missing)}")
     print("linux: building BusyBox")
@@ -150,28 +169,37 @@ def userland(env):
     # boot script, the shell's profile). /init is BusyBox's init.
     entries = ["dir /dev 0755 0 0", "nod /dev/console 0600 0 0 c 5 1", "dir /proc 0555 0 0",
                "dir /sys 0555 0 0", "dir /tmp 1777 0 0", "dir /root 0700 0 0"]
+    if smp:
+        # The shell gives a background job /dev/null to read from, and
+        # nothing mounts devtmpfs over an initramfs's /dev.
+        entries.append("nod /dev/null 0666 0 0 c 1 3")
     dirs = {"/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin"}
-    rootfs = ROOT / "linux/rootfs"
-    for p in sorted(rootfs.rglob("*")):
-        rel = "/" + p.relative_to(rootfs).as_posix()
-        if p.is_dir():
-            dirs.add(rel)
+    roots = [ROOT / "linux/rootfs"] + ([ROOT / "linux/rootfs-smp"] if smp else [])
+    for rootfs in roots:
+        for p in sorted(rootfs.rglob("*")):
+            rel = "/" + p.relative_to(rootfs).as_posix()
+            if p.is_dir():
+                dirs.add(rel)
     entries += [f"dir {d} 0755 0 0" for d in sorted(dirs)]
     entries.append(f"file /bin/busybox {bb / 'busybox'} 0755 0 0")
-    for p in sorted(rootfs.rglob("*")):
-        if p.is_file():
-            mode = "0755" if os.access(p, os.X_OK) else "0644"
-            entries.append(f"file /{p.relative_to(rootfs).as_posix()} {p} {mode} 0 0")
+    for rootfs in roots:
+        for p in sorted(rootfs.rglob("*")):
+            if p.is_file():
+                mode = "0755" if os.access(p, os.X_OK) else "0644"
+                entries.append(f"file /{p.relative_to(rootfs).as_posix()} {p} {mode} 0 0")
     for link in (bb / "busybox.links").read_text().split():
         if link != "/bin/busybox":
             entries.append(f"slink {link} /bin/busybox 0777 0 0")
     entries.append("slink /init /bin/busybox 0777 0 0")
-    lst = OUT / "initramfs.list"
+    lst = OUT / f"initramfs{smp}.list"
     lst.write_text("\n".join(entries) + "\n")
     return lst
 
 
-def build():
+def build(harts=1):
+    """Builds the system for one hart (build/linux/linux.hex) or, with
+    harts above one, for that many (build/linux/linux-smp.hex)."""
+    smp = "-smp" if harts > 1 else ""
     # The same tree must give the same image: the kernel otherwise puts a
     # build count, the time and the machine's name in its version string,
     # and a different image is a different timing on the RTL.
@@ -180,47 +208,58 @@ def build():
                SOURCE_DATE_EPOCH="1796774400")
     fetch()
 
-    initramfs = userland(env)
+    initramfs = userland(env, smp)
 
     # The kernel.
-    kout = OUT / "kernel"
+    kout = OUT / f"kernel{smp}"
     kout.mkdir(parents=True, exist_ok=True)
-    frag = OUT / "kernel.config"
-    frag.write_text((ROOT / "linux/kernel.config").read_text() +
-                    f'CONFIG_INITRAMFS_SOURCE="{initramfs}"\n')
+    frag = OUT / f"kernel{smp}.config"
+    if smp:
+        kfrag = fragment("linux/kernel.config", "linux/kernel-smp.config")
+        kfrag["CONFIG_NR_CPUS"] = str(harts)
+        ktext = "".join(f"{k}={v}\n" for k, v in kfrag.items())
+    else:
+        ktext = (ROOT / "linux/kernel.config").read_text()
+    wanted = [line for line in ktext.splitlines() if line.startswith("CONFIG_") and line.endswith("=y")]
+    frag.write_text(ktext + f'CONFIG_INITRAMFS_SOURCE="{initramfs}"\n')
     kmake = ["make", "-s", "ARCH=riscv", "LLVM=1", f"O={kout}"]
     linux = SRC / "linux"
     sh(kmake + ["tinyconfig"], cwd=linux, env=env)
     sh([linux / "scripts/kconfig/merge_config.sh", "-m", "-O", kout, kout / ".config", frag], cwd=linux, env=env)
     sh(kmake + ["olddefconfig"], cwd=linux, env=env)
     config = (kout / ".config").read_text()
-    missing = [line for line in (ROOT / "linux/kernel.config").read_text().splitlines()
-               if line.startswith("CONFIG_") and line.endswith("=y") and line not in config.splitlines()]
+    missing = [line for line in wanted if line not in config.splitlines()]
+    if smp and f"CONFIG_NR_CPUS={harts}" not in config.splitlines():
+        missing.append(f"CONFIG_NR_CPUS={harts}")
     if missing:
         sys.exit(f"linux: the kernel's configuration did not take {', '.join(missing)}")
     print("linux: building the kernel")
     sh(kmake + [f"-j{os.cpu_count() or 2}", "Image"], cwd=linux, env=env)
 
     # The device tree and OpenSBI with the kernel inside.
-    dtb = OUT / "rv32soc.dtb"
-    sh(["dtc", "-I", "dts", "-O", "dtb", "-o", dtb, ROOT / "linux/rv32soc.dts"])
-    sout = OUT / "opensbi"
+    dtb = OUT / f"rv32soc{smp}.dtb"
+    dts = ROOT / f"linux/rv32soc{smp}.dts"
+    if smp and dts.read_text().count('device_type = "cpu"') != harts:
+        sys.exit(f"linux: {dts.name} does not have {harts} processors")
+    sh(["dtc", "-I", "dts", "-O", "dtb", "-o", dtb, dts])
+    sout = OUT / f"opensbi{smp}"
     print("linux: building OpenSBI")
     sh(["make", "-s", f"-j{os.cpu_count() or 2}", "LLVM=1", f"PLATFORM_DIR={ROOT / 'linux/opensbi'}", f"O={sout}",
-        f"FW_PAYLOAD_PATH={kout / 'arch/riscv/boot/Image'}", f"FW_FDT_PATH={dtb}"], cwd=SRC / "opensbi", env=env)
+        f"SOC_HARTS={harts}", f"FW_PAYLOAD_PATH={kout / 'arch/riscv/boot/Image'}", f"FW_FDT_PATH={dtb}"], cwd=SRC / "opensbi", env=env)
     fw = (sout / "platform/opensbi/firmware/fw_payload.bin").read_bytes()
     if len(fw) > RAM_BYTES:
         sys.exit("linux: fw_payload.bin is larger than RAM")
     fw += b"\0" * (RAM_BYTES - len(fw))
-    hexf = OUT / "linux.hex"
+    hexf = OUT / f"linux{smp}.hex"
     with hexf.open("w") as f:
         for (w,) in struct.iter_unpack("<I", fw):
             f.write(f"{w:08x}\n")
-    print(f"linux: {hexf} (OpenSBI, Linux and its initramfs, {RAM_BYTES >> 20} MiB of RAM)")
+    print(f"linux: {hexf} (OpenSBI, Linux and its initramfs, {RAM_BYTES >> 20} MiB of RAM"
+          + (f", {harts} harts)" if smp else ")"))
     return hexf
 
 
 if __name__ == "__main__":
     if not shutil.which("dtc") or not Path(LLVM_BIN, "clang").exists():
         sys.exit("linux: needs dtc and LLVM 15 (scripts/setup.sh)")
-    build()
+    build(int(sys.argv[2]) if len(sys.argv) == 3 and sys.argv[1] == "--harts" else 1)
