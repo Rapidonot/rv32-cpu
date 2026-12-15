@@ -3,6 +3,110 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-15 - fifty-fourth scheduled run: **the long gate on the merge of X11: not whole.** One real failure, found and mended (`sort.lua`'s expected output: one printed time a tick later with the kernel that carries `pe`); every other target that ended passed; **four targets had not ended when the run had to stop (`ooo-mp`, `smode` of `make ooo`, `npu-soc-test` of `make ooo`, `pe`), so X11's box is still open**
+
+**State:** X11 merged, not ticked. `REQUESTS.md` empty. Nothing has been on a board. No design or test logic changed in this run: one line of one expected file.
+
+1. **Gate on arrival: the long gate**, as the fifty-third run's entry
+   asked. `scripts/setup.sh`: a new machine, "all tools present".
+   `scripts/gate.sh --long` on `0ddf895` (the head of `claude/dev` with
+   this run's `RUNLOCK`; `git diff --stat af8eabe 0ddf895`: `PROGRESS.md`,
+   `README.md`, `ROADMAP.md`, `RUNLOCK` only), from the main checkout,
+   started 20:16:27 UTC on a machine with nothing built. Piece 5 cut in
+   three from the start by the script's own `GATE_PIECES=5 GATE_FROM5=`
+   (`/home/user/gate5b` from `linux-boot`, `/home/user/gate5c` from
+   `chip`), each part stopped by a small watcher once the last target
+   not covered by another part had returned 0 (the fifty-second run did
+   the same, later in the run). **This machine was slower again**: load
+   16 on four processors for two hours; `mp` alone 4,826 s, `os-check`
+   7,586 s (5,871 in the fifty-second run, 5,059 in the fiftieth).
+2. **The one failure: `os-check`, at its last step `lua-test`, 22:22.**
+   "Lua suite sort.lua (reference model): FAILED, line 11: got
+   'Invert-sorting other 5000 elements in 1677.78 msec. ...', expected
+   '... 1674.07 msec. ...'"; 30 of 31 files as expected, every step of
+   `os-check` before it passed. The time is the kernel's ticks on the
+   model, and the kernel has carried one more program since the merge
+   of X11 (`os/user/pe.c`); the same line of the same kind moved when
+   the kernel grew before (`174e1cf`, and the twelfth run's allocator).
+   The quick gate does not run Lua's whole suite, so the merge's gate
+   could not see it. Written again from the model (`scripts/os_lua_test.py
+   --only sort --part suite --update`: that one line; the script
+   refuses a run that does not end with status 0) and run again without
+   `--update`: as expected, the same 179,169,423 instructions:
+   **`04f6112`**. Then `make lua-test` whole and `make web-test` in the
+   same worktree on `04f6112`, 22:25 to 22:49: **passed** (1,280 s and
+   116 s; `/home/user/gate5d`).
+3. **What passed, and on which commit.** On `0ddf895`, each returning 0
+   under the script's timing wrapper:
+   - piece 1: `lint mutants-apply mp`, and of `make ooo`: `isa
+     isa-iverilog directed random coverage stall mulslow norvc`;
+   - piece 3: `ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp
+     ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-l2s
+     soc-test ooo-bench ooo-os`;
+   - piece 4: `isa-ref mp-ref isa isa-iverilog directed random coverage
+     stall mulslow norvc smode soc-test video-test demo-quick bench
+     board-test formal board-gate january-test gpu-test gpu-soc-test`;
+   - piece 5's parts: every step of `os-check` but `lua-test` (which is
+     item 2); `linux-boot` (1,761 s), `linux-smp` (3,290 s),
+     `board-demo` (739 s); `chip chip-layout-selftest
+     chip-padring-check cc-test cc-rtl npu-test npu-soc-test` (`.rc` 0
+     at 22:15:39; `chip-padring-check` 2,901 s).
+   On `04f6112` (which differs from `0ddf895` by that one line of
+   `os/tests/lua/suite/sort.expected`, read by `lua-test` alone):
+   `lua-test`, `web-test`.
+4. **What had not ended at 23:05 UTC, when the run had to wind up** (the
+   owner's rule: a run ends before 14 minutes past the hour; the
+   machine and its build directories do not outlive the run). None of
+   these failed; each was still running, and what it had printed up to
+   there was as expected:
+   - `pe` (piece 4's last target; **the one X11's box waits for**): it
+     had begun at about 23:03 and was in the model's part;
+   - `ooo-mp` of `make ooo` (piece 1's last): the lock-step tests of
+     several out-of-order cores had passed on Verilator (747 runs, 0
+     failed) and on Icarus Verilog; the SoC and the OS on it not ended;
+   - `smode` of `make ooo` (piece 2, one target): in its last listed
+     step but one or its last (`run_random.py --sim iverilog --paging
+     --seeds 0:200 --stall 1000`), everything before as expected;
+   - `npu-soc-test` of `make ooo` (piece 3's last): in the demo on
+     Icarus Verilog.
+   So: **`make check-long` has not passed on the merge.** 3 h was not
+   enough on this machine for a gate that the README calls two hours.
+5. **Not done.** X11 not ticked. X11's last step not begun (it is to be
+   begun only once X11 is ticked). X9's 17 injected bugs not run.
+   `scripts/gate.sh` still has five pieces; I did not change it in this
+   run because a change to it would have needed a gate of its own.
+
+### Next
+
+1. **Gate on arrival.** The exception of CLAUDE.md does not apply by its
+   letter (`sort.expected` changed after `af8eabe`). What is owed is
+   exactly four targets, on a new machine, started first, side by side,
+   nothing else beside them: `make pe` (about 15 minutes alone: this is
+   the one that ticks X11), `make OOO=1 BUILD=build/ooo ooo-mp` (28
+   min), `make OOO=1 BUILD=build/ooo smode` (**the long one: 2 h 8 min
+   in the fiftieth run with four pieces beside it; alone it should be
+   well under that**), `make OOO=1 BUILD=build/ooo npu-soc-test`. With
+   those four passing on a tree that differs from `04f6112` in
+   `README.md`, `ROADMAP.md`, `PROGRESS.md`, `RUNLOCK` only, every
+   target of `make check-long` has passed on the merge, in parts: tick
+   X11, name the commits in the README. The long targets passed here
+   contain the quick gate's in a longer form; if in doubt, run
+   `scripts/gate.sh` (quick, 25 to 50 minutes) beside them.
+2. Then X11's last step, at once (not begun after 2026-12-19T00:00Z).
+   What it needs, from reading the code in this run: `struct procinfo`
+   (`os/include/syscall.h`) has `busy`, `ticks_fast`, `ticks_small` but
+   **not the hart a process is running on**: add it (`cpus[i].proc`),
+   and a count of harts with their kind, for the line per core; a
+   switch for the scheduler blind to the kinds (`scheduler()` in
+   `os/kernel/proc.c` takes the old path when `nfast` is 0: a boot
+   argument or a system call that makes it behave so, with the register
+   still read for the display); `os/user/pe.c` made a program of
+   `os/bin`; the before and after on `build/pe/soc4b2` by
+   `scripts/os_pe.py`.
+3. `scripts/gate.sh --long`: piece 5 as three pieces from the start (the
+   lists of item 1 above), with its own quick gate. X9's 17 injected
+   bugs through the runner. From 2026-12-19 only finishing.
+
 ## 2026-12-15 - fifty-third scheduled run: **X11 (fast cores and small cores) on the RTL, finished but for the long gate, merged**: the mixed workload 60 ticks on four pipelines, 40 on two out-of-order cores and two pipelines, 38 on four out-of-order cores; the cores the register calls fast 2.56 times as fast; an out-of-order core 17.8 times a pipeline's logic; the quick gate found two faults of mine on the first try and passed on the second (`af8eabe`); **the box is open: the long gate has not run with `pe` in it**
 
 **State:** X11 merged into `claude/dev`, not ticked. `REQUESTS.md` empty. Nothing has been on a board.
