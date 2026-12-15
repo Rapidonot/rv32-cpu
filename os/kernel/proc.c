@@ -186,9 +186,10 @@ static struct proc *pick(struct cpu *c, struct proc *from) {
     struct proc *mine = 0, *other = 0;
     for (int i = 0; i < NPROC; i++) {
         struct proc *p = procs + (from - procs + i) % NPROC;
-        if (p->state != RUNNABLE) continue;
-        if ((p->busy >= BUSY) == (c->fast != 0)) { if (!mine) mine = p; }
-        else if (!other) other = p;
+        if (p->state == RUNNABLE) {
+            if ((p->busy >= BUSY) == (c->fast != 0)) { if (!mine) mine = p; }
+            else if (!other) other = p;
+        }
     }
     if (c->fast) return mine ? mine : other;
     /* A small core that sees a busy process lying there says so to a fast

@@ -2,7 +2,7 @@
 """The operating system's mixed workload on machines with fast cores and small ones.
 
 Usage: scripts/os_pe.py [--on ref|verilator] [--machines 4,4b2,4b4] [--interleave 0,1,2]
-                        [--min-share X] [--max-mixed Y]
+                        [--min-share X] [--min-waiters X] [--max-mixed Y]
 
 Roadmap X11; docs/MP.md, "Fast cores and small cores". os/user/pe.c as the
 first process: two processes that compute and four that mostly wait, at
@@ -15,7 +15,11 @@ Checked on every machine: the console output, whose results must be the
 same everywhere. On a machine with two kinds: of the timer ticks that
 ended a turn of the busy processes, the share that fell on fast cores,
 which must be at least --min-share where there is a fast core for each of
-the two (the kernel is to keep them there).
+the two (the kernel is to keep them there); and of the waiters' such
+ticks the share on small cores, at least --min-waiters where there are two
+fast cores and two small or more (with the busy processes on the fast
+cores, the small ones are what is left; and a kernel that took every core
+for a fast one would otherwise pass).
 On the RTL the time in ticks is printed for each machine, and with
 --max-mixed the mixed machine's (4b2) may be at most that many times the
 time of the machine of fast cores alone (4b4).
@@ -44,6 +48,7 @@ def main():
     ap.add_argument("--machines", default="4,4b2,4b4")
     ap.add_argument("--interleave", default="0", help="the model's orders of the harts' steps: 0 is in turns")
     ap.add_argument("--min-share", type=float, default=0.0)
+    ap.add_argument("--min-waiters", type=float, default=0.0)
     ap.add_argument("--max-mixed", type=float, default=0.0)
     ap.add_argument("--max-cycles", type=int, default=400_000_000)
     a = ap.parse_args()
@@ -82,7 +87,11 @@ def main():
                          f"the waiters': {wf} and {ws}")
                 # (With fewer fast cores than busy processes they take turns there.)
                 if big >= 2 and share < a.min_share:
-                    line += f"\n  FAILED: the share on fast cores is below {a.min_share}"
+                    line += f"\n  FAILED: the busy processes' share on fast cores is below {a.min_share}"
+                    failed = True
+                wshare = ws / (wf + ws) if wf + ws else 0.0
+                if big >= 2 and n - big >= 2 and wshare < a.min_waiters:
+                    line += f"\n  FAILED: the waiters' share on small cores ({wshare:.2f}) is below {a.min_waiters}"
                     failed = True
             else:
                 # One kind of core: the kernel counts every tick as a small core's.

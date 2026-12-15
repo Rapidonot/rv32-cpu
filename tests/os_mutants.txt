@@ -1406,3 +1406,47 @@
 @os/kernel/trap.c
 -if (c->hart == 0) {
 +if (c->hart < NCPU) {
+
+# ------------------------------------------- fast cores and small cores
+# (roadmap X11; os/kernel/proc.c, "two kinds of core"; docs/MP.md. Judged
+# by scripts/os_pe.py on the model: machines of 2 fast + 2 small and of
+# 2 + 4, four orders of the harts.)
+== pe_never_busy: no process is ever counted as busy
+@os/kernel/proc.c
+-if (p->busy < BUSY_MAX) p->busy++;
++;
+
+== pe_pick_wrong_kind: the fast cores prefer the processes that wait, the small ones the busy
+@os/kernel/proc.c
+-if ((p->busy >= BUSY) == (c->fast != 0)) { if (!mine) mine = p; }
++if ((p->busy >= BUSY) != (c->fast != 0)) { if (!mine) mine = p; }
+
+== pe_small_takes_busy: a small core takes a busy process though a fast core has nothing to run
+@os/kernel/proc.c
+-if (other && kick_fast()) return mine;
++if (other && kick_fast() && 0) return mine;
+
+== pe_not_left_for_fast: a busy process is not left for a fast core that runs a waiter
+@os/kernel/proc.c
+-if (!cpus[i].proc || cpus[i].proc->busy < BUSY) soon = 1;
++if (!cpus[i].proc) soon = 1;
+
+== pe_ticks_swapped: the ticks on fast cores are counted as the small cores' and the other way
+@os/kernel/proc.c
+-if (thiscpu->fast) p->ticks_fast++; else p->ticks_small++;
++if (!thiscpu->fast) p->ticks_fast++; else p->ticks_small++;
+
+== pe_every_core_fast: the kernel takes every core for a fast one
+@os/kernel/proc.c
+-for (int i = 0; i < ncpu; i++) cpus[i].fast = (int)(v >> i & 1);
++for (int i = 0; i < ncpu; i++) cpus[i].fast = 1 | (int)(v >> i & 1);
+
+== pe_kinds_not_read: the kernel does not look which cores are fast
+@os/kernel/proc.c
+-if (n > 0 && n < ncpu) {
++if (n > 0 && n < 0) {
+
+== pe_kinds_reversed: the kernel takes the fast cores for the small ones
+@os/kernel/proc.c
+-for (int i = 0; i < ncpu; i++) cpus[i].fast = (int)(v >> i & 1);
++for (int i = 0; i < ncpu; i++) cpus[i].fast = (int)(~v >> i & 1);
