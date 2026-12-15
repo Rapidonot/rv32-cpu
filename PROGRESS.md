@@ -3,6 +3,117 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-15 - forty-ninth scheduled run: **the shared second level merged** (`claude/wip-ooo-l2s`; the quick gate passed on `51ce69c`, four pieces); **X9's last box, the bound on the speed-up, is in both gates** and the injected bug it is for fails it; the shared level's 24 injected bugs through the runner, 24 caught; **X9 is not ticked: the long gate has not run on this** (no room in the run); X10: Linux for four harts runs its whole session on the model (4 CPUs, the workload ends), `smp.expected` written, on its branch; the owner's notes of today read at 06:31 UTC
+
+**State:** X9 has everything its *Done when* asks, merged; its box waits
+for `make check-long` on the merge. `REQUESTS.md` empty. Nothing has been
+on a board.
+
+1. **Gate on arrival: run** (the backup builder's merge had left
+   `OPUSLOCK` out, so the exception as it then read did not apply;
+   the owner has since made `OPUSLOCK` a fifth record file).
+   `scripts/gate.sh` on `555af8a`, 04:16:02 to 04:48:49 UTC: **GATE
+   PASSED (quick: 4 pieces)**. Beside it, at the lowest priority: the
+   build of Linux for four harts and its run on the model (item 6).
+   `scripts/setup.sh`: a new machine, "all tools present".
+2. **`claude/wip-ooo-l2s`: `claude/dev` merged in, and into the gates.**
+   `make ooo-l2s` is in `make ooo` (piece 3 of the long gate; 7 min 6 s
+   by itself with one job beside it, passing); `q-ooo-l2s` (both
+   testbenches whole, 2 cores with 20 random programs) is in
+   `q-ooo-mp-run`; `make lint` has the SoC with 2 and 4 out-of-order
+   cores with the shared cache and with 2 without it (no lint had
+   several of this core in the SoC before); `docs/GATE.md` has the
+   forty-eighth run's long gate (the pieces' totals only: the machine
+   was not kept).
+3. **The shared level's injected bugs through the runner**
+   (`scripts/run_mutants.py --ooo --match '^(l2s_|xmp_cache_place_emptied)'
+   --beside -j 2`): "baseline: the unchanged RTL passes every check
+   here"; **24 of 24 `l2s_` caught**, each by `ooo-l2s`.
+4. **The bound on the speed-up** (`make ooo-mp-par`, called by `make
+   ooo-mp`; on 2 cores in `q-ooo-mp-run`; `scripts/os_par.py
+   --min-memory-2`). Measured today on the SoC's memory: 2 cores 2.00
+   in registers and 1.54 in memory, 4 cores 3.95 and 1.47 (the table in
+   the README, of a kernel a page smaller: 1.63 and 1.35).
+   - **Proved able to fail, and the first bounds were not:** with
+     `xmp_cache_place_emptied` (the caches as they first were) the
+     runner said **SURVIVED**: 1.37 and 1.24 against my first bounds of
+     1.2 on four cores and none on two. The bounds are now **1.45 on
+     two cores and 1.3 on four** (3.5 in registers on four, 1.8 on two),
+     and with the bug in a copy of `rtl_ooo/` (`OOO_DIR=<copy>`, by
+     hand) `make ooo-mp-par` fails on both: "BELOW the least allowed on
+     two cores (memory 1.45)", "BELOW the least allowed (3.5, 1.3)".
+     The unchanged tree passes it. **The runner was not run again on
+     that bug with the new bounds.**
+   - **The bounds are narrow and I say so:** the bug is 11 per cent
+     under the design on two cores and 16 on four, and the memory part
+     has moved by 6 to 9 per cent with the kernel's size alone. A change
+     to the kernel can trip a bound with nothing slower; the Makefile
+     says at the target to measure both again before moving it.
+5. **The quick gate on the branch** (`51ce69c`), 06:01:31 UTC on:
+   pieces 2, 3 and 4 passed (06:27:52, 06:37:25, 06:28:34).
+   **Piece 1 failed the first time, on my mistake, not the tree's:** I
+   started `scripts/gate.sh` from the branch's worktree, which has no
+   `build/formal/riscv-formal` to link (setup.sh puts it in the main
+   checkout), so `q-formal` stopped with "is not riscv-formal at
+   c992aa6...; run scripts/setup.sh" after nine targets had passed.
+   Started again whole from the main checkout (`GATE_PIECES=1`,
+   06:31:06): passed at 06:52:34, **GATE PASSED (quick: 4 pieces)**. The first log is kept beside it
+   (`g1.first.log`, on the machine only). `scripts/gate.sh` should be
+   run from the main checkout; it does not say so.
+   Beside this gate, at the lowest priority: item 6's run on the RTL.
+6. **X10, on `claude/wip-linux-smp`** (begun before I had read the
+   owner's "one item at a time"; nothing of it is merged).
+   `claude/dev` merged in; built again (`scripts/linux_build.py --harts
+   4`). **On the model with four harts the whole session passes:**
+   "smp: Brought up 1 node, 4 CPUs", `nproc` 4, online 0-3, `par 200`
+   ends with the four jobs' results the same both ways, poweroff;
+   736,839,665 instructions; `linux/tests/smp.expected` written from
+   it. **On four pipelines (Verilator): fails.** It boots, "smp: Brought up
+   1 node, 4 CPUs", reaches the shell's prompt, and then "rv32-soc:
+   first input byte lost: noticed by the receive interrupt at mtime
+   135327415": the first line typed arrives as "nr", nothing answers,
+   and the run ends at its limit of 1,600,000,000 cycles (89 min 39 s
+   of wall-clock time, most of it beside the gate at the lowest
+   priority). Also seen: init's process numbers are 45 and 54 there
+   and 47 and 56 on the model, so `smp.expected` cannot be compared
+   as it is. Not looked into further. Nothing on out-of-order cores.**
+7. **The owner's notes of 2026-12-15** (three commits on `claude/dev`
+   at 04:50 to 05:03 UTC, seen at 06:31 when I fetched before the
+   merge): the deadline is 2026-12-20T12:00Z; main builder closes X4,
+   X9, X10, then X11, one at a time, nothing else; X4 is to be closed
+   now; `OPUSLOCK` counts as a record file. This run's merge was under
+   way and is X9's; the next run starts from the note.
+   README's Needs owner 14 (the exception and `OPUSLOCK`) is answered
+   by it and taken off the list.
+8. **The merge.** `claude/dev` had the owner's three commits
+   (`CLAUDE.md` and `ROADMAP.md` only); the merge's tree is `51ce69c`'s
+   plus those two files. No check reads either (grep: only
+   `scripts/setup.sh` prints CLAUDE.md's name), so I took the gate of
+   `51ce69c` for the merge. `789d57a`, pushed 06:53 UTC.
+
+### Next
+
+1. Gate on arrival: `git diff --stat 789d57a HEAD` must show only the
+   five record files; then the exception applies (gated: the quick gate
+   on `51ce69c`, see item 8).
+2. **`make check-long` on the merge** (`scripts/gate.sh --long`, from
+   the main checkout, nothing beside it, about 2 h 20 min; `ooo-l2s`
+   and `ooo-mp-par` are new in it). Green: tick X9, and put that gate's
+   times in `docs/GATE.md`.
+3. **X4, closed as the owner's note says** (item 3 of "Ending
+   finished"): its *Done when* against what is there, what is missing
+   run, ticked or split.
+4. Then X10: the lost byte on four pipelines first (likely the
+   testbench typing faster than OpenSBI's console under its lock can
+   take, as on the out-of-order core: try `+uart_pause=2300` for
+   `--harts`; that is a guess), and the process numbers in
+   `smp.expected` (hide them as the timestamps are, or have init start
+   the same way on both); then four out-of-order cores, the gate, the
+   README's figures.
+5. `scripts/run_mutants.py --ooo --match '^xmp_cache_place_emptied'`
+   again (it must now say CAUGHT by `par`), beside nothing.
+
+
 ## 2026-12-15 - forty-eighth scheduled run: **`make check-long` passed on `401c8d8`** (five pieces, 2 h 17 min 49 s, nothing beside it): **X14 ticked**; **X9's second level shared against one for each core: built and measured on `claude/wip-ooo-l2s`, not merged, not gated** (four cores, memory at 30 cycles: work in memory 47 ticks shared, 43 with four times the size, 33 with one each)
 
 **State:** X14 done. X9 merged, box open (the shared second level is on
