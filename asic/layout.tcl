@@ -26,6 +26,16 @@ define_corners tt ss ff
 read_liberty -corner tt $ref/lib/${lib}__tt_025C_5v00.lib
 read_liberty -corner ss $ref/lib/${lib}__ss_125C_4v50.lib
 read_liberty -corner ff $ref/lib/${lib}__ff_n40C_5v50.lib
+# With PADRING (roadmap X7, scripts/chip_padring.py): the pad cells too.
+set io   gf180mcu_fd_io
+set ioref $pdk/libs.ref/$io
+if {[info exists ::env(PADRING)]} {
+    # The pads' LEF as scripts/chip_padring.py cut it (IO_LEF: its io_lef).
+    foreach f [glob $::env(IO_LEF)/${io}__*.lef] { read_lef $f }
+    read_liberty -corner tt $ioref/lib/${io}__tt_025C_5v00.lib
+    read_liberty -corner ss $ioref/lib/${io}__ss_125C_4v50.lib
+    read_liberty -corner ff $ioref/lib/${io}__ff_n40C_5v50.lib
+}
 read_verilog $::env(NETLIST)
 link_design [expr {[info exists ::env(TOP)] ? $::env(TOP) : "chip_top"}]
 
@@ -50,15 +60,28 @@ set_dont_use [list ${lib}__*sdff* ${lib}__icgt* ${lib}__antenna ${lib}__fill* ${
 
 # ---- floorplan -----------------------------------------------------------
 stage floorplan
+if {[info exists ::env(PADRING)]} {
+    # The die's side is DIE um; the core starts CORE_MARGIN um inside it
+    # (the pads are 350 um deep, the corners 355).
+    set d $::env(DIE)
+    set m $::env(CORE_MARGIN)
+    initialize_floorplan -die_area [list 0 0 $d $d] \
+        -core_area [list $m $m [expr {$d - $m}] [expr {$d - $m}]] -site GF018hv5v_mcu_sc7
+} else {
 initialize_floorplan -utilization $util -aspect_ratio 1 -core_space 12 \
     -site GF018hv5v_mcu_sc7
+}
 # Routing tracks (the PDK's tracks.info: offset and pitch in um).
 foreach l {Metal1 Metal2 Metal3 Metal4} {
     make_tracks $l -x_offset 0.28 -x_pitch 0.56 -y_offset 0.28 -y_pitch 0.56
 }
 make_tracks Metal5 -x_offset 0.45 -x_pitch 0.90 -y_offset 0.45 -y_pitch 0.90
 tapcell -distance 20 -tapcell_master ${lib}__filltie -endcap_master ${lib}__endcap
+if {[info exists ::env(PADRING)]} {
+    source $::env(PADRING)
+} else {
 place_pins -hor_layers Metal3 -ver_layers Metal2 -random
+}
 
 # Power: rails on Metal1 along the rows, straps on Metal4 and Metal5, a ring
 # round the core (pitches and widths from the PDK's configuration).
@@ -66,13 +89,22 @@ add_global_connection -net VDD -pin_pattern {^VDD$} -power
 add_global_connection -net VDD -pin_pattern {^VNW$} -power
 add_global_connection -net VSS -pin_pattern {^VSS$} -ground
 add_global_connection -net VSS -pin_pattern {^VPW$} -ground
+# The pads' supply rings: one 5 V supply (scripts/chip_padring.py).
+add_global_connection -net VDD -pin_pattern {^DVDD$} -power
+add_global_connection -net VSS -pin_pattern {^DVSS$} -ground
 global_connect
 set_voltage_domain -name CORE -power VDD -ground VSS
 # The top-level straps are the chip's power pins (named VDD and VSS in
 # the layout, as layout versus schematic needs).
 define_pdn_grid -name grid -voltage_domains CORE -pins {Metal5}
+if {[info exists ::env(PADRING)]} {
+    # Wider, and joined to the supply pads' pins on the core side.
+    add_pdn_ring -grid grid -layers {Metal5 Metal4} -widths {10 10} \
+        -spacings {2 2} -core_offsets {6 6} -connect_to_pads
+} else {
 add_pdn_ring -grid grid -layers {Metal5 Metal4} -widths {1.6 1.6} \
     -spacings {1.7 1.7} -core_offsets {6 6}
+}
 add_pdn_stripe -grid grid -layer Metal1 -width 0.6 -followpins
 add_pdn_stripe -grid grid -layer Metal4 -width 1.6 -pitch 153.6 -offset 16.32 -extend_to_core_ring
 add_pdn_stripe -grid grid -layer Metal5 -width 1.6 -pitch 153.18 -offset 16.65 -extend_to_core_ring

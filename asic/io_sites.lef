@@ -1,0 +1,22 @@
+# io_sites.lef - the two placement sites the PDK's pad cells name
+# (gf180mcu_fd_io: SITE GF_IO_Site, SITE GF_COR_Site) but which no LEF of
+# the open_pdks package defines (roadmap X7, docs/CHIP.md, "The pad ring").
+# Pad cells are 75 um wide (fillers 1, 5 and 10) and 350 um deep; the corner
+# cell is 355 um square. A site 1 um wide lets every filler and pad sit on it.
+VERSION 5.7 ;
+BUSBITCHARS "[]" ;
+DIVIDERCHAR "/" ;
+
+SITE GF_IO_Site
+  CLASS PAD ;
+  SYMMETRY R90 ;
+  SIZE 1.000 BY 350.000 ;
+END GF_IO_Site
+
+SITE GF_COR_Site
+  CLASS PAD ;
+  SYMMETRY Y R90 ;
+  SIZE 355.000 BY 355.000 ;
+END GF_COR_Site
+
+END LIBRARY

@@ -61,6 +61,9 @@ set ::netlist_cells [dict create]
 foreach inst $insts {
     dict set ::netlist_cells [$inst getName] 1
 }
+# With a pad ring (roadmap X7) the chip is inside chip_pads as u_core and
+# its cells' names begin with REGION_PREFIX ("u_core/").
+set pfx [expr {[info exists ::env(REGION_PREFIX)] ? $::env(REGION_PREFIX) : ""}]
 set rf [open regions.txt w]
 foreach {name fx0 fy0 fx1 fy1 prefix} $regions {
     set x0 [snap_x $fx0]
@@ -94,7 +97,7 @@ foreach {name fx0 fy0 fx1 fy1 prefix} $regions {
     foreach inst $insts {
         set iname [$inst getName]
         if {[dict exists $taken $iname]} continue
-        if {[string first $prefix $iname] != 0} continue
+        if {[string first $pfx$prefix $iname] != 0} continue
         $g addInst $inst
         dict set taken $iname 1
         incr n

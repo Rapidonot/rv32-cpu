@@ -22,6 +22,8 @@
                             netlist of make chip2, the blocks' regions of
                             asic/regions2.tcl, and docs/chip2-layout.png
                             with the regions named
+    --chip chip3            the second chip in a ring of pad cells (roadmap
+                            X7, scripts/chip_padring.py): build/chip3_layout
 
 Everything is under build/chip_layout (build/chip2_layout). `run` fails if a step fails to run,
 if the routed design is not complete (unrouted nets, cells not placed) or if
@@ -43,6 +45,9 @@ PDK = BUILD / "pdk/gf180mcuC"
 OPENROAD = BUILD / "eda/env/bin/openroad"
 PERIOD = 40.0       # ns: the clock the layout is built for (25 MHz)
 CHIP2_PERIOD = 50.0 # ns: the same for the second chip (20 MHz)
+CHIP3_PERIOD = 72.0 # ns: the second chip in a pad ring (13.89 MHz, where chip2 met timing)
+CHIP3_DIE = 4130    # um: chip2's core (3,288 um at UTIL) and 420 um each side for the pads
+CHIP3_MARGIN = 420  # um from the die's edge to the core: pads 350 deep, then room to route
 UTIL = 30           # % of the core area filled with cells (40 routes worse: docs/CHIP.md)
 DRT_ITERS = 30      # passes of the detailed router at most (OpenROAD's default: 64)
 GRT_ADJ_M2 = 0.3    # share of Metal2's tracks the global router may not use
@@ -50,7 +55,18 @@ GRT_ADJ = 0.2       # the same for Metal3 to Metal5
 
 
 def chip_env():
-    """What differs between the two chips."""
+    """What differs between the chips."""
+    if CHIP == "chip3":
+        # The second chip inside a ring of the PDK's pad cells (roadmap X7,
+        # scripts/chip_padring.py): its netlist wrapped as chip_pads.
+        pads = OUT / "pads"
+        subprocess.run([sys.executable, str(ROOT / "scripts/chip_padring.py"),
+                        "--netlist", str(BUILD / "chip2/chip2_synth.v"), "--top", "chip2_top",
+                        "--out", str(pads), "--die", str(CHIP3_DIE)], check=True)
+        return dict(NETLIST=str(pads / "pads.v"), TOP="chip_pads",
+                    REGIONS=str(ROOT / "asic/regions2.tcl"), REGION_PREFIX="u_core/",
+                    PADRING=str(pads / "padring.tcl"), IO_LEF=str(pads / "io_lef"),
+                    DIE=str(CHIP3_DIE), CORE_MARGIN=str(CHIP3_MARGIN), PL_DENSITY="0.5")
     if CHIP == "chip2":
         # Global placement with regions needs a higher target density than
         # the first chip's (its suggestion at 0.32: 0.47).
@@ -92,7 +108,8 @@ def sta(a):
     for one clock achieves at another. Writes OUT/sta_<period>.txt."""
     if not (OUT / "chip.odb").exists() or not (OUT / "chip.spef").exists():
         sys.exit(f"chip_layout: no {OUT / 'chip.odb'} and chip.spef: run the layout first")
-    env = dict(os.environ, PDK=str(PDK), OUT=str(OUT), PERIOD=f"{a.period:g}")
+    env = dict(os.environ, PDK=str(PDK), OUT=str(OUT), PERIOD=f"{a.period:g}",
+               **({"IO": "1"} if CHIP == "chip3" else {}))
     r = subprocess.run([str(OPENROAD), "-exit", "-no_init", str(ROOT / "asic/sta.tcl")],
                        cwd=OUT, env=env, capture_output=True, text=True)
     lines = [l for l in r.stdout.splitlines() if l.startswith("chip-sta:")]
@@ -134,7 +151,8 @@ def check(a):
     print("chip_layout: GDS and pictures (KLayout, asic/def2gds.py)", flush=True)
     subprocess.run(["klayout", "-b", "-r", str(ROOT / "asic/def2gds.py"),
                     "-rd", f"pdk={PDK}", "-rd", f"def_in={OUT / 'chip.def'}",
-                    "-rd", f"gds_out={OUT / 'chip.gds'}", "-rd", f"png={OUT / 'chip'}"],
+                    "-rd", f"gds_out={OUT / 'chip.gds'}", "-rd", f"png={OUT / 'chip'}"]
+                   + (["-rd", f"io_lef={OUT / 'pads/io_lef'}"] if CHIP == "chip3" else []),
                    check=True)
     pictures(OUT)
     # Without the deck's connectivity rules (well and diffusion checks that
@@ -143,7 +161,7 @@ def check(a):
     print("chip_layout: design-rule check (KLayout, GF180MCU deck)", flush=True)
     subprocess.run([sys.executable, str(ROOT / "scripts/chip_drc.py"), "--pdk", str(PDK),
                     "--gds", str(OUT / "chip.gds"), "--out", str(OUT / "drc"),
-                    "--top", "chip2_top" if CHIP == "chip2" else "chip_top",
+                    "--top", {"chip2": "chip2_top", "chip3": "chip_pads"}.get(CHIP, "chip_top"),
                     "--threads", str(a.threads), "--no-connectivity"], check=True)
     print("chip_layout: layout versus schematic (KLayout, GF180MCU deck)", flush=True)
     subprocess.run([sys.executable, str(ROOT / "scripts/chip_lvs.py"), "--pdk", str(PDK),
@@ -153,7 +171,8 @@ def check(a):
                    # KLayout's comparer did not finish the second chip's top
                    # level in 2 h 20 min; Netgen compares the same netlists
                    # (scripts/chip_lvs.py, docs/CHIP.md).
-                   + (["--comparer", "netgen"] if CHIP == "chip2" else []), check=True)
+                   + (["--comparer", "netgen"] if CHIP in ("chip2", "chip3") else [])
+                   + (["--io"] if CHIP == "chip3" else []), check=True)
 
 
 def pictures(out):
@@ -290,7 +309,7 @@ def main():
     ap.add_argument("what", choices=["run", "check", "pictures", "report", "sta"])
     ap.add_argument("--period", type=float, help="sta: the clock period in ns")
     ap.add_argument("--threads", type=int, default=4)
-    ap.add_argument("--chip", choices=["chip", "chip2"], default="chip")
+    ap.add_argument("--chip", choices=["chip", "chip2", "chip3"], default="chip")
     a = ap.parse_args()
     global OUT, CHIP, PERIOD
     CHIP = a.chip
@@ -300,6 +319,9 @@ def main():
         # missed the slow corner (21.6 MHz at most, ninth backup run,
         # PROGRESS.md); the clock is the layout's constraint, not the design's.
         PERIOD = CHIP2_PERIOD
+    if CHIP == "chip3":
+        OUT = BUILD / "chip3_layout"
+        PERIOD = CHIP3_PERIOD
     if a.what == "pictures":
         if not (OUT / "chip.gds").exists():
             sys.exit(f"chip_layout: no {OUT / 'chip.gds'}: run make {CHIP}-layout first")

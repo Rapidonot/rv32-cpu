@@ -30,6 +30,14 @@ define_corners tt ss ff
 read_liberty -corner tt $ref/lib/${lib}__tt_025C_5v00.lib
 read_liberty -corner ss $ref/lib/${lib}__ss_125C_4v50.lib
 read_liberty -corner ff $ref/lib/${lib}__ff_n40C_5v50.lib
+# With a pad ring (roadmap X7, IO=1): the pad cells' timing too.
+if {[info exists ::env(IO)]} {
+    set io gf180mcu_fd_io
+    set ioref $pdk/libs.ref/$io
+    read_liberty -corner tt $ioref/lib/${io}__tt_025C_5v00.lib
+    read_liberty -corner ss $ioref/lib/${io}__ss_125C_4v50.lib
+    read_liberty -corner ff $ioref/lib/${io}__ff_n40C_5v50.lib
+}
 read_db $out/chip.odb
 
 # The constraints of asic/layout.tcl (keep the two the same).

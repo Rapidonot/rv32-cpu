@@ -128,15 +128,19 @@ def parse_cdl_pins(path):
     """{cell: pins} and the set of cells that contain no devices."""
     pins, empty = {}, set()
     cur = None
+    header = False          # in the .SUBCKT line or its continuations
     for line in Path(path).read_text().splitlines():
-        if cur and line.startswith("+"):
-            pins[cur] += line[1:].split()
-            continue
+        if line.startswith("+"):
+            if cur and header:
+                pins[cur] += line[1:].split()
+            continue        # (a device's continuation: the pad cells' CDL has them)
+        header = False
         if line.upper().startswith(".SUBCKT"):
             w = line.split()
             cur = w[1]
             pins[cur] = w[2:]
             empty.add(cur)
+            header = True
         elif line.upper().startswith(".ENDS"):
             cur = None
         elif cur and line.strip() and not line.startswith("*"):
@@ -166,6 +170,9 @@ def main():
     ap.add_argument("--netgen-selftest", action="store_true",
                     help="with --comparer netgen: also compare three faulty copies of the layout's netlist "
                          "(two pins of one cell swapped, two nets joined, one net cut, one transistor wider), each of which must not match")
+    ap.add_argument("--io", action="store_true",
+                    help="the chip has a pad ring (roadmap X7): the PDK's pad cells' CDL too, "
+                         "their DVDD and DVSS on VDD and VSS (one supply)")
     a = ap.parse_args()
     lib = "gf180mcu_fd_sc_mcu7t5v0"
     cdl = Path(a.pdk) / f"libs.ref/{lib}/cdl/{lib}.cdl"
@@ -177,6 +184,10 @@ def main():
     cells = out / f"{lib}.cdl"
     cells.write_text(re.sub(r"^d(\d+) (\S+) (\S+) (\S+) (\S+) (\S+) \$m=1$",
                             r"D\1 \2 \3 \4 A=\5 P=\6", cdl.read_text(), flags=re.M))
+    if a.io:
+        io = "gf180mcu_fd_io"
+        with open(cells, "a") as f:
+            f.write("\n" + (Path(a.pdk) / f"libs.ref/{io}/cdl/{io}.cdl").read_text())
     cdl = cells
     pins, empty = parse_cdl_pins(cdl)
     top, ports, insts, joins = parse_verilog(a.verilog)
@@ -204,7 +215,7 @@ def main():
     logical = {i for _, i, _ in insts}
     phys = [(i, c) for i, c in parse_def_components(a.def_) if i not in logical]
     for i, c in phys:
-        if set(pins[c]) - {"VDD", "VNW", "VPW", "VSS"}:
+        if set(pins[c]) - {"VDD", "VNW", "VPW", "VSS", "DVDD", "DVSS"}:
             sys.exit(f"chip_lvs: {i} ({c}) is in the DEF but not in the netlist, "
                      f"and has signal pins")
     # The deck extracts the p-substrate, the n-transistors' body, as one
@@ -213,7 +224,7 @@ def main():
     # it is a pin of the chip like VDD and VSS. (Naming it VSS instead makes
     # KLayout require each cell's VSS and substrate to be joined above it,
     # which it then reports as broken at some cells.)
-    power = {"VDD": "VDD", "VNW": "VDD", "VSS": "VSS", "VPW": a.sub}
+    power = {"VDD": "VDD", "VNW": "VDD", "VSS": "VSS", "VPW": a.sub, "DVDD": "VDD", "DVSS": "VSS"}
     lines = [f"* {top}: {a.verilog} and the physical cells of {a.def_}",
              f".INCLUDE \"{cdl}\"",
              f".SUBCKT {top} " + " ".join(spice_name(p) for p in ports) + f" VDD VSS {a.sub}"]
@@ -244,7 +255,34 @@ def main():
           f"without devices left out")
 
     deck = Path(a.pdk).resolve() / "libs.tech/klayout/lvs/gf180mcu.lvs"
-    sws = dict(input=str(Path(a.gds).resolve()), report=str(out / "lvs.lvsdb"),
+    gds = Path(a.gds).resolve()
+    if a.io and not a.reuse_extraction:
+        # The pad cells' supply rails are sub-cells whose pieces of one net
+        # are joined only above the pad (by the ring of pads); KLayout
+        # refuses such a sub-cell ("must-connect nets ... not connected").
+        # So the pads are flattened into the top cell for LVS, where the
+        # metal joins them; the deck's `align` then flattens the pads'
+        # subcircuits in the schematic too. Every device of every pad is
+        # still extracted and compared.
+        flat = out / "flat_pads.gds"
+        fl = out / "flatten_pads.py"
+        fl.write_text("""import pya
+ly = pya.Layout(); ly.read(src); top = ly.top_cell()
+n = 0
+for inst in list(top.each_inst()):
+    if ly.cell(inst.cell_index).name.startswith("gf180mcu_fd_io__"):
+        inst.flatten(-1); n += 1
+ly.cleanup()
+ly.write(dst)
+print(f"flatten_pads: {n} pads flattened")
+""")
+        r = subprocess.run(["klayout", "-b", "-r", str(fl), "-rd", f"src={gds}", "-rd", f"dst={flat}"],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.exit("chip_lvs: flattening the pads failed: " + r.stdout[-1000:] + r.stderr[-1000:])
+        print("chip_lvs: " + r.stdout.strip())
+        gds = flat
+    sws = dict(input=str(gds), report=str(out / "lvs.lvsdb"),
                schematic=str(sch), target_netlist=str(out / f"{top}_extracted.cir"),
                thr=a.threads, run_mode="deep", lvs_sub=a.sub, topcell=top,
                spice_net_names="true", spice_comments="false", scale="false",

@@ -16,6 +16,16 @@ opt = tech.load_layout_options
 cfg = opt.lefdef_config
 cfg.map_file = f"{pdk}/libs.tech/klayout/tech/gf180mcu.map"
 cfg.lef_files = [f"{ref}/techlef/{lib}__nom.tlef", f"{ref}/lef/{lib}.lef"]
+# With a pad ring (roadmap X7): io_lef=<scripts/chip_padring.py's io_lef>;
+# the pads' layouts come from the PDK's gf180mcu_fd_io GDS.
+io = "gf180mcu_fd_io"
+try:
+    io_lef
+except NameError:
+    io_lef = ""
+if io_lef:
+    import glob
+    cfg.lef_files = cfg.lef_files + sorted(glob.glob(f"{io_lef}/{io}__*.lef"))
 cfg.read_lef_with_def = False
 cfg.dbu = 0.0005
 # The cells come in as empty shells named after their LEF macros, filled
@@ -28,10 +38,12 @@ ly.read(def_in, opt)
 top = ly.top_cell()
 # The standard cells (the others are the vias the DEF defines, drawn already).
 used = {ly.cell(ci).name for ci in top.each_child_cell()
-        if ly.cell(ci).name.startswith(lib + "__")}
+        if ly.cell(ci).name.startswith(lib + "__") or ly.cell(ci).name.startswith(io + "__")}
 
 cells = pya.Layout()
 cells.read(f"{ref}/gds/{lib}.gds")
+if io_lef:
+    cells.read(f"{pdk}/libs.ref/{io}/gds/{io}.gds")
 missing = []
 for name in sorted(used):
     src = cells.cell(name)

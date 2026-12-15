@@ -603,6 +603,62 @@ the die's centre), written by `make chip2-pictures` from the GDS.
 
 
 
+## The pad ring (X7, under way)
+
+Roadmap X7 asks for the chip of X6 made ready for a GF180 shuttle, the
+first part being a ring of the PDK's own pad cells (`gf180mcu_fd_io`,
+unpacked by `scripts/chip_pdk.py --io` from the package already in use).
+State on 2026-12-15 (sixteenth backup run): **the flow works on the
+self-test block**; the second chip in the ring is next.
+
+**How it is built** ([`scripts/chip_padring.py`](../scripts/chip_padring.py)):
+
+- The synthesized core is wrapped as `chip_pads`: each input through an
+  input pad (`in_c`: Schmitt trigger, no pull), each output through a
+  bidirectional pad used as an output (`bi_t`: OE=1, IE=0, 4 mA, fast
+  slew). The chip's pins keep the core's port names. The wrapper and the
+  core are flattened into one netlist by yosys; the pads' constant control
+  pins come from tie cells.
+- **One 5 V supply.** The pad library has four supply rings (DVDD and DVSS
+  for the pads' drivers, VDD and VSS for the core side). Its LEF shows
+  that the DVDD supply pad (`dvdd`) has the VDD ring's tracks as part of
+  its DVDD pin, and the DVSS pad (`dvss`) the VSS ring's as part of DVSS:
+  with both kinds in the ring the four rings are two nets, VDD and VSS
+  (the standard cells are 5 V cells too). Two of each on every side:
+  sixteen supply pads.
+- `padring.tcl`, sourced by [`asic/layout.tcl`](../asic/layout.tcl) when
+  `PADRING` is set (nothing changes for the other chips): I/O rows round
+  the die, the pads spread evenly on the four sides with the supply pads at
+  both ends of each, corner cells, the PDK's filler pads (10, 5 and 1 um)
+  in every gap, the rings joined by abutment, the pads' bond openings as
+  the chip's pins. The core's power ring is wider (10 um) and joined to
+  the supply pads' pins on the core side (`add_pdn_ring -connect_to_pads`).
+- Two things the PDK's files lack or get in the way of, and what is done:
+  the sites the pad cells name (`GF_IO_Site`, `GF_COR_Site`) are defined
+  nowhere in the package, so [`asic/io_sites.lef`](../asic/io_sites.lef)
+  defines them (1 x 350 um, 355 x 355 um, from the cells' sizes); and the
+  pads' signal pins are Metal2 strips reaching 86 um into the pad, under
+  obstructions on every layer but a 1.6 um strip along the core-side edge,
+  so the global router aimed at their middles, found no room and gave up
+  (GRT-0119). The router is given a copy of the pads' LEF with those pins
+  cut to their last 2 um at the edge; the layout and the checks use the
+  PDK's own GDS of the pads, unchanged.
+- **LVS with pads** (`scripts/chip_lvs.py --io`): the pads' CDL is added to
+  the cells'; the pads' supply rails are sub-cells whose pieces of one net
+  are joined only above the pad, which KLayout refuses ("must-connect nets
+  ... not connected" in `5LM_METAL_RAIL_PAD_60`), so the pads are
+  flattened into the top cell of the GDS given to LVS (the deck's `align`
+  flattens them in the schematic too); every device of every pad is still
+  extracted and compared. The CDL reader of `chip_lvs.py` also took a
+  device's continuation lines (the pads' CDL has them) for more pins of
+  the cell; corrected.
+
+**On the self-test block** (`asic/selftest.v`, 27 signal pads, a die of
+1.8 mm; by hand, build/padproto): OpenROAD placed the ring and routed with
+**0 violations**; the GDS has 54 kinds of cell; **DRC: 0 violations** in
+the 53 rule tables with the connectivity rules (18 minutes on two
+threads).
+
 ## How many transistors (`make chip-transistors`)
 
 Counted on 2026-12-11 (eleventh backup run) by
