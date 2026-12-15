@@ -5,6 +5,48 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-15, sixteenth backup run (02:44 UTC): X6 merged into `claude/dev`; X7 begun: a pad ring, antenna diodes, metal fill
+
+- **Lock:** OPUSLOCK taken 02:44:52Z; `claude/dev` (401c8d8) merged into
+  the branch (1ce5617; conflicts in `Makefile`'s `.PHONY` line, both
+  sides' targets kept, and `docs/NPU.md`'s "Not done", where the main
+  builder's X14 had done my first item: their text kept with my size
+  figures).
+- **X6 merged into `claude/dev`** (be48053): the quick gate
+  (`scripts/gate.sh`, four pieces) passed on 1ce5617, 02:46 to 03:24;
+  `claude/dev` had not moved; OPUSLOCK left out; PROGRESS.md entry
+  "backup builder (Opus), merge". (Fast-forwarding my branch to it took
+  OPUSLOCK off the branch; put back with its timestamp, c3fb1f8.)
+- **X7, the pad ring** (`scripts/chip_padring.py`, `asic/io_sites.lef`,
+  `asic/layout.tcl` with `PADRING`; docs/CHIP.md "The pad ring"): the
+  PDK's `in_c` and `bi_t` pads, one 5 V supply (the DVDD pad joins the
+  VDD ring to DVDD, the DVSS pad VSS to DVSS: their LEF), 16 supply pads,
+  corners, filler pads; sites the package lacks defined; the pads' signal
+  pins cut to their last 2 um for the router (GRT-0119 otherwise); a
+  buffer at the core's edge in front of each pad. **On the self-test
+  block** (27 signal pads, 1.8 mm die, by hand in build/padproto*):
+  router 0 violations; **DRC 0** (53 tables with the connectivity rules);
+  **density deck 0**; with fill (`asic/fill.py`) **DRC 0 and density 0**;
+  **antenna**: 8 nets, 5 with the buffers, **0 after three rounds of
+  diodes of our own** (`ANT_DIODES`: a fresh OpenROAD session per round,
+  since its post-route repair fails here, GRT-0221, and its detailed
+  router cannot run twice in a session), and the PDK's antenna deck on
+  that GDS with fill: **0**. Routing only the diodes' nets fails
+  (DRT-1010); every round routes the whole design again.
+- **X7, LVS with pads: not working yet.** `chip_lvs.py --io`: each kind
+  of pad flattened inside itself and its labels removed, so the deck
+  extracts the padded layout (KLayout refused the pads' rail sub-cells:
+  "must-connect"); the project's comparer cannot read the pads' CDL
+  resistor and capacitor lines (the deck's own reader can). Flattening
+  whole pads into the top instead: 750 MB, not finished in 25 minutes.
+- **The second chip in the ring** (`chip_layout.py --chip chip3`, 4.13 mm
+  die, launched 03:41 from dcf68bf, *before* the pad buffers and the
+  antenna rounds): see the end of this entry.
+- **Also:** `chip_drc.py --deck antenna|density`; `chip_lvs.py`'s CDL
+  reader no longer takes a device's continuation lines for pins;
+  README/STATUS rows for X6 brought up to date; `make
+  chip-layout-selftest` passes after every change to the flow.
+
 ## 2026-12-14/15, fifteenth backup run (23:44 UTC): chip2 laid out again, its DRC rerun alone; 26 more of the out-of-order core's untried bugs judged, the runner's blind spot for `ooo-l2` mended
 
 - **Lock:** OPUSLOCK taken 23:44:47Z; `claude/dev` merged into the branch

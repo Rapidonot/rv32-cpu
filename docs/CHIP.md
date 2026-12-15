@@ -658,8 +658,12 @@ self-test block**; the second chip in the ring is next.
   (`asic/lvs_compare.py`) reads the schematic with KLayout's plain SPICE
   reader, which refuses the pads' resistor and capacitor lines (`R0 n9
   VDD $SUB=VDD $[ppolyf_u] $W=... $L=...`); the PDK's deck reads them with
-  a reader of its own (`SubcircuitModelsReader`). Next: the same reading
-  in the comparer, or Netgen. The CDL reader of `chip_lvs.py` also took a
+  a reader of its own (`SubcircuitModelsReader`). And without labels
+  each piece of a pad's rails becomes a pin of the extracted pad (the DVDD
+  pad: 40 pins, against 3 in its CDL), and the pads' poly resistors come
+  out with the substrate as their bulk where the CDL says `$SUB=VDD`.
+  Next: read the CDL as the deck does, and flatten the pads on both sides
+  before comparing (or Netgen, after `scripts/lvs_prepare.py`). The CDL reader of `chip_lvs.py` also took a
   device's continuation lines (the pads' CDL has them) for more pins of
   the cell; corrected.
 
