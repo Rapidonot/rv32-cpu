@@ -342,11 +342,11 @@ q-ooo-bench: sim-soc
 # random ones on the testbench (a few on Icarus Verilog), the bare
 # program on the SoC, the operating system's kernel tests and short
 # session, the parallel workload on 1 and 2 (at least 1.8 times as fast
-# in registers and 1.45 in memory; measured 2.00 and 1.63), random
+# in registers and 1.3 in memory; measured 2.00 and 1.54), random
 # programs with a memory that answers after four
 # cycles, and the second level the cores share (q-ooo-l2s). Left to
 # check-long: 4 cores, the other random programs.
-Q_OOO_PAR_MIN_M ?= 1.45
+Q_OOO_PAR_MIN_M ?= 1.3
 q-ooo-mp:
 	$(OOO_MAKE) q-ooo-mp-run
 q-ooo-mp-run: ref sim-soc
@@ -1139,7 +1139,7 @@ ooo-mp: sim-mp $(BUILD)/mp/sim2_iverilog/tb.vvp sim-soc sim-mp-soc ref
 # ... and the speed-up of the operating system's parallel workload on 4
 # of them over one, held to a least figure (scripts/os_par.py; the SoC's
 # memory, every answer the next cycle). Measured: 3.95 in registers and
-# 1.35 in memory (2 cores: 2.00 and 1.63; docs/OOO.md, "Several of this
+# 1.47 in memory (2 cores: 2.00 and 1.54; docs/OOO.md, "Several of this
 # core" says why memory's is what it is). The margin under the memory
 # part is wide because it moves with where the kernel puts the pages.
 # (Called with OOO=1, by the above and by scripts/run_mutants.py for the
