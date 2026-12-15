@@ -5,6 +5,62 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-15, nineteenth backup run (11:44 UTC): X7a's corrected words merged; L2 done (Lua, SLIP networking, boot time); W2 begun
+
+- **Lock:** OPUSLOCK taken 11:44Z (b2f68a3); `claude/dev` merged in
+  (conflict only on OPUSLOCK, kept on this branch). The main builder's
+  run (RUNLOCK) was active beside it; nothing of theirs touched.
+- **X7a's fan-out words merged into `claude/dev`** (b10faf0): quick gate
+  passed on 9df9d96 (11:47:30 to 12:30:46, four pieces, all 0); OPUSLOCK
+  left out; PROGRESS.md entry "backup builder (Opus), merge". Not run on
+  it: check-long (`chip-padring-check`, `chip-layout-selftest`).
+- **L2, boot time:** `make linux-boottime` (`scripts/linux_boottime.py`):
+  the model's trace read through a pipe, split by phase, function,
+  console line and initcall; `--check` shown to fail (a misspelt mark).
+  On the image with networking: 62,774,667 instructions to the first
+  prompt; `pty_init` 54% (512 legacy ptys; `CONFIG_LEGACY_PTYS=n` measured
+  as an experiment: the kernel's phase 52.1 -> 23.4 million, not
+  committed because X10's kernel shares `linux/kernel.config`), BLAKE2s
+  24% (its boot self-test alone 14%), OpenSBI emulating `rdtime` 14% of
+  the kernel's phase. RTL: "Run /init" at 69.3 million cycles.
+- **L2, Lua:** Lua 5.4.7 (`third_party/lua`, `onelua.c`) static against
+  musl, `/usr/bin/lua` in the one-hart image only (X10's image unchanged:
+  `make linux-smp` on the model still 736,839,665 instructions); four
+  lines of the session; fails without it at line 56 (tried).
+- **L2, networking:** six-bit SLIP on the console's line (IPv4 + SLIP in
+  `linux/kernel-net.config`, `slattach`/`ifconfig`/`nc` in
+  `linux/busybox-net.config`, `linux/rootfs-net/`), the host's UDP
+  datagram typed as a frame by `scripts/linux_slip.py`, answered by a Lua
+  program under `nc`, the reply decoded and its checksums checked. Shown
+  to fail: a flipped bit in the host's UDP checksum (no answer; the run
+  times out and the comparison fails). `make linux-boot` passes on the
+  model (101,230,131 instructions) and the RTL (267,094,191 cycles).
+  Found on the way: the pipeline lost a typed byte at the testbench's
+  rate once Lua was in the image (the REQUESTS 1 mechanism), so
+  `linux_boot.py` now types at the board's rate on the pipeline too.
+  **L2 ticked**, with "no TCP, no web server" stated (a handshake needs a
+  live host; fixed input carries a datagram and its answer).
+- **Gate for L2:** the quick gate passed on 122815a (Lua and boot time;
+  12:42 to 13:26) and was started on 43a061b (L2 complete, `claude/dev`
+  at 78bccfa merged in) at 13:31.
+- **W2 begun** (before the owner's 2026-12-18T00:00Z): `web_build.py
+  --linux` writes `build/web/linux.html` (same page and model, the L1
+  image, 32 MiB); `make web-linux-test` (`scripts/web_linux_test.py`)
+  passed by hand: headless Chromium, first prompt 37.9 s after loading
+  (beside the gate), four lines typed, console from /init equal to the
+  model's on the command line. `web/index.html` now has its title,
+  heading and hints as parts; `web_test.js` reports step times and takes
+  `WEB_TIMEOUT_MS`. Not gated, not merged.
+- **Next:** (1) if the gate on 43a061b did not finish or merge in this
+  run (see the line below), run it again on this branch and merge L2;
+  (2) W2: put `web-linux-test` in the gate (and `make web` building
+  linux.html, or a separate target in check-long), show it failing on an
+  injected fault (a model built with a bug, or a page with the wrong
+  image), measure the boot time on an idle machine, document it
+  (web/README.md, docs/LINUX.md), tick, merge; (3) then upkeep, the
+  out-of-order core's unrun injected bugs, `make os-mutants`.
+- **Blocked:** nothing.
+
 ## 2026-12-15, eighteenth backup run (08:44 UTC): X7 split; X7a (the pad ring, signed off on a block) done and merged into `claude/dev`; X7b set aside
 
 - **Lock:** OPUSLOCK taken 08:44:50Z; `claude/dev` merged in (62c2fd0;
