@@ -526,6 +526,21 @@ s: **LVS matches** (every cell, then the top: "Circuits match uniquely",
 pin lists equivalent). Design rules on this layout: not yet run to the
 end (stopped after 48 minutes with the run).
 
+*Fifteenth backup run (2026-12-15):* laid out again on a new machine
+(`make chip2-layout`; OpenROAD 43 minutes on four threads, router 0
+violations) with the same timing to the picosecond as the thirteenth and
+fourteenth runs' layouts (50 ns: typical +11.127, slow −20.828, fast
++25.178 ns; 72 ns: +33.127, +1.172, +47.178 ns setup, hold +0.388,
++0.950, +0.140 ns: **every corner met at 13.89 MHz**). **Design rules: 0
+violations** in the 53 rule tables (KLayout, the GF180MCU deck, variant
+C, without its connectivity rules, as for the first chip;
+`scripts/chip_drc.py`, 57 minutes on four threads, alone). The flow's own
+DRC had been stopped by a restart of the machine's worker, so DRC was run
+by itself on the flow's GDS; LVS was not run again on this build (it
+matched on the fourteenth run's build of the same netlist, whose timing
+was identical). The routed netlist of this build passes `sw/tiny`
+(327,270 cycles) and `sw/chip2gpu` (the model's picture, 3,611,652 cycles).
+
 ### Layout figures (2026-12-11, `scripts/chip_layout.py --chip chip2 run`, built for 20 MHz)
 
 | | |

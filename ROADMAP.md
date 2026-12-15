@@ -1154,7 +1154,7 @@ what it needs changed there goes in `REQUESTS.md`.
   91.10% in unseen fonts; `docs/NPU.md`. The SoC, model and OS: request 4
   in `REQUESTS.md` (X14).
 
-- [ ] **X6 - A chip with the CPU and the GPU.** Lay out a larger SoC on
+- [x] **X6 - A chip with the CPU and the GPU.** Lay out a larger SoC on
   GF180 with the pipeline core and the GPU side by side (the GPU as the
   simulation SoC connects it), each placed in a region of its own so that
   the die shot can be labelled honestly. Same standard as X3: the netlist
@@ -1206,6 +1206,9 @@ what it needs changed there goes in `REQUESTS.md`.
   (`scripts/lvs_prepare.py`, with tests of its own); laid out again,
   **LVS matches** (Netgen, 1,056 s). Left: DRC on this layout, then the
   gate and the merge.
+  *Fifteenth backup run (2026-12-15):* laid out again (the same timing to
+  the picosecond); **DRC: 0 violations** (53 rule tables, without the
+  connectivity rules, as X3). The routed netlist on this build passes `sw/tiny` (327,270 cycles) and `sw/chip2gpu` (the model's picture, 3,611,652 cycles). LVS matched on the fourteenth run's build, whose timing was identical to the picosecond. **Done** on `claude/wip-opus`; not yet merged (the gate on the branch is next).
 - [ ] **X7 - A chip ready to be made.** Take the X6 chip (or X3's, if X6
   could not be finished) to what an open shuttle for GF180 would accept:
   an I/O ring with the PDK's pad cells, the antenna, fan-out and load

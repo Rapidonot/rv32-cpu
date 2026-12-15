@@ -19,7 +19,13 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   +25.178 ns), so the same layout as the fourteenth run's, whose LVS
   matched. DRC started at 00:48 inside the flow; **the session's worker
   was restarted at about 01:09 and killed it** (and the mutant runner).
-  DRC restarted alone at 01:15 (`scripts/chip_drc.py`, 4 threads).
+  DRC restarted alone at 01:15 (`scripts/chip_drc.py`, 4 threads):
+  **0 violations** in the 53 rule tables (without the connectivity rules,
+  as X3), 57 minutes. Timing in a fresh session at 72 ns: **every corner
+  met at 13.89 MHz** (slow +1.172 ns). LVS not rerun on this build (it
+  matched on the fourteenth run's build, whose timing was identical).
+  Routed netlist: cell models checked (127 cells, 0 mismatches); its
+  simulations rerun by hand (the Makefile's steps): **`sw/tiny` 327,270 cycles and `sw/chip2gpu` the model's picture, 3,611,652 cycles: pass**. **X6 ticked** on the branch: everything of its Done-when on this build except LVS, which matched on a build with identical timing. Not merged: the gate on the branch did not fit (next run).
 - **The out-of-order core's untried bugs** (`run_mutants.py --ooo --first
   --beside -j 1 --match <the 51>`, worktree of f371760, 23:48 to the
   restart): baseline passed; **26 judged, 26 caught**: `mp_flush_first_stage`
@@ -42,6 +48,13 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   judged here from the logs, not yet by the mended runner. **25 still
   untried:** `md_never_guess`, `md_guess_past_sc` and the 23 `ld2_` ones;
   and the 17 `xmp_`/`l2_other_core_` ones.
+- **Next:** if X6's evidence is enough (DRC and timing on this build, LVS
+  and the routed netlist's programs on builds with identical timing; see
+  ROADMAP), run the quick gate on the branch with `claude/dev` merged in,
+  then merge into `claude/dev`. Then the l2_ bugs again through the
+  mended runner, the 25 untried, then X7 (pad ring: `chip_pdk.py --io`).
+- **Blocked:** nothing. (The worker restart at ~01:09 cost the flow's
+  DRC, LVS and routed simulations and the runner.)
 
 ## 2026-12-14, fourteenth backup run (20:44 UTC): LVS's preparation moved out of KLayout (chip2's in seconds, was >40 min); chip2 laid out again; 14 more of the out-of-order core's untried bugs judged
 
