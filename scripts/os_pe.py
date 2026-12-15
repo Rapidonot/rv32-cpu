@@ -151,7 +151,7 @@ def parse_view(text, n, big, a, judged):
         else:
             b, w = int(m.group(1)), int(m.group(2))
             if (b, w) != (runs[0]["ticks"], runs[1]["ticks"]) or (not w) or \
-                    (int(m.group(3)), int(m.group(4))) != (b // w, b % w * 100 // w):
+                    int(m.group(3)) * 100 + int(m.group(4)) != (b * 100 + w // 2) // w:
                 problems.append(f"the last line ({m.group(0)!r}) is not the two runs' times and their ratio")
     return problems, runs
 

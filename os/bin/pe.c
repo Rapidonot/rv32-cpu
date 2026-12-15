@@ -162,8 +162,8 @@ int main(int argc, char **argv) {
     if (blind < 0) return 1;
     aware = run("scheduler aware of the kinds");
     if (aware <= 0) return 1;
-    printf("blind %d ticks, aware %d ticks: %d.%02d times as long blind\n", blind, aware,
-           blind / aware, blind % aware * 100 / aware);
+    h = (blind * 100 + aware / 2) / aware;      /* hundredths, rounded */
+    printf("blind %d ticks, aware %d ticks: %d.%02d times as long blind\n", blind, aware, h / 100, h % 100);
     printf("(a tick is 100,000 cycles of the machine's clock; the reference model has no\n"
            " clock and no speed: there the pictures and the turns mean something, the ticks nothing)\n");
     return 0;

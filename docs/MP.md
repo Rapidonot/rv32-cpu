@@ -415,6 +415,103 @@ harts by the output, and the one that names the pipelines by the times
 alone (the output is as expected; the harts it calls fast are the slower
 ones).
 
+**Shown plainly: the command `pe`** (fifty-fifth run; `os/bin/pe.c`,
+on the disk in `/bin`). Typed at the shell of a machine with two kinds
+of core, it runs the same workload twice, first with the scheduler
+*blind* to the kinds (every core the same to it: the scheduler of a
+machine of one kind, which is what the kernel was before X11) and then
+*aware* of them, and while it runs draws a line for each core, named P
+(fast) or E (small), with what is on it at that moment, again every two
+ticks. `pe` draws the picture in place; `pe -l` writes each below the
+last. After each run it prints, for each process, how many of its turns
+a timer tick ended on a core of each kind (the kernel's counts), and at
+the end both times and their ratio. In a machine of one kind it runs
+once and names no kinds.
+
+What it needed of the kernel is one system call, `cpu(op, a, b)`
+(`os/include/syscall.h`): `CPU_INFO` copies out, for all the cores at
+one moment, whether each is a fast one and the process running on it;
+`CPU_KINDS` switches the scheduler's heed of the kinds off and on (the
+kernel goes on counting each process's ticks by the kind of core either
+way; in a machine of one kind the call fails). The kernel's test suite
+has checks of both.
+
+On the RTL of two out-of-order cores and two pipelines (`make pe`, its
+last command; the whole session 11,760,577 clock cycles), parts of what
+the console showed:
+
+```
+$ pe -l
+pe: 2 busy processes, 4 that mostly wait, on 2 fast cores (P) and 2 small (E)
+scheduler blind to the kinds:
+core 0 P: waiter 4
+core 1 P: pe
+core 2 E: busy 1
+core 3 E: busy 2
+ ...
+busy 1: 29 turns ended by a tick on P, 15 on E
+busy 2: 7 turns ended by a tick on P, 46 on E
+ ...
+in the pictures a busy process was on a P core 14 times, on an E core 33 times
+scheduler blind to the kinds: 57 ticks
+scheduler aware of the kinds:
+ ...
+core 0 P: busy 2
+core 1 P: busy 1
+core 2 E: waiter 1
+core 3 E: pe
+ ...
+busy 1: 37 turns ended by a tick on P, 2 on E
+busy 2: 36 turns ended by a tick on P, 3 on E
+ ...
+in the pictures a busy process was on a P core 34 times, on an E core 1 times
+scheduler aware of the kinds: 40 ticks
+blind 57 ticks, aware 40 ticks: 1.43 times as long blind
+```
+
+**Blind 57 ticks of 100,000 clock cycles, aware 40: the same workload on
+the same cores takes 1.43 times as long when the scheduler does not know
+which cores are fast.** What that figure is and is not. It is one run of
+one workload, the one above, not tuned for it. The aware time is steady
+(40 here; 40 for the same workload as the first process, in the table
+above; 41 in another build). **The blind time is not**: where a blind
+scheduler leaves the two busy processes is chance, and a build of the
+same program that differed in one line of its last `printf` took 52
+ticks blind and 41 aware (1.27). So: somewhere between a quarter and a
+half longer in the two runs made, and nothing finer is claimed. `pe`
+itself is a seventh process, which wakes every two ticks to draw, and is
+in the pictures; a time is that of the last process to end, taken by
+that process.
+
+The check (`scripts/os_pe.py --view`; on the model in `make check` as
+part of `q-pe`, under four orders of the harts, `pe -l` and `pe` typed
+one after the other; on the RTL in `make pe`): every picture has a line
+for each core with the kind the machine has there, and no process on two
+cores at once; the results are the same in both runs; in the aware run
+at least 85% of the busy processes' turns, and of their appearances in
+the pictures, are on fast cores, and 60% of the waiters' turns on small
+ones (a tick ends a turn of a waiter's only a dozen times in a run);
+in the blind run the busy processes' share on fast cores is at least
+0.15 below the aware run's, or the switch does nothing; the last line's
+ratio is that of the two times. The model has no speed: there the ticks
+are printed and not judged, and the command says so in its last lines.
+On the model the blind share was 0.23 to 0.52 and the aware 0.94 to
+0.96.
+
+Injected bugs, on the model. The eight `pe_` bugs of the scheduler
+judged by this check instead of their own (`scripts/os_mutants.py
+--pe-by-view --only pe_`): **7 of 8 caught**; `pe_not_left_for_fast`
+survives it (it is caught by the workload as the first process, under
+the machine of 2 + 4). Seven new ones in the system call and the command
+(`tests/os_mutants.txt`, names `pev_...`: the switch that changes
+nothing, the one that cannot be switched back on, the kernel naming no
+process on any core, naming the next core's, calling the small cores
+fast, and the command not switching back or never switching off):
+**7 of 7 caught**. Two more that I wrote were not kept, because nothing
+on the model can judge them (they change times only): a blind scheduler
+that still wakes small cores first, and the time taken when the command
+notices the end rather than when the last process ended.
+
 **Not done, and why.**
 
 - *Linux is not told which core is which.* It would take a device tree
