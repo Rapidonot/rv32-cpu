@@ -14,7 +14,15 @@
 
 module mp_timer #(
     parameter N   = 2,
-    parameter BIG = 0       // harts 0 to BIG-1 are the fast cores; 0: one kind
+    // Harts 0 to BIG-1 are the fast cores; 0: one kind. Its default is the
+    // build's MP_BIG (rtl_mp/mp_cores.v), so that soc/rv32_soc.v, which
+    // the board designs and the January kit are built from, need not
+    // change for a machine that exists only in simulation.
+`ifdef MP_BIG
+    parameter BIG = `MP_BIG
+`else
+    parameter BIG = 0
+`endif
 ) (
     input  wire         clk,
     input  wire         rst,

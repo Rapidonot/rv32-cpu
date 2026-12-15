@@ -10,10 +10,9 @@ core as it is now (its caches and predictor tables are hundreds of
 thousands of bits). Here the memories stay memories:
 
     hierarchy; proc; flatten; opt; fsm; wreduce; peepopt; alumacc;
-    memory -nomap; opt -full; techmap; abc -fast -lut 6; stat
+    memory -nomap; opt -full; techmap; abc -lut 6; stat
 
-(the passes of `synth` without `share`, on which yosys 0.33 ran out of
-memory, and without `memory_map`), with PMP_ENTRIES=4 and MUL_FAST=1, on
+(the passes of `synth` without `share` and without `memory_map`), with PMP_ENTRIES=4 and MUL_FAST=1, on
 rv32_core. Printed: LUT cells, flip-flops, and the memories that were
 left, in bits (words x width, summed). Arrays that the Verilog front end
 turns into registers by itself (it says which in its log) are among the
@@ -25,8 +24,11 @@ memory's bits say nothing about its ports (several of these are read
 without a clock, which no block RAM does), nothing is placed or routed,
 and nothing is known about the clock frequency.
 
-Uses $YOSYS, or the yosys on the path (0.33 from Ubuntu 24.04 when this
-was written).
+Uses the yosys scripts/synth_lut6.py uses (build/fpga-venv/bin/yowasp-yosys,
+0.71 when this was written, or $YOSYS). Ubuntu 24.04's yosys 0.33 was
+tried first on the out-of-order core: it ran out of memory in `share`,
+and without that pass had 11.8 GB in use after `techmap` when it was
+stopped.
 """
 import os
 import re
@@ -35,10 +37,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-YOSYS = os.environ.get("YOSYS", "yosys")
+YOSYS = os.environ.get("YOSYS", str(ROOT / "build/fpga-venv/bin/yowasp-yosys"))
 PASSES = ("chparam -set PMP_ENTRIES 4 -set MUL_FAST 1 rv32_core; hierarchy -top rv32_core; proc; flatten; "
           "opt_expr; opt_clean; opt -nodffe -nosdff; fsm; opt; wreduce; peepopt; opt_clean; alumacc; opt; "
-          "memory -nomap; opt_clean; opt -fast -full; techmap; opt -fast; abc -fast -lut 6; opt_clean")
+          "memory -nomap; opt_clean; opt -fast -full; techmap; opt -fast; abc -lut 6; opt_clean")
 
 
 def main():

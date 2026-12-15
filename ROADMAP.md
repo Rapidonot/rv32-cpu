@@ -1229,12 +1229,25 @@ few runs, its time stated.
   count, if the LUT mapping still fails) as the cost.
   *Done when:* its tests pass against the model and the figures are in
   the README.
-  *Begun 2026-12-15 (fifty-second run), on `claude/wip-pe`, not gated,
-  not merged:* the SoC with both kinds of core (`MP_BIG`), a register
-  that says which harts are fast, the kernel's scheduler for two kinds
-  and a mixed workload; on the model the busy processes' turns are on
-  fast cores 92 to 99% of the time, and 8 of 8 injected bugs in the
-  scheduler are caught. On the RTL: lint only. No figures yet.
+  *Fifty-third run (2026-12-15): finished but for the long gate, merged,
+  box open until `make check-long` passes with `pe` in it.* The SoC with
+  both kinds of core (`MP_BIG`), a register that says which harts are
+  fast, the kernel's scheduler for two kinds, a mixed workload
+  (`docs/MP.md`, "Fast cores and small cores"). On the model the busy
+  processes' turns are on fast cores 92 to 99% of the time. **On the
+  RTL** of two out-of-order cores and two pipelines: the cores the
+  register calls fast do the same work 2.56 times as fast (`make
+  pe-soc`); the kernel's 22 tests pass; the mixed workload takes 40
+  ticks against 60 on four pipelines and 38 on four out-of-order cores,
+  94% of the busy processes' turns on the fast cores (`make pe`). 8 of 8
+  injected bugs in the scheduler and 5 of 5 in the register caught. The
+  cores' size: `make pe-synth-stat`, in the README. `q-pe` is in `make
+  check` (passed, quick gate on the merged commit), `pe` in `make
+  check-long` (passed by hand; the long gate has not run with it).
+  - Known limit: Linux is not told which core is which, and has never
+    run on a machine of two kinds ("as far as it goes" went no further:
+    `docs/MP.md` says what it would take). No lock-step comparison of a
+    mixed machine with the model; one mixed shape on the RTL (2 + 2).
   *Then, shown plainly (owner, 2026-12-15): a small last step of X11, not
   an item of its own.* Begun only once X11 is merged and ticked by its
   *Done when* above, which this does not change. One command in the OS

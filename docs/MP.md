@@ -395,14 +395,21 @@ the model): **8 of 8 caught**.
   were left out. The time is counted in whole ticks, so 40 against 38 is
   two ticks and no finer. With three busy processes the mixed machine
   would fall behind four fast cores by more; that was not measured.
-- *Its cost.* SIZE_TEXT (the count is running as this is committed to the branch)
+- *Its cost.* `make pe-synth-stat` (`scripts/synth_mem.py`; not in a
+  gate): each core by itself through yosys as six-input LUTs, flip-flops
+  and bits of memory, the memories left as memories. A count for
+  comparing the two, not a fit: the script says what it leaves out. The
+  figures are in the README's status block, "Several cores", with the
+  date they were taken.
 
 **Injected bugs in the hardware's part** (`tests/mutants.txt`, names
 `pe_soc_...`, judged by `make pe-soc` through `scripts/run_mutants.py
 --only pe_soc_`): the register missing, naming the pipelines, naming
 every hart, naming only hart 0, and answering at every address of the
 timer block. **5 of 5 caught** by the runner in the fifty-third run
-(the baseline, the unchanged RTL, passing in the same machinery): the
+(when the register's parameter was still set from `soc/rv32_soc.v`; it
+is now the timer block's own default, with the same five fragments; the
+baseline, the unchanged RTL, passing in the same machinery): the
 missing register by hart 0's trap, the two that name the wrong number of
 harts by the output, and the one that names the pipelines by the times
 alone (the output is as expected; the harts it calls fast are the slower

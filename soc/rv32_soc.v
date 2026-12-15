@@ -468,12 +468,7 @@ module rv32_soc #(
     wire        timer_exists;
 
 `ifdef SOC_MP
-  `ifdef MP_BIG
-    // Two kinds of core (rtl_mp/mp_cores.v): the timer block says which.
-    mp_timer #(.N(NC), .BIG(`MP_BIG)) timer (
-  `else
     mp_timer #(.N(NC)) timer (
-  `endif
 `else
     soc_timer timer (
 `endif
