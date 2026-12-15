@@ -949,8 +949,7 @@ few runs, its time stated.
   *Forty-seventh run (2026-12-15):* the table's last row measured (30
   cycles behind a second level per core: 1.97 and 3.89 in registers,
   1.68 and 2.09 in memory) and the whole table put in the README. Box
-  open: the second level shared, the bound in a check, the row in
-  `docs/OOO.md`.
+  open: the second level shared, the bound in a check.
 - [ ] **X10 - Linux on several cores.** L1's Linux with SMP: OpenSBI
   starting every hart, the timer and the inter-processor interrupts it
   needs, `nproc` saying 4. On the model, on 4 pipelines (in the gate if it

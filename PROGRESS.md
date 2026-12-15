@@ -3,10 +3,11 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
-## 2026-12-14 - forty-seventh scheduled run: **X14 (the neural engine joined) merged** (`bb43dea`; the quick gate passed on it, four pieces, 29 min 58 s); its injected bugs run and the tests made to catch the ones that passed: **16 of 16 in the SoC on each core, 15 of 15 in the driver**; the January kit rebuilt, every file as it was; **`make check-long` not run (X14's box stays open)**
+## 2026-12-14 - forty-seventh scheduled run: **X14 (the neural engine joined) merged** (`bb43dea`; the quick gate passed on it, four pieces, 29 min 58 s, and again on `c25fdec`); its injected bugs run and the tests made to catch the ones that passed: **16 of 16 in the SoC on each core, 15 of 15 in the driver**; the January kit rebuilt, every file as it was; X9's table over the memories whole, in the README; **`make check-long` not run (X14's box stays open)**
 
 **State:** X14 is on `claude/dev`, box open. `REQUESTS.md` empty. The long
-gate last passed on `69c2c1f` (2026-12-14, before X14). Nothing has been
+gate last passed on `69c2c1f` (2026-12-14, before X14). `claude/dev` is
+`c25fdec` plus this run's last changes to the four record files. Nothing has been
 on a board.
 
 1. **Gate on arrival skipped** (CLAUDE.md's exception; gated commit
@@ -107,18 +108,25 @@ on a board.
    in the README now. **The other rows are the forty-third run's, on an
    earlier commit** (the kernel was a page smaller; the memory part
    moves with which pages the processes get), and the README says so.
-   OOOROWNOTE
+`docs/OOO.md`'s table has the row too, with the same caution
+   (`c25fdec`, item 11).
+11. **A second quick gate, for that change to `docs/OOO.md`**
+   (`scripts/gate.sh` on `c25fdec`, 00:31:59 to 00:58:33 UTC, nothing
+   beside it): **GATE PASSED (quick: 4 pieces)** in 26 min 34 s (pieces
+   after 26 min 34 s, 23 min 32 s, 25 min 12 s, 9 min 37 s; again on
+   build directories already there). `claude/dev` fast-forwarded to
+   `c25fdec`.
 
 ### Next
 
-1. Gate on arrival: `git diff --stat bb43dea HEAD` must show only the
+1. Gate on arrival: `git diff --stat c25fdec HEAD` must show only the
    four files (then skip).
 2. **`make check-long`** (`scripts/gate.sh --long`) on `claude/dev`,
    first thing, nothing beside it: due 2026-12-15, and X14's box waits
    for it. The out-of-order core's `npu-soc-test` adds more than half an
    hour to piece 3 (the demo on Icarus Verilog). Then tick X14.
-3. Then X9's rest (the row into `docs/OOO.md`; the second level shared
-   against per core; a bound in a check) and X10 (`claude/wip-linux-smp`).
+3. Then X9's rest (the second level shared against per core; a bound
+   in a check) and X10 (`claude/wip-linux-smp`).
 4. `claude/wip-npu-soc` is merged whole; nothing is left on it.
 
 
