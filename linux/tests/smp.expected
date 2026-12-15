@@ -1,0 +1,35 @@
+Run /init as init process
+starting pid 47, tty '': '/etc/init.d/rcS'
+rcS: BusyBox v1.36.1 with musl on rv32 Linux
+starting pid 56, tty '': '-/bin/sh'
+
+
+BusyBox v1.36.1 (2026-12-09 00:00:00 UTC) built-in shell (ash)
+
+$ nproc
+4
+$ grep -c '^processor' /proc/cpuinfo
+4
+$ cat /sys/devices/system/cpu/online
+0-3
+$ par 200
+one after another:
+job 1: 333986
+job 2: 667972
+job 3: 1955
+job 4: 335941
+at once:
+job 1: 333986
+job 2: 667972
+job 3: 1955
+job 4: 335941
+TIMES <one after another> <at once>
+$ seq 1 100 | awk '{ s += $1 } END { print "sum", s }'
+sum 5050
+$ poweroff
+The system is going down NOW!
+Sent SIGTERM to all processes
+$ Sent SIGKILL to all processes
+Requesting system poweroff
+[<t>] reboot: Power down
+rv32-soc: input lost: 0 by the UART (overrun), 0 by OpenSBI's buffer
