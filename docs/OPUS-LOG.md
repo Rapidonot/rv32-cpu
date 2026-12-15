@@ -62,10 +62,11 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   capacitance violations. Stopped before its GDS, DRC and LVS (no time).
 - **Correction to what was merged:** X7a's words on `claude/dev` say
   "fan-out 0"; OpenSTA lists one pin on the padded block, `padbuf_rst`,
-  with 11 loads, the 11th an antenna diode (found after the merge, when
+  with 11 loads, 9 cells and 2 antenna diodes (found after the merge, when
   `chip_fanout.py`'s pattern was mended to read a blank slack). The words
   now say "no net over 10 logic loads", and `chip-padring-check` checks
-  that with `chip_fanout.py`; this reaches `claude/dev` with the next
+  that with `chip_fanout.py` (shown to fail: with its limit set to 5 it
+  reports `padbuf_rst`'s 9 logic loads and exits 1); this reaches `claude/dev` with the next
   merge (it needs a gate run first). The first thing for the next run.
 - **Next:** (1) gate and merge this branch (the X7a wording, a694c55,
   `chip_fanout.py` in the check); (2) L2 (More Linux): networking over the UART (SLIP) or a request
