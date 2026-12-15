@@ -176,7 +176,7 @@ $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 # about two hours as five pieces side by side (scripts/gate.sh --long). It
 # runs on claude/dev at least once a day and before a milestone's box is
 # ticked.
-CHECK_LONG := lint mutants-apply mp ooo isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test linux-boot board-demo chip chip-layout-selftest cc-test cc-rtl npu-test npu-soc-test
+CHECK_LONG := lint mutants-apply mp ooo isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test linux-boot board-demo chip chip-layout-selftest chip-padring-check cc-test cc-rtl npu-test npu-soc-test
 check-long: $(CHECK_LONG)
 	@echo "CHECK-LONG PASSED"
 
@@ -229,7 +229,7 @@ q-soc-test: sim-soc sim-soc-iverilog
 
 # The board designs as RTL and the January kit's files. Left to
 # check-long: synthesis and the netlists (board-gate), the monitor's
-# sessions (board-demo), the chip (chip, chip-layout-selftest).
+# sessions (board-demo), the chip (chip, chip-layout-selftest, chip-padring-check).
 q-board: board-test january-test
 
 # riscv-formal: the five consistency checks and twelve of the 62
@@ -1567,14 +1567,19 @@ chip-layout-selftest:
 	python3 scripts/chip_selftest.py
 	python3 scripts/lvs_prepare_test.py
 
-# The pad ring's check (roadmap X7, docs/CHIP.md, "The pad ring"; about 4
-# minutes, not in the gate yet): the self-test block inside the PDK's pad
-# cells, with the antenna rounds; the router clean, LVS with the pads must
-# match, and must not match with the supply pads' straps to the core cut.
+# The pad ring's check (roadmap X7, docs/CHIP.md, "The pad ring"; in
+# check-long, about 25 minutes on two threads): the self-test block inside
+# the PDK's pad cells, with the antenna rounds; the router clean, antenna 0,
+# LVS with the pads (wells and the substrate's tie included) must match,
+# and must fail with the supply pads' straps to the core cut, without the
+# well taps, and with the substrate taps' contacts cut; then metal fill and
+# the PDK's DRC deck with its connectivity rules, its density deck and its
+# antenna deck on the filled layout, each 0.
 chip-padring-check:
 	python3 scripts/chip_pdk.py --io
+	python3 scripts/chip_pdk.py --signoff
 	python3 scripts/chip_tools.py
-	python3 scripts/chip_padproto.py --diodes --check
+	python3 scripts/chip_padproto.py --diodes --check --signoff
 
 # The chip's layout (roadmap X3, docs/CHIP.md): OpenROAD from conda
 # (scripts/chip_tools.py) on the netlist of `make chip`; then the GDS, the

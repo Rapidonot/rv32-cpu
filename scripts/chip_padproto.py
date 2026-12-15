@@ -15,16 +15,21 @@ hours. What the sixteenth backup run did by hand in build/padproto*.
 4. the GDS (asic/def2gds.py) and KLayout's DRC with the connectivity
    rules (scripts/chip_drc.py), unless --no-drc.
 
-With --check (make chip-padring-check), instead of the DRC: the router
-must leave 0 violations, layout versus schematic with the pads
-(scripts/chip_lvs.py --io, Netgen) must match, and must not match on a
-copy of the layout whose Metal2 straps from the supply pads to the
-core's VDD ring are cut out (the open that DRC cannot see, which the
-seventeenth backup run found this way), nor on a copy without its well
-taps and the rows' end cells (chip_lvs.py's well check).
+With --check (make chip-padring-check, in check-long), instead of the
+DRC: the router must leave 0 violations and, with --diodes, the antenna
+check 0 nets; layout versus schematic with the pads (scripts/chip_lvs.py
+--io, Netgen; its well check and scripts/chip_subtie.py's substrate tie
+included) must match, and must not match on a copy of the layout whose
+Metal2 straps from the supply pads to the core's VDD ring are cut out (the
+open that DRC cannot see, which the seventeenth backup run found this
+way), nor on a copy without its well taps and the rows' end cells; and the
+substrate check must fail with the taps' contacts cut. With --signoff as
+well: metal fill (asic/fill.py), then on the filled GDS the PDK's DRC deck
+with its connectivity rules, its density deck and its antenna deck, each
+0 violations.
 
 Prints the router's last violation count, the antenna check's count and the
-DRC's count by rule. Not in the gate yet; a tool for X7.
+DRC's count by rule.
 """
 import argparse
 import os
