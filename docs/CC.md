@@ -136,7 +136,7 @@ before the optimiser it was 1.1 to 12.6 times (`arith.c`).
    rest. `tests/cc/errors/*.c` are 13 programs rcc must refuse, each with
    its message.
 2. **The operating system's userland** (`scripts/os_session.py --rcc`,
-   `scripts/os_gfx.py --rcc`). All 30 programs of `os/bin` (the shell,
+   `scripts/os_gfx.py --rcc`). All 31 programs of `os/bin` (the shell,
    1,335 lines; the editor; the game; the GPU's test; `libtest`, which
    tests the C library function by function, doubles and `math.h`
    included; every tool) are compiled by rcc and linked with the OS's C

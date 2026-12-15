@@ -2197,9 +2197,20 @@ brackets the speed-up over one core on the same memory.
 | after 30 cycles | 1 | 152 | 73 | 30,806,145 |
 | | 2 | 77 (1.97) | 48 (1.52) | 20,696,669 |
 | | 4 | 40 (3.80) | 45 (1.62) | 16,792,130 |
-| after 30, a second level for each core after 4 | 1, 2, 4 | not run | | |
+| after 30, a second level for each core after 4 | 1 | 148 | 69 | 29,989,640 |
+| | 2 | 75 (1.97) | 41 (1.68) | 19,780,037 |
+| | 4 | 38 (3.89) | 33 (2.09) | 15,377,460 |
 
-**The table lacks its last row, and one row took a second attempt.**
+**The last row is of another day and commit** (forty-seventh run,
+2026-12-15, `bb43dea`: `make OOO=1 BUILD=build/ooo
+OOO_MP_MEMS="m29l2:-DOOO_MEM_LAT=29,-DOOO_L2=1" ooo-mp-table`, 14 min
+38 s). The kernel there is a page larger than when the other rows were
+measured, and the memory part moves with which pages the processes get
+(below), so its 2.09 on four cores is not to be read against the 1.62
+above as the second level's gain alone. Prompt wake-ups, printed and
+not judged: 0, 26 and 27 of 40.
+
+**One row took a second attempt.**
 With every answer after 30 cycles and
 two cores, `par` printed what it should and `os_par.py` failed it:
 "only 0 of 40 new processes were taken up at once by a processor that
@@ -2219,8 +2230,7 @@ ooo-mp-table` now prints that count and does not judge it (`os_par.py
 --prompt-not-judged`; `make ooo-mp` and `make os-mp` judge it as
 before). The job was stopped by the two hours I had given it, in that
 row; the row is from `os_par.py --prompt-not-judged` on the SoCs the
-target had built (0 of 40 prompt on two cores, 36 of 40 on four). The
-row behind the second level was not run.
+target had built (0 of 40 prompt on two cores, 36 of 40 on four).
 
 What the rows that exist say: the compute part doubles with the cores
 on every memory. The memory part does not move with the memory at all

@@ -85,7 +85,9 @@
  * they follow the clock in the RTL: not comparable. +video=0 leaves the
  * device out. The GPU is there too (gpu/model/gpu_model.c behind the
  * registers of gpu/rtl/gpu.v; +gpu=0 leaves it out): it draws a list at
- * once, so a program never sees it busy here. The image is a program for the SoC such as the operating
+ * once, so a program never sees it busy here. The neural engine likewise
+ * (npu/npu.v behind its sixteen registers, docs/NPU.md; +npu=0 leaves it
+ * out): a command is carried out the moment it is started. The image is a program for the SoC such as the operating
  * system in os/. Time exists here: mtime counts executed instructions, the
  * timer interrupt is mtime >= mtimecmp, and an interrupt is taken as soon
  * as it is pending and enabled. WFI with nothing pending moves mtime
@@ -376,6 +378,92 @@ static void gpu_start(void) {
     memcpy(fb_pix, gpu_m.fb, sizeof fb_pix);
 }
 
+/* The neural engine (npu/npu.v in the SoC, docs/NPU.md, "What it computes"
+ * and "Registers"), written from that description and from the model in
+ * scripts/npu_test.py (class Engine), which is checked against the RTL. A
+ * command is carried out the moment it is started: the engine is never
+ * seen busy here, and CYCLES counts what the command takes on a bus that
+ * grants at once. It reads and writes RAM, nothing else; anything else is
+ * its bus error, which ends the command there. The registers are words:
+ * the RTL takes all 32 bits on a write of any size, here the bytes written
+ * are the bytes changed, so a program writes them as words. */
+#define NPU_ADDR 0x20050000u
+#define NPU_N    8
+#define NPU_AW_A 10
+#define NPU_AW_W 11
+#define NPU_AW_O 6
+enum { NPU_CTRL, NPU_CMD, NPU_MADDR, NPU_LADDR, NPU_LEN, NPU_ABASE, NPU_WBASE, NPU_K, NPU_OBASE,
+       NPU_FLAGS, NPU_NT, NPU_BBASE, NPU_CYCLES, NPU_INFO };
+static int      npu = 1;            /* +npu= */
+static uint32_t npu_reg[16];
+static uint32_t npu_status;         /* CTRL as read: done (2), error (4) */
+static int8_t   npu_a[1 << NPU_AW_A][NPU_N], npu_w[1 << NPU_AW_W][NPU_N];
+static int32_t  npu_o[1 << NPU_AW_O][NPU_N];
+static int in_npu(uint32_t addr) { return soc && npu && (uint32_t)(addr - NPU_ADDR) < 64; }
+static void npu_ram_written(uint32_t pa);
+static int in_ram(uint32_t addr);
+static void npu_start(void) {
+    const uint32_t *r = npu_reg;
+    uint32_t cmd = r[NPU_CMD] & 7;
+    npu_status = 2;
+    if (cmd >= 1 && cmd <= 5) {                     /* LOAD_W, LOAD_A, LOAD_O, STORE_A, STORE_O */
+        uint32_t ma = r[NPU_MADDR] & ~3u, la = r[NPU_LADDR];
+        for (uint32_t i = 0; i < r[NPU_LEN]; i++) {
+            uint32_t addr = ma + 4 * i, word;
+            if (!in_ram(addr)) { npu_status = 6; return; }
+            memcpy(&word, ram + (addr - RAM_BASE), 4);
+            uint32_t e = cmd == 3 || cmd == 5 ? la + i : la + 4 * i;
+            uint32_t wi = e / NPU_N, lane = e % NPU_N;
+            if (cmd == 1 || cmd == 2 || cmd == 4) {
+                int8_t *m = cmd == 1 ? npu_w[wi % (1u << NPU_AW_W)] : npu_a[wi % (1u << NPU_AW_A)];
+                lane &= ~3u;
+                if (cmd == 4) {
+                    word = 0;
+                    for (int b = 0; b < 4; b++) word |= (uint32_t)(uint8_t)m[lane + b] << (8 * b);
+                } else
+                    for (int b = 0; b < 4; b++) m[lane + b] = (int8_t)(word >> (8 * b));
+            } else if (cmd == 3)
+                npu_o[wi % (1u << NPU_AW_O)][lane] = (int32_t)word;
+            else
+                word = (uint32_t)npu_o[wi % (1u << NPU_AW_O)][lane];
+            if (cmd >= 4) {
+                memcpy(ram + (addr - RAM_BASE), &word, 4);
+                npu_ram_written(addr);
+            }
+            npu_reg[NPU_CYCLES] += cmd >= 4 ? 5 : 2;
+        }
+        return;
+    }
+    if (cmd == 6) {                                 /* MATMUL */
+        uint32_t k = r[NPU_K], flags = r[NPU_FLAGS] & 0x1f07, shift = (flags >> 8) & 31;
+        for (uint32_t t = 0; t < r[NPU_NT]; t++) {
+            uint32_t acc[NPU_N][NPU_N];             /* sums wrap at 32 bits */
+            const int32_t *bias = npu_o[(r[NPU_BBASE] + t) % (1u << NPU_AW_O)];
+            for (int i = 0; i < NPU_N; i++)
+                for (int j = 0; j < NPU_N; j++) acc[i][j] = flags & 4 ? (uint32_t)bias[j] : 0;
+            for (uint32_t kk = 0; kk < k; kk++) {
+                const int8_t *av = npu_a[(r[NPU_ABASE] + kk) % (1u << NPU_AW_A)];
+                const int8_t *wv = npu_w[(r[NPU_WBASE] + t * k + kk) % (1u << NPU_AW_W)];
+                for (int i = 0; i < NPU_N; i++)
+                    for (int j = 0; j < NPU_N; j++) acc[i][j] += (uint32_t)((int32_t)av[i] * (int32_t)wv[j]);
+            }
+            for (int j = 0; j < NPU_N; j++) {
+                uint32_t dst = r[NPU_OBASE] + t * NPU_N + (uint32_t)j;
+                for (int i = 0; i < NPU_N; i++) {
+                    int64_t v = (int32_t)acc[i][j];
+                    if (flags & 2) { npu_o[dst % (1u << NPU_AW_O)][i] = (int32_t)v; continue; }    /* RAW */
+                    if ((flags & 1) && v < 0) v = 0;                                               /* RELU */
+                    if (shift) v = (v + ((int64_t)1 << (shift - 1))) >> shift;      /* rounding half up */
+                    npu_a[dst % (1u << NPU_AW_A)][i] = (int8_t)(v > 127 ? 127 : v < -128 ? -128 : v);
+                }
+            }
+            npu_reg[NPU_CYCLES] += k + 3 * NPU_N + 3;
+        }
+        return;
+    }
+    npu_status = 6;                                 /* an unknown command */
+}
+
 /* +uart_idle: a line is waiting for silence. One that starts with "^~"
  * does not need a prompt before it. */
 static int uart_can_fire(void) {
@@ -589,7 +677,7 @@ static int soc_special(uint32_t addr) {     /* registers that are not plain word
 }
 static int mapped(uint32_t addr) {
     return in_ram(addr) || dev_word(addr & ~3u) != NULL || soc_special(addr) || in_disk(addr) ||
-           in_fb(addr) || in_vreg(addr) || in_gpu(addr);
+           in_fb(addr) || in_vreg(addr) || in_gpu(addr) || in_npu(addr);
 }
 static int gpu_read(void *ctx, uint32_t addr, uint32_t *data) {
     (void)ctx;
@@ -780,6 +868,13 @@ static void end_reservations(uint32_t pa) {
             harts[h].resv_valid = 0;
 }
 
+/* The neural engine wrote a word of RAM: every hart's reservation of it
+ * ends (in the RTL its write is shown to the cores as another core's). */
+static void npu_ram_written(uint32_t pa) {
+    if (resv_valid && ((resv_pa ^ pa) & ~3u) == 0) resv_valid = 0;
+    end_reservations(pa);
+}
+
 static uint32_t read_byte(uint32_t addr) {          /* addr is physical and mapped */
     if (in_ram(addr)) {
         /* The youngest store to this byte in the hart's own buffer, if any. */
@@ -806,6 +901,13 @@ static uint32_t read_byte(uint32_t addr) {          /* addr is physical and mapp
         case 2: w = gpu_m.pc; break;
         case 3: w = gpu_m.count; break;
         }
+        return (w >> (8 * (addr & 3))) & 0xff;
+    }
+    if (in_npu(addr)) {
+        uint32_t i = (addr - NPU_ADDR) >> 2;
+        uint32_t w = i == NPU_CTRL ? npu_status :
+                     i == NPU_INFO ? (uint32_t)NPU_AW_O << 24 | NPU_AW_W << 16 | NPU_AW_A << 8 | NPU_N :
+                     i > NPU_INFO  ? 0 : npu_reg[i];
         return (w >> (8 * (addr & 3))) & 0xff;
     }
     if (soc_special(addr)) {
@@ -868,6 +970,18 @@ static void write_byte(uint32_t addr, uint32_t v) { /* addr is mapped */
         int sh = 8 * (addr & 3);
         if (off == 0 && (v & 3) == 1) gpu_start();          /* CTRL is its low byte */
         if (off >= 4 && off < 8) gpu_list = (gpu_list & ~(0xffu << sh)) | ((v & 0xff) << sh);
+        return;
+    }
+    if (in_npu(addr)) {
+        uint32_t i = (addr - NPU_ADDR) >> 2;
+        int sh = 8 * (addr & 3);
+        if (i == NPU_CTRL) { if (sh == 0 && (v & 1)) npu_start(); }
+        else if (i == NPU_CYCLES) npu_reg[i] = 0;               /* any write clears it */
+        else if (i < NPU_CYCLES) {
+            npu_reg[i] = (npu_reg[i] & ~(0xffu << sh)) | ((v & 0xff) << sh);
+            if (i == NPU_CMD) npu_reg[i] &= 7;
+            if (i == NPU_FLAGS) npu_reg[i] &= 0x1f07;
+        }
         return;
     }
     if (soc_special(addr)) {
@@ -1011,6 +1125,8 @@ int main(int argc, char **argv) {
     if (videoarg) video = atoi(videoarg) != 0;
     const char *gpuarg = arg_val(argc, argv, "+gpu=");
     if (gpuarg) gpu = atoi(gpuarg) != 0;
+    const char *npuarg = arg_val(argc, argv, "+npu=");
+    if (npuarg) npu = atoi(npuarg) != 0;
     frames_prefix = arg_val(argc, argv, "+frames=");
     const char *gaparg = arg_val(argc, argv, "+uart_gap=");
     if (gaparg) UART_GAP = strtoull(gaparg, NULL, 10);

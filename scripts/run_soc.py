@@ -126,7 +126,11 @@ def run_program(name, sim="verilator", max_cycles=5_000_000, sim_dir=None, march
     if typed.exists():
         # What the testbench types on the UART, see tb/tb_soc.v.
         args.append(f"+uart_in={typed.read_text().strip()}")
-    if sim == "verilator":
+    if sim == "ref":
+        # The reference model's SoC (ref/rv32_ref.c, +soc=1): its limit is
+        # in instructions.
+        cmd = [str(isa.BUILD / "ref/rv32_ref"), "+soc=1", f"+ram={RAM_BYTES}"] + args
+    elif sim == "verilator":
         cmd = [str((sim_dir or isa.BUILD / "sim_soc") / "Vtb_soc")] + args
     else:
         cmd = ["vvp", "-n", str(vvp or isa.BUILD / "sim_soc_iverilog/tb.vvp")] + args
@@ -164,7 +168,8 @@ def run_program(name, sim="verilator", max_cycles=5_000_000, sim_dir=None, march
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("name")
-    ap.add_argument("--sim", default="verilator", choices=["verilator", "iverilog"])
+    ap.add_argument("--sim", default="verilator", choices=["verilator", "iverilog", "ref"],
+                    help="ref: the reference model's SoC instead of the RTL (make ref)")
     ap.add_argument("--max-cycles", type=int, default=5_000_000)
     ap.add_argument("--march", default="rv32im", help="rv32im (default) or rv32imac")
     ap.add_argument("-v", "--verbose", action="store_true")

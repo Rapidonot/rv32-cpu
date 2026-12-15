@@ -15,6 +15,7 @@ file records what was fetched, so a second run does nothing.
 import hashlib
 import sys
 import tarfile
+import time
 import urllib.request
 from pathlib import Path
 
@@ -43,13 +44,31 @@ KEEP_SIGNOFF = [
     "share/pdk/gf180mcuC/libs.tech/netgen/",
     "share/pdk/gf180mcuC/libs.tech/klayout/",
 ]
+# The PDK's pad cells (roadmap X7: an I/O ring), with `--io`: layout
+# abstracts, timing at the core supply's corners, models, layout and the
+# transistor netlist. The 5 V corners match the standard cells'.
+IO = "gf180mcu_fd_io"
+KEEP_IO = [
+    f"share/pdk/gf180mcuC/libs.ref/{IO}/lef/",
+    f"share/pdk/gf180mcuC/libs.ref/{IO}/lib/{IO}__tt_025C_5v00.lib",
+    f"share/pdk/gf180mcuC/libs.ref/{IO}/lib/{IO}__ss_125C_4v50.lib",
+    f"share/pdk/gf180mcuC/libs.ref/{IO}/lib/{IO}__ff_n40C_5v50.lib",
+    f"share/pdk/gf180mcuC/libs.ref/{IO}/verilog/",
+    f"share/pdk/gf180mcuC/libs.ref/{IO}/gds/",
+    f"share/pdk/gf180mcuC/libs.ref/{IO}/cdl/",
+    f"share/pdk/gf180mcuC/libs.ref/{IO}/spice/",
+]
 OUT = ROOT / "build/pdk"
 
 
 def main():
     signoff = "--signoff" in sys.argv[1:]
-    keep = KEEP + KEEP_SIGNOFF if signoff else KEEP
-    stamp = OUT / ("stamp-signoff" if signoff else "stamp")
+    io = "--io" in sys.argv[1:]
+    if io:                          # the pads come with everything else
+        keep, stamp, signoff = KEEP + KEEP_SIGNOFF + KEEP_IO, OUT / "stamp-io", True
+    else:
+        keep = KEEP + KEEP_SIGNOFF if signoff else KEEP
+        stamp = OUT / ("stamp-signoff" if signoff else "stamp")
     if stamp.exists() and stamp.read_text().strip() == SHA256:
         return
     OUT.mkdir(parents=True, exist_ok=True)
@@ -57,12 +76,22 @@ def main():
     if not pkg.exists() or hashlib.sha256(pkg.read_bytes()).hexdigest() != SHA256:
         print(f"chip_pdk: fetching {URL}")
         tmp = pkg.with_suffix(".part")
-        with urllib.request.urlopen(URL, timeout=600) as r, open(tmp, "wb") as f:
-            while True:
-                b = r.read(1 << 20)
-                if not b:
-                    break
-                f.write(b)
+        # The server answers 503 now and then (it failed a gate's piece in
+        # the forty-fifth run and answered a minute later): four tries.
+        for attempt in range(4):
+            try:
+                with urllib.request.urlopen(URL, timeout=600) as r, open(tmp, "wb") as f:
+                    while True:
+                        b = r.read(1 << 20)
+                        if not b:
+                            break
+                        f.write(b)
+                break
+            except OSError as e:
+                if attempt == 3:
+                    raise
+                print(f"chip_pdk: {e}; trying again in {30 << attempt} s")
+                time.sleep(30 << attempt)
         tmp.rename(pkg)
     got = hashlib.sha256(pkg.read_bytes()).hexdigest()
     if got != SHA256:
@@ -87,6 +116,8 @@ def main():
     stamp.write_text(SHA256 + "\n")
     if signoff:
         (OUT / "stamp").write_text(SHA256 + "\n")
+    if io:
+        (OUT / "stamp-signoff").write_text(SHA256 + "\n")
     print(f"chip_pdk: {n} files of {PKG} in {OUT / 'gf180mcuC'}")
 
 

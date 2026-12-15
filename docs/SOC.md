@@ -17,6 +17,7 @@ its second variant adds the framebuffer and an HDMI output.
 | `0x2000_0000` | 4 bytes per pixel | framebuffer, only if `VIDEO` = 1 | `soc/soc_video.v` |
 | `0x2002_0000` | 128 bytes | video registers and palette, only if `VIDEO` = 1 | `soc/soc_video.v` |
 | `0x2004_0000` | 16 bytes | the GPU's registers, only if compiled with `SOC_GPU` (simulation only) | `gpu/rtl/gpu.v` |
+| `0x2005_0000` | 64 bytes | the neural engine's registers, only if compiled with `SOC_NPU` (simulation only) | `npu/npu.v` |
 | `0x3000_0000` | up to 64 MiB | the disk's contents, only if `DISK` = 1: a memory outside the SoC | ports `disk_*` of `soc/rv32_soc.v` |
 | `0x8000_0000` | `RAM_WORDS` x 4 bytes | RAM; the core starts executing here unless there is a boot ROM | `soc/soc_ram.v` |
 
@@ -174,6 +175,40 @@ the same registers and draws a whole list the moment it is started: `CTRL`
 never reads busy or stopped there. `sw/gputest` uses all of this; `make
 gpu-soc-test` (`scripts/gpu_soc_test.py`) runs it on both and compares its
 output and its pictures.
+
+### Neural engine, `0x2005_0000`
+
+Only if the SoC is compiled with the macro `SOC_NPU` defined (roadmap
+X14): the simulation testbench is, the board designs are not, and
+`scripts/soc_gpu_inert.py` checks that nothing of it is outside the macro,
+as for the GPU. `docs/NPU.md` describes the engine, its sixteen registers
+(words 0 to 13 are used) and its commands. In the SoC:
+
+- The registers are written and read as words: a write of any size takes
+  all 32 bits of the bus's data.
+- The engine reads and writes RAM, and only RAM, through the RAM's data
+  port in the cycles in which the processor does not use the bus; if the
+  GPU asks in the same cycle, the GPU goes first. The processor never
+  waits for it. An address that is not RAM is its bus error (`CTRL` bit 2;
+  the command ends there, what it copied before stays copied), and a write
+  there changes nothing.
+- A word the engine writes is shown to the processor (to every core, with
+  `SOC_MP`) the way another core's write is, on the core's `mp_snoop_*`
+  inputs: a reservation on the word ends, and the out-of-order core drops
+  the word from its caches and repeats loads that used it. So what a
+  program reads after `CTRL` says done is what the engine wrote. A program
+  that reads or writes memory the engine is still copying gets one or the
+  other, as with any two writers.
+- The addresses are physical. Under the operating system a program never
+  gives the engine one (`docs/OS.md`, "The neural engine").
+
+In the reference model (`+soc=1`; `+npu=0` leaves it out) the engine is
+part of `ref/rv32_ref.c`, written from `docs/NPU.md`: a command is carried
+out the moment it is started, `CTRL` never reads busy, and `CYCLES` counts
+what the command takes on a bus that grants at once. There a register
+changes in the bytes that are written, which is the same for words.
+`sw/nputest` uses all of this and `make npu-soc-test` runs it and
+`sw/npudemo` on the model and on the RTL on both simulators.
 
 ## Buses and timing
 

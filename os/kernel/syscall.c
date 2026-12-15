@@ -196,6 +196,7 @@ void syscall(struct proc *p) {
         break;
     case SYS_fbmap:   r = fb_map(p); break;
     case SYS_gpu:     r = gpu_draw(p, a0, a1); break;
+    case SYS_npu:     r = npu_run(p, a0, a1); break;
     case SYS_sigign:
         r = (int)p->sigign;
         p->sigign = a0 & SIG_IGNORABLE;

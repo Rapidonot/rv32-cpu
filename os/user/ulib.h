@@ -38,6 +38,7 @@ int  killpg(int pgid, int sig);
 int  consctl(int op, int arg);
 void *fbmap(void);          /* the video device at FB_UVA, or (void *)-1 */
 int  gpu(const void *list, unsigned nwords);    /* the GPU draws a command list: pixels written, or -1 */
+int  npu(const struct npu_cmd *cmds, unsigned n);   /* the neural engine carries out n commands: n, or -1 */
 int  sigign(unsigned mask);
 int  procinfo(int slot, struct procinfo *pi);
 long syscall(long n, long a0, long a1, long a2);

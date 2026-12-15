@@ -1,0 +1,11 @@
+rv32 kernel: 4096 KiB of RAM, <n> pages free
+disk: 2048 blocks, 256 inodes
+$ digits
+read:   3416159928781257842431849620596248004253970939139967912090208171
+labels: 3416159928781257842431849620536240004293970939139967922090203111
+right: 58 of 64
+the engine and the processor agree on all 640 outputs
+$ digits -c | tail -1
+right: 58 of 64
+$ exit
+init exited, status 0: stopping

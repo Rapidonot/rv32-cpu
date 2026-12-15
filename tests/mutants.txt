@@ -1747,6 +1747,90 @@
 -.kill       (mem_flush),
 +.kill       (1'b0),
 
+# -------------------------------------- the neural engine in the SoC (X14)
+# Tried on 'make npu-soc-test' alone (sw/nputest and sw/npudemo on the RTL
+# and on the reference model). The engine by itself: tests/npu_mutants.txt.
+
+== socnpu_grant_over_cpu: the engine takes the RAM port in a cycle the processor uses it
+@soc/rv32_soc.v
+-wire        n_gnt    = n_valid && !n_ready && !d_fire && !g_gnt;
++wire        n_gnt    = n_valid && !n_ready && !g_gnt;
+
+== socnpu_grant_with_gpu: the engine and the GPU are granted the same cycle
+@soc/rv32_soc.v
+-wire        n_gnt    = n_valid && !n_ready && !d_fire && !g_gnt;
++wire        n_gnt    = n_valid && !n_ready && !d_fire;
+
+== socnpu_grant_twice: the engine's request is granted again in the cycle it is answered
+@soc/rv32_soc.v
+-wire        n_gnt    = n_valid && !n_ready && !d_fire && !g_gnt;
++wire        n_gnt    = n_valid && !d_fire && !g_gnt;
+
+== socnpu_error_dropped: the engine is not told that an address is not RAM
+@soc/rv32_soc.v
+-n_err          <= !n_in_ram;
++n_err          <= 1'b0;
+
+== socnpu_writes_wrap: the engine's write to an address outside RAM lands in RAM
+@soc/rv32_soc.v
+-`define SOC_RAM_B_EN2    ((`SOC_RAM_B_EN) || (n_gnt && n_in_ram))
++`define SOC_RAM_B_EN2    ((`SOC_RAM_B_EN) || n_gnt)
+
+== socnpu_cpu_data_written: the engine's writes carry the processor's write data
+@soc/rv32_soc.v
+-`define SOC_RAM_B_WDATA  (n_gnt ? n_wdata : dbus_req_wdata)
++`define SOC_RAM_B_WDATA  dbus_req_wdata
+
+== socnpu_reads_write: the engine's reads of RAM write it too
+@soc/rv32_soc.v
+-`define SOC_RAM_B_WSTRB2 (n_gnt ? {4{n_we}} : `SOC_RAM_B_WSTRB)
++`define SOC_RAM_B_WSTRB2 (n_gnt ? 4'b1111 : `SOC_RAM_B_WSTRB)
+
+== socnpu_writes_lost: the engine's writes do not reach RAM
+@soc/rv32_soc.v
+-`define SOC_RAM_B_WSTRB2 (n_gnt ? {4{n_we}} : `SOC_RAM_B_WSTRB)
++`define SOC_RAM_B_WSTRB2 (n_gnt ? 4'b0000 : `SOC_RAM_B_WSTRB)
+
+== socnpu_cpu_address: the engine's accesses go to the processor's address
+@soc/rv32_soc.v
+-`define SOC_RAM_B_ADDR2  (n_gnt ? n_word[RAM_AW-1:0] : `SOC_RAM_B_ADDR)
++`define SOC_RAM_B_ADDR2  `SOC_RAM_B_ADDR
+
+== socnpu_write_not_shown: the processor is not shown the engine's writes (one core)
+@soc/rv32_soc.v
+-.mp_snoop_valid (n_wr),
++.mp_snoop_valid (1'b0),
+
+== socnpu_reads_shown_too: the engine's reads are shown to the processor as writes
+@soc/rv32_soc.v
+-assign      n_wr     = n_gnt && n_we && n_in_ram;
++assign      n_wr     = n_gnt && n_in_ram;
+
+== socnpu_shown_wrong_word: the processor is shown the engine's write at the next word
+@soc/rv32_soc.v
+-.mp_snoop_word  (n_addr[31:2])
++.mp_snoop_word  (n_addr[31:2] + 30'd1)
+
+== socnpu_regs_shifted: the engine's registers answer with their neighbour's value
+@soc/rv32_soc.v
+-.reg_addr  (dbus_req_addr[5:2]),
++.reg_addr  (dbus_req_addr[5:2] ^ 4'd1),
+
+== socnpu_regs_elsewhere: the engine's registers are at 0x2005_0040
+@soc/rv32_soc.v
+-wire        d_npu    = dbus_req_addr[31:6] == 26'h080_1400;
++wire        d_npu    = dbus_req_addr[31:6] == 26'h080_1401;
+
+== socnpu_reads_start: a read of the engine's registers counts as a write
+@soc/rv32_soc.v
+-.reg_we    (dbus_req_wstrb != 4'b0000),
++.reg_we    (1'b1),
+
+== socnpu_error_unanswered: the engine's request outside RAM is never answered
+@soc/rv32_soc.v
+-n_ready        <= n_gnt;
++n_ready        <= n_gnt && n_in_ram;
+
 # ------------------------------------------------ the GPU in the SoC (G1)
 # Tried on 'make gpu-soc-test' alone (sw/gputest on the RTL against the
 # reference model). The GPU by itself: tests/gpu_mutants.txt.

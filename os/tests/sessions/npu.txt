@@ -1,0 +1,4 @@
+## The neural engine from a program (roadmap X14): os/bin/digits.c.
+digits
+digits -c | tail -1
+exit

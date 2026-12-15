@@ -3,7 +3,20 @@
 Written by the backup builder (Opus track) for changes it may not make
 itself (CLAUDE.md, "Two tracks"). Remove an item when it is dealt with.
 
-Nothing is open. The three items of 2026-12-09 and 2026-12-10 were dealt
+## Open
+
+Nothing.
+
+## Done
+
+Item 4 (the neural engine on the SoC, in the model and in the OS; roadmap
+X14) was dealt with in the main builder's forty-sixth and forty-seventh
+runs (2026-12-14): `SOC_NPU` in `soc/rv32_soc.v`, the model's device, the
+system call `npu`, `os/bin/digits`; `docs/NPU.md`, "In the SoC, the model
+and the operating system". `scripts/run_soc.py npudemo --march rv32imac`
+passes on the simulation SoC (`make npu-soc-test`).
+
+The three items of 2026-12-09 and 2026-12-10 were dealt
 with in the main builder's twenty-first run (2026-12-11); its entry in
 `PROGRESS.md` has the evidence. In short, for the backup builder:
 

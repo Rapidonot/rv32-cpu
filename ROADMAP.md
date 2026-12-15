@@ -544,6 +544,21 @@ touched the OS).
 
 ## From here on: two tracks, never at the same time
 
+*Owner, 2026-12-14: the two builders now work at the same time.* The main
+builder keeps `claude/dev` and its RUNLOCK as before. The backup builder
+works on its own branch `claude/wip-opus`, with its own lock file
+`OPUSLOCK` there, never takes or touches `RUNLOCK`, and changes only its own
+territory (its Opus-track items: `npu/`, its chip, Linux, web, compiler and
+docs files; never `rtl/`, `rtl_ooo/`, `rtl_mp/`, `gpu/`, `soc/`, `fpga/`, the
+OS kernel or the reference model's behaviour). When one of its items is done
+and its branch passes the whole gate, it merges that branch into
+`claude/dev` (a merge commit, never a force-push) and says so in a short
+`PROGRESS.md` entry headed "backup builder (Opus), merge". The main builder:
+leave `claude/wip-opus` alone; treat such a merge like any change to
+`claude/dev` (the gate on arrival applies); answer its `REQUESTS.md` items as
+before. Where the text below says "never at the same time", this note
+overrides it.
+
 The owner changed the plan on 2026-12-08. The board is no longer the goal;
 the question is how far a from-scratch design can go towards what modern
 cores do, measured per clock cycle in simulation. The remaining work is in
@@ -814,6 +829,73 @@ core's.
   and Lua tests on several processors; the out-of-order core in a
   system of several (X9).
 
+#### The gate made shorter (owner, 2026-12-14) - do this first, before X9's merge
+
+The whole of `make check` now takes over two hours and no longer fits in a
+run with work beside it. Split it, measuring rather than guessing:
+
+1. Time every target of `make check` on the run's machine (four processors,
+   nothing beside it) and write the table in `docs/GATE.md`.
+2. `make check` becomes the quick gate: **at most 45 minutes** of wall-clock
+   time with `scripts/gate.sh`'s pieces side by side. It keeps every kind of
+   check (official tests, directed, formal, a share of the random programs,
+   the OS and the out-of-order core's smoke runs, 2 cores of each kind,
+   the browser test) in a shorter form where the full one is long: fewer
+   random seeds, shorter sessions, 2 cores instead of 4.
+3. Everything else goes in `make check-long` (Linux boots, 4 out-of-order
+   cores, the long random sweeps, the full OS sessions on every core, the
+   ablation): nothing is dropped, only moved. It runs on `claude/dev` at least
+   once a day (about every eighth run, in a run of its own if needed) and
+   before any milestone's box is ticked; its result and commit go in
+   `PROGRESS.md`. A red `make check-long` is fixed first, like a red gate.
+4. Merging needs `make check` green on the merge's tree, and `make
+   check-long` green on that tree or on a `claude/dev` commit of the last day
+   whose difference does not touch what the failing part would test (say
+   which).
+5. The rule of CLAUDE.md, "`claude/dev` must always pass `make check`", is
+   kept for the quick gate; the injected bugs must still be caught by
+   `make check` or `make check-long` (say which, per class).
+
+*Forty-fifth run (2026-12-14): 1 done, 2 and 3 written, not merged.* Every
+target of the long gate timed with nothing beside it (all passed, `bb6dcf2`;
+`docs/GATE.md` on `claude/wip-gate-split`). `make check` (19 `q-*`
+targets, four pieces) and `make check-long` (the old list) are on that
+branch; the quick gate's first run: three pieces passed in 28, 30 and 32
+minutes, the fourth was in its last command at 35. Left: trim `q-os` and `q-ooo-smode`, a
+whole passing run inside 45 minutes, an injected bug it catches, the merge.
+
+*Forty-sixth run (2026-12-14): done and merged* (`afeec40`). The quick
+gate passed whole in 22 min 46 s with nothing beside it and stopped on
+two injected bugs (one of each core); `make check-long` passed the same
+day on `claude/dev` (`69c2c1f`, 2 h 01 min). The times of that run are in
+`PROGRESS.md`, not yet in `docs/GATE.md`.
+
+#### Less time lost (owner, 2026-12-14) - for both builders, from now on
+
+1. **Nothing heavy beside the gate.** While `make check` (or `make
+   check-long`) runs, run nothing beside it that loads the machine: no mutant
+   runner, no long simulations, no builds of your own; only reading its logs
+   and light editing. Watch the disk (`df -h`) before anything that writes a
+   lot. A rerun caused by your own load is a fault to avoid, not routine.
+2. **Shorter records.** A run's `PROGRESS.md` entry is at most about 40
+   lines: what was done, measured (the key figures), left, blocked, next.
+   Details belong in the `docs/` file of the item. The README stays a
+   summary: one or two sentences and a link for each row, the full figures
+   in `docs/`; bring the README down to about a third of its present size
+   (103 KB) in one go, moving text to `docs/`, not deleting facts.
+3. **Experiments measured at two memories.** A change that is being tried
+   is measured with the ideal memory and with main memory at 30 cycles
+   behind the caches only. The full table over the five memories (the
+   ruling of 2026-12-09) is measured once, for a change that is kept and
+   merged, and every figure in the README still comes with it.
+4. **The out-of-order core's untried injected bugs go to the second
+   builder.** The main builder no longer runs the mutant runner over old
+   lists; for its new work it tries the new injected bugs by hand (or the
+   runner on those alone) as now. The second builder (Opus) spends up to an
+   hour of each of its runs on the remaining lists, on its own machine,
+   recording the results in `docs/OPUS-LOG.md` and any survivor in
+   `REQUESTS.md` for the main builder.
+
 #### Fable track, next list (owner, 2026-12-14)
 
 After X5, in this order. The owner's idea: the out-of-order core made
@@ -860,6 +942,22 @@ few runs, its time stated.
   each. With a data cache of 64 KiB: 1.88 and 2.38** (`PROGRESS.md`,
   forty-third run; `docs/OOO.md` on the branch, "Where the bus's cycles
   go").
+  *Forty-fourth run (2026-12-14): merged* (`5b7a266`, the whole gate on
+  the branch, five pieces; `make ooo-mp` is in `make check`). Box open:
+  the README's table, the second level per core against shared, a bound
+  on the speed-up in a check.
+  *Forty-seventh run (2026-12-15):* the table's last row measured (30
+  cycles behind a second level per core: 1.97 and 3.89 in registers,
+  1.68 and 2.09 in memory) and the whole table put in the README. Box
+  open: the second level shared, the bound in a check.
+  *Forty-eighth run (2026-12-15), on `claude/wip-ooo-l2s`, not merged,
+  not gated:* a second level the cores share (`OOO_L2S`), with its own
+  checks (`make ooo-l2s`, passing) and 24 injected bugs (all caught, by
+  hand). Measured, memory at 30 cycles: on two cores the same as one
+  for each core; on four the work in memory takes 47 ticks shared (43
+  with a cache four times as large) against 33 with one each, so one
+  for each core (`docs/OOO.md` on the branch, "A second level the
+  cores share"). Box open: the merge, the bound in a check.
 - [ ] **X10 - Linux on several cores.** L1's Linux with SMP: OpenSBI
   starting every hart, the timer and the inter-processor interrupts it
   needs, `nproc` saying 4. On the model, on 4 pipelines (in the gate if it
@@ -867,6 +965,10 @@ few runs, its time stated.
   workload whose speed-up is measured.
   *Done when:* it boots and its session passes on all three, figures in
   the README.
+  *Begun 2026-12-14 (forty-fourth run), on `claude/wip-linux-smp`, not
+  gated:* the build for four harts; on the model Linux brings up 4 CPUs
+  and `nproc` says 4; the workload has not run right yet; nothing on
+  the RTL.
 - [ ] **X11 - Performance and efficiency cores.** One SoC with 2
   out-of-order cores and 2 or 4 pipelines, coherent, as Apple's P- and
   E-cores: the OS (and Linux, as far as it goes) knows which is which, and
@@ -885,10 +987,27 @@ few runs, its time stated.
 - [ ] **X13 - Floating point.** F (and D if it pays), on both cores and
   the model, riscv-tests rv32uf (and rv32ud), Linux with the FPU in
   use, a floating-point benchmark.
-- [ ] **X14 - The neural engine joined.** When the backup builder's N1
+- [x] **X14 - The neural engine joined.** When the backup builder's N1
   leaves its request in `REQUESTS.md`, before the next of these: the
   engine on the SoC's bus, the reference model's device, an OS driver
   and a program that uses it, checked as N1's demo is.
+  *Begun 2026-12-14 (forty-sixth run), on `claude/wip-npu-soc`, not
+  merged:* all four parts written (`SOC_NPU`, the model's device, the
+  system call `npu`, `os/bin/digits`), with `sw/nputest` and 32 injected
+  bugs listed. Passes on the model and on the pipeline's RTL on both
+  simulators (`make npu-soc-test`, the kernel's tests, the session), on
+  the out-of-order core in Verilator so far. Left: the rest on that
+  core, the injected bugs, `make january`, the gates.
+  *Forty-seventh run (2026-12-14): merged* (`bb43dea`, quick gate
+  passed). The injected bugs run: 16 of 16 in the SoC on each core (12
+  before `sw/nputest` was made to see four more), 15 of 15 in the driver
+  (13 of 16 before; one taken off the list as not visible with this
+  engine). The kit rebuilt, unchanged. `q-npu-soc` in `make check` for
+  both cores, `npu-soc-test` in `make check-long`. **Box open until
+  `make check-long` passes with it.**
+  *Forty-eighth run (2026-12-15): `make check-long` passed with it*
+  (`scripts/gate.sh --long` on `401c8d8`, five pieces, 2 h 17 min 49 s,
+  nothing beside it). Done.
 
 Owner's ruling on memory latency (2026-12-09): every benchmark figure of
 the out-of-order core is reported as a table over the ideal memory and
@@ -1021,7 +1140,7 @@ rules hold: the backup builder lays out, tests and builds around the design
 but does not change `rtl/`, `rtl_ooo/`, `gpu/`, `soc/` or the OS kernel;
 what it needs changed there goes in `REQUESTS.md`.
 
-- [ ] **N1 - A neural engine.** *(Owner, 2026-12-13: this comes first,
+- [x] **N1 - A neural engine.** *(Owner, 2026-12-13: this comes first,
   before what is left of X6 and the items below it.)* An accelerator for
   small neural networks, in a directory of its own, `npu/`: a grid of
   multiply-accumulate units (a systolic array; int8 inputs, 32-bit sums;
@@ -1047,8 +1166,17 @@ what it needs changed there goes in `REQUESTS.md`.
   target in the gate, the demo runs on the RTL with its speed-up and
   accuracy in the README, and `docs/NPU.md` says what it is, with a
   diagram. Its region on a chip is for later (with X7 or X8).
+  *Done 2026-12-14 (backup run, Opus, twelfth; on `claude/wip-opus`,
+  reaching `claude/dev` with its merge):* `npu/npu.v` (8 x 8, int8,
+  A/W/O memories of 8, 16 and 2 KiB, DMA, registers at `0x2005_0000`),
+  `make npu-test` in `make check` (41 cases on both simulators against a
+  Python reference and numpy; 34 of 34 injected bugs caught), the demo on
+  `npu/npu_soc.v`: 64 digits, outputs equal, **46.5 times** the
+  processor's speed; the int8 network 94.95% right on held-out drawings,
+  91.10% in unseen fonts; `docs/NPU.md`. The SoC, model and OS: request 4
+  in `REQUESTS.md` (X14).
 
-- [ ] **X6 - A chip with the CPU and the GPU.** Lay out a larger SoC on
+- [x] **X6 - A chip with the CPU and the GPU.** Lay out a larger SoC on
   GF180 with the pipeline core and the GPU side by side (the GPU as the
   simulation SoC connects it), each placed in a region of its own so that
   the die shot can be labelled honestly. Same standard as X3: the netlist
@@ -1090,6 +1218,19 @@ what it needs changed there goes in `REQUESTS.md`.
   figures from that session. Transistors: 2,957,709 MOS and 2,338 diodes
   as drawn (`make chip-transistors`). LVS: still not established (the comparison stopped after 48 minutes to
   end the run; it needs a run of its own).
+  *Thirteenth backup run (2026-12-14):* laid out again on a new machine
+  (router clean); **every corner met at 13.89 MHz** (72 ns: slow +1.17 ns);
+  the routed netlist draws the model's picture. Netgen added as a second
+  LVS comparer, tested in `make chip-layout-selftest`. LVS still not
+  established: the slow step is KLayout's `purge_nets()` in the netlists'
+  preparation, not the comparison (docs/CHIP.md).
+  *Fourteenth backup run (2026-12-14):* the preparation moved into Python
+  (`scripts/lvs_prepare.py`, with tests of its own); laid out again,
+  **LVS matches** (Netgen, 1,056 s). Left: DRC on this layout, then the
+  gate and the merge.
+  *Fifteenth backup run (2026-12-15):* laid out again (the same timing to
+  the picosecond); **DRC: 0 violations** (53 rule tables, without the
+  connectivity rules, as X3). The routed netlist on this build passes `sw/tiny` (327,270 cycles) and `sw/chip2gpu` (the model's picture, 3,611,652 cycles). LVS matched on the fourteenth run's build, whose timing was identical to the picosecond. **Done** on `claude/wip-opus`; not yet merged (the gate on the branch is next).
 - [ ] **X7 - A chip ready to be made.** Take the X6 chip (or X3's, if X6
   could not be finished) to what an open shuttle for GF180 would accept:
   an I/O ring with the PDK's pad cells, the antenna, fan-out and load
