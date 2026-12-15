@@ -708,8 +708,10 @@ antenna violations`), with a margin of 20% and of 75% alike.
   out once without diodes had 0. The M2.3 (minimum Metal2 area) shapes
   are bare via landings, 0.28 x 0.38 um, most of them at the core's
   north-east corner (x 1,366 to 1,377 um, y 1,364 to 1,380 um), not at
-  the diodes; the router reports none of them. Not understood yet; the
-  next thing to look at (docs/OPUS-LOG.md).
+  the diodes; the router reports none of them. That corner holds a clump
+  of the tie cells that give the pads' control pins their constants (one
+  tie cell for each such pin), so the likely culprit is their pins'
+  access there; not settled yet (docs/OPUS-LOG.md).
 - What did not work on the way: re-routing in a fresh OpenROAD session
   that reads the routed design back (this OpenROAD's detailed router
   fails when run twice in one session, `vector::_M_range_check`): it

@@ -39,7 +39,9 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   PDK's antenna deck 0**; **but its DRC: 197 violations** (228 without
   the pad buffers), M2.3 minimum-area via landings mostly at the core's
   north-east corner, not at the diodes; the block laid out once without
-  diode rounds had 0. Not understood; not usable until it is.
+  diode rounds had 0. The corner holds a clump of the tie cells for the
+  pads' control pins (one per pin): the likely place to look. Not
+  usable until settled.
 - **X7, LVS with pads: not working yet.** `chip_lvs.py --io`: each kind
   of pad flattened inside itself and its labels removed, so the deck
   extracts the padded layout (KLayout refused the pads' rail sub-cells:
