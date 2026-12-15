@@ -102,12 +102,22 @@ def wrapper(ports, top):
         lines.append(f"    wire {rng}c_{name};")
         conn.append(f".{name}(c_{name})")
     lines.append(f"    {top} u_core ({', '.join(conn)});")
+    # A buffer between each pad and the core (padbuf_*), placed at the
+    # core's edge in front of its pad (padring.tcl, after global placement):
+    # the long wire into the core is then a net between standard cells,
+    # which the global router's antenna repair treats; it left the nets on
+    # the pads' own pins alone (8 of them over the Metal2 ratio on the
+    # self-test block before this).
     for inst, ref, d in bits(ports):
         core = "c_" + ref
+        pw = "p_" + inst
+        lines.append(f"    wire {pw};")
         if d == "input":
-            lines.append(f"    {IO}__in_c {inst} (.PAD({ref}), .Y({core}), .PU(1'b0), .PD(1'b0));")
+            lines.append(f"    {IO}__in_c {inst} (.PAD({ref}), .Y({pw}), .PU(1'b0), .PD(1'b0));")
+            lines.append(f"    {LIB}__buf_2 padbuf_{inst[4:]} (.I({pw}), .Z({core}));")
         else:
-            lines.append(f"    {IO}__bi_t {inst} (.PAD({ref}), .A({core}), .OE(1'b1), .IE(1'b0),"
+            lines.append(f"    {LIB}__buf_2 padbuf_{inst[4:]} (.I({core}), .Z({pw}));")
+            lines.append(f"    {IO}__bi_t {inst} (.PAD({ref}), .A({pw}), .OE(1'b1), .IE(1'b0),"
                          f" .CS(1'b0), .SL(1'b0), .PU(1'b0), .PD(1'b0), .PDRV0(1'b1), .PDRV1(1'b0), .Y());")
     # The supply pads have no signal pins: padring.tcl creates them.
     lines += ["endmodule", "`default_nettype wire", ""]
@@ -146,6 +156,26 @@ def ring(ports, die):
             "connect_by_abutment",
             "place_io_terminals */PAD",
             "remove_io_rows",
+            "",
+            "# Called by asic/layout.tcl after global placement: each pad's buffer",
+            "# moved to the core's edge in front of the pad (the detailed placement",
+            "# that follows makes it legal).",
+            "proc place_pad_buffers {} {",
+            "    set block [ord::get_db_block]",
+            "    set core [$block getCoreArea]",
+            "    set m [expr {10 * [$block getDbUnitsPerMicron]}]",
+            "    foreach {buf pad} {" + " ".join(f"padbuf_{i[4:]} {i}" for i in sig) + "} {",
+            "        set b [$block findInst $buf]",
+            "        set p [[$block findInst $pad] getBBox]",
+            "        set px [expr {([$p xMin] + [$p xMax]) / 2}]",
+            "        set py [expr {([$p yMin] + [$p yMax]) / 2}]",
+            "        # The side the pad is on: the nearest edge of the core.",
+            "        set x [expr {max([$core xMin] + $m, min([$core xMax] - $m, $px))}]",
+            "        set y [expr {max([$core yMin] + $m, min([$core yMax] - $m, $py))}]",
+            "        $b setLocation $x $y",
+            "        $b setPlacementStatus PLACED",
+            "    }",
+            "}",
             ""]
     return "\n".join(tcl)
 
