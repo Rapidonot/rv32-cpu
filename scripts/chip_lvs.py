@@ -318,7 +318,12 @@ print(f"flatten_pads: {n} kinds of pad flattened inside themselves, the pads' la
     deck_says = "match" if "Congratulations! Netlists match" in text else "do not match"
     print(f"chip_lvs: the deck extracted {extracted.name}; its own comparison: netlists {deck_says} "
           f"(expected not to: the wells, see asic/lvs_compare.py)")
-    if not wells_ok:
+    # The substrate's tie to VSS, which the deck does not join (its own
+    # net, --sub): traced on the GDS by scripts/chip_subtie.py.
+    r = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "chip_subtie.py"),
+                        "--gds", str(a.gds), "--top", top], capture_output=True, text=True)
+    print(r.stdout, end="")
+    if not wells_ok or r.returncode != 0:
         print("LVS: netlists do not match (wells or substrate not tied)")
         sys.exit(1)
     if a.comparer == "netgen":

@@ -113,6 +113,10 @@ write_verilog -noattr -noexpr {out}/selftest_synth.v
         "-rd", f"def_in={out / 'chip.def'}", "-rd", f"gds_out={out / 'chip.gds'}", "-rd", "png=",
         "-rd", f"io_lef={pads / 'io_lef'}"])
     if a.check:
+        # With --diodes the antenna rounds must leave no violation
+        # (roadmap X7: the antenna warnings fixed).
+        if a.diodes and (not ant or ant[-1] != "0"):
+            sys.exit(f"chip_padproto: FAILED: {ant[-1] if ant else '?'} nets over the antenna ratios after the rounds")
         check(out, pads, viol[-1], a.threads)
         return
     if a.no_drc:
@@ -186,6 +190,16 @@ ly.write(dst); print(n)
           f"{'netlists match' if ok else 'netlists do not match'}")
     if ok or not w or w[0][1] == "0":
         sys.exit("chip_padproto: FAILED: LVS did not see the wells untied")
+    # The third fault: the contacts on every substrate tap removed; the
+    # substrate check (scripts/chip_subtie.py, which LVS above ran on the
+    # good layout and passed) must then find no tap on VSS.
+    r = subprocess.run([sys.executable, str(ROOT / "scripts/chip_subtie.py"), "--gds", str(out / "chip.gds"),
+                        "--top", "chip_pads", "--fault", "cut"], capture_output=True, text=True)
+    print("chip_padproto: the substrate taps' contacts cut: "
+          + ("substrate check passed" if r.returncode == 0 else "substrate check failed"))
+    if r.returncode == 0:
+        print(r.stdout)
+        sys.exit("chip_padproto: FAILED: the substrate check did not see the taps cut off")
     print("chip_padproto: check passed")
 
 
