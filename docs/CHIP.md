@@ -710,6 +710,14 @@ antenna violations`), with a margin of 20% and of 75% alike.
   (keeping the other wires) was tried and fails: the detailed router,
   reading back the kept wires, refuses the ones that end on a pad's pin
   (`DRT-1010 Unsupported non-orthogonal wire`).
+  **But the resumed sessions' routing is not clean**: KLayout's DRC of
+  that block finds **189 violations** (M2.3 minimum area 181: bare Metal2
+  landings of 0.28 x 0.38 um on vias; M2.1 and M2.2a 4 each, where wires
+  meet the north pads' pins), with fill and without; the same block routed
+  in one session had none. The router itself reported 0. So the diodes as
+  done here are not yet usable. Next to try: no resumed session at all,
+  the whole flow run again from the netlist with the diodes of the
+  previous round's report put in right after placement.
 
 **Metal fill** ([`asic/fill.py`](../asic/fill.py), KLayout): squares of
 3 um on a 4.5 um grid on each metal's dummy datatype (34/4, 36/4, 42/4,

@@ -32,7 +32,12 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   since its post-route repair fails here, GRT-0221, and its detailed
   router cannot run twice in a session), and the PDK's antenna deck on
   that GDS with fill: **0**. Routing only the diodes' nets fails
-  (DRT-1010); every round routes the whole design again.
+  (DRT-1010); every round routes the whole design again. **But that
+  re-routed block has 189 DRC violations** (M2.3 181, M2.1 4, M2.2a 4;
+  with fill and without), where the block routed in one session had 0:
+  the diode rounds are not usable as they are (CHIP.md says what to try).
+  A deliberately bad fill (0.15 um from the wiring) gives 129,653
+  violations against 20 without fill: the DRC sees bad fill.
 - **X7, LVS with pads: not working yet.** `chip_lvs.py --io`: each kind
   of pad flattened inside itself and its labels removed, so the deck
   extracts the padded layout (KLayout refused the pads' rail sub-cells:
