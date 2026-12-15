@@ -124,6 +124,136 @@ def wrapper(ports, top):
     return "\n".join(lines)
 
 
+# Called by asic/layout.tcl right after pdngen. The supply pads' only pins
+# towards the core are six Metal2 fingers at their core-side edge (their
+# LEF: DVDD of the dvdd pad, DVSS of the dvss pad, at x 1.36-10.86,
+# 13.76-24.01, 25.61-35.86, 39.14-49.39, 50.99-61.24, 64.14-73.64 um,
+# symmetric about the pad's middle), and the core's ring is on Metal4 and
+# Metal5, so `add_pdn_ring -connect_to_pads` joined nothing: LVS with the
+# pads (seventeenth backup run) found the core's VDD and VSS apart from
+# the pads' supply. Each finger gets a Metal2 strap of its own width from
+# the pad's edge across the gap to its net's ring, and there a stack of
+# single-cut vias (1 um pitch) up to the ring's layer. A finger whose
+# stack would touch another net's special wiring is left out.
+SUPPLY_TCL = r"""proc connect_supply_pads {} {
+    set block [ord::get_db_block]
+    set tech [ord::get_db_tech]
+    set u [$block getDbUnitsPerMicron]
+    set die [$block getDieArea]
+    set cx [expr {([$die xMin] + [$die xMax]) / 2}]
+    set cy [expr {([$die yMin] + [$die yMax]) / 2}]
+    set fingers {1.36 10.86 13.76 24.01 25.61 35.86 39.14 49.39 50.99 61.24 64.14 73.64}
+    set lay(2) [$tech findLayer Metal2]
+    set lay(3) [$tech findLayer Metal3]
+    set lay(4) [$tech findLayer Metal4]
+    set lay(5) [$tech findLayer Metal5]
+    set via(2) [$tech findVia Via2_HH]
+    set via(3) [$tech findVia Via3_HH]
+    set via(4) [$tech findVia Via4_HH]
+    # Special wiring of every net on Metal2 to Metal4, to keep clear of.
+    set others {}
+    foreach n [$block getNets] {
+        foreach sw [$n getSWires] {
+            foreach b [$sw getWires] {
+                if {[$b isVia]} continue
+                set l [[$b getTechLayer] getName]
+                if {$l in {Metal2 Metal3 Metal4}} {
+                    lappend others [list [$n getName] $l [$b xMin] [$b yMin] [$b xMax] [$b yMax]]
+                }
+            }
+        }
+    }
+    set made 0
+    set skipped 0
+    foreach {master netname} {gf180mcu_fd_io__dvdd VDD gf180mcu_fd_io__dvss VSS} {
+        set net [$block findNet $netname]
+        set rings {}
+        foreach sw [$net getSWires] {
+            foreach b [$sw getWires] {
+                if {[$b isVia]} continue
+                if {min([$b getDX], [$b getDY]) >= 9 * $u} { lappend rings $b }
+            }
+        }
+        set swire [odb::dbSWire_create $net ROUTED]
+        foreach inst [$block getInsts] {
+            if {[[$inst getMaster] getName] ne $master} continue
+            set p [$inst getBBox]
+            if {[$p getDX] < [$p getDY]} {
+                # south or north: the strap runs in y
+                set vert 1
+                set along [$p xMin]
+                if {[$p yMax] < $cy} { set edge [$p yMax]; set dir 1 } else { set edge [$p yMin]; set dir -1 }
+            } else {
+                set vert 0
+                set along [$p yMin]
+                if {[$p xMax] < $cx} { set edge [$p xMax]; set dir 1 } else { set edge [$p xMin]; set dir -1 }
+            }
+            foreach {f0 f1} $fingers {
+                set a0 [expr {$along + round($f0 * $u)}]
+                set a1 [expr {$along + round($f1 * $u)}]
+                # The nearest ring box of this net in front of the finger.
+                set best ""
+                foreach b $rings {
+                    if {$vert} {
+                        if {[$b getDX] <= [$b getDY] || [$b xMin] > $a0 || [$b xMax] < $a1} continue
+                        set d [expr {$dir > 0 ? [$b yMin] - $edge : $edge - [$b yMax]}]
+                    } else {
+                        if {[$b getDY] <= [$b getDX] || [$b yMin] > $a0 || [$b yMax] < $a1} continue
+                        set d [expr {$dir > 0 ? [$b xMin] - $edge : $edge - [$b xMax]}]
+                    }
+                    if {$d < 0} continue
+                    if {$best eq "" || $d < $bestd} { set best $b; set bestd $d }
+                }
+                if {$best eq ""} { incr skipped; continue }
+                set rl [string index [[$best getTechLayer] getName] end]
+                # strap: from 1 um inside the finger to the ring's far side
+                if {$vert} {
+                    set r0 [expr {$dir > 0 ? $edge - $u : [$best yMin]}]
+                    set r1 [expr {$dir > 0 ? [$best yMax] : $edge + $u}]
+                    set strap [list $a0 $r0 $a1 $r1]
+                    set over [list $a0 [$best yMin] $a1 [$best yMax]]
+                } else {
+                    set r0 [expr {$dir > 0 ? $edge - $u : [$best xMin]}]
+                    set r1 [expr {$dir > 0 ? [$best xMax] : $edge + $u}]
+                    set strap [list $r0 $a0 $r1 $a1]
+                    set over [list [$best xMin] $a0 [$best xMax] $a1]
+                }
+                # keep clear (1 um) of other nets' special wiring
+                set clash 0
+                foreach o $others {
+                    lassign $o on ol ox0 oy0 ox1 oy1
+                    if {$on eq $netname} continue
+                    set boxes [list Metal2 $strap Metal3 $over]
+                    if {$rl == 5} { lappend boxes Metal4 $over }
+                    foreach {bl bb} $boxes {
+                        lassign $bb x0 y0 x1 y1
+                        if {$bl eq $ol && $x0 < $ox1 + $u && $x1 > $ox0 - $u && $y0 < $oy1 + $u && $y1 > $oy0 - $u} { set clash 1 }
+                    }
+                }
+                if {$clash} { incr skipped; continue }
+                lassign $strap x0 y0 x1 y1
+                odb::dbSBox_create $swire $lay(2) $x0 $y0 $x1 $y1 STRIPE
+                lassign $over x0 y0 x1 y1
+                for {set l 3} {$l < $rl} {incr l} {
+                    odb::dbSBox_create $swire $lay($l) $x0 $y0 $x1 $y1 STRIPE
+                }
+                for {set l 2} {$l < $rl} {incr l} {
+                    for {set x [expr {$x0 + $u / 2}]} {$x <= $x1 - $u / 2} {incr x $u} {
+                        for {set y [expr {$y0 + $u / 2}]} {$y <= $y1 - $u / 2} {incr y $u} {
+                            odb::dbSBox_create $swire $via($l) $x $y STRIPE
+                        }
+                    }
+                }
+                incr made
+            }
+        }
+    }
+    puts "chip-layout: supply pads joined to the core's ring: $made straps, $skipped fingers left out"
+    if {$made == 0} { error "connect_supply_pads: no strap made" }
+}
+"""
+
+
 def ring(ports, die):
     """padring.tcl: the I/O rows, the pads placed evenly, corners, fill."""
     sig = [inst for inst, _, _ in bits(ports)]
@@ -176,7 +306,8 @@ def ring(ports, die):
             "        $b setPlacementStatus PLACED",
             "    }",
             "}",
-            ""]
+            "",
+            SUPPLY_TCL]
     return "\n".join(tcl)
 
 

@@ -30,7 +30,7 @@ same steps on the SPICE text take seconds:
 Names are written in capitals (as KLayout's writer does); two names in one
 circuit that differ only in case are refused rather than silently joined.
 
-    lvs_prepare.py LAYOUT.cir SCHEMATIC.spice TOP OUTDIR
+    lvs_prepare.py LAYOUT.cir SCHEMATIC.spice TOP OUTDIR [--pad-esd-unextracted]
 writes OUTDIR/layout.spice and OUTDIR/schematic.spice.
 """
 import re
@@ -70,6 +70,12 @@ def read(path, circuits=None, seen=None):
             lines.append(raw)
     cur = None
     for line in lines:
+        # The pad cells' CDL (roadmap X7) writes a resistor's or capacitor's
+        # model, width and length behind CDL's comment sign: $[model], $W=,
+        # $L=; its $SUB= (the resistor's body) is not compared.
+        line = re.sub(r"\s\$\[([^\]]+)\]", r" MODEL=\1", line)
+        line = re.sub(r"\s\$([WL])=", r" \1=", line)
+        line = re.sub(r"\s\$SUB=\S+", "", line)
         line = re.sub(r"\s\$.*$", "", line).strip()       # CDL's inline comments
         if not line or line.startswith("*"):
             continue
@@ -93,10 +99,14 @@ def read(path, circuits=None, seen=None):
             kind = key[0]
             pos = [t for t in w[1:] if "=" not in t]
             params = {}
+            pmodel = None
             for t in w[1:]:
                 if "=" in t:
                     k, v = t.split("=", 1)
-                    params[k.upper()] = value(v)
+                    if k.upper() == "MODEL":
+                        pmodel = v
+                    else:
+                        params[k.upper()] = value(v)
             if kind == "M":
                 nets, model = pos[:4], pos[4]
                 if len(pos) != 5:
@@ -105,12 +115,40 @@ def read(path, circuits=None, seen=None):
                 nets, model = pos[:2], pos[2]
                 for k, v in zip(("A", "P"), pos[3:]):      # CDL's positional area, perimeter
                     params[k] = value(v)
+                for k, n in (("AREA", "A"), ("PJ", "P")):      # the pad cells' CDL names them
+                    if k in params:
+                        params[n] = params.pop(k)
                 if len(pos) > 5:
                     sys.exit(f"lvs_prepare: {path}: a diode with too many fields: {line[:80]}")
             elif kind == "X":
                 nets, model = pos[:-1], pos[-1]
+            elif kind == "R":
+                # KLayout: a b body value model L= W=; CDL: a b, MODEL from $[..]
+                nets = pos[:2]
+                model = pmodel or (pos[4] if len(pos) == 5 else None)
+                if model is None:
+                    sys.exit(f"lvs_prepare: {path}: a resistor without a model: {line[:80]}")
+                params = {k: v for k, v in params.items() if k in ("W", "L", "M")}
+            elif kind == "C":
+                # KLayout: a b value model A= P=; CDL: a b, MODEL, w l m
+                nets = pos[:2]
+                model = pmodel or (pos[3] if len(pos) == 4 else None)
+                if model is None:
+                    sys.exit(f"lvs_prepare: {path}: a capacitor without a model: {line[:80]}")
+                if "W" in params and "L" in params:
+                    params = {"A": params["W"] * params["L"], "P": 2 * (params["W"] + params["L"]),
+                              "M": params.get("M", 1.0)}
+                params = {k: v for k, v in params.items() if k in ("A", "P", "M")}
             else:
                 sys.exit(f"lvs_prepare: {path}: element kind {kind} is not handled: {line[:80]}")
+            # A multiplicity m (the pad cells' CDL) is m devices in parallel:
+            # widths, areas and perimeters times m. Fingers (NF) are not a
+            # property here: the layout's are separate devices, combined later.
+            m = params.pop("M", 1.0)
+            params.pop("NF", None)
+            for k in ("W", "A", "P", "AS", "AD", "PS", "PD"):
+                if k in params and not (kind == "R" and k != "W"):
+                    params[k] *= m
             cur.elems.append([kind, w[0].upper(), [n.upper() for n in nets], model.upper(), params])
     return circuits
 
@@ -225,18 +263,69 @@ def combine(cs):
                 key = ("M", e[3], g, b, frozenset((d, s)), round(e[4].get("L", 0) * 1e9, 3))
             elif e[0] == "D":
                 key = ("D", e[3], e[2][0], e[2][1])
+            elif e[0] == "C":
+                key = ("C", e[3], frozenset(e[2]))
+            elif e[0] == "R":
+                key = ("R", e[3], frozenset(e[2]), round(e[4].get("L", 0) * 1e9, 3))
             else:
                 out.append(e)
                 continue
             if key in groups:
                 k = groups[key]
-                for p in (("W", "AS", "AD", "PS", "PD") if e[0] == "M" else ("A", "P")):
+                for p in {"M": ("W", "AS", "AD", "PS", "PD"), "R": ("W",)}.get(e[0], ("A", "P")):
                     if p in e[4] or p in k[4]:
                         k[4][p] = k[4].get(p, 0.0) + e[4].get(p, 0.0)
             else:
                 groups[key] = e
                 out.append(e)
         c.elems = out
+
+
+def series(cs):
+    """Resistors of one model and width in a chain through a net that joins
+    only the two of them (not a pin) become one, their lengths added: the
+    layout's extraction and the CDL cut the pads' long resistors into
+    pieces at different places."""
+    for c in cs.values():
+        pins = set(c.pins)
+        while True:
+            use = {}
+            for e in c.elems:
+                for n in e[2]:
+                    use.setdefault(n, []).append(e)
+            done = False
+            for n, es in use.items():
+                if n in pins or len(es) != 2 or any(e[0] != "R" for e in es):
+                    continue
+                a, b = es
+                if a is b or a[3] != b[3] or round(a[4].get("W", 0) * 1e9) != round(b[4].get("W", 0) * 1e9):
+                    continue
+                ends = [x for x in a[2] if x != n] + [x for x in b[2] if x != n]
+                if len(ends) != 2:
+                    continue
+                a[2] = ends
+                a[4]["L"] = a[4].get("L", 0) + b[4].get("L", 0)
+                c.elems.remove(b)
+                done = True
+                break
+            if not done:
+                break
+
+
+def dissolve_tree(cs, roots):
+    """Dissolve the circuits in roots and everything they use, deepest first
+    (the pad cells, roadmap X7: compared flat, inside the chip's top)."""
+    todo, which = list(roots), set()
+    while todo:
+        n = todo.pop()
+        if n in which or n not in cs:
+            continue
+        which.add(n)
+        todo += [e[3] for e in cs[n].elems if e[0] == "X"]
+    while which:
+        leaves = {n for n in which if not any(e[0] == "X" and e[3] in which for e in cs[n].elems)}
+        dissolve(cs, leaves)
+        which -= leaves
 
 
 def fmt(k, v):
@@ -270,25 +359,58 @@ def write(cs, top, path, note):
     Path(path).write_text("\n".join(lines) + "\n")
 
 
-def prepare(src, top):
+PAD_ESD = "DIODE_ND2PS_06V0"
+
+
+def pad_esd(cs):
+    """The pad cells' n+/p-substrate diodes (their CDL's ESD diodes): {circuit: count}."""
+    return {n: sum(1 for e in c.elems if e[0] == "D" and e[3] == PAD_ESD)
+            for n, c in cs.items() if n.startswith("GF180MCU_FD_IO__")}
+
+
+def prepare(src, top, drop_pad_esd=False):
+    """drop_pad_esd (the schematic of a chip with pads, roadmap X7): leave
+    out the pad cells' diode_nd2ps_06v0, which the PDK's KLayout deck does
+    not extract from the pads' layouts (docs/CHIP.md, "LVS with pads");
+    main() refuses it when the layout has any in its pads."""
     case_check(src, src)
     cs = keep_top(read(src), top.upper())
+    if drop_pad_esd:
+        uses = {}
+        for c in cs.values():
+            for e in c.elems:
+                if e[0] == "X":
+                    uses[e[3]] = uses.get(e[3], 0) + 1
+        n = sum(k * uses.get(name, 0) for name, k in pad_esd(cs).items())
+        for name in pad_esd(cs):
+            cs[name].elems = [e for e in cs[name].elems if not (e[0] == "D" and e[3] == PAD_ESD)]
+        print(f"lvs_prepare: {n} {PAD_ESD.lower()} of the pad cells left out of the schematic "
+              f"(the deck extracts none from the pads' layouts)")
     dissolve(cs, {n for n in cs if n.endswith("__ANTENNA")})
+    dissolve_tree(cs, {n for n in cs if n.startswith("GF180MCU_FD_IO__")})
     tie_bodies(cs)
     purge_pins(cs)
     drop_empty(cs, top.upper())
+    combine(cs)
+    series(cs)
     combine(cs)
     return cs
 
 
 def main():
-    if len(sys.argv) != 5:
+    args = [a for a in sys.argv[1:] if a != "--pad-esd-unextracted"]
+    drop = len(args) != len(sys.argv) - 1
+    if len(args) != 4:
         sys.exit(__doc__)
-    lay, sch, top, out = sys.argv[1:]
+    lay, sch, top, out = args
+    if drop:
+        found = {n: k for n, k in pad_esd(keep_top(read(lay), top.upper())).items() if k}
+        if found:
+            sys.exit(f"lvs_prepare: --pad-esd-unextracted, but the layout has them: {found}")
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     for src, dst, what in ((lay, "layout.spice", "extracted from the GDS"), (sch, "schematic.spice", "the schematic")):
-        cs = prepare(src, top)
+        cs = prepare(src, top, drop and dst == "schematic.spice")
         write(cs, top.upper(), out / dst, f"{what}, prepared by scripts/lvs_prepare.py")
         devs = sum(1 for c in cs.values() for e in c.elems if e[0] in "MD")
         print(f"lvs_prepare: wrote {out / dst}: {len(cs)} circuits, {devs} devices in their definitions")

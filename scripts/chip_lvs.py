@@ -336,7 +336,8 @@ print(f"flatten_pads: {n} kinds of pad flattened inside themselves, the pads' la
 
 
 NETGEN_SETUP = """# Written by scripts/chip_lvs.py. A transistor's source and drain may be
-# exchanged. Device properties that the layout
+# exchanged, and so may a resistor's or capacitor's two ends (the pad
+# cells': their CDL and the extraction name the ends in either order). Device properties that the layout
 # and the CDL both give: W and L must agree to 1 part in 1000 (the deck's
 # own tolerance is exact on a 0.5 nm grid; this only absorbs rounding in
 # the SPICE text). Areas and perimeters of the diffusion are not compared
@@ -345,8 +346,10 @@ NETGEN_SETUP = """# Written by scripts/chip_lvs.py. A transistor's source and dr
 foreach dev [list {devs}] {{
     foreach c [list 1 2] {{
         catch {{permute "-circuit$c $dev" drain source}}
-        catch {{property "-circuit$c $dev" tolerance {{l 0.001}} {{w 0.001}}}}
-        catch {{property "-circuit$c $dev" delete as ad ps pd nrd nrs sa sb sd nf m mult}}
+        catch {{permute "-circuit$c $dev" end_a end_b}}
+        catch {{permute "-circuit$c $dev" top bottom}}
+        catch {{property "-circuit$c $dev" tolerance {{l 0.001}} {{w 0.001}} {{a 0.001}} {{p 0.001}}}}
+        catch {{property "-circuit$c $dev" delete as ad ps pd nrd nrs sa sb sd nf m mult dtemp par d_sab s_sab}}
         catch {{property "-circuit$c $dev" parallel none}}
         catch {{property "-circuit$c $dev" series none}}
     }}
@@ -370,7 +373,7 @@ def netgen_run(lay, sch, top, setup, report):
     return ok, final[-6:]
 
 
-def netgen_compare(extracted, sch, top, sub, nd):
+def netgen_compare(extracted, sch, top, sub, nd, io=False):
     """Netgen on the two netlists as scripts/lvs_prepare.py prepares them (written
     into nd). Returns (matched, summary lines, seconds, the files and top name)."""
     import time
@@ -379,13 +382,16 @@ def netgen_compare(extracted, sch, top, sub, nd):
     # preparation in KLayout did not finish on the second chip (its
     # purge_nets() ran for more than 40 minutes).
     r = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "lvs_prepare.py"),
-                        str(extracted), str(sch), top, str(nd)], capture_output=True, text=True)
+                        str(extracted), str(sch), top, str(nd)] + (["--pad-esd-unextracted"] if io else []),
+                       capture_output=True, text=True)
     print(r.stdout, end="")
     if r.returncode != 0:
         print(r.stdout[-2000:], r.stderr[-2000:])
         sys.exit("LVS: could not prepare the netlists for Netgen")
     lay, schn = nd / "layout.spice", nd / "schematic.spice"
-    devs = sorted({m.group(1) for m in re.finditer(r"^M\S*(?: \S+){4} (\S+)", lay.read_text(), flags=re.M)})
+    devs = sorted({m.group(1) for m in re.finditer(r"^M\S*(?: \S+){4} (\S+)", lay.read_text(), flags=re.M)}
+                  # the pad cells' resistors and capacitors (roadmap X7)
+                  | {m.group(1) for m in re.finditer(r"^[CR]\S* \S+ \S+ (\S+)", lay.read_text(), flags=re.M)})
     setup = nd / "setup.tcl"
     setup.write_text(NETGEN_SETUP.format(devs=" ".join(devs)))
     # KLayout writes names in capitals, and Netgen finds cells by exact name.
@@ -399,7 +405,7 @@ def netgen_compare(extracted, sch, top, sub, nd):
 def netgen(a, out, extracted, sch, top):
     """The comparison by Netgen, on the netlists as scripts/lvs_prepare.py prepares them."""
     nd = out / "netgen"
-    ok, final, took, (lay, schn, top, setup) = netgen_compare(extracted, sch, top, a.sub, nd)
+    ok, final, took, (lay, schn, top, setup) = netgen_compare(extracted, sch, top, a.sub, nd, a.io)
     (out / "compare.log").write_text("\n".join(final) + f"\nlvs_compare: Netgen, {took:.0f} s: "
                                      + ("netlists match" if ok else "netlists do NOT match") + "\n")
     print("\n".join(final))

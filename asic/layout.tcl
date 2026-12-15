@@ -111,6 +111,7 @@ add_pdn_stripe -grid grid -layer Metal5 -width 1.6 -pitch 153.18 -offset 16.65 -
 add_pdn_connect -grid grid -layers {Metal1 Metal4}
 add_pdn_connect -grid grid -layers {Metal4 Metal5}
 pdngen
+if {[info exists ::env(PADRING)] && [info procs connect_supply_pads] ne ""} { connect_supply_pads }
 
 # Regions for the blocks, if the chip has them (asic/regions2.tcl).
 if {[info exists ::env(REGIONS)]} {
