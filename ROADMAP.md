@@ -630,7 +630,8 @@ and its branch passes the whole gate, it merges that branch into
 `claude/dev` (a merge commit, never a force-push) and says so in a short
 `PROGRESS.md` entry headed "backup builder (Opus), merge". The main builder:
 leave `claude/wip-opus` alone; treat such a merge like any change to
-`claude/dev` (the gate on arrival applies); answer its `REQUESTS.md` items as
+`claude/dev` (the gate on arrival applies, and so does CLAUDE.md's
+exception, from the gated commit its `PROGRESS.md` entry names); answer its `REQUESTS.md` items as
 before. Where the text below says "never at the same time", this note
 overrides it.
 
