@@ -838,20 +838,27 @@ gf180mcu-run-2, gf180mcu-run-3 (search results' summaries, not read in
 full).
 
 **The second chip in the ring** (`python3 scripts/chip_layout.py --chip
-chip3 run`, after `make chip2`): `chip2_top` inside 26 signal pads and 16
-supply pads on a die of 4.13 mm (4,130 um: chip2's core of 3,290 um and
-420 um a side for the pads), built for 72 ns. Started once, at 03:41 on
-2026-12-15 from dcf68bf (before the pad buffers and the antenna rounds):
-the five regions placed (17,106 / 31,326 / 36,059 / 10,685 / 2,545
-cells), the global route's antenna repair acted on 732 nets, and **the
-detailed route ended with 0 violations** (after about 50 minutes beside
-other jobs); then the run stopped: OpenROAD reads its script as it goes,
-and `asic/layout.tcl` had been changed under it (`wrong # args` at the
-line the change had moved). Nothing of it was written out.
-`chip_layout.py` now runs a copy of the script taken at the start. Next
-run: this again, from the start of the run, with the pad buffers and
-the antenna rounds; then GDS, fill, DRC with the connectivity rules,
-density and antenna decks, timing, pictures, the routed netlist's tests.
+chip3 --rounds 0 run`, after `make chip2`): `chip2_top` inside 26 signal
+pads and 16 supply pads on a die of 4.13 mm (4,130 um: chip2's core of
+3,290 um and 420 um a side for the pads), built for 72 ns. **Laid out
+in the seventeenth backup run** (from 2b5e0c4's flow; OpenROAD 06:09
+to 06:53 beside other jobs, 3 threads): all 96 supply straps made;
+**detailed route 0 violations**; **timing after routing, every corner
+met at 13.89 MHz** (typical +32.303 ns setup, at most 25.2 MHz; slow
++0.262 ns, at most 13.9 MHz; fast +46.478 ns; hold +0.438, +1.033,
++0.172 ns); GDS of 210 MB, 144 kinds of cell. **Antenna: 329 nets over
+the ratios** (352 gates listed for a diode round; this pass had none).
+Load and fan-out: 2,349 lines over a limit in `drv.rpt`, not yet
+sorted (this pass was laid out with the old pin constraints: it
+started before the change above). Two false starts first: one begun
+before the supply straps (stopped), one that failed in detailed
+placement (the pad buffers moved into the blocks' regions, DPL-0036;
+on a chip with regions they now stay where global placement puts them).
+DRC and LVS of this layout: CHIP3_CHECK
+
+![The second chip inside its ring of pads](chip3-layout.png)
+
+![25 um at the second chip's centre, in the ring](chip3-closeup.png)
 
 ## How many transistors (`make chip-transistors`)
 
