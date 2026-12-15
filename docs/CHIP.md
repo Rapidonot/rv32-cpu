@@ -603,17 +603,20 @@ the die's centre), written by `make chip2-pictures` from the GDS.
 
 
 
-## The pad ring (X7, under way)
+## The pad ring (X7a done; X7b, the second chip in it, set aside)
 
 Roadmap X7 asks for the chip of X6 made ready for a GF180 shuttle, the
 first part being a ring of the PDK's own pad cells (`gf180mcu_fd_io`,
 unpacked by `scripts/chip_pdk.py --io` from the package already in use).
-State on 2026-12-15 (seventeenth backup run): **on the self-test block
-the flow works end to end with the antenna rounds, and LVS with the pads
-matches** (`make chip-padring-check`, below); LVS with the pads found the
-core's supply not joined to the pads' (mended: "The supply straps"); the
-second chip in the ring is being laid out (below, at the end of this
-section).
+State on 2026-12-15 (eighteenth backup run): **X7a done: on the
+self-test block the padded flow is signed off by `make chip-padring-check`
+(in check-long)**: router 0, antenna 0 after the diode rounds, fan-out 0,
+LVS with the pads matching with the wells and the substrate's tie checked
+(and failing on three faults), then metal fill and the PDK's DRC deck
+with its connectivity rules, density deck and antenna deck, each 0 on the
+filled layout. LVS with the pads found the core's supply not joined to
+the pads' (mended: "The supply straps"). The second chip in the ring
+(X7b) is set aside: what was reached is at the end of this section.
 
 **How it is built** ([`scripts/chip_padring.py`](../scripts/chip_padring.py)):
 
@@ -885,7 +888,29 @@ fixed yet. Two false starts first: one begun
 before the supply straps (stopped), one that failed in detailed
 placement (the pad buffers moved into the blocks' regions, DPL-0036;
 on a chip with regions they now stay where global placement puts them).
-DRC and LVS of this layout: **not finished** (the DRC, without the connectivity rules, 4 threads, was still running after 80 minutes when the run ended; the machine's build is not kept). Next run: the same from the start, with a diode round (`--rounds 1`), then DRC with and without the connectivity rules, LVS with the pads, the transistor count.
+DRC and LVS of that layout: **not finished** (the DRC, without the connectivity rules, 4 threads, was still running after 80 minutes when the run ended; the machine's build is not kept).
+
+**Eighteenth backup run** (OpenROAD 2.0 from the same flow with this
+run's changes: clock sink clusters of 10, `repair_clock_nets` and
+`repair_design` after CTS, the antenna diodes placed after CTS and
+adopted by their regions): the first pass (09:05 to 09:43) routed with
+**0 violations** and met timing at every corner (in-session slack at
+13.89 MHz: typical +45.5 ns, slow +23.2 ns, fast +49.5 ns; hold +0.36,
++1.06, +0.15 ns); **348 nets over the antenna ratios**, whose 378 gates are
+now kept in `asic/chip3_antenna.txt` (`chip_layout.py --antenna-list`
+starts the next pass from them on a fresh machine). Load and fan-out
+(`drv.rpt`): **595 fan-out violations**, which `scripts/chip_fanout.py`
+sorts as **93 clock-tree buffers** (11 to 22 loads, from 2,174 with the
+default clusters) and **502 that count antenna diodes as loads**; **none
+has more than 10 logic loads**; 74 slew violations (most in the video
+device's block, 3.69 ns against 3 ns, and the output pads') and 3
+capacitance (0.10 pF against 0.09). The pass with the diodes failed in
+detailed placement at first (170 of the 378 diodes outside their
+regions' cells; mended: they join their region) and was started again
+at the lowest priority beside the merge gate; its figures, if it
+finished, are in docs/OPUS-LOG.md. Set aside as X7b (ROADMAP.md): a pass
+of the flow, the whole chip's DRC and its LVS need about five hours,
+more than one run on a fresh machine.
 
 ![The second chip inside its ring of pads](chip3-layout.png)
 
