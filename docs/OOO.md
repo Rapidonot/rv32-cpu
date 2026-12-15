@@ -2313,16 +2313,16 @@ testbenches on both simulators; 80 random programs, 160 runs, on 2 and
 4 cores; the kernel's 22 tests in 25,596,039 cycles and the short
 session). It is not in a gate yet.
 
-**Its injected bugs** (`tests/ooo_mutants.txt`, `l2s_`, 23 of them: 19
+**Its injected bugs** (`tests/ooo_mutants.txt`, `l2s_`, 24 of them: 20
 in the cache, 4 in the model of the latencies). By hand, each against
-the testbench of its file on Icarus Verilog: **23 of 23 fail it, the
+the testbench of its file on Icarus Verilog: **24 of 24 fail it, the
 unchanged files pass.** As the testbench first stood, two passed: an
 answer with an error kept (the words that answer with an error were
 hardly ever read twice; eight of them are now read one time in 32) and
 the cache used before its lines are cleared after a reset (the
 testbench had one reset, at the start, when nothing is there; it now
 resets the cache half way and changes all of memory in that cycle). A
-24th, an answer kept before the lines are cleared, changed nothing (the
+25th, an answer kept before the lines are cleared, changed nothing (the
 line is cleared afterwards) and is not listed. **Not through
 `scripts/run_mutants.py`** (`--ooo --match '^l2s_'`, which judges by
 the whole of `make ooo-l2s`); nothing injected into the wiring in
@@ -2335,9 +2335,40 @@ with `OOO_L2S_BITS=15` for the larger; the parallel workload as in
 level after 4; ticks of 100,000 cycles, in brackets the speed-up over
 one core, which has its own second level in every row):
 
-@@TABLE@@
+| second level | cores | compute | memory | the whole run, clock cycles |
+|---|---|---|---|---|
+| (one core, its own, 2^13 lines) | 1 | 148 | 69 | 29,989,640 |
+| one for each core, 2^13 lines each | 2 | 75 (1.97) | 41 (1.68) | 19,780,037 |
+| | 4 | 38 (3.89) | 33 (2.09) | 15,377,460 |
+| shared, 2^13 lines | 2 | 75 (1.97) | 40 (1.73) | 19,774,572 |
+| | 4 | 39 (3.79) | 47 (1.47) | 16,778,458 |
+| shared, 2^15 lines | 2 | 75 (1.97) | 40 (1.73) | 19,774,376 |
+| | 4 | 39 (3.79) | 43 (1.60) | 16,374,702 |
 
-@@WHY@@
+The rows for one each are the forty-seventh run's (`bb43dea`; "The
+table over the memories"); the shared rows are of the forty-eighth, on
+the branch `claude/wip-ooo-l2s`, whose kernel and one-core figures are
+the same (29,989,640 cycles on both days). Prompt wake-ups, printed and
+not judged: 40 of 40 on two cores and 39 and 40 of 40 on four with the
+shared cache (0 of 40 on one core, where the figure means nothing).
+
+**What it says: one for each core, with this bus.** On two cores the
+two arrangements are the same to a tick. On four the shared cache
+loses a third in the memory part (47 ticks against 33) and a tick in
+the compute part, and making it four times as large, as large as the
+four cores' own together, gives back four ticks of the fourteen: it
+is not the size. **Why, as far as it was looked into:** the one thing
+the shared cache cannot do is answer without the bus, and "Where the
+bus's cycles go" found the bus full on four cores in the memory part,
+half of what it carries being loads that miss the first level; with a
+cache in each core those loads stay off the bus when the word is
+there, with the shared one each takes a turn. That the turns are the
+whole of the difference is an inference from those two findings: the
+bus's counters (`make ooo-mp-where`) were not run with the shared
+cache. What the shared cache has for it (no word lost to another
+core's write, one core's reads found by the others) does not weigh
+against that on this workload. So the core keeps `OOO_L2`, and
+`OOO_L2S` stays as the measured alternative.
 
 ### Injected bugs
 
@@ -2383,9 +2414,9 @@ the bug with it.
   there is no bound on the speed-up in a check.
 - What "Where the bus's cycles go" found is measured and not mended:
   the direct-mapped data cache, and the bus of one request a cycle.
-- The second level with several cores, since the caches compare
-  addresses; and whether a second level shared by the cores would pay
-  (the roadmap asks for a measurement; there is none).
+- The shared second level ("A second level the cores share") is not
+  in a gate, its injected bugs have not been through the runner, and
+  the bus's counters were not run with it.
 - The operating system's graphics, filesystem and Lua tests on several
   of this core.
 - Icarus Verilog beyond the one program above.
