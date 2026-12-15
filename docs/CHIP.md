@@ -857,7 +857,7 @@ fixed yet. Two false starts first: one begun
 before the supply straps (stopped), one that failed in detailed
 placement (the pad buffers moved into the blocks' regions, DPL-0036;
 on a chip with regions they now stay where global placement puts them).
-DRC and LVS of this layout: CHIP3_CHECK
+DRC and LVS of this layout: **not finished** (the DRC, without the connectivity rules, 4 threads, was still running after 80 minutes when the run ended; the machine's build is not kept). Next run: the same from the start, with a diode round (`--rounds 1`), then DRC with and without the connectivity rules, LVS with the pads, the transistor count.
 
 ![The second chip inside its ring of pads](chip3-layout.png)
 

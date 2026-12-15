@@ -50,9 +50,9 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 - **Shuttle rules:** CHIP.md says what was checked (the PDK's decks) and
   what was not (wafer.space's precheck and padframe; its pages not
   reachable from here).
-- **chip3** (the second chip in the ring): launched 06:19 (in progress; see below when it ends). Two false starts: 06:01 started before the straps (stopped by me), and 06:09 failed in detailed placement (DPL-0036: the pad buffers moved into the blocks' regions; now left where global placement puts them on a chip with regions).
+- **chip3** (the second chip in the ring): laid out (OpenROAD 06:09 to 06:53, flow 122a2c7): all 96 supply straps, **router 0 violations**, **timing after routing met at every corner at 13.89 MHz** (slow +0.262 ns; `sta` needed to learn that pad pins without wires are not loads, its fix in this run); **antenna 329 nets** (352 gates listed); load and fan-out: 2,174 fan-out (clock buffers), 82 slew, 22 capacitance violations; GDS 210 MB; pictures in docs/ (chip3-layout.png, chip3-closeup.png). **DRC not finished** (still running at 08:33 after 80 minutes), LVS and the transistor count not run. Two false starts: 06:01 started before the straps (stopped by me), and 06:09 failed in detailed placement (DPL-0036: the pad buffers moved into the blocks' regions; now left where global placement puts them on a chip with regions).
 - **Not merged** into `claude/dev`: X7 not done.
-- **Next:** (to be written at the end of this run)
+- **Next:** (1) at the start of the run, detached: `make chip2`, then `chip_layout.py --chip chip3 --rounds 1 --threads 4 run` (one diode round for the 352 gates; about 1 h 40 min of OpenROAD), DRC with and without connectivity, LVS with pads (Netgen), the transistor count for X7; (2) chip3's fan-out and slew violations (repair_design limits after CTS; the output pads' buffers on a chip with regions); (3) the output pads' 1.93 ns edges (stronger PDRV or a stated slower edge); (4) why the deck extracts none of the pads' nd2ps ESD diodes; (5) `make chip-padring-check` into the gate when X7 is done. X7 then L2, W2; from 2026-12-19 no new features.
 - **Blocked:** nothing.
 
 ## 2026-12-15, sixteenth backup run (02:44 UTC): X6 merged into `claude/dev`; X7 begun: a pad ring, antenna diodes, metal fill
