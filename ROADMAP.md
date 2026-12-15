@@ -950,6 +950,14 @@ few runs, its time stated.
   cycles behind a second level per core: 1.97 and 3.89 in registers,
   1.68 and 2.09 in memory) and the whole table put in the README. Box
   open: the second level shared, the bound in a check.
+  *Forty-eighth run (2026-12-15), on `claude/wip-ooo-l2s`, not merged,
+  not gated:* a second level the cores share (`OOO_L2S`), with its own
+  checks (`make ooo-l2s`, passing) and 24 injected bugs (all caught, by
+  hand). Measured, memory at 30 cycles: on two cores the same as one
+  for each core; on four the work in memory takes 47 ticks shared (43
+  with a cache four times as large) against 33 with one each, so one
+  for each core (`docs/OOO.md` on the branch, "A second level the
+  cores share"). Box open: the merge, the bound in a check.
 - [ ] **X10 - Linux on several cores.** L1's Linux with SMP: OpenSBI
   starting every hart, the timer and the inter-processor interrupts it
   needs, `nproc` saying 4. On the model, on 4 pipelines (in the gate if it
