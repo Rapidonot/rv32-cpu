@@ -841,16 +841,19 @@ full).
 chip3 --rounds 0 run`, after `make chip2`): `chip2_top` inside 26 signal
 pads and 16 supply pads on a die of 4.13 mm (4,130 um: chip2's core of
 3,290 um and 420 um a side for the pads), built for 72 ns. **Laid out
-in the seventeenth backup run** (from 2b5e0c4's flow; OpenROAD 06:09
+in the seventeenth backup run** (from 122a2c7's flow; OpenROAD 06:09
 to 06:53 beside other jobs, 3 threads): all 96 supply straps made;
 **detailed route 0 violations**; **timing after routing, every corner
 met at 13.89 MHz** (typical +32.303 ns setup, at most 25.2 MHz; slow
 +0.262 ns, at most 13.9 MHz; fast +46.478 ns; hold +0.438, +1.033,
 +0.172 ns); GDS of 210 MB, 144 kinds of cell. **Antenna: 329 nets over
 the ratios** (352 gates listed for a diode round; this pass had none).
-Load and fan-out: 2,349 lines over a limit in `drv.rpt`, not yet
-sorted (this pass was laid out with the old pin constraints: it
-started before the change above). Two false starts first: one begun
+Load and fan-out (`drv.rpt`, with the pad constraints above): **2,174
+pins over the fan-out limit of 10** (the clock tree's buffers drive
+about 20 each, and the like), **82 over the slew limit** (3 ns: e.g. the
+long wires to the output pads' buffers, which on this chip are not moved
+to the core's edge, 6.48 ns) **and 22 over a capacitance limit**: not
+fixed yet. Two false starts first: one begun
 before the supply straps (stopped), one that failed in detailed
 placement (the pad buffers moved into the blocks' regions, DPL-0036;
 on a chip with regions they now stay where global placement puts them).
