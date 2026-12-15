@@ -359,6 +359,9 @@ def main():
     ap.add_argument("--no-diodes", action="store_true", help="the same as --rounds 0")
     ap.add_argument("--keep-list", action="store_true",
                     help="chip3: keep the antenna list the last run left (its diodes from the first pass)")
+    ap.add_argument("--antenna-list", metavar="FILE",
+                    help="chip3: start from this antenna list (e.g. asic/chip3_antenna.txt, which an earlier "
+                         "run's check wrote): its diodes from the first pass, as with --keep-list")
     a = ap.parse_args()
     global OUT, CHIP, PERIOD, ROUNDS, KEEP_LIST
     CHIP = a.chip
@@ -373,6 +376,15 @@ def main():
     if CHIP == "chip3":
         OUT = BUILD / "chip3_layout"
         PERIOD = CHIP3_PERIOD
+        if a.antenna_list and a.what == "run":
+            # A fresh machine has no list from a run before: one kept in the
+            # repository saves the flow's first pass (about 45 minutes) whose
+            # only use would be to write it again. Gates it names that the
+            # netlist lacks are counted as missed by asic/layout.tcl; gates
+            # it lacks are listed again by the check after routing.
+            OUT.mkdir(parents=True, exist_ok=True)
+            (OUT / "antenna_list.txt").write_bytes(Path(a.antenna_list).read_bytes())
+            KEEP_LIST = True
     if a.what == "pictures":
         if not (OUT / "chip.gds").exists():
             sys.exit(f"chip_layout: no {OUT / 'chip.gds'}: run make {CHIP}-layout first")
