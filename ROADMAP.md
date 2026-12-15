@@ -704,7 +704,7 @@ core's.
   README and `docs/OOO.md`. One instruction wide. Not run on it: the
   formal checks, Lua, a netlist (`docs/OOO.md`, "Left open after X1").
 
-- [ ] **X4 - Out-of-order core, wide and modern.** Make it a design of the
+- [x] **X4 - Out-of-order core, wide and modern.** Make it a design of the
   kind current cores are: at least four instructions fetched, renamed and
   retired per cycle; a large instruction window; a TAGE-class direction
   predictor with a branch target buffer, return stack and indirect
@@ -882,6 +882,21 @@ core's.
   whichever core gets the multi-hart tests and the OS on 2 and 4 cores
   passing soonest (the pipeline first if that is quicker, the
   out-of-order core after), to X5's *Done when*.
+
+  *Closed in the fifty-first run (2026-12-15), as far as the owner's
+  note above asks.* (1) Every injected bug of this core that was the
+  main builder's to try has been through the runner with its baseline
+  passing: the last 24 in the fiftieth and fifty-first runs, 23 caught
+  at once and `ld2_shown_twice`, which survived, caught since by a
+  budget added for it (`ooo-lat9 vvadd`; the runner: "CAUGHT
+  ld2_shown_twice by bench", baseline passing). (2) and (3) were done
+  in the thirty-ninth and thirty-seventh runs. `make ooo` is in both
+  gates. **Left, and said here rather than hidden:** the new budget is
+  in `make ooo-bench`, so in the long gate, which has not run since it
+  was added (the runner's baseline ran `make bench` with it and
+  passed); the 17 `xmp_` and `l2_other_core_` entries are X9's and are
+  not yet through the runner; what was never begun is in `docs/OOO.md`,
+  "Where X4 stops".
 
 - [x] **X5 - Multi-core.** Several cores (a parameter; test with 2 and 4)
   sharing memory: an interrupt controller with inter-processor interrupts,

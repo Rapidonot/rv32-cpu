@@ -47,6 +47,111 @@ next. Blockers go under **Blocked** at the bottom.
   scripts. Not run on this commit: check-long.
 - OPUSLOCK left out of `claude/dev`.
 
+## 2026-12-15 - fifty-first scheduled run: **X10 merged: Linux with four harts passes its session on the model, on four pipelines and on four out-of-order cores** (`linux-smp` in `make check-long`; box open until that gate passes with it); **X4: the runner's baseline passed whole, so the fiftieth run's 23 catches stand; `ld2_shown_twice` survived once more, and a new budget catches it**; through the runner: "CAUGHT ld2_shown_twice by bench", baseline passing: **X4 ticked**
+
+**State:** X4 done. X10 has everything its *Done when* asks, merged
+(`abe6e5e`); its box waits for `make check-long`. `REQUESTS.md` empty.
+Nothing has been on a board.
+
+1. **Gate on arrival skipped** (CLAUDE.md's exception; gated commit
+   `789d57a`): `git diff --stat 789d57a HEAD` gave `PROGRESS.md | 181`,
+   `README.md | 9`, `ROADMAP.md | 16`, `RUNLOCK | 2`, no other file.
+   `scripts/setup.sh`: a new machine, "all tools present". (The backup
+   builder's merge `f96a4e0` reached `claude/dev` at 10:52 UTC, while
+   this run held `RUNLOCK`; I met it only at my own merge, item 6.)
+2. **X4, the runner as the fiftieth run left it** (`scripts/run_mutants.py
+   --ooo --first --match '^ld2_shown_twice'`, about 10:17 to 11:25 UTC; beside
+   it at lower priority, item 4's builds and runs): "baseline: the
+   unchanged RTL passes every check here", so **the fiftieth run's 23
+   CAUGHT stand** (the same tree; `rtl_ooo/` unchanged since). Then
+   **"SURVIVED ld2_shown_twice"**, as in the twenty-eighth run. In its
+   `bench.log` against the baseline's: `memcpy` 8,666 against 8,648 on
+   the SoC's memory, 8,776 against 8,735 after four cycles, 9,214
+   against 9,114 after ten (budget 9,296), 18,766 against 18,797 behind
+   the second level; `vvadd` 990 against 989, **1,100 against 1,075
+   after ten**, 2,210 against 2,195.
+3. **A budget that catches it** (`tests/perf_budget.txt`: `ooo-lat9
+   vvadd 1096`, the measured 1,075 plus the file's usual 2%; that
+   configuration had a budget for `memcpy` only). By hand, on two
+   simulators built for it (`OOO=1 VEXTRA=-DOOO_MEM_LAT=9 sim-soc`, the
+   second with `OOO_DIR=` the runner's mutated copy, whose only
+   difference from `rtl_ooo/` is the bug's line): the unchanged core
+   passes `scripts/bench.py --config ooo-lat9`; with the bug "OVER
+   BUDGET (ooo-lat9) vvadd: 1100 cycles, budget 1096", exit 1. The
+   margin is four cycles; the figures are simulated cycles and do not
+   move between runs. `ooo-lat9` is in `make ooo-bench`, so in the long
+   gate only. `docs/OOO.md`'s table of injected bugs says so.
+   **Through the runner, after the merge** (`scripts/run_mutants.py
+   --ooo --first --beside -j 2 --match '^ld2_shown_twice'`, 12:01:02 to
+   12:39:05 UTC; beside it, at the lowest priority for its first
+   quarter of an hour, item 4's check of the bound): **"CAUGHT
+   ld2_shown_twice by bench"** and "baseline: the unchanged RTL passes
+   every check here" (`make bench` whole with the new budget among its
+   14 checks). **X4 ticked**, with what is left said at the box: the
+   budget has not been through the long gate, X9's 17 entries have not
+   been through the runner.
+4. **X10 on `claude/wip-linux-smp`** (`claude/dev` merged in; the
+   Makefile's `.PHONY` line the only conflict). Built
+   (`scripts/linux_build.py --harts 4`, image md5
+   `5589d6563bcf520235d6211a6552e1f8`, the same from three builds) and
+   run with `scripts/linux_boot.py --harts 4`:
+   - **the model:** passes, 736,839,665 instructions (5 min);
+   - **four pipelines** (`--on verilator`, typed at the board's rate,
+     the fiftieth run's change): **passes**: "Brought up 1 node, 4
+     CPUs", `nproc` 4, online 0-3, `par 200` with the four jobs' results
+     the same both ways, `TIMES 180 54`, poweroff, no byte lost;
+     **278,411,732 cycles, speed-up 3.33**. The fiftieth run's guess at
+     why the first byte was lost at the faster rate is still a guess:
+     the session passing at the slower rate is all that was seen;
+   - **four out-of-order cores** (`--on ooo`, started 10:38 UTC, 56 min
+     with its build, beside the other work): **passes**, the same
+     output, `TIMES 78 24`: **173,663,144 cycles, speed-up 3.25**.
+     The owner's note in the ROADMAP (11:41 UTC: this run is being made
+     on the owner's laptop, the main builder is not to make it) came
+     after mine had started; I saw it at 12:00. Not run again.
+   - **Proved able to fail:** `mp_soc_msip_hart0` (every hart's
+     software interrupt is hart 0's `msip`) in a copy of `rtl_mp/`,
+     four pipelines built from it (`MP_DIR=`), the same session with
+     600 million cycles allowed: "smp: Brought up 1 node, 4 CPUs" only
+     at 7.46 s of the system's time, `/init` never run, RESULT TIMEOUT.
+     And the bound: `--min-speedup 3.5` on the unchanged SoC gives
+     "FAILED ... the workload's speed-up is 3.33, below 3.5", exit 1.
+     No injected bug was tried against the bound of 2.5 itself.
+5. **In the gate:** `make linux-smp` (the model and four pipelines,
+   `--min-speedup 2.5`) is in `CHECK_LONG` and in piece 5 of
+   `scripts/gate.sh`; `make linux-smp-ooo` is by hand. Not in the quick
+   gate, which builds no Linux. `docs/GATE.md` has the fiftieth run's
+   long gate; `docs/LINUX.md` has "Several harts" and no longer says
+   the out-of-order core loses typed bytes without saying at which
+   rate; the README's Linux row has the three figures.
+6. **The quick gate** on the branch (`scripts/gate.sh ac144f5`, from the
+   main checkout, 11:28:17 to 12:00:12 UTC; beside it at the lowest
+   priority the last minutes of item 4's out-of-order run): **GATE
+   PASSED (quick: 4 pieces)**. **Merged as `abe6e5e`, which is not the
+   tree that was gated:** after `ac144f5` the branch had
+   `docs/LINUX.md`, the README's row and one comment in the Makefile;
+   and `claude/dev` had gained the backup builder's merge (chip scripts,
+   `chip-padring-check` in `CHECK_LONG` and in piece 5; conflicts in
+   those two lines, both sides kept) and the owner's note. None of that
+   is in what `make check` runs, by reading, not by a gate: there was
+   not room for a second quick gate and item 3's run through the
+   runner. **The next run's gate on arrival is owed whole.**
+
+### Next
+
+1. **Gate on arrival: `scripts/gate.sh --long` from the main checkout**
+   on the head of `claude/dev` (it is owed as the quick gate's stand-in
+   too, and X10's box waits for it: `linux-smp` and `chip-padring-check`
+   are new in piece 5, about 15 minutes and the backup builder's 4).
+   Passes: tick X10, put the times in `docs/GATE.md`.
+2. X4's new budget is in that gate (`ooo-bench` in piece 3): nothing
+   more to do for it if the gate passes.
+3. The 17 `xmp_`/`l2_other_core_` entries through the runner
+   (`--match '^(xmp_|l2_other_core_)'`), by 2026-12-19.
+4. X11 only once X10 is ticked, and not begun after 2026-12-17T12:00Z.
+   The owner's laptop takes runs of any length: ask in `REQUESTS.md`.
+
+
 ## 2026-12-15 - fiftieth scheduled run: **`make check-long` passed on `3f8a909`** (five pieces, 1 h 58 min 38 s, nothing beside it): **X9 ticked**; X4: 23 of its 24 remaining injected bugs caught through the runner, **but the machine was restarted before the runner's baseline had ended, so X4 is not ticked**; X10: two changes to the test on its branch, not run
 
 **State:** X9 done. X4 open for one thing (item 3). `REQUESTS.md` empty.
