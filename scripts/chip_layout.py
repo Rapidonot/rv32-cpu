@@ -41,6 +41,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
 OUT = BUILD / "chip_layout"
 CHIP = "chip"
+NO_DIODES = False   # --no-diodes: chip3 without the antenna rounds (their layouts are not DRC-clean yet)
 PDK = BUILD / "pdk/gf180mcuC"
 OPENROAD = BUILD / "eda/env/bin/openroad"
 PERIOD = 40.0       # ns: the clock the layout is built for (25 MHz)
@@ -67,7 +68,7 @@ def chip_env():
                     REGIONS=str(ROOT / "asic/regions2.tcl"), REGION_PREFIX="u_core/",
                     PADRING=str(pads / "padring.tcl"), IO_LEF=str(pads / "io_lef"),
                     DIE=str(CHIP3_DIE), CORE_MARGIN=str(CHIP3_MARGIN), PL_DENSITY="0.5",
-                    ANT_DIODES="1", ANT_LIST=str(OUT / "antenna_list.txt"))
+                    **({} if NO_DIODES else dict(ANT_DIODES="1", ANT_LIST=str(OUT / "antenna_list.txt"))))
     if CHIP == "chip2":
         # Global placement with regions needs a higher target density than
         # the first chip's (its suggestion at 0.32: 0.47).
@@ -333,9 +334,12 @@ def main():
     ap.add_argument("--period", type=float, help="sta: the clock period in ns")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--chip", choices=["chip", "chip2", "chip3"], default="chip")
+    ap.add_argument("--no-diodes", action="store_true",
+                    help="chip3: no antenna rounds (one pass of the flow; the antenna check's count is reported as it is)")
     a = ap.parse_args()
-    global OUT, CHIP, PERIOD
+    global OUT, CHIP, PERIOD, NO_DIODES
     CHIP = a.chip
+    NO_DIODES = a.no_diodes
     if CHIP == "chip2":
         OUT = BUILD / "chip2_layout"
         # The second chip is built for 20 MHz: at 25 MHz its routed layout
