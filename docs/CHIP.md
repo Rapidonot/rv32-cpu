@@ -718,7 +718,13 @@ from every drawn shape and blockage of that metal and outside the pads.
 On the self-test block: Metal1 38.3 -> 41.6%, Metal2 33.2 -> 45.2%,
 Metal3 47.7 -> 61.0%, Metal4 49.4 -> 63.0%, Metal5 50.3 -> 64.0% of the
 die. **The filled layout: DRC 0 violations** (the 53 rule tables with
-the connectivity rules) **and the density deck 0 violations**.
+the connectivity rules) **and the density deck 0 violations**. That the
+check would see a bad fill: the same block filled with the squares 0.15
+um from the wiring (`-rd keep=-0.6`, less the squares' half gap of 0.75
+um) gives **129,653 violations** (M1.2a 119,309, M1.1 6,652, M2.2a 1,599,
+M3.2a 966, MT.2a 748, MT.2b 226, M2.1 75, M3.1 58) against 20 for the
+block without fill (NW.2b_MV, both without the connectivity rules, under
+which that well rule is checked without knowing the wells' nets).
 
 ## How many transistors (`make chip-transistors`)
 

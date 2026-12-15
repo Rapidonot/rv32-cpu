@@ -86,9 +86,19 @@ def run(a):
                THREADS=str(a.threads), **chip_env(),
                RCX_RULES=str(PDK / "libs.tech/openlane/rules.openrcx.gf180mcuC.nom"))
     log = OUT / "layout.log"
-    print(f"chip_layout: OpenROAD, asic/layout.tcl (log {log})", flush=True)
+    # OpenROAD reads its script as it goes: a change to asic/layout.tcl
+    # during a run of an hour reached the running layout and stopped it
+    # just after routing (sixteenth backup run). So it runs a copy, taken
+    # now, with the regions' script beside it.
+    flow = OUT / "flow"
+    flow.mkdir(exist_ok=True)
+    for f in ("layout.tcl", "regions2.tcl"):
+        (flow / f).write_bytes((ROOT / "asic" / f).read_bytes())
+    if "REGIONS" in env:
+        env["REGIONS"] = str(flow / "regions2.tcl")
+    print(f"chip_layout: OpenROAD, asic/layout.tcl (a copy in {flow}; log {log})", flush=True)
     with open(log, "w") as lf:
-        r = subprocess.run([str(OPENROAD), "-exit", "-no_init", str(ROOT / "asic/layout.tcl")],
+        r = subprocess.run([str(OPENROAD), "-exit", "-no_init", str(flow / "layout.tcl")],
                            cwd=OUT, env=env, stdout=lf, stderr=subprocess.STDOUT)
     text = log.read_text()
     # The antenna rounds (asic/layout.tcl, ANT_DIODES): each in a fresh
@@ -98,7 +108,7 @@ def run(a):
         log.rename(OUT / f"layout_{rnd}.log")
         print(f"chip_layout: antenna round {rnd} (a fresh OpenROAD session)", flush=True)
         with open(log, "w") as lf:
-            r = subprocess.run([str(OPENROAD), "-exit", "-no_init", str(ROOT / "asic/layout.tcl")],
+            r = subprocess.run([str(OPENROAD), "-exit", "-no_init", str(flow / "layout.tcl")],
                                cwd=OUT, env=dict(env, ANT_RESUME=str(rnd)),
                                stdout=lf, stderr=subprocess.STDOUT)
         text = log.read_text()
