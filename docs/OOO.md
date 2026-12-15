@@ -2239,6 +2239,74 @@ and on two and four it moves by which pages the processes happen to
 get ("Where the bus's cycles go"), not by the memory's latency: 46, 41,
 43 and 45 ticks on four cores.
 
+### A second level the cores share
+
+The roadmap asks which pays: a second level for each core, or one that
+the cores share. The second exists to be measured against the first
+(`OOO_L2S=<n>`: 2^n lines of 32 bytes; no other build has it, and it
+is not with `OOO_L2`).
+
+**Where it stands.** `rtl_ooo/ooo_l2s.v`, in `rtl_mp/mp_cores.v`
+between the bus the cores share (`mp_bus.v`) and memory, and between
+every core's instruction port and memory. The store is the store of
+the cache in the core (`ooo_l2.v`): direct-mapped, lines of eight
+words, a valid bit a word, addressed by physical word. A read of plain
+memory whose word is there is answered there and is not passed on;
+everything else is passed on, and memory's answer to a read of plain
+memory is kept.
+
+**What is different from a cache in each core:**
+
+- A read on the data side takes its turn on the shared bus whether its
+  word is in the cache or not: the bus is in front of it. The cache in
+  the core answers its core without the bus. (The instruction ports do
+  not go over the bus in either arrangement.)
+- There is one copy and it sees every write with its data, in the
+  bus's order. So a write changes the word that is there, and nothing
+  is emptied because another core wrote; the cores' own second levels
+  lose the word (`x_en`). What one core's read brought in, the others'
+  reads find.
+- Every read of plain memory may be answered there (the retiring
+  instruction's own, the page table walker's), not only those a core
+  makes ahead of retirement: what it answers is the word as the bus's
+  order has it.
+
+**What keeps it right** (the header of `ooo_l2s.v`): a word comes in
+only from memory's answer, and only when that comes in the cycle after
+the request; a write the bus accepts changes the word in that cycle;
+an answer is not kept if its word is written in the cycle of the
+request or of the answer; a write that does not come over the bus (the
+SoC's neural engine) empties the word. At most one answer goes to a
+line in a cycle (two with different tags would leave one's word under
+the other's tag).
+
+**The latencies are a model, in the core, as before.** The buses of
+the SoC answer in the next cycle, and the memory model in each core
+hands the answer on later (`ooo_memlat.v`; "A memory with a latency").
+With the shared cache each answer says whether the cache gave it
+(`ibus_rsp_fast`, `dbus_rsp_fast`: two ports the core has only in this
+build), and `ooo_memlat2.v` hands the cache's on `OOO_L2_LAT` cycles
+after it came and memory's `OOO_MEM_LAT` cycles after, in the order
+they came, since the core knows whose an answer is by counting: the
+cache's answer behind one of memory's waits for it, as in
+`ooo_l2_side.v`. So a word in the shared cache costs a turn on the bus
+and `OOO_L2_LAT` + 1 cycles; in the core's own it costs
+`OOO_L2_LAT` + 1 cycles and no turn.
+
+**The checks** (`make OOO=1 BUILD=build/ooo ooo-l2s`):
+
+- `tb/tb_l2s.v`: the cache by itself, three instruction ports and the
+  data bus asking at random, a write behind its back now and then, a
+  reset half way with all of memory changed. Every answer must be the
+  word memory held when the request was accepted, in the next cycle,
+  marked as the cache's only if it may be and was not also passed on.
+- `tb/tb_memlat2.v`: the model of the two latencies by itself, six
+  pairs of latencies, against a queue kept in the testbench: every
+  answer in its cycle and in order.
+- 2 and 4 cores with a cache of sixteen lines and memory after ten
+  cycles: forty random programs against the model.
+- The operating system's kernel tests and short session on two cores.
+
 ### Injected bugs
 
 In `tests/ooo_mutants.txt`: thirteen in the core and the data cache
