@@ -979,7 +979,7 @@ few runs, its time stated.
 - [ ] **X13 - Floating point.** F (and D if it pays), on both cores and
   the model, riscv-tests rv32uf (and rv32ud), Linux with the FPU in
   use, a floating-point benchmark.
-- [ ] **X14 - The neural engine joined.** When the backup builder's N1
+- [x] **X14 - The neural engine joined.** When the backup builder's N1
   leaves its request in `REQUESTS.md`, before the next of these: the
   engine on the SoC's bus, the reference model's device, an OS driver
   and a program that uses it, checked as N1's demo is.
@@ -997,6 +997,9 @@ few runs, its time stated.
   engine). The kit rebuilt, unchanged. `q-npu-soc` in `make check` for
   both cores, `npu-soc-test` in `make check-long`. **Box open until
   `make check-long` passes with it.**
+  *Forty-eighth run (2026-12-15): `make check-long` passed with it*
+  (`scripts/gate.sh --long` on `401c8d8`, five pieces, 2 h 17 min 49 s,
+  nothing beside it). Done.
 
 Owner's ruling on memory latency (2026-12-09): every benchmark figure of
 the out-of-order core is reported as a table over the ideal memory and
