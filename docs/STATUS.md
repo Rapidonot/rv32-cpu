@@ -239,6 +239,28 @@ every memory in flip-flops (24 to 32 transistors a bit).
 | `scripts/formal_mutants.py` | not in the gate: injects 15 bugs and requires the formal checks to catch the 12 they should |
 | `make mutants` | injects each bug in `tests/mutants.txt` into a copy of the RTL and requires the checks to catch it (slow, not part of `make check`) |
 
+## Branches ahead of `claude/dev`
+
+*(Written 2026-12-15, the main builder's fifty-second run, for the
+owner's rule 5 of "Ending finished" in ROADMAP.md. Counted with
+`git rev-list --count origin/claude/dev..origin/<branch>` over every
+`claude/wip-*` branch; every branch not named here has nothing that
+`claude/dev` lacks. No branch is deleted.)*
+
+Three experiments on the out-of-order core that were closed with a
+result and will not be merged. None was through a gate; `rtl_ooo/` on
+`claude/dev` has nothing of them.
+
+| branch | commits ahead | what was tried | result | where it is written up |
+|---|---|---|---|---|
+| `claude/wip-ooo-ld2` | 1 (`5ae715c`, 2026-12-09) | loads over two words answered from the data cache in two passes of the memory port | no benchmark of this repo has such a load in its measured region (counted), so nothing gains; no directed test, no injected bugs | [OOO.md](OOO.md) (where it names the branch); PROGRESS.md, twentieth run |
+| `claude/wip-ooo-hold` | 2 (tip `40a7351`, 2026-12-13) | nine other forms of the rule that holds the second store a cycle back (`OOO_ST2_HOLD` and two more switches) | none is better than the rule at every memory latency (`rsort` and `memcpy` at five memories; some cells "not run" in that table are of forms already worse elsewhere); the rule stays | [OOO.md](OOO.md), "A second store a cycle", "Thirty-third run: such a rule looked for, and not found" |
+| `claude/wip-ooo-fill8` | 1 (`76114d9`, 2026-12-13) | up to eight fill buffers in the data cache (`OOO_DC_FILLS`, default still 4) | measured at four memories: 3 to 4% of `memcpy` and 2 to 3% of `vvadd` on a slow memory, `vvadd` 1.4% worse on a fast one, Dhrystone and CoreMark the same: a trade, the default stays 4. Lints at 1, 4 and 8; never through `make ooo` | [OOO.md](OOO.md), "Eight buffers, tried and not kept as the default" |
+
+`claude/wip-opus` is the backup builder's working branch: what is ahead
+on it is that builder's work in progress (L2 on 2026-12-15), which it
+merges itself when its gate has passed.
+
 ## The neural engine (N1; merged 2026-12-14 by the backup builder)
 
 Its README row as the backup builder wrote it, and its commands:

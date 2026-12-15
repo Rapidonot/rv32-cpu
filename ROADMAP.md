@@ -1098,7 +1098,7 @@ few runs, its time stated.
   *Fiftieth run (2026-12-15): done.* `make check-long` passed on
   `3f8a909` (the merge `789d57a` and record files; five pieces, 07:17:00
   to 09:15:38 UTC, nothing beside it; `PROGRESS.md`, fiftieth run).
-- [ ] **X10 - Linux on several cores.** L1's Linux with SMP: OpenSBI
+- [x] **X10 - Linux on several cores.** L1's Linux with SMP: OpenSBI
   starting every hart, the timer and the inter-processor interrupts it
   needs, `nproc` saying 4. On the model, on 4 pipelines (in the gate if it
   fits) and on 4 out-of-order cores; the typed session plus a parallel
@@ -1127,6 +1127,10 @@ few runs, its time stated.
   (`mp_soc_msip_hart0`) fails the test on four pipelines. Figures in
   the README and `docs/LINUX.md`, "Several harts". **Box open until
   `make check-long` passes with `linux-smp` in it.**
+  *Fifty-second run (2026-12-15): done.* `make check-long` passed on
+  `90e1373` with `linux-smp` in it (2,341 s there: the model and four
+  pipelines, the same figures), the gate's fifth piece run as three
+  parts on that commit (`PROGRESS.md`, fifty-second run; `docs/GATE.md`).
 - [ ] **X11 - Performance and efficiency cores.** One SoC with 2
   out-of-order cores and 2 or 4 pipelines, coherent, as Apple's P- and
   E-cores: the OS (and Linux, as far as it goes) knows which is which, and
@@ -1136,6 +1140,12 @@ few runs, its time stated.
   count, if the LUT mapping still fails) as the cost.
   *Done when:* its tests pass against the model and the figures are in
   the README.
+  *Begun 2026-12-15 (fifty-second run), on `claude/wip-pe`, not gated,
+  not merged:* the SoC with both kinds of core (`MP_BIG`), a register
+  that says which harts are fast, the kernel's scheduler for two kinds
+  and a mixed workload; on the model the busy processes' turns are on
+  fast cores 92 to 99% of the time, and 8 of 8 injected bugs in the
+  scheduler are caught. On the RTL: lint only. No figures yet.
 - [x] **X14 - The neural engine joined.** When the backup builder's N1
   leaves its request in `REQUESTS.md`, before the next of these: the
   engine on the SoC's bus, the reference model's device, an OS driver

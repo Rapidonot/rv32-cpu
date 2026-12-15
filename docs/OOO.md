@@ -565,8 +565,8 @@ So eight buffers gain 3 to 4% of `memcpy` and 2 to 3% of `vvadd` on a
 slow memory, 1% of `memcpy` on a fast one, and cost `vvadd` 1.4% (14
 cycles) and `rsort` 0.2% on a fast one: a trade, not an improvement
 everywhere, and the programs the README's headline figures come from do
-not move. The default stays 4. Six is no better than eight. Left for
-whoever wants it: the branch, to be gated and merged as a switch.
+not move. The default stays 4. Six is no better than eight. The
+branch stays as it is, a closed experiment: not gated, not merged.
 
 ### The prefetcher
 
@@ -3834,8 +3834,10 @@ tried**, and nothing here says what they would gain or cost:
   behind the head retiring with it.
 - **Eight fill buffers**: `claude/wip-ooo-fill8` has one commit that
   widens `OOO_DC_FILLS` to 8 (the default still 4). It lints at 1, 4
-  and 8 and was never measured, never through `make ooo`; it is not
-  merged and will not be.
+  and 8 and was measured ("Eight buffers, tried and not kept as the
+  default", above: a trade, not a gain everywhere); it was never
+  through `make ooo`, is not merged and will not be: a closed
+  experiment (`docs/STATUS.md`, "Branches ahead of `claude/dev`").
 
 Also left, not by that note but for want of a tool: the size of the
 core with the larger window ("Size" has the smaller one's;
