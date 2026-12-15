@@ -41,7 +41,8 @@ ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
 OUT = BUILD / "chip_layout"
 CHIP = "chip"
-NO_DIODES = False   # --no-diodes: chip3 without the antenna rounds (their layouts are not DRC-clean yet)
+KEEP_LIST = False
+ROUNDS = 3          # --rounds: chip3's antenna rounds at most (each is the whole flow again)
 PDK = BUILD / "pdk/gf180mcuC"
 OPENROAD = BUILD / "eda/env/bin/openroad"
 PERIOD = 40.0       # ns: the clock the layout is built for (25 MHz)
@@ -70,7 +71,7 @@ def chip_env():
                     REGIONS=str(ROOT / "asic/regions2.tcl"), REGION_PREFIX="u_core/",
                     PADRING=str(pads / "padring.tcl"), IO_LEF=str(pads / "io_lef"),
                     DIE=str(CHIP3_DIE), CORE_MARGIN=str(CHIP3_MARGIN), PL_DENSITY="0.5",
-                    **({} if NO_DIODES else dict(ANT_DIODES="1", ANT_LIST=str(OUT / "antenna_list.txt"))))
+                    ANT_DIODES="1", ANT_LIST=str(OUT / "antenna_list.txt"))
     if CHIP == "chip2":
         # Global placement with regions needs a higher target density than
         # the first chip's (its suggestion at 0.32: 0.47).
@@ -82,7 +83,9 @@ def chip_env():
 def run(a):
     OUT.mkdir(parents=True, exist_ok=True)
     for f in OUT.glob("*"):
-        if f.is_file():
+        # --keep-list: the gates the last run's antenna check listed get
+        # their diodes from the first pass of this one.
+        if f.is_file() and not (KEEP_LIST and f.name == "antenna_list.txt"):
             f.unlink()
     env = dict(os.environ, PDK=str(PDK), OUT=str(OUT), UTIL=str(UTIL), PERIOD=str(PERIOD), DRT_ITERS=str(DRT_ITERS),
                GRT_ADJ_M2=str(GRT_ADJ_M2), GRT_ADJ=str(GRT_ADJ),
@@ -108,7 +111,7 @@ def run(a):
     # after routing lists violated gates, the whole flow again, with a
     # diode beside each listed gate; at most three times.
     rnd = 1
-    while r.returncode == 0 and "chip-layout: == antenna_again" in text and rnd <= 3:
+    while r.returncode == 0 and "chip-layout: == antenna_again" in text and rnd <= ROUNDS:
         log.rename(OUT / f"layout_{rnd}.log")
         print(f"chip_layout: antenna round {rnd}: the flow again with diodes", flush=True)
         with open(log, "w") as lf:
@@ -336,12 +339,16 @@ def main():
     ap.add_argument("--period", type=float, help="sta: the clock period in ns")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--chip", choices=["chip", "chip2", "chip3"], default="chip")
-    ap.add_argument("--no-diodes", action="store_true",
-                    help="chip3: no antenna rounds (one pass of the flow; the antenna check's count is reported as it is)")
+    ap.add_argument("--rounds", type=int, default=3,
+                    help="chip3: antenna rounds at most (0: one pass of the flow; its check still lists the gates)")
+    ap.add_argument("--no-diodes", action="store_true", help="the same as --rounds 0")
+    ap.add_argument("--keep-list", action="store_true",
+                    help="chip3: keep the antenna list the last run left (its diodes from the first pass)")
     a = ap.parse_args()
-    global OUT, CHIP, PERIOD, NO_DIODES
+    global OUT, CHIP, PERIOD, ROUNDS, KEEP_LIST
     CHIP = a.chip
-    NO_DIODES = a.no_diodes
+    ROUNDS = 0 if a.no_diodes else a.rounds
+    KEEP_LIST = a.keep_list
     if CHIP == "chip2":
         OUT = BUILD / "chip2_layout"
         # The second chip is built for 20 MHz: at 25 MHz its routed layout
