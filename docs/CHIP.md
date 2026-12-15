@@ -783,6 +783,24 @@ M3.2a 966, MT.2a 748, MT.2b 226, M2.1 75, M3.1 58) against 20 for the
 block without fill (NW.2b_MV, both without the connectivity rules, under
 which that well rule is checked without knowing the wells' nets).
 
+**Load and fan-out** (seventeenth backup run; `drv.rpt` of the layout,
+`report_check_types -max_slew -max_capacitance -max_fanout`). The
+constraints of the chips without pads model each input as driven by the
+library's smallest inverter and each output as loading one gate input
+(0.073 pF): right for a block whose pins meet other logic, wrong for pad
+terminals that meet a board. On the padded self-test block that gave 9
+input pins with edges of 87 ns into the input pads' 3.1 pF, and 9 ports
+over the inverter's 0.24 pF: 27 violations, all at the PAD terminals,
+none inside the core. With pads (`PADRING` in `asic/layout.tcl`, `IO` in
+`asic/sta.tcl`) the inputs now arrive with edges of 0.5 ns and each output
+pad drives 5 pF (a board trace and one CMOS input; assumed, not taken from
+any board). **Left: the 17 output pads' edges into 5 pF are 1.93 ns**,
+over the 1 ns `max_transition` the pad library gives every pin of the
+cell (its PAD pin allows 30 pF); a stronger drive (the pads' `PDRV` pins,
+tied for one strength by `scripts/chip_padring.py`) or a slower assumed
+edge would settle it; not decided. Nothing inside the core is over a
+limit; fan-out: no violations (limit 10).
+
 **The second chip in the ring** (`python3 scripts/chip_layout.py --chip
 chip3 run`, after `make chip2`): `chip2_top` inside 26 signal pads and 16
 supply pads on a die of 4.13 mm (4,130 um: chip2's core of 3,290 um and

@@ -46,8 +46,19 @@ set_clock_uncertainty 0.25 [get_clocks clk]
 # synchronised inside, the LEDs are slow.
 set_input_delay  [expr {$period * 0.2}] -clock clk [delete_from_list [all_inputs] [get_ports clk]]
 set_output_delay [expr {$period * 0.2}] -clock clk [all_outputs]
+if {[info exists ::env(PADRING)]} {
+    # With pads (roadmap X7) the pins are the pads' PAD terminals, driven
+    # and loaded by the board, not by a standard cell: an inverter of the
+    # smallest size driving an input pad's 3 pF gave edges of 87 ns (the
+    # pad library's limit at PAD is 1 ns). Edges of 0.5 ns arriving at the
+    # input pads, and 5 pF on each output pad (a board trace and one CMOS
+    # input), are assumed instead (docs/CHIP.md, "Load and fan-out").
+    set_input_transition 0.5 [delete_from_list [all_inputs] [get_ports clk]]
+    set_load 5.0 [all_outputs]
+} else {
 set_driving_cell -lib_cell ${lib}__inv_1 -pin ZN [delete_from_list [all_inputs] [get_ports clk]]
 set_load 0.07291 [all_outputs]
+}
 set_max_transition 3 [current_design]
 set_max_fanout 10 [current_design]
 
