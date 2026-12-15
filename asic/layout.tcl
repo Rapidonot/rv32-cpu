@@ -138,7 +138,11 @@ stage placement
 # PL_DENSITY overrides it; the self-test uses 0.5.)
 set density [expr {[info exists ::env(PL_DENSITY)] ? $::env(PL_DENSITY) : $util / 100.0 + 0.02}]
 global_placement -density $density -pad_left 0 -pad_right 0
-if {[info exists ::env(PADRING)] && [info procs place_pad_buffers] ne ""} { place_pad_buffers }
+# (Not with regions: on the second chip the core's edge lies inside the
+# blocks' regions, where the wrapper's buffers may not go, and detailed
+# placement failed, DPL-0036; seventeenth backup run.)
+if {[info exists ::env(PADRING)] && [info procs place_pad_buffers] ne ""
+    && ![info exists ::env(REGIONS)]} { place_pad_buffers }
 estimate_parasitics -placement
 repair_design
 if {[info exists ::env(REGIONS)]} { adopt_new_cells }
