@@ -692,8 +692,10 @@ antenna violations`), with a margin of 20% and of 75% alike.
   **the PDK's antenna deck (KLayout) on its GDS with fill: 0
   violations** (build/padproto2, by hand). Each
   round routes the whole design again: on the second chip (40 minutes a
-  routing) that is too slow; routing only the diodes' nets is the next
-  thing to try.
+  routing) that is slow but possible. Routing only the diodes' nets
+  (keeping the other wires) was tried and fails: the detailed router,
+  reading back the kept wires, refuses the ones that end on a pad's pin
+  (`DRT-1010 Unsupported non-orthogonal wire`).
 
 **Metal fill** ([`asic/fill.py`](../asic/fill.py), KLayout): squares of
 3 um on a 4.5 um grid on each metal's dummy datatype (34/4, 36/4, 42/4,
