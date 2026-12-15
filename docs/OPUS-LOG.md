@@ -5,6 +5,56 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-15, seventeenth backup run (05:44 UTC): X7: the antenna rounds' DRC errors explained, LVS with the pads working (it found the core unpowered), well ties checked
+
+- **Lock:** OPUSLOCK taken 05:44Z (44f2c24); `claude/dev` merged in
+  without conflicts (02422c7). New machine: the PDK, its pad cells and
+  OpenROAD fetched again (`chip_pdk.py --signoff`, `--io`,
+  `chip_tools.py`; same checksums).
+- **The antenna rounds' 187 M2.3 violations: found.** OpenROAD's
+  `check_antennas` reorders the routed wires and drops the router's
+  minimum-area patches (the DEF's `RECT`s: 252 in the layout without
+  diodes, 0 in the one with); in the rounds it ran before `write_def`.
+  Now it runs only at sign-off, after everything is written (a0c8b64).
+- **`scripts/chip_padproto.py`**: the padded self-test block by script
+  (it was by hand); `make chip-padring-check` (4 minutes, not in the gate
+  yet).
+- **LVS with the pads works** (`chip_lvs.py --io --comparer netgen`):
+  `lvs_prepare.py` reads resistors and capacitors, multiplicities,
+  `AREA`/`PJ`, joins series resistors, dissolves the pads on both sides;
+  Netgen permutes resistor/capacitor ends and ignores CDL-only properties.
+  **Its first finding: the core's VDD and VSS were not joined to the
+  pads' supply at all** (`-connect_to_pads` made no straps: the supply
+  pads' core-side pins are Metal2 fingers, the ring is Metal4/5).
+  `connect_supply_pads` (in `padring.tcl`, after `pdngen`): a Metal2 strap
+  from each finger to its ring with a via stack (78 of 96 on the block,
+  96 of 96 on chip3). Then **LVS matches**, with one counted exception:
+  the pads' `diode_nd2ps_06v0` (43), which the deck extracts none of
+  (cause not found; refused if the layout ever has them). The layout
+  without straps, and the strapped one with its VDD straps cut out, do
+  not match.
+- **Well ties** (`chip_lvs.py`, every chip): after flattening, every
+  p-channel body must be on VDD, every n-channel one on the substrate;
+  213,481 transistors tied on the block; without taps and end cells
+  101,579 untied and LVS fails. `make chip-layout-selftest` passes with
+  it. The substrate's tie to VSS is not checked (the deck keeps the
+  substrate apart).
+- **The padded block with one diode round and the straps:** router 0,
+  antenna 0 (OpenROAD and the PDK's antenna deck), **DRC 0 with the
+  connectivity rules**, **density 0 after fill**, LVS with pads and wells
+  matching.
+- **Load and fan-out:** with pads, inputs now arrive with 0.5 ns edges and
+  outputs drive 5 pF (the smallest inverter driving the pads' 3 pF gave
+  87 ns edges); left: 17 output pads' edges 1.93 ns, over the library's
+  1 ns.
+- **Shuttle rules:** CHIP.md says what was checked (the PDK's decks) and
+  what was not (wafer.space's precheck and padframe; its pages not
+  reachable from here).
+- **chip3** (the second chip in the ring): launched 06:19 (in progress; see below when it ends). Two false starts: 06:01 started before the straps (stopped by me), and 06:09 failed in detailed placement (DPL-0036: the pad buffers moved into the blocks' regions; now left where global placement puts them on a chip with regions).
+- **Not merged** into `claude/dev`: X7 not done.
+- **Next:** (to be written at the end of this run)
+- **Blocked:** nothing.
+
 ## 2026-12-15, sixteenth backup run (02:44 UTC): X6 merged into `claude/dev`; X7 begun: a pad ring, antenna diodes, metal fill
 
 - **Lock:** OPUSLOCK taken 02:44:52Z; `claude/dev` (401c8d8) merged into
