@@ -221,6 +221,10 @@ def main():
                 # ... and with a memory that takes its time: only then are
                 # several fetches under way together (Makefile).
                 checks = [("smode", "smode-verilator"), ("smode-memlat", "ooo-smode-memlat")]
+        if m["name"].startswith("pe_soc_"):
+            # Fast cores and small cores in one SoC (roadmap X11): only
+            # this check builds a machine with both.
+            checks = [("pesoc", "pe-soc")]
         if m["name"].startswith("socnpu_"):
             # How the neural engine sits in the SoC (roadmap X14): only
             # this check has an engine at work, on either core.
@@ -258,7 +262,7 @@ def main():
                 # ("L2 FAIL": the second-level cache's own test, `make
                 # ooo-l2`, ran and found a fault; without it every l2_
                 # mutant that test catches was called BROKEN.)
-                if not any(sign in r.stdout for sign in ("passed", "seeds match", "MEMLAT", "SoC program", "Dhrystone", "Board, ", "Video test", "OS ktest", "Lua s", "GPU in the SoC", "Tests of several harts", "L2 FAIL")):
+                if not any(sign in r.stdout for sign in ("passed", "seeds match", "MEMLAT", "SoC program", "Dhrystone", "Board, ", "Video test", "OS ktest", "Lua s", "GPU in the SoC", "Tests of several harts", "L2 FAIL", "pe-soc (")):
                     return "BROKEN", f"'{goal}' did not run (see {work}/{label}.log)"
                 caught.append(label)
                 if a.first:

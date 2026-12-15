@@ -1,0 +1,6 @@
+# Fast cores and small cores on one SoC (docs/MP.md; scripts/run_pe_soc.py).
+# Built as pesoc:<number of harts>. Every hart needs a stack: sw/mpsoc's start.
+bare
+src sw/common/libc.c
+src sw/mpsoc/start.S
+cflags -O2 -Wall -Wextra -Werror -DNHARTS={bench}
