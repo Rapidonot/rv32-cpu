@@ -2094,8 +2094,18 @@ the time: four cores were slower than two. Both caches now compare the
 address (`x_gone` in `ooo_dcache.v`; the same in `ooo_l2.v`). No test
 could have failed on it, since emptying a place is never wrong; the
 injected bug `xmp_cache_place_emptied` is the old behaviour and only a
-bound on this figure can catch it. **There is no such bound in any
-check yet.**
+bound on this figure can catch it. **Since the forty-ninth run there
+is one** (`make ooo-mp-par`, in `make ooo-mp`; on two cores in the quick
+gate's `q-ooo-mp`): the memory part at least 1.45 times as fast on two
+cores and 1.3 on four, the part in registers 3.5 on four. Measured that
+day (the kernel has grown since the tables above): 2.00 and 1.54 on
+two, 3.95 and 1.47 on four; with the injected bug 1.37 and 1.24, so it
+fails both. The bounds are close under the figures because the bug is
+close under them, and the memory part moves with where the kernel puts
+the processes' pages (the tables above, a kernel a page smaller: 1.63
+and 1.35, the bug 1.32 and 1.24): a change to the kernel can trip a
+bound without anything being slower, and then both are to be measured
+again (the Makefile says so at the target).
 
 **Four cores are slower than two on the memory part** (46 ticks
 against 38 for the same four processes). The forty-second run guessed
@@ -2311,7 +2321,12 @@ and `OOO_L2_LAT` + 1 cycles; in the core's own it costs
 Forty-eighth run (2026-12-15): the whole target passes (both
 testbenches on both simulators; 80 random programs, 160 runs, on 2 and
 4 cores; the kernel's 22 tests in 25,596,039 cycles and the short
-session). It is not in a gate yet.
+session). Since the forty-ninth run it is in the long gate (`make ooo`,
+piece 3 of `scripts/gate.sh --long`; 7 min 6 s by itself with one other
+job beside it), and the quick gate has its share (`q-ooo-l2s`, in
+`q-ooo-mp`: both testbenches whole, 2 cores with 20 of the random
+programs). `make lint` has the SoC with 2 and 4 of this core with the
+shared cache, and with 2 without it.
 
 **Its injected bugs** (`tests/ooo_mutants.txt`, `l2s_`, 24 of them: 20
 in the cache, 4 in the model of the latencies). By hand, each against
@@ -2323,11 +2338,11 @@ the cache used before its lines are cleared after a reset (the
 testbench had one reset, at the start, when nothing is there; it now
 resets the cache half way and changes all of memory in that cycle). A
 25th, an answer kept before the lines are cleared, changed nothing (the
-line is cleared afterwards) and is not listed. **Not through
+line is cleared afterwards) and is not listed. **Through
 `scripts/run_mutants.py`** (`--ooo --match '^l2s_'`, which judges by
-the whole of `make ooo-l2s`); nothing injected into the wiring in
-`mp_cores.v` or into the core's two ports, which only a bound on the
-figures below could catch.
+the whole of `make ooo-l2s`; forty-ninth run): **24 of 24 caught.**
+Nothing is injected into the wiring in `mp_cores.v` or into the core's
+two ports, which only a bound on the figures below could catch.
 
 **The measurement** (`make OOO=1 BUILD=build/ooo ooo-mp-table-l2s`,
 with `OOO_L2S_BITS=15` for the larger; the parallel workload as in
@@ -2397,8 +2412,12 @@ second check and the baseline passing both: `xmp_stale_answer_cached` and `xmp_r
 by `ooo-mp-lat`** (and not by `mp-verilator`, again). `xmp_answer_of_the_cycle_cached`
 was third in the list and had not been judged when the run ended.
 
-`xmp_cache_place_emptied` was not tried: no check holds the speed-up to
-a bound.
+`xmp_cache_place_emptied` (forty-ninth run): through the runner it
+passes `mp-verilator` and `ooo-mp-lat`, as it must (emptying a place is
+never wrong), and with the bounds first tried (1.2 on four cores, none
+on two) it passed `ooo-mp-par` too: "SURVIVED", 1.37 and 1.24. With the
+bounds as they are now it fails that target, by hand (the bug in a copy
+of `rtl_ooo/`, `OOO_DIR=<copy>`): the runner was not run again on it.
 
 The second level's four against `tb/tb_l2.v` (which now has another
 core writing behind the cache's back, at least 500 times a case), by
@@ -2409,14 +2428,11 @@ the bug with it.
 
 ### Not done
 
-- **X9's table over the memories is not complete** ("The table over
-  the memories": the row behind the second level is to be run), and
-  there is no bound on the speed-up in a check.
 - What "Where the bus's cycles go" found is measured and not mended:
   the direct-mapped data cache, and the bus of one request a cycle.
-- The shared second level ("A second level the cores share") is not
-  in a gate, its injected bugs have not been through the runner, and
-  the bus's counters were not run with it.
+- The bus's counters were not run with the shared second level ("A
+  second level the cores share"), and nothing is injected into its
+  wiring in `mp_cores.v`.
 - The operating system's graphics, filesystem and Lua tests on several
   of this core.
 - Icarus Verilog beyond the one program above.

@@ -122,10 +122,21 @@ processes get).
 | after 30, behind a second level that each core has to itself | 1 | 148 | 69 | 29,989,640 |
 | | 2 | 75 (1.97) | 41 (1.68) | 19,780,037 |
 | | 4 | 38 (3.89) | 33 (2.09) | 15,377,460 |
+| after 30, behind one second level the cores share, as large as one core's (`make OOO=1 BUILD=build/ooo ooo-mp-table-l2s`; one core: its own) | 2 | 75 (1.97) | 40 (1.73) | 19,774,572 |
+| | 4 | 39 (3.79) | 47 (1.47) | 16,778,458 |
+| the same, four times as large (`OOO_L2S_BITS=15`) | 2 | 75 (1.97) | 40 (1.73) | 19,774,376 |
+| | 4 | 39 (3.79) | 43 (1.60) | 16,374,702 |
 
 The caches are valid/invalid over write-through caches (Needs owner, 13):
 every store goes to the one bus, which is what holds the memory part down.
-Not measured: a second level shared between the cores.
+**The second level: one for each core.** Shared, it is the same on two
+cores and a third slower in memory on four (47 ticks against 33), and
+size does not mend it; the likely reason is that a read the shared cache
+answers still takes a turn on the bus (an inference: the bus's counters
+were not run with it; [docs/OOO.md](docs/OOO.md), "A second level the
+cores share"). The speed-up on the first memory is held to a least
+figure in both gates (`make ooo-mp-par`: today 2.00 and 1.54 on two
+cores, 3.95 and 1.47 on four, the kernel having grown since the table).
 
 ## Try it
 

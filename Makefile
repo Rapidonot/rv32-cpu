@@ -342,11 +342,11 @@ q-ooo-bench: sim-soc
 # random ones on the testbench (a few on Icarus Verilog), the bare
 # program on the SoC, the operating system's kernel tests and short
 # session, the parallel workload on 1 and 2 (at least 1.8 times as fast
-# in registers and 1.3 in memory; measured 2.00 and 1.54), random
+# in registers and 1.45 in memory; measured 2.00 and 1.54: ooo-mp-par's
+# comment says why so close), random
 # programs with a memory that answers after four
 # cycles, and the second level the cores share (q-ooo-l2s). Left to
 # check-long: 4 cores, the other random programs.
-Q_OOO_PAR_MIN_M ?= 1.3
 q-ooo-mp:
 	$(OOO_MAKE) q-ooo-mp-run
 q-ooo-mp-run: ref sim-soc
@@ -358,7 +358,7 @@ q-ooo-mp-run: ref sim-soc
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" MPSOC_N=2 sim-soc sim-mp-soc
 	OS_HARTS=2 python3 scripts/run_os.py --on verilator --max-cycles $(OS_MAX_CYCLES)
 	OS_HARTS=2 python3 scripts/run_os.py --on verilator --init smoke
-	python3 scripts/os_par.py --harts 1,2 --min-compute $(Q_PAR_MIN) --min-memory $(Q_OOO_PAR_MIN_M)
+	python3 scripts/os_par.py --harts 1,2 --min-compute $(Q_PAR_MIN) --min-memory $(OOO_PAR_MIN_M2)
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/mp_lat3 VEXTRA="-DOOO_MEM_LAT=3" $(BUILD)/mp_lat3/mp/sim2/Vtb_mp ref
 	BUILD=$(BUILD)/mp_lat3 python3 scripts/run_mp.py --sim verilator --harts 2 --random-only --random 0:20 --ooo
 	$(MAKE) --no-print-directory q-ooo-l2s
@@ -1136,20 +1136,26 @@ ooo-mp: sim-mp $(BUILD)/mp/sim2_iverilog/tb.vvp sim-soc sim-mp-soc ref
 	done
 	$(MAKE) --no-print-directory ooo-mp-par
 	$(MAKE) --no-print-directory ooo-mp-lat
-# ... and the speed-up of the operating system's parallel workload on 4
-# of them over one, held to a least figure (scripts/os_par.py; the SoC's
-# memory, every answer the next cycle). Measured: 3.95 in registers and
-# 1.47 in memory (2 cores: 2.00 and 1.54; docs/OOO.md, "Several of this
-# core" says why memory's is what it is). The margin under the memory
-# part is wide because it moves with where the kernel puts the pages.
+# ... and the speed-up of the operating system's parallel workload on 2
+# and 4 of them over one, held to least figures (scripts/os_par.py; the
+# SoC's memory, every answer the next cycle). Measured (forty-ninth run):
+# 3.95 in registers on four; in memory 1.54 on two and 1.47 on four
+# (docs/OOO.md, "Several of this core" says why memory's is what it is).
+# The memory part's bounds are close under the figures because the
+# injected bug they are there for, xmp_cache_place_emptied (the caches as
+# they first were), gives 1.37 and 1.24. The figures move with where the
+# kernel puts the processes' pages (1.63 and 1.35 with a kernel a page
+# smaller; the bug then 1.32 and 1.24): if a change to the kernel trips a
+# bound, measure both again before moving it.
 # (Called with OOO=1, by the above and by scripts/run_mutants.py for the
-# xmp_ bugs: xmp_cache_place_emptied changes nothing but this.)
+# xmp_ bugs.)
 OOO_PAR_HARTS ?= 1,2,4
 OOO_PAR_MIN_C ?= 3.5
-OOO_PAR_MIN_M ?= 1.2
+OOO_PAR_MIN_M ?= 1.3
+OOO_PAR_MIN_M2 ?= 1.45
 ooo-mp-par:
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc sim-mp-soc
-	python3 scripts/os_par.py --harts $(OOO_PAR_HARTS) --min-compute $(OOO_PAR_MIN_C) --min-memory $(OOO_PAR_MIN_M)
+	python3 scripts/os_par.py --harts $(OOO_PAR_HARTS) --min-compute $(OOO_PAR_MIN_C) --min-memory $(OOO_PAR_MIN_M) --min-memory-2 $(OOO_PAR_MIN_M2)
 # ... and 2 and 4 of them with a memory that answers after four cycles:
 # only then is an answer on its way for long enough that another core's
 # write overtakes it, which is what three of the core's rules for several
