@@ -298,6 +298,68 @@ without bound**. A bus that served the plain requests already waiting
 before it gave the lock to the next core would bound the wait; it was not
 built.
 
+## Fast cores and small cores
+
+Roadmap X11: one SoC with out-of-order cores and pipelines, as a phone's
+processor has performance cores and efficiency cores.
+
+**The hardware.** `rtl_mp/mp_cores.v` compiled with `MP_BIG=<k>`: of its
+N cores, harts 0 to k-1 are out-of-order cores (`rtl_ooo/`) and the rest
+pipelines (`rtl/`). Both kinds already kept the rules of the one data bus
+(`mp_bus.v`: the lock for atomic instructions, every store shown to the
+others), so nothing between them is new; the out-of-order cores have
+their caches, the pipelines none. The two cores are modules of the same
+name on purpose, so the build reads the pipeline under another
+(`scripts/pe_gen.py` writes `rv32_ecore` and `rv32_ecsr` from `rtl/`,
+changing the names and nothing else; neither `rtl/` nor `rtl_ooo/` is
+touched). `make sim-pe-soc PE_SOCS=4b2` builds the SoC's simulator with
+four cores of which two are fast (`build/pe/soc4b2`); `4b4` is a machine
+of out-of-order cores alone. Simulation only, like every SoC of several
+cores here.
+
+**Which is which.** The timer block has one more register in such a
+machine, read only, at `0x0200_8000`: a bit for each hart that is a fast
+core (`rtl_mp/mp_timer.v`, parameter `BIG`). In a machine of one kind
+nothing is at that address, as before. The reference model has the same
+register with `+big=<k>`; that is all it has of this, a model having no
+speed.
+
+**The kernel** (`os/kernel/proc.c`, "two kinds of core") reads the
+register at boot and, if some cores are fast and some are not, says so
+("rv32 kernel: 2 fast cores, 2 small") and schedules by kind. What a
+process is, it shows: a turn that a timer tick ends counts it up, going
+to sleep sets it back to nothing; after two used-up turns in a row it is
+a *busy* process. A fast core takes a busy process if one can run, else
+any. A small core takes one that is not busy; a busy one it takes only
+if no fast core is free for it or about to be, and otherwise it wakes a
+fast core and leaves the process to it. A process that wakes from a
+sleep is offered to a small core first. Whatever can run is run by some
+core: the rule decides which only when there is a choice. With one kind
+of core none of this code is used, and the scheduler is what it was.
+
+Two faults of the first version of that rule, both found by the workload
+below on the model under random orders of the harts, neither by the
+kernel's tests: a small core that had found a waiter for itself did not
+wake a fast core for the busy process it passed over (three busy turns
+in ten on small cores); and a busy process stayed on a small core for a
+whole run when, at each of its ticks, the fast core happened to be busy
+with a waiter (one order in three).
+
+**The workload** (`os/user/pe.c`, `scripts/os_pe.py`): two processes
+that compute and four that sleep a tick, work a fraction of one and
+sleep again, at the same time. The results are the same on every
+machine. The kernel counts for each process the ticks that ended a turn
+of its, by the kind of core (`procinfo`), and the script requires that
+of the busy processes' at least 85% fell on fast cores and of the
+waiters' at least 85% on small ones. On the model, machines of 2 + 2
+and 2 + 4, the harts in turns and in three random orders: 92 to 99% and
+97% or more. The handful of busy turns on small cores are the first
+ones, before a process has shown what it is.
+
+Eight bugs injected into this part of the kernel (`tests/os_mutants.txt`,
+names `pe_...`; `scripts/os_mutants.py` judges them by that workload on
+the model): **8 of 8 caught**.
+
 ## Injected bugs in the bus and the SoC
 
 `tests/mutants.txt`, names `mp_...`: 18 from the thirty-eighth run (the
