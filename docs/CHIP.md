@@ -691,7 +691,15 @@ section).
   pads) are left out of the schematic, because the deck extracts none of
   them from the pads' layouts**, although they carry the diode marker
   (115/5) and no exclusion layer the deck names (ESD 24/0, SAB, poly2,
-  resistor, n-well) touches them; the cause is not found. The exception
+  resistor, n-well) touches them. **The cause (eighteenth backup run):**
+  the deck extracts `diode_nd2ps_06v0` between its n+ terminal and
+  `lvpwell_con`, the LV p-well layer (204/0) (`diode_extraction.lvs`), so
+  a diode needs LVPWELL under it; the pads' diodes sit in the plain
+  p-substrate. Measured on the pad library's GDS (KLayout, the deck's own
+  layer arithmetic): `bi_t` and `in_c` have 2 n+ terminals each under the
+  marker, `dvdd` and `dvss` 4 each, and none of them inside LVPWELL. The
+  deck has no device for an n+ to substrate diode, so they are not
+  extracted, which is a limit of the deck, not a fault of the pads. The exception
   is refused if the layout has any such diode in its pads. Everything
   else matches device for device: on the self-test block (no diode
   rounds) Netgen's top has 5,698 devices after combining (2,283 p- and
@@ -842,7 +850,7 @@ So, still between this layout and a submission: (1) the shuttle's
 padframe and slot size in place of this ring of the PDK's pads; (2) its
 precheck, and ERC, neither run here; (3) the second chip through the
 whole padded flow (below); (4) the open items above: the output pads'
-edges, the ESD diodes the LVS deck does not extract, the substrate's tie
+edges (1.13 ns, see above), the ESD diodes the LVS deck has no device for, the substrate's tie
 to VSS unchecked. Sources: crowdsupply.com/wafer-space/gf180mcu-run-1,
 gf180mcu-run-2, gf180mcu-run-3 (search results' summaries, not read in
 full).
