@@ -609,7 +609,8 @@ Roadmap X7 asks for the chip of X6 made ready for a GF180 shuttle, the
 first part being a ring of the PDK's own pad cells (`gf180mcu_fd_io`,
 unpacked by `scripts/chip_pdk.py --io` from the package already in use).
 State on 2026-12-15 (sixteenth backup run): **the flow works on the
-self-test block**; the second chip in the ring is next.
+self-test block** (below); LVS with pads does not run yet; the second
+chip in the ring is next (below, at the end of this section).
 
 **How it is built** ([`scripts/chip_padring.py`](../scripts/chip_padring.py)):
 
@@ -692,32 +693,24 @@ antenna violations`), with a margin of 20% and of 75% alike.
   OpenROAD build** with `GRT-0221 Cannot create wire for net _000_`, a
   net from a tie cell to a pad's OE pin that ends on the pad's pin.
   Not kept.
-- **Diodes of our own after detailed routing** (`asic/layout.tcl`,
-  `ANT_DIODES`; kept): if OpenROAD's check after routing finds violated
-  gates, the routed design is written out and a fresh OpenROAD session
-  (`ANT_RESUME=r`) puts 2^(r-1) antenna diode cells at each violated
-  gate's cell, connects them to its net, legalises the placement, clears
-  the signal wiring and routes everything again; at most three rounds
-  (`scripts/chip_layout.py` runs them). A fresh session each time because
-  this OpenROAD's detailed router fails when run twice in one session
-  (`vector::_M_range_check`), and the wiring is cleared because the global
-  router makes no guides for nets that have wires. **On the self-test
-  block: 5 nets -> 2 -> 1 -> 0** (13 diodes), router 0 violations, and
-  **the PDK's antenna deck (KLayout) on its GDS with fill: 0
-  violations** (build/padproto2, by hand). Each
-  round routes the whole design again: on the second chip (40 minutes a
-  routing) that is slow but possible. Routing only the diodes' nets
-  (keeping the other wires) was tried and fails: the detailed router,
-  reading back the kept wires, refuses the ones that end on a pad's pin
-  (`DRT-1010 Unsupported non-orthogonal wire`).
-  **But the resumed sessions' routing is not clean**: KLayout's DRC of
-  that block finds **189 violations** (M2.3 minimum area 181: bare Metal2
-  landings of 0.28 x 0.38 um on vias; M2.1 and M2.2a 4 each, where wires
-  meet the north pads' pins), with fill and without; the same block routed
-  in one session had none. The router itself reported 0. So the diodes as
-  done here are not yet usable. Next to try: no resumed session at all,
-  the whole flow run again from the netlist with the diodes of the
-  previous round's report put in right after placement.
+- **Diodes of our own, then the flow again** (`asic/layout.tcl`,
+  `ANT_DIODES` and `ANT_LIST`; kept): if OpenROAD's check after routing
+  finds violated gates, it appends each (instance, pin) to a list and the
+  run stops; `scripts/chip_layout.py` runs the whole flow again from the
+  netlist, which puts an antenna diode cell beside each listed gate on its
+  pin's net right after placement, before the clock tree and routing (a
+  gate listed twice gets two); at most three rounds. **On the self-test
+  block: 5 nets -> 0 in one round**, router 0 violations.
+- What did not work on the way: re-routing in a fresh OpenROAD session
+  that reads the routed design back (this OpenROAD's detailed router
+  fails when run twice in one session, `vector::_M_range_check`): it
+  reached 0 antenna violations, but **KLayout's DRC of the result found
+  189 violations** (M2.3 minimum area 181, bare Metal2 landings on vias;
+  M2.1 and M2.2a 4 each where wires meet the north pads' pins) where the
+  block routed in one session had none; and routing only the diodes'
+  nets in such a session, keeping the other wires: the router refuses
+  kept wires that end on a pad's pin (`DRT-1010 Unsupported
+  non-orthogonal wire`).
 
 **Metal fill** ([`asic/fill.py`](../asic/fill.py), KLayout): squares of
 3 um on a 4.5 um grid on each metal's dummy datatype (34/4, 36/4, 42/4,
@@ -733,6 +726,22 @@ um) gives **129,653 violations** (M1.2a 119,309, M1.1 6,652, M2.2a 1,599,
 M3.2a 966, MT.2a 748, MT.2b 226, M2.1 75, M3.1 58) against 20 for the
 block without fill (NW.2b_MV, both without the connectivity rules, under
 which that well rule is checked without knowing the wells' nets).
+
+**The second chip in the ring** (`python3 scripts/chip_layout.py --chip
+chip3 run`, after `make chip2`): `chip2_top` inside 26 signal pads and 16
+supply pads on a die of 4.13 mm (4,130 um: chip2's core of 3,290 um and
+420 um a side for the pads), built for 72 ns. Started once, at 03:41 on
+2026-12-15 from dcf68bf (before the pad buffers and the antenna rounds):
+the five regions placed (17,106 / 31,326 / 36,059 / 10,685 / 2,545
+cells), the global route's antenna repair acted on 732 nets, and **the
+detailed route ended with 0 violations** (after about 50 minutes beside
+other jobs); then the run stopped: OpenROAD reads its script as it goes,
+and `asic/layout.tcl` had been changed under it (`wrong # args` at the
+line the change had moved). Nothing of it was written out.
+`chip_layout.py` now runs a copy of the script taken at the start. Next
+run: this again, from the start of the run, with the pad buffers and
+the antenna rounds; then GDS, fill, DRC with the connectivity rules,
+density and antenna decks, timing, pictures, the routed netlist's tests.
 
 ## How many transistors (`make chip-transistors`)
 

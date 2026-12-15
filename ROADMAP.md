@@ -1230,11 +1230,13 @@ what it needs changed there goes in `REQUESTS.md`.
   submit anything anywhere.
   *Sixteenth backup run (2026-12-15):* a pad ring of the PDK's own cells
   (`scripts/chip_padring.py`, `asic/layout.tcl` with `PADRING`): on the
-  self-test block routed clean, DRC 0 with the connectivity rules, density
-  deck 0, antenna deck 8 then 5 (left to do); metal fill (`asic/fill.py`);
-  `chip_drc.py --deck antenna|density`; `chip_lvs.py --io`. The second
-  chip in the ring (`chip_layout.py --chip chip3`) laid out by hand
-  (docs/CHIP.md, "The pad ring").
+  self-test block routed clean, DRC 0 with the connectivity rules and with
+  metal fill (`asic/fill.py`), density deck 0, antenna 0 after a round of
+  diodes (`ANT_DIODES`); `chip_drc.py --deck antenna|density`. Not yet:
+  LVS with pads (`chip_lvs.py --io` extracts, cannot compare yet), the
+  second chip in the ring (`chip_layout.py --chip chip3`: routed clean
+  once, then stopped before writing anything), fan-out and load, the
+  wells in LVS, the shuttle's rules (docs/CHIP.md, "The pad ring").
 - [x] **X2b - rcc optimises.** Register allocation, constant folding,
   better branches and whatever the measurements point to; the aim is about
   twice gcc -O2's cycles on `make cc-bench` (now about 6.5 times). Every

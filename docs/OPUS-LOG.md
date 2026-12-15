@@ -27,17 +27,16 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   block** (27 signal pads, 1.8 mm die, by hand in build/padproto*):
   router 0 violations; **DRC 0** (53 tables with the connectivity rules);
   **density deck 0**; with fill (`asic/fill.py`) **DRC 0 and density 0**;
-  **antenna**: 8 nets, 5 with the buffers, **0 after three rounds of
-  diodes of our own** (`ANT_DIODES`: a fresh OpenROAD session per round,
-  since its post-route repair fails here, GRT-0221, and its detailed
-  router cannot run twice in a session), and the PDK's antenna deck on
-  that GDS with fill: **0**. Routing only the diodes' nets fails
-  (DRT-1010); every round routes the whole design again. **But that
-  re-routed block has 189 DRC violations** (M2.3 181, M2.1 4, M2.2a 4;
-  with fill and without), where the block routed in one session had 0:
-  the diode rounds are not usable as they are (CHIP.md says what to try).
-  A deliberately bad fill (0.15 um from the wiring) gives 129,653
-  violations against 20 without fill: the DRC sees bad fill.
+  a deliberately bad fill (0.15 um from the wiring) gives 129,653
+  violations against 20 without fill, so the DRC sees bad fill.
+- **X7, antenna**: 8 nets over the Metal2 ratio, which OpenROAD's global
+  repair does not see (0 at margins of 20% and 75%); 5 with the pad
+  buffers. OpenROAD's post-route repair fails in this build (GRT-0221).
+  Diodes re-routed in a resumed session reached 0 but left **189 DRC
+  violations** (M2.3 181): dropped. **Kept: the whole flow again from the
+  netlist with a diode beside each gate the previous check listed
+  (`ANT_DIODES`, `ANT_LIST`): 5 nets -> 0 in one round, router 0, the
+  PDK's antenna deck 0**; its main DRC: see "Measured at the end".
 - **X7, LVS with pads: not working yet.** `chip_lvs.py --io`: each kind
   of pad flattened inside itself and its labels removed, so the deck
   extracts the padded layout (KLayout refused the pads' rail sub-cells:
