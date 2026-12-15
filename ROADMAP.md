@@ -1248,9 +1248,9 @@ few runs, its time stated.
   *Fifty-fourth run (2026-12-15): the long gate on the merge, not whole.*
   One failure (`lua-test`: a printed time of `sort.lua`, a tick later
   with the larger kernel; its expected line written again, `04f6112`,
-  and passed); every other target that ended passed; `pe`, and `ooo-mp`,
-  `smode` and `npu-soc-test` of `make ooo` had not ended when the run
-  stopped. The box stays open until those four pass.
+  and passed); every other target that ended passed; `pe`, and `ooo-mp`
+  and `npu-soc-test` of `make ooo` had not ended when the run
+  stopped. The box stays open until those three pass.
   - Known limit: Linux is not told which core is which, and has never
     run on a machine of two kinds ("as far as it goes" went no further:
     `docs/MP.md` says what it would take). No lock-step comparison of a

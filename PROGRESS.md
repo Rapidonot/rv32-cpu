@@ -3,7 +3,7 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
-## 2026-12-15 - fifty-fourth scheduled run: **the long gate on the merge of X11: not whole.** One real failure, found and mended (`sort.lua`'s expected output: one printed time a tick later with the kernel that carries `pe`); every other target that ended passed; **four targets had not ended when the run had to stop (`ooo-mp`, `smode` of `make ooo`, `npu-soc-test` of `make ooo`, `pe`), so X11's box is still open**
+## 2026-12-15 - fifty-fourth scheduled run: **the long gate on the merge of X11: not whole.** One real failure, found and mended (`sort.lua`'s expected output: one printed time a tick later with the kernel that carries `pe`); every other target that ended passed; **three targets had not ended when the run had to stop (`pe`, and `ooo-mp` and `npu-soc-test` of `make ooo`), so X11's box is still open**
 
 **State:** X11 merged, not ticked. `REQUESTS.md` empty. Nothing has been on a board. No design or test logic changed in this run: one line of one expected file.
 
@@ -40,6 +40,7 @@ next. Blockers go under **Blocked** at the bottom.
    under the script's timing wrapper:
    - piece 1: `lint mutants-apply mp`, and of `make ooo`: `isa
      isa-iverilog directed random coverage stall mulslow norvc`;
+   - piece 2: `smode` of `make ooo` (`.rc` 0 at 23:07:33, 10,265 s);
    - piece 3: `ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp
      ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-l2s
      soc-test ooo-bench ooo-os`;
@@ -54,7 +55,7 @@ next. Blockers go under **Blocked** at the bottom.
    On `04f6112` (which differs from `0ddf895` by that one line of
    `os/tests/lua/suite/sort.expected`, read by `lua-test` alone):
    `lua-test`, `web-test`.
-4. **What had not ended at 23:05 UTC, when the run had to wind up** (the
+4. **What had not ended at 23:09 UTC, when the run had to wind up** (the
    owner's rule: a run ends before 14 minutes past the hour; the
    machine and its build directories do not outlive the run). None of
    these failed; each was still running, and what it had printed up to
@@ -64,9 +65,6 @@ next. Blockers go under **Blocked** at the bottom.
    - `ooo-mp` of `make ooo` (piece 1's last): the lock-step tests of
      several out-of-order cores had passed on Verilator (747 runs, 0
      failed) and on Icarus Verilog; the SoC and the OS on it not ended;
-   - `smode` of `make ooo` (piece 2, one target): in its last listed
-     step but one or its last (`run_random.py --sim iverilog --paging
-     --seeds 0:200 --stall 1000`), everything before as expected;
    - `npu-soc-test` of `make ooo` (piece 3's last): in the demo on
      Icarus Verilog.
    So: **`make check-long` has not passed on the merge.** 3 h was not
@@ -80,13 +78,11 @@ next. Blockers go under **Blocked** at the bottom.
 
 1. **Gate on arrival.** The exception of CLAUDE.md does not apply by its
    letter (`sort.expected` changed after `af8eabe`). What is owed is
-   exactly four targets, on a new machine, started first, side by side,
+   exactly three targets, on a new machine, started first, side by side,
    nothing else beside them: `make pe` (about 15 minutes alone: this is
    the one that ticks X11), `make OOO=1 BUILD=build/ooo ooo-mp` (28
-   min), `make OOO=1 BUILD=build/ooo smode` (**the long one: 2 h 8 min
-   in the fiftieth run with four pieces beside it; alone it should be
-   well under that**), `make OOO=1 BUILD=build/ooo npu-soc-test`. With
-   those four passing on a tree that differs from `04f6112` in
+   min), `make OOO=1 BUILD=build/ooo npu-soc-test`. With
+   those three passing on a tree that differs from `04f6112` in
    `README.md`, `ROADMAP.md`, `PROGRESS.md`, `RUNLOCK` only, every
    target of `make check-long` has passed on the merge, in parts: tick
    X11, name the commits in the README. The long targets passed here
