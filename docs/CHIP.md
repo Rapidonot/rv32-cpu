@@ -678,9 +678,22 @@ antenna violations`), with a margin of 20% and of 75% alike.
   OpenROAD build** with `GRT-0221 Cannot create wire for net _000_`, a
   net from a tie cell to a pad's OE pin that ends on the pad's pin.
   Not kept.
-- Left for the next run: diodes put in by a script of our own from the
-  check's report (a diode cell beside each violated gate, connected to
-  its net, then the routing finished), or the pads' nets routed apart.
+- **Diodes of our own after detailed routing** (`asic/layout.tcl`,
+  `ANT_DIODES`; kept): if OpenROAD's check after routing finds violated
+  gates, the routed design is written out and a fresh OpenROAD session
+  (`ANT_RESUME=r`) puts 2^(r-1) antenna diode cells at each violated
+  gate's cell, connects them to its net, legalises the placement, clears
+  the signal wiring and routes everything again; at most three rounds
+  (`scripts/chip_layout.py` runs them). A fresh session each time because
+  this OpenROAD's detailed router fails when run twice in one session
+  (`vector::_M_range_check`), and the wiring is cleared because the global
+  router makes no guides for nets that have wires. **On the self-test
+  block: 5 nets -> 2 -> 1 -> 0** (13 diodes), router 0 violations, and
+  **the PDK's antenna deck (KLayout) on its GDS with fill: 0
+  violations** (build/padproto2, by hand). Each
+  round routes the whole design again: on the second chip (40 minutes a
+  routing) that is too slow; routing only the diodes' nets is the next
+  thing to try.
 
 **Metal fill** ([`asic/fill.py`](../asic/fill.py), KLayout): squares of
 3 um on a 4.5 um grid on each metal's dummy datatype (34/4, 36/4, 42/4,
