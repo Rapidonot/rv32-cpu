@@ -192,6 +192,12 @@
 `ifndef OOO_L2_LAT
 `define OOO_L2_LAT 3
 `endif
+// OOO_L2S (defined or not; several cores only): the second level is not
+// in the core but one cache on the bus the cores share (rtl_ooo/ooo_l2s.v;
+// docs/OOO.md, "A second level the cores share"). The core then has two
+// more ports, by which each answer says whether that cache gave it, and
+// hands itself such an answer OOO_L2_LAT cycles after it came, any other
+// OOO_MEM_LAT cycles after (rtl_ooo/ooo_memlat2.v). Not with OOO_L2.
 `ifndef OOO_PAST_NT
 `define OOO_PAST_NT 1
 `endif
@@ -336,6 +342,11 @@ module rv32_core #(
     input  wire        dbus_rsp_err,
     input  wire [31:0] dbus_rsp_rdata,
     output wire        dbus_req_ptw,
+`ifdef OOO_L2S
+    // With each bus's answer: it is the shared second level's.
+    input  wire        ibus_rsp_fast,
+    input  wire        dbus_rsp_fast,
+`endif
     // Several cores on one data bus: the pipeline's ports (rtl/rv32_core.v,
     // docs/MP.md; for this core docs/OOO.md, "Several of this core"). A
     // core that is alone has mp_lock_grant tied to 1 and mp_snoop_valid
@@ -394,6 +405,22 @@ module rv32_core #(
     wire [31:0] ia_rsp_rdata, da_rsp_rdata;
     wire        il_rsp_valid, il_rsp_err, dl_rsp_valid, dl_rsp_err;
     wire [31:0] il_rsp_rdata, dl_rsp_rdata;
+`ifdef OOO_L2S
+    // (The shared second level: an answer of its own comes L2_LAT cycles
+    // late, memory's MEM_LAT, in the order they came.)
+    ooo_memlat2 #(.LAT(MEM_LAT), .FAST_LAT(L2_LAT)) ilat (
+        .clk (clk), .rst (rst),
+        .in_valid  (ibus_rsp_valid), .in_fast (ibus_rsp_fast),
+        .in_err    (ibus_rsp_err),   .in_rdata (ibus_rsp_rdata),
+        .out_valid (il_rsp_valid),   .out_err (il_rsp_err),   .out_rdata (il_rsp_rdata)
+    );
+    ooo_memlat2 #(.LAT(MEM_LAT), .FAST_LAT(L2_LAT)) dlat (
+        .clk (clk), .rst (rst),
+        .in_valid  (dbus_rsp_valid), .in_fast (dbus_rsp_fast),
+        .in_err    (dbus_rsp_err),   .in_rdata (dbus_rsp_rdata),
+        .out_valid (dl_rsp_valid),   .out_err (dl_rsp_err),   .out_rdata (dl_rsp_rdata)
+    );
+`else
     ooo_memlat #(.LAT(MEM_LAT)) ilat (
         .clk (clk), .rst (rst),
         .in_valid  (ibus_rsp_valid), .in_err  (ibus_rsp_err), .in_rdata  (ibus_rsp_rdata),
@@ -404,6 +431,7 @@ module rv32_core #(
         .in_valid  (dbus_rsp_valid), .in_err  (dbus_rsp_err), .in_rdata  (dbus_rsp_rdata),
         .out_valid (dl_rsp_valid),   .out_err (dl_rsp_err),   .out_rdata (dl_rsp_rdata)
     );
+`endif
     localparam S  = SUPERVISOR != 0;
     localparam NR = 1 << ROB_BITS;
     localparam NP = 1 << PREG_BITS;
