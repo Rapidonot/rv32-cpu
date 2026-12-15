@@ -812,9 +812,9 @@ any board). With the pads' drive pins tied for 8 mA
 gives 1.13 ns, still over the 1 ns `max_transition`** that the pad library
 gives every pin of the cell. That limit cannot be met at the PAD pin with
 much of a board load: the same library lets PAD drive 30 pF
-(`max_capacitance`), and its own table for the strongest drive gives
-1.08 ns at the pad's own 2.8 pF plus 6 pF at the typical corner, about
-2.3 ns at 30 pF. So 17 slew violations remain, all at output pads' PAD
+(`max_capacitance`), and its own table for the strongest drive (typical
+corner, rising) gives 1.08 ns at 14.8 pF and 2.26 ns at 32.8 pF; the
+1.13 ns is the worst of the three corners. So 17 slew violations remain, all at output pads' PAD
 terminals, whose real edge is set by the board, not the chip; nothing
 inside the core is over a limit. A smaller assumed load was not used: it
 would only be chosen to pass. Fan-out: no violations (limit 10) on the
