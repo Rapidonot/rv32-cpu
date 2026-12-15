@@ -61,6 +61,8 @@ def chip_env():
         # The second chip inside a ring of the PDK's pad cells (roadmap X7,
         # scripts/chip_padring.py): its netlist wrapped as chip_pads.
         pads = OUT / "pads"
+        # The pad cells are not in the PDK files `make chip2` fetches.
+        subprocess.run([sys.executable, str(ROOT / "scripts/chip_pdk.py"), "--io"], check=True)
         subprocess.run([sys.executable, str(ROOT / "scripts/chip_padring.py"),
                         "--netlist", str(BUILD / "chip2/chip2_synth.v"), "--top", "chip2_top",
                         "--out", str(pads), "--die", str(CHIP3_DIE)], check=True)

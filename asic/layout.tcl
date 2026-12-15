@@ -202,32 +202,6 @@ detailed_route -output_drc $out/route_drc.rpt -output_maze $out/maze.log \
     -bottom_routing_layer Metal2 -top_routing_layer Metal5 -verbose 1 \
     -droute_end_iter $::env(DRT_ITERS)
 
-if {[info exists ::env(ANT_DIODES)]} {
-    # Roadmap X7: the global route's antenna repair misses gates that the
-    # detailed route leaves over the ratios, and OpenROAD's repair after
-    # detailed routing fails in this build (GRT-0221 on nets ending on a
-    # pad's pin; docs/CHIP.md). So the violated gates (instance and pin)
-    # are added to ANT_LIST and the run stops; scripts/chip_layout.py runs
-    # the whole flow again, which puts a diode beside each listed gate
-    # right after placement (below), at most three times.
-    if {[check_antennas -report_file $out/antenna_pre.rpt] > 0} {
-        set f [open $out/antenna_pre.rpt]
-        set lf [open $::env(ANT_LIST) a]
-        set pin ""
-        while {[gets $f line] >= 0} {
-            if {[regexp {^\s+Pin: (\S+)/(\S+) } $line -> iname pname]} {
-                set pin "$iname $pname"
-            } elseif {[string match "*VIOLATED*" $line] && $pin ne ""} {
-                puts $lf $pin
-                set pin ""
-            }
-        }
-        close $f
-        close $lf
-        stage antenna_again
-        exit
-    }
-}
 write_def $out/routed_nofill.def
 
 stage fill
@@ -244,7 +218,35 @@ write_db $out/chip.odb
 
 # ---- after routing: antenna, parasitics, timing ---------------------------
 stage signoff
-check_antennas -report_file $out/antenna.rpt
+# check_antennas reorders the routed wires and loses the router's patches
+# for Metal2's minimum area (the RECTs in the DEF's nets): run before
+# write_def, it left 187 bare via landings (M2.3) in the self-test block's
+# GDS (seventeenth backup run). So it runs only here, after everything is
+# written.
+set n_ant [check_antennas -report_file $out/antenna.rpt]
+if {[info exists ::env(ANT_DIODES)] && $n_ant > 0} {
+    # Roadmap X7: the global route's antenna repair misses gates that the
+    # detailed route leaves over the ratios, and OpenROAD's repair after
+    # detailed routing fails in this build (GRT-0221 on nets ending on a
+    # pad's pin; docs/CHIP.md). So the violated gates (instance and pin)
+    # are added to ANT_LIST; scripts/chip_layout.py runs the whole flow
+    # again, which puts a diode beside each listed gate right after
+    # placement (above), at most three times.
+    set f [open $out/antenna.rpt]
+    set lf [open $::env(ANT_LIST) a]
+    set pin ""
+    while {[gets $f line] >= 0} {
+        if {[regexp {^\s+Pin: (\S+)/(\S+) } $line -> iname pname]} {
+            set pin "$iname $pname"
+        } elseif {[string match "*VIOLATED*" $line] && $pin ne ""} {
+            puts $lf $pin
+            set pin ""
+        }
+    }
+    close $f
+    close $lf
+    stage antenna_again
+}
 define_process_corner -ext_model_index 0 X
 extract_parasitics -ext_model_file $::env(RCX_RULES) -lef_res
 write_spef $out/chip.spef
