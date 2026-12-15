@@ -1242,8 +1242,9 @@ few runs, its time stated.
   94% of the busy processes' turns on the fast cores (`make pe`). 8 of 8
   injected bugs in the scheduler and 5 of 5 in the register caught. The
   cores' size: `make pe-synth-stat`, in the README. `q-pe` is in `make
-  check` (passed, quick gate on the merged commit), `pe` in `make
-  check-long` (passed by hand; the long gate has not run with it).
+  check` (every target passed on `af8eabe`, the first piece in two
+  parts: PROGRESS.md), `pe` in `make check-long` (passed by hand; the
+  long gate has not run with it).
   - Known limit: Linux is not told which core is which, and has never
     run on a machine of two kinds ("as far as it goes" went no further:
     `docs/MP.md` says what it would take). No lock-step comparison of a

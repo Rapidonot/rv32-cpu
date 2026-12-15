@@ -3,6 +3,125 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-15 - fifty-third scheduled run: **X11 (fast cores and small cores) on the RTL, finished but for the long gate, merged**: the mixed workload 60 ticks on four pipelines, 40 on two out-of-order cores and two pipelines, 38 on four out-of-order cores; the cores the register calls fast 2.56 times as fast; an out-of-order core 17.8 times a pipeline's logic; the quick gate found two faults of mine on the first try and passed on the second (`af8eabe`); **the box is open: the long gate has not run with `pe` in it**
+
+**State:** X11 merged into `claude/dev`, not ticked. `REQUESTS.md` empty. Nothing has been on a board.
+
+1. **Gate on arrival: the quick gate, owed** (the fifty-second run changed
+   `docs/STATUS.md` and `docs/OOO.md` after its long gate, and the backup
+   builder's merge of L2 came after it too). `scripts/setup.sh`: a new
+   machine, "all tools present". `scripts/gate.sh` on `ebafa64` (the
+   head of `claude/dev` with this run's `RUNLOCK`): **passed**, four
+   pieces, 17:16:31 to 18:05:50 UTC, with this run's builds and
+   simulations of X11 beside it at the lowest priority (which is why it
+   took 49 minutes).
+2. **X11 on the RTL** (the fifty-second run's draft on `claude/wip-pe`
+   had run on the model only; `docs/MP.md`, "Fast cores and small
+   cores", has all of this at length).
+   - *The mixed SoC simulates.* Two out-of-order cores and two pipelines
+     on the one bus (`make sim-pe-soc PE_SOCS=4b2`), first try: no fault
+     was found in `rtl_mp/mp_cores.v`'s two kinds.
+   - *`sw/pesoc`, `scripts/run_pe_soc.py`, `make pe-soc` (new).* Every
+     hart does the same work alone and times it: fast cores 140,742 and
+     140,847 clock cycles, small ones 361,038 each, **2.56 times as
+     long**; the check requires that every hart the register calls fast
+     beats every hart it does not, by 1.5 at least. The result of the
+     work is computed by the script itself, not taken from a run. All
+     four add to shared words at once by AMO and LR/SC before that:
+     nothing lost. `sw/mpsoc` unchanged on the same machine: as
+     expected. Both on the model with `+big=2` under eleven orders.
+   - *The operating system on it* (`make pe`, new): the kernel's 22
+     tests on 2 + 2 in 21,447,260 clock cycles, the short session, and
+     the mixed workload: **four pipelines 60 ticks (6,295,523 clock
+     cycles the whole run), two and two 40 (4,204,162), four
+     out-of-order cores 38 (4,002,423)**; on two and two 72 of the busy
+     processes' 77 used-up turns on fast cores (94%), the waiters' 64 of
+     64 on small ones. The mixed machine takes 0.67 of four small cores'
+     time and 1.05 times four fast cores'. **What that does not say:**
+     the workload has exactly two busy processes, the case two fast
+     cores suit; and a tick is 100,000 cycles, so 40 against 38 is no
+     finer than that.
+   - *Proved able to fail:* five bugs injected into the register
+     (`tests/mutants.txt`, `pe_soc_...`: missing, naming the pipelines,
+     naming every hart, naming hart 0 only, answering at every address):
+     **5 of 5 caught** by `scripts/run_mutants.py --only pe_soc_` (which
+     got a baseline of its own check for them; my first start of it ran
+     every check of the core for the baseline, and I stopped it). The one
+     that names the pipelines is caught by the times alone. Run again by the runner on the RTL as merged (after item 3a): 5 of 5.
+   - *The size* (`make pe-synth-stat`, `scripts/synth_mem.py`, new; not
+     in a gate): pipeline **9,094 LUT6 cells, 1,812 flip-flops, 1,024
+     bits of memory**; out-of-order core **161,802, 15,478 and 461,932
+     bits in 63 memories**. yosys 0.71 (the repository's), memories left
+     as memories, nothing placed or routed. This is the first count of
+     the wide core at all. Two tries before it failed and are not
+     figures: Ubuntu's yosys 0.33 ran out of memory in `share` (11 GB
+     allowed), and without that pass had 11.8 GB in use after `techmap`
+     when I stopped it for the gate's sake. (The pipeline with 0.33 and
+     `abc -fast`: 7,707 LUT6; 0.71 has no `-fast` with `-lut`, so the
+     command uses neither, and 9,094 is what it prints.)
+3. **The quick gate on the branch, twice.** `q-pe` (the model's part
+   and `pe-soc`) is in `make check`, second piece; `pe` in `make
+   check-long`, fourth piece. **First try, on `1252102`: failed, twice,
+   both mine.** (a) `january-test`: I had given the timer block its
+   parameter from `soc/rv32_soc.v`, which the January kit is built from,
+   so the kit's check asked for new bitstreams. Mended by not touching
+   that file: the parameter's default is the build's `MP_BIG`, inside
+   `rtl_mp/mp_timer.v`. (b) `q-os`, the `gpu` picture session: 910
+   pages free where 913 were expected. The kernel carries one more
+   program (`os/user/pe.c`, 10 KiB: three pages); `boot.expected`,
+   `gpu.expected` and the one picture of the boot screen that shows the
+   number (`boot.4.fb`, 38 pixels) follow, as in the forty-sixth run.
+   The fifty-second run's draft had not been through `q-os`. **Second
+   try, on `af8eabe` (18:41:53 to 19:18:44 UTC): every target of `make
+   check` passed on that commit, the first piece in two parts.** Pieces
+   2 (with `q-pe`: 162 s), 3 and 4: `.rc` 0. Piece 1 passed `lint
+   mutants-apply isa-ref mp-ref q-core q-smode q-soc q-board` and then
+   stopped at `q-formal` with "build/formal/riscv-formal is not
+   riscv-formal ...; run scripts/setup.sh": **a fault of how I started
+   the gate, not of the tree.** `scripts/gate.sh` links the tools that
+   `scripts/setup.sh` installed from the checkout it is started in, and
+   I started it from the branch's worktree (`/home/user/pe`), which has
+   none. I linked them from the main checkout and ran the rest of the
+   piece's list in the same worktree on the same commit: `q-formal`
+   (391 s), `q-gpu` (147), `npu-test` (261), `q-npu-soc` (56), each
+   returning 0 (`/home/user/gate-pe/g1b.log`). So: the gate passing in
+   parts, not in one invocation, as the fifty-second run's long gate
+   did. A gate is to be started from the main checkout.
+4. **Merged** into `claude/dev` after that (`git diff --stat` of the
+   merge: 30 files, the ones of item 2 and 3). After the gated commit
+   only `README.md`, `ROADMAP.md` and `PROGRESS.md` changed.
+5. **Not done, plainly.**
+   - **`make check-long` on the merge.** It takes about three hours as
+     five pieces and this run had one and a half left when the work was
+     whole. `make pe` passed by hand (on the branch before the fix of
+     3a, which changes how a parameter arrives and no logic; `pe-soc`
+     was run again after it). **X11's box stays open until the long gate
+     passes with `pe` in it.**
+   - **Linux told which core is which** (the roadmap's "as far as it
+     goes"): not begun. A device tree with capacities and a `cpu-map`,
+     an image, and a boot on the mixed RTL are more than was left.
+     `docs/MP.md` says so; ROADMAP has it as a known limit of X11.
+   - **A lock-step comparison of a mixed machine with the model:** not
+     written (`tb/tb_mp.v` is for one kind). The mixed machine is judged
+     by programs whose output does not depend on the order of the harts.
+   - The mixed workload with three or more busy processes; a mixed
+     machine other than 2 + 2 on the RTL.
+
+### Next
+
+1. **Gate on arrival: the long gate** (`scripts/gate.sh --long`), on a
+   machine with nothing built: about 2 h 50 min, so start it first and
+   run nothing heavy beside it. If the fifth piece runs late again, cut
+   it as the fifty-second run did. On a pass: tick X11 in ROADMAP.md
+   (its *Done when*: tests against the model, figures in the README:
+   both there), name the commit in the README.
+2. Then X11's last step (ROADMAP: a command that shows the busy
+   processes on the fast cores, and the workload with the scheduler
+   blind to the kinds against aware of them). Not begun after
+   2026-12-19T00:00Z.
+3. X9's 17 injected bugs through the runner; from 2026-12-19 only
+   finishing (owner's rule 5).
+
 ## 2026-12-15 - backup builder (Opus), merge: L2 (More Linux) from `claude/wip-opus` at `43a061b`
 
 - **What came in:** roadmap **L2 ticked**. Lua 5.4.7 under Linux
