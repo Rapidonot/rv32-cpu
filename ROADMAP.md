@@ -1165,7 +1165,7 @@ what it needs changed there goes in `REQUESTS.md`.
   91.10% in unseen fonts; `docs/NPU.md`. The SoC, model and OS: request 4
   in `REQUESTS.md` (X14).
 
-- [ ] **X6 - A chip with the CPU and the GPU.** Lay out a larger SoC on
+- [x] **X6 - A chip with the CPU and the GPU.** Lay out a larger SoC on
   GF180 with the pipeline core and the GPU side by side (the GPU as the
   simulation SoC connects it), each placed in a region of its own so that
   the die shot can be labelled honestly. Same standard as X3: the netlist
@@ -1207,6 +1207,19 @@ what it needs changed there goes in `REQUESTS.md`.
   figures from that session. Transistors: 2,957,709 MOS and 2,338 diodes
   as drawn (`make chip-transistors`). LVS: still not established (the comparison stopped after 48 minutes to
   end the run; it needs a run of its own).
+  *Thirteenth backup run (2026-12-14):* laid out again on a new machine
+  (router clean); **every corner met at 13.89 MHz** (72 ns: slow +1.17 ns);
+  the routed netlist draws the model's picture. Netgen added as a second
+  LVS comparer, tested in `make chip-layout-selftest`. LVS still not
+  established: the slow step is KLayout's `purge_nets()` in the netlists'
+  preparation, not the comparison (docs/CHIP.md).
+  *Fourteenth backup run (2026-12-14):* the preparation moved into Python
+  (`scripts/lvs_prepare.py`, with tests of its own); laid out again,
+  **LVS matches** (Netgen, 1,056 s). Left: DRC on this layout, then the
+  gate and the merge.
+  *Fifteenth backup run (2026-12-15):* laid out again (the same timing to
+  the picosecond); **DRC: 0 violations** (53 rule tables, without the
+  connectivity rules, as X3). The routed netlist on this build passes `sw/tiny` (327,270 cycles) and `sw/chip2gpu` (the model's picture, 3,611,652 cycles). LVS matched on the fourteenth run's build, whose timing was identical to the picosecond. **Done** on `claude/wip-opus`; not yet merged (the gate on the branch is next).
 - [ ] **X7 - A chip ready to be made.** Take the X6 chip (or X3's, if X6
   could not be finished) to what an open shuttle for GF180 would accept:
   an I/O ring with the PDK's pad cells, the antenna, fan-out and load

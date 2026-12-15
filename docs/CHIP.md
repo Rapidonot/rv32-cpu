@@ -173,6 +173,20 @@ What `scripts/chip_layout.py run` does, on the netlist of `make chip`
    its size, and every connection of gates, sources, drains and diode
    terminals are compared; **that the wells and substrate are tied to the
    supplies is not.** On the chip one comparison takes about an hour.
+   **The second comparer, Netgen** (apt's `netgen-lvs` 1.5.133;
+   `scripts/chip_lvs.py --comparer netgen`, which `make chip2-layout`
+   uses): KLayout's comparer had not finished the second chip's top level
+   (about 100,000 cells) after 2 h 20 min. `scripts/lvs_prepare.py`
+   prepares the two netlists as `asic/lvs_compare.py` does, on the SPICE
+   text (bodies tied, the antenna cell dissolved, pins that then connect
+   nothing dropped from cells and their instances, empty cells dissolved,
+   parallel devices combined; on the self-test's block the result has the
+   same cells, pins and 345 transistors a side as KLayout's) and
+   Netgen compares those, cell by cell and then the top: a transistor's
+   source and drain may be exchanged, W and L must agree to one part in a
+   thousand, areas and perimeters are not compared (the CDL has none).
+   Netgen, like KLayout, lets a top-level pin that one side lacks pass
+   ("altering" the pin lists); `chip_lvs.py` counts that as a mismatch.
 5. The routed netlist (`chip_layout.v`, with the buffers, resized cells,
    clock tree and antenna diodes OpenROAD added) goes through the same two
    bootloader tests as the synthesized one (`sw/tiny` and `sw/chipcheck`),
@@ -187,7 +201,23 @@ Metal2 shapes breaking the width and spacing rules are added to its GDS
 (the DRC must report M2.1 and M2.2a), two inputs of one `nand2` are swapped
 in its schematic (LVS must not match), and one routed Metal2 wire is cut out
 of its GDS (LVS must not match). Before the pin-name check was added, the
-cut wire, which left an output pin dangling, was not caught.
+cut wire, which left an output pin dangling, was not caught. Netgen is put
+through the same three cases (match, no match, no match), and through four
+faults put into the clean block's extracted netlist, each of which it must
+report: two pins of one cell instance swapped, two nets joined, one pin
+moved to a net of its own, one transistor made 20% wider. (Its first
+version passed the cut wire: the clock pin had gone from the layout and
+Netgen had altered the pin lists to match; that is what the pin check in
+`chip_lvs.py` is for.) The preparation has tests of its own on small
+hand-written netlists (`scripts/lvs_prepare_test.py`): an antenna cell in
+the schematic against its diodes in the layout's top, a transistor drawn as
+two fingers, well pins, a port cut off its wire, names differing only in
+case; Netgen must match the clean pair and must not match a diode on
+another net, a missing diode, a finger's gate on another net or the cut
+port. Leaving out the combining of fingers, tying the well diode on the
+wrong side, or not dissolving the antenna cell each fails it (tried
+2026-12-14), and leaving out the tying of bodies or the dropping of pins
+fails the self-test's clean block.
 
 **How the flow got there** (each found by the self-test or the chip):
 with the power straps not reaching the ring, the labelled VDD and VSS
@@ -464,6 +494,52 @@ is placed, the regions are recorded and released, because with them in
 place the antenna repair of global routing crashed the detailed placer
 (DPL-0026, "legalPt called on fixed cell"). The report counts each
 region's cells from that record at the end.
+
+### Laid out again, 2026-12-14 (thirteenth backup run)
+
+`make chip2` and `scripts/chip_layout.py --chip chip2 run --threads 2` on a
+new machine (OpenROAD 18:04 to 18:52 UTC): **router 0 violations** (after
+its fifth pass, not its sixth: the result is not the same as on the earlier
+machine). Timing in a fresh session (`chip_layout.py --chip chip2 sta`):
+at 50 ns typical +11.127 ns, fast +25.178 ns, slow −20.828 ns (at most
+14.1 MHz); **at 72 ns (13.89 MHz) every corner is met**: typical +33.127,
+**slow +1.172**, fast +47.178 ns setup, hold +0.388, +0.950, +0.140 ns.
+The timing step now allows unannotated drivers only on nets without a
+load (306 here, the core's unused trace outputs: no wire, nothing in the
+SPEF) and checks that in the routed netlist. The routed netlist passes
+`sw/tiny` (327,270 cycles) and `sw/chipcheck`'s successor `sw/chip2gpu`
+(the model's picture, 3,611,652 cycles). The pictures in `docs/` are of
+this layout. Design rules were not run again on it.
+
+**LVS: still not established.** The deck's extraction took 21 minutes.
+Then `asic/lvs_compare.py`'s preparation (both for KLayout's comparer and
+for the Netgen dump) ran for 40 minutes without finishing; gdb showed it
+inside KLayout's `Netlist.purge_nets()` (`db::Circuit::do_purge_nets`), not
+in a comparison. So the earlier runs' "comparison that did not finish" was
+very likely this step. Skipping the purge for Netgen was tried and is
+wrong: Netgen then does not match even the self-test's clean block, so it
+was taken back. *Fourteenth backup run:* the preparation is now done on
+the SPICE text in Python (`scripts/lvs_prepare.py`, above), not in KLayout. On a
+fresh layout of the same netlist (router clean, the same timing) the
+deck's extraction took 1,220 s, the preparation seconds and Netgen 1,056
+s: **LVS matches** (every cell, then the top: "Circuits match uniquely",
+pin lists equivalent). Design rules on this layout: not yet run to the
+end (stopped after 48 minutes with the run).
+
+*Fifteenth backup run (2026-12-15):* laid out again on a new machine
+(`make chip2-layout`; OpenROAD 43 minutes on four threads, router 0
+violations) with the same timing to the picosecond as the thirteenth and
+fourteenth runs' layouts (50 ns: typical +11.127, slow −20.828, fast
++25.178 ns; 72 ns: +33.127, +1.172, +47.178 ns setup, hold +0.388,
++0.950, +0.140 ns: **every corner met at 13.89 MHz**). **Design rules: 0
+violations** in the 53 rule tables (KLayout, the GF180MCU deck, variant
+C, without its connectivity rules, as for the first chip;
+`scripts/chip_drc.py`, 57 minutes on four threads, alone). The flow's own
+DRC had been stopped by a restart of the machine's worker, so DRC was run
+by itself on the flow's GDS; LVS was not run again on this build (it
+matched on the fourteenth run's build of the same netlist, whose timing
+was identical). The routed netlist of this build passes `sw/tiny`
+(327,270 cycles) and `sw/chip2gpu` (the model's picture, 3,611,652 cycles).
 
 ### Layout figures (2026-12-11, `scripts/chip_layout.py --chip chip2 run`, built for 20 MHz)
 

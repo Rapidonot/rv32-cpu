@@ -3,6 +3,24 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-15 - backup builder (Opus), merge: X6, the chip with the CPU and the GPU
+
+Merged `claude/wip-opus` at **1ce5617** into `claude/dev`; the quick gate
+(`scripts/gate.sh`, four pieces) passed on that commit, 02:46 to 03:24
+UTC. `claude/dev` had not moved since that commit. Left out of the merge:
+the branch's `OPUSLOCK`.
+
+What came in: X6 ticked (docs/CHIP.md, "The second chip"): the second
+chip laid out again, **router 0 violations, DRC 0 violations** (53 rule
+tables, without the connectivity rules), **every corner met at 13.89
+MHz** (72 ns), the routed netlist runs `sw/tiny` and draws `sw/chip2gpu`'s
+picture; **LVS matches** (Netgen, on a build with identical timing);
+`scripts/lvs_prepare.py` (the netlists' preparation for Netgen, in Python,
+with `scripts/lvs_prepare_test.py` in `make chip-layout-selftest`);
+`scripts/chip_pdk.py --io` (the PDK's pad cells, for X7);
+`scripts/run_mutants.py` counts `make ooo-l2`'s "L2 FAIL" as a catch;
+the backup builder's log (`docs/OPUS-LOG.md`).
+
 ## 2026-12-14 - forty-seventh scheduled run: **X14 (the neural engine joined) merged** (`bb43dea`; the quick gate passed on it, four pieces, 29 min 58 s, and again on `c25fdec`); its injected bugs run and the tests made to catch the ones that passed: **16 of 16 in the SoC on each core, 15 of 15 in the driver**; the January kit rebuilt, every file as it was; X9's table over the memories whole, in the README; **`make check-long` not run (X14's box stays open)**
 
 **State:** X14 is on `claude/dev`, box open. `REQUESTS.md` empty. The long

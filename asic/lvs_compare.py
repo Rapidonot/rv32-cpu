@@ -4,6 +4,7 @@
 # on both sides (p-channel to VDD, n-channel to VSS).
 #
 #   klayout -b -r asic/lvs_compare.py -rd layout=... -rd schematic=... -rd top=chip_top [-rd sub=...]
+#     [-rd dump=DIR: write both netlists as prepared here to DIR and compare nothing]
 #
 # Why the bodies: this PDK's KLayout deck extracts each n-well strip as a net
 # of its own (it does not join the well taps' n-diffusion to the well) and
@@ -89,6 +90,21 @@ for nl in (lay, sch):
               and not any(True for _ in c.each_subcircuit())]:
         nl.flatten_circuit(c)
     nl.combine_devices()
+
+try:
+    dump
+except NameError:
+    dump = ""
+if dump:
+    # Write the two netlists as prepared above (bodies tied, antenna and
+    # empty cells dissolved, parallel devices combined) for a second
+    # comparer, Netgen (scripts/chip_lvs_netgen.py), and stop.
+    w = pya.NetlistSpiceWriter()
+    w.use_net_names = True
+    lay.write(dump + "/layout.spice", w, "extracted from the GDS, prepared by asic/lvs_compare.py")
+    sch.write(dump + "/schematic.spice", w, "the schematic, prepared by asic/lvs_compare.py")
+    print(f"lvs_compare: wrote {dump}/layout.spice and {dump}/schematic.spice")
+    sys.exit(0)
 
 cmp = pya.NetlistComparer()
 xref = pya.NetlistCrossReference()

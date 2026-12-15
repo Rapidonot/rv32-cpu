@@ -145,6 +145,24 @@ ly.write(dst)
         print(r.stdout[-2000:])
         sys.exit("chip_selftest: FAILED: LVS matched a layout with a wire cut out")
     print(f"chip_selftest: layout with a Metal2 wire cut out ({cut}): LVS does not match")
+
+    # 4. The second comparer, Netgen (scripts/chip_lvs.py --comparer netgen,
+    # used where KLayout's is too slow: the second chip), on the same three
+    # cases, and its own four faults in the layout's netlist.
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import chip_lvs
+    ext = OUT / "lvs/chip_top_extracted.cir"
+    for what, e, s, want in (("clean layout", ext, OUT / "lvs/chip_top.spice", True),
+                             ("schematic with two inputs of a nand2 swapped", ext, OUT / "bad_schematic.spice", False),
+                             ("layout with a Metal2 wire cut out", OUT / "lvs_open/chip_top_extracted.cir",
+                              OUT / "lvs_open/chip_top.spice", False)):
+        ok, final, _, files = chip_lvs.netgen_compare(e, s, "chip_top", "gf180mcu_gnd", OUT / "netgen" / what.split()[0])
+        if ok != want:
+            print("\n".join(final))
+            sys.exit(f"chip_selftest: FAILED: Netgen {'did not match' if want else 'matched'} the {what}")
+        print(f"chip_selftest: Netgen, {what}: netlists {'match' if ok else 'do not match'}")
+        if want:
+            chip_lvs.selftest(*files, OUT / "netgen" / "clean")
     print("chip_selftest: passed")
 
 
