@@ -57,7 +57,9 @@ on a board.
    cycles); `nputest` on both simulators (229,849 cycles; the pipeline
    437,253; the model 247,566 instructions), the demo on Verilator (27.37
    times the processor; the pipeline 79.25).
-   DEMO_RESULTS
+   **Whole `make npu-soc-test` after the merge, on `bb43dea`:** on the
+   pipeline passed in 12 min 48 s (the demo on Icarus Verilog: outputs
+   equal, 79.25 as on Verilator). On the out-of-order core: OOODEMO
 5. **`make january`** on `1d17fbb` (32 minutes; a first attempt was
    stopped by this session's limit on a background command, 30 minutes,
    and so was the first whole `npu-soc-test` on the out-of-order core):
@@ -90,6 +92,21 @@ on a board.
    programs built by rcc" are as they were (there are 31 programs in
    `/bin` now); the long gate's `cc-test` says whether 31 holds.
 
+10. **X9's table, its last row** (`make OOO=1 BUILD=build/ooo
+   OOO_MP_MEMS="m29l2:-DOOO_MEM_LAT=29,-DOOO_L2=1" ooo-mp-table` on
+   `bb43dea`, 14 min 38 s beside two Icarus Verilog runs; Verilator's
+   cycle counts do not depend on that): memory after 30 cycles behind a
+   second level per core: one core 148 ticks of compute and 69 of
+   memory (29,989,640 cycles the whole run), two 75 and 41 (1.97, 1.68;
+   19,780,037), four 38 and 33 (3.89, 2.09; 15,377,460). `par`'s count
+   of prompt wake-ups, printed and not judged there: 0, 26 and 27 of 40
+   (`docs/OOO.md` says why it is the test's measure). The whole table is
+   in the README now. **The other rows are the forty-third run's, on an
+   earlier commit** (the kernel was a page smaller; the memory part
+   moves with which pages the processes get), and the README says so.
+   `docs/OOO.md`'s table still says "not run" for this row: changing it
+   would leave the gated commit; it goes in with the next gated change.
+
 ### Next
 
 1. Gate on arrival: `git diff --stat bb43dea HEAD` must show only the
@@ -98,7 +115,8 @@ on a board.
    first thing, nothing beside it: due 2026-12-15, and X14's box waits
    for it. The out-of-order core's `npu-soc-test` adds more than half an
    hour to piece 3 (the demo on Icarus Verilog). Then tick X14.
-3. Then X9's table for the README and X10 (`claude/wip-linux-smp`).
+3. Then X9's rest (the row into `docs/OOO.md`; the second level shared
+   against per core; a bound in a check) and X10 (`claude/wip-linux-smp`).
 4. `claude/wip-npu-soc` is merged whole; nothing is left on it.
 
 
