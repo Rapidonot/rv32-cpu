@@ -10,13 +10,13 @@ the rules it follows and `ROADMAP.md` for the plan.
 <!-- STATUS:BEGIN (the agent rewrites this block at the end of every run) -->
 | | |
 |---|---|
-| Last run | 2026-12-15, 01:14 to 04:02 UTC (main builder, forty-eighth run): **`make check-long` passed** (`scripts/gate.sh --long` on `401c8d8`, five pieces, 2 h 17 min 49 s, nothing beside it), so **X14 is ticked**. The backup builder merged X6 at 03:25 UTC, after that gate began: the long gate has not run on its merge (its own quick gate has). Written beside the gate and run after it, **on the branch `claude/wip-ooo-l2s`, not merged, not gated**: a second-level cache the out-of-order cores share, to measure against one for each core as X9 asks. Its checks pass (`make ooo-l2s`); 24 injected bugs all caught by hand; measured with memory at 30 cycles: on four cores the work in memory takes 47 ticks with a shared cache (43 with one four times as large) against 33 with one for each core; on two cores no difference. [PROGRESS.md](PROGRESS.md) |
-| Current milestone | **X9's open box**: merge `claude/wip-ooo-l2s` (the shared second level and its measurement: it needs `make ooo-l2s` in the gates, its injected bugs through the runner, and the quick gate), then a bound on the speed-up in a check. Then X10, Linux on several cores (begun on `claude/wip-linux-smp`: 4 CPUs come up on the model). X4 is not ticked: its untried injected bugs are the backup builder's |
-| Milestones done | CPU 11 of 11 (M0 to M10); January kit K1 (kept current); operating system S0 to S5; GPU G1; out-of-order core X1 and several cores X5 done, X4 not ticked, X14 done, X9 merged with its box open, X10 begun, X11 to X13 not begun. Backup builder: S6, L1, S7, X3, X2, X2b, N1 done; X6 begun. [ROADMAP.md](ROADMAP.md) |
+| Last run | 2026-12-15, 04:14 to 06:54 UTC (main builder, forty-ninth run): **the second level the out-of-order cores share is merged** (`789d57a`; the quick gate passed on its branch's tip `51ce69c`, four pieces), with its checks in both gates and its 24 injected bugs caught through the runner (24 of 24). Measured against one for each core, it loses on four cores (table below), so the core keeps one each. **X9's last box, a bound on the speed-up, is in both gates** (`make ooo-mp-par`), and the injected bug it is for fails it (my first bounds let that bug through; they are now close under the figures, and a change to the kernel may trip them). **X9 is not ticked: `make check-long` has not run on the merge.** The quick gate on arrival passed on `555af8a`. X10, on its branch: Linux for four harts passes its session on the model; **on four pipelines it boots, brings up 4 CPUs and then loses the first typed byte: failing**. The owner's notes of 2026-12-15 (deadline 2026-12-20T12:00Z; X4, X9, X10, X11 one at a time) were read at 06:31 UTC. [PROGRESS.md](PROGRESS.md) |
+| Current milestone | **X9**: `make check-long` on the merge, then its tick. Then, as the owner's note of 2026-12-15 orders: X4 closed, X10 (Linux on several cores, `claude/wip-linux-smp`: passing on the model, failing on the RTL), X11 if begun by 2026-12-17T12:00Z |
+| Milestones done | CPU 11 of 11 (M0 to M10); January kit K1 (kept current); operating system S0 to S5; GPU G1; out-of-order core X1 and several cores X5 done, X4 not ticked, X14 done, X9 merged whole and not ticked (the long gate has not run on it), X10 begun, X11 to X13 not begun. Backup builder: S6, L1, S7, X3, X2, X2b, N1 done; X6 begun. [ROADMAP.md](ROADMAP.md) |
 | Core | `rtl/`: five-stage pipeline, RV32IMAC + Zicsr + Zifencei, machine mode with interrupts and PMP; with `SUPERVISOR=1` (simulation only) supervisor and user modes and Sv32 paging. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | SoC | RAM, UART, timer, GPIO, optionally a boot ROM with a UART bootloader, a disk (simulation only), video (160 x 120, sixteen colours, shown in 720x480p) and, in simulation, the GPU and the neural engine. [docs/SOC.md](docs/SOC.md) |
 | Out-of-order core (X1, X4) | `rtl_ooo/`, simulation only: four instructions a cycle renamed and retired, a reorder buffer of 64, TAGE branch prediction, instruction and data caches, a store buffer, loads past stores. Dhrystone **3.794 DMIPS/MHz** and CoreMark **7.851 iterations/s per MHz** on the SoC's memory, **3.695 and 7.836** with memory at 30 cycles behind a second level (the pipeline: 1.176 and 2.541); never the ideal figure alone: the table is below. 243 injected bugs, not all through the runner. [docs/OOO.md](docs/OOO.md) |
-| Several cores (X5, X9) | `SOC_MP=<n>`: n cores on one bus, simulation only. The OS's parallel workload on pipelines: 1.99 times as fast on two, 3.81 on four ([docs/MP.md](docs/MP.md)). Out-of-order cores (X9, merged, box open): with memory at 30 cycles behind a second level per core, work in registers 1.97 and 3.89, work in memory 1.68 and 2.09 (on the SoC's memory as it is: 2.00 and 3.95, 1.63 and 1.35); the table over the memories is below |
+| Several cores (X5, X9) | `SOC_MP=<n>`: n cores on one bus, simulation only. The OS's parallel workload on pipelines: 1.99 times as fast on two, 3.81 on four ([docs/MP.md](docs/MP.md)). Out-of-order cores (X9, merged, not ticked: the long gate is owed): with memory at 30 cycles behind a second level per core, work in registers 1.97 and 3.89, work in memory 1.68 and 2.09 (on the SoC's memory as it is: 2.00 and 3.95, 1.54 and 1.47, held to least figures in both gates); the table over the memories is below |
 | Official ISA tests | 78 of 78 on the default core (rv32ui, mi, um, ua, uc); 146 of 146 with `SUPERVISOR=1` (those, rv32si and the `v` environment). `make isa`, `make smode` |
 | Formal verification | riscv-formal, bounded to 20 cycles: 62 instruction checks (RV32I, RV32C) and 5 consistency checks pass. Not M, A, CSRs or traps. [docs/FORMAL.md](docs/FORMAL.md) |
 | The gate | `make check`: the quick gate, every kind of check in a short form, four pieces: 22 min 46 s measured (2026-12-14, `afeec40`), 29 min 58 s with X14's checks (`bb43dea`, on build directories a restart of the machine had left, so not a time from nothing). `make check-long`: every check whole, five pieces: 2 h 01 min and 2 h 13 min measured; run at least once a day. [docs/GATE.md](docs/GATE.md) |
@@ -52,7 +52,6 @@ the same number):
 11. The mutant runner once counted a timeout as a caught bug (fixed; earlier results not proven unaffected).
 12. The gate on arrival may be skipped when only the four record files changed (CLAUDE.md).
 13. **X9's caches are valid/invalid over write-through caches, not MSI or MESI**: every store goes to the bus, which is what limits the speed-up of work in memory.
-14. **The gate-on-arrival exception and the backup builder's merges** (forty-sixth run): a merge of `claude/wip-opus` leaves `OPUSLOCK` out, so `git diff --stat <its gated commit> HEAD` shows that file beside the four, and the exception as written does not apply: this run spent two hours on the long gate for it. If `OPUSLOCK` may count as a fifth record file, CLAUDE.md has to say so; I have not assumed it.
 <!-- STATUS:END -->
 
 Details of every run are in [PROGRESS.md](PROGRESS.md); the table above at
@@ -122,10 +121,21 @@ processes get).
 | after 30, behind a second level that each core has to itself | 1 | 148 | 69 | 29,989,640 |
 | | 2 | 75 (1.97) | 41 (1.68) | 19,780,037 |
 | | 4 | 38 (3.89) | 33 (2.09) | 15,377,460 |
+| after 30, behind one second level the cores share, as large as one core's (`make OOO=1 BUILD=build/ooo ooo-mp-table-l2s`; one core: its own) | 2 | 75 (1.97) | 40 (1.73) | 19,774,572 |
+| | 4 | 39 (3.79) | 47 (1.47) | 16,778,458 |
+| the same, four times as large (`OOO_L2S_BITS=15`) | 2 | 75 (1.97) | 40 (1.73) | 19,774,376 |
+| | 4 | 39 (3.79) | 43 (1.60) | 16,374,702 |
 
 The caches are valid/invalid over write-through caches (Needs owner, 13):
 every store goes to the one bus, which is what holds the memory part down.
-Not measured: a second level shared between the cores.
+**The second level: one for each core.** Shared, it is the same on two
+cores and a third slower in memory on four (47 ticks against 33), and
+size does not mend it; the likely reason is that a read the shared cache
+answers still takes a turn on the bus (an inference: the bus's counters
+were not run with it; [docs/OOO.md](docs/OOO.md), "A second level the
+cores share"). The speed-up on the first memory is held to a least
+figure in both gates (`make ooo-mp-par`: today 2.00 and 1.54 on two
+cores, 3.95 and 1.47 on four, the kernel having grown since the table).
 
 ## Try it
 

@@ -166,7 +166,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-table ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean chip-padring-check
+.PHONY: npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-par ooo-mp-table ooo-l2s q-ooo-l2s ooo-mp-table-l2s ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean chip-padring-check
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -341,8 +341,12 @@ q-ooo-bench: sim-soc
 # Two out-of-order cores: the programs of tests/mp and a share of the
 # random ones on the testbench (a few on Icarus Verilog), the bare
 # program on the SoC, the operating system's kernel tests and short
-# session, and random programs with a memory that answers after four
-# cycles. Left to check-long: 4 cores, the other random programs.
+# session, the parallel workload on 1 and 2 (at least 1.8 times as fast
+# in registers and 1.45 in memory; measured 2.00 and 1.54: ooo-mp-par's
+# comment says why so close), random
+# programs with a memory that answers after four
+# cycles, and the second level the cores share (q-ooo-l2s). Left to
+# check-long: 4 cores, the other random programs.
 q-ooo-mp:
 	$(OOO_MAKE) q-ooo-mp-run
 q-ooo-mp-run: ref sim-soc
@@ -354,8 +358,10 @@ q-ooo-mp-run: ref sim-soc
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" MPSOC_N=2 sim-soc sim-mp-soc
 	OS_HARTS=2 python3 scripts/run_os.py --on verilator --max-cycles $(OS_MAX_CYCLES)
 	OS_HARTS=2 python3 scripts/run_os.py --on verilator --init smoke
+	python3 scripts/os_par.py --harts 1,2 --min-compute $(Q_PAR_MIN) --min-memory $(OOO_PAR_MIN_M2)
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/mp_lat3 VEXTRA="-DOOO_MEM_LAT=3" $(BUILD)/mp_lat3/mp/sim2/Vtb_mp ref
 	BUILD=$(BUILD)/mp_lat3 python3 scripts/run_mp.py --sim verilator --harts 2 --random-only --random 0:20 --ooo
+	$(MAKE) --no-print-directory q-ooo-l2s
 
 lint: $(OOO_CSR)
 	verilator --lint-only -Wall --top-module rv32_core $(RTL)
@@ -383,6 +389,11 @@ lint: $(OOO_CSR)
 	@# The SoC with several cores (docs/MP.md).
 	verilator --lint-only -Wall -DSOC_MP=2 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_RTL) $(SOC)
 	verilator --lint-only -Wall -DSOC_MP=4 -DSOC_GPU -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_RTL) $(SOC) $(GPU_RTL)
+	@# Several out-of-order cores in the SoC, and with the second level
+	@# they share (docs/OOO.md, "A second level the cores share").
+	verilator --lint-only -Wall -DSOC_MP=2 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_OOO_RTL) $(SOC)
+	verilator --lint-only -Wall -DSOC_MP=2 -DOOO_MEM_LAT=9 -DOOO_L2S=4 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_OOO_RTL) $(SOC)
+	verilator --lint-only -Wall -DSOC_MP=4 -DOOO_MEM_LAT=29 -DOOO_L2S=13 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_OOO_RTL) $(SOC)
 	@# The SoC, with the core in its default configuration. (The core is
 	@# not lint-clean yet with PMP_ENTRIES=0 or MUL_FAST=0: unused signals.)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module rv32_soc $(RTL) $(SOC)
@@ -768,6 +779,8 @@ $(BUILD)/mp/sim%_iverilog/tb.vvp: $(MP_SRC) tb/tb_mp_iverilog.v
 # is alone).
 MPSOC_N   ?= 2 4
 MPSOC_RTL := $(MP_DIR)/mp_bus.v $(MP_DIR)/mp_cores.v $(MP_DIR)/mp_ram.v $(MP_DIR)/mp_timer.v $(RTL)
+# The same with the out-of-order core whatever OOO is (for lint).
+MPSOC_OOO_RTL := $(MP_DIR)/mp_bus.v $(MP_DIR)/mp_cores.v $(MP_DIR)/mp_ram.v $(MP_DIR)/mp_timer.v $(OOO_RTL)
 MPSOC_SRC := tb/tb_soc.v tb/video_capture.v $(SOC) $(GPU_RTL) $(NPU_RTL) $(MPSOC_RTL)
 sim-mp-soc: $(foreach n,$(MPSOC_N),$(BUILD)/mp/soc$(n)/Vtb_soc)
 $(BUILD)/mp/soc%/Vtb_soc: $(MPSOC_SRC) tb/sim_soc.cpp
@@ -911,6 +924,7 @@ ooo:
 	$(OOO_MAKE) ooo-memlat
 	$(OOO_MAKE) ooo-smode-memlat
 	$(OOO_MAKE) ooo-l2
+	$(OOO_MAKE) ooo-l2s
 	$(OOO_MAKE) soc-test
 	$(OOO_MAKE) ooo-bench
 	$(OOO_MAKE) ooo-os
@@ -1120,7 +1134,28 @@ ooo-mp: sim-mp $(BUILD)/mp/sim2_iverilog/tb.vvp sim-soc sim-mp-soc ref
 	  OS_HARTS=$$n python3 scripts/run_os.py --on verilator --max-cycles $(OS_MAX_CYCLES); \
 	  OS_HARTS=$$n python3 scripts/run_os.py --on verilator --init smoke; \
 	done
+	$(MAKE) --no-print-directory ooo-mp-par
 	$(MAKE) --no-print-directory ooo-mp-lat
+# ... and the speed-up of the operating system's parallel workload on 2
+# and 4 of them over one, held to least figures (scripts/os_par.py; the
+# SoC's memory, every answer the next cycle). Measured (forty-ninth run):
+# 3.95 in registers on four; in memory 1.54 on two and 1.47 on four
+# (docs/OOO.md, "Several of this core" says why memory's is what it is).
+# The memory part's bounds are close under the figures because the
+# injected bug they are there for, xmp_cache_place_emptied (the caches as
+# they first were), gives 1.37 and 1.24. The figures move with where the
+# kernel puts the processes' pages (1.63 and 1.35 with a kernel a page
+# smaller; the bug then 1.32 and 1.24): if a change to the kernel trips a
+# bound, measure both again before moving it.
+# (Called with OOO=1, by the above and by scripts/run_mutants.py for the
+# xmp_ bugs.)
+OOO_PAR_HARTS ?= 1,2,4
+OOO_PAR_MIN_C ?= 3.5
+OOO_PAR_MIN_M ?= 1.3
+OOO_PAR_MIN_M2 ?= 1.45
+ooo-mp-par:
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc sim-mp-soc
+	python3 scripts/os_par.py --harts $(OOO_PAR_HARTS) --min-compute $(OOO_PAR_MIN_C) --min-memory $(OOO_PAR_MIN_M) --min-memory-2 $(OOO_PAR_MIN_M2)
 # ... and 2 and 4 of them with a memory that answers after four cycles:
 # only then is an answer on its way for long enough that another core's
 # write overtakes it, which is what three of the core's rules for several
@@ -1152,6 +1187,57 @@ ooo-mp-table:
 	  echo "== memory $${m%%:*} ($$v)"; \
 	  BUILD=$$d python3 scripts/os_par.py --max-cycles 2000000000 --prompt-not-judged; \
 	done
+
+# A second level that the cores share (rtl_ooo/ooo_l2s.v, OOO_L2S=<n>:
+# 2^n lines; docs/OOO.md, "A second level the cores share"), which no
+# other build has. First the cache by itself and the model of its two
+# latencies by itself, on both simulators (tb/tb_l2s.v: every answer the
+# word memory held; tb/tb_memlat2.v: every answer in its cycle, which the
+# figures quoted for it rest on). Then 2 and 4 cores with a small one
+# (sixteen lines, so that lines are taken again and again) and a memory
+# that answers after ten cycles: forty random programs, every hart's
+# trace against the model's. Then the operating system's kernel tests and
+# short session on two cores, memory after 30 cycles, the cache as large
+# as one core's own.
+# (Called with OOO=1; by scripts/run_mutants.py for the l2s_ bugs.)
+L2S_UNIT = rm -f $(BUILD)/l2s_unit/$(1).*.log && \
+	iverilog -g2005 -o $(BUILD)/l2s_unit/$(1).vvp tb/tb_$(1).v $(OOO_DIR)/ooo_$(1).v && \
+	(vvp -n $(BUILD)/l2s_unit/$(1).vvp > $(BUILD)/l2s_unit/$(1).iverilog.log; grep "^$(2)" $(BUILD)/l2s_unit/$(1).iverilog.log; grep -q "^$(2) PASS" $(BUILD)/l2s_unit/$(1).iverilog.log) && \
+	(verilator --binary --timing -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-MULTITOP --top-module tb_$(1) -Mdir $(BUILD)/l2s_unit/$(1) \
+		tb/tb_$(1).v $(OOO_DIR)/ooo_$(1).v > $(BUILD)/l2s_unit/$(1).verilate.txt 2>&1 || (cat $(BUILD)/l2s_unit/$(1).verilate.txt; exit 1)) && \
+	($(BUILD)/l2s_unit/$(1)/Vtb_$(1) > $(BUILD)/l2s_unit/$(1).verilator.log; grep "^$(2)" $(BUILD)/l2s_unit/$(1).verilator.log; grep -q "^$(2) PASS" $(BUILD)/l2s_unit/$(1).verilator.log)
+# The quick gate's share (called by q-ooo-mp-run): the two testbenches
+# whole, and 2 cores with 20 of the random programs. Left to check-long
+# (ooo-l2s): 4 cores, the other programs, the operating system on it.
+q-ooo-l2s: ref
+	@mkdir -p $(BUILD)/l2s_unit
+	$(call L2S_UNIT,memlat2,MEMLAT2)
+	$(call L2S_UNIT,l2s,L2S)
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/mp_l2s VEXTRA="-DOOO_MEM_LAT=9 -DOOO_L2S=4" $(BUILD)/mp_l2s/mp/sim2/Vtb_mp ref
+	BUILD=$(BUILD)/mp_l2s python3 scripts/run_mp.py --sim verilator --harts 2 --random-only --random 0:20 --ooo
+ooo-l2s: ref
+	@mkdir -p $(BUILD)/l2s_unit
+	$(call L2S_UNIT,memlat2,MEMLAT2)
+	$(call L2S_UNIT,l2s,L2S)
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/mp_l2s VEXTRA="-DOOO_MEM_LAT=9 -DOOO_L2S=4" $(BUILD)/mp_l2s/mp/sim2/Vtb_mp $(BUILD)/mp_l2s/mp/sim4/Vtb_mp ref
+	BUILD=$(BUILD)/mp_l2s python3 scripts/run_mp.py --sim verilator --harts 2,4 --random-only --random 0:40 --ooo
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/l2s/os VEXTRA="$(OS_VEXTRA) -DOOO_MEM_LAT=29 -DOOO_L2S=13" MPSOC_N=2 sim-mp-soc
+	BUILD=$(BUILD)/l2s OS_HARTS=2 python3 scripts/run_os.py --on verilator --max-cycles $(OS_MAX_CYCLES)
+	BUILD=$(BUILD)/l2s OS_HARTS=2 python3 scripts/run_os.py --on verilator --init smoke
+
+# Not in check: the row of `ooo-mp-table` for memory after 30 cycles
+# behind a second level the cores share, of 2^OOO_L2S_BITS lines (13: as
+# large as one core's own; 15: as the four cores' together). The one
+# core it is measured against has its own second level (OOO_L2=1: the
+# shared one is a part of the SoC of several cores).
+#   make OOO=1 BUILD=build/ooo ooo-mp-table-l2s
+#   make OOO=1 BUILD=build/ooo ooo-mp-table-l2s OOO_L2S_BITS=15
+OOO_L2S_BITS ?= 13
+ooo-mp-table-l2s:
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/par_m29l2s$(OOO_L2S_BITS)/os VEXTRA="$(OS_VEXTRA) -DOOO_MEM_LAT=29 -DOOO_L2=1" sim-soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/par_m29l2s$(OOO_L2S_BITS)/os VEXTRA="$(OS_VEXTRA) -DOOO_MEM_LAT=29 -DOOO_L2S=$(OOO_L2S_BITS)" sim-mp-soc
+	@echo "== memory m29, a second level of 2^$(OOO_L2S_BITS) lines shared (one core: its own, 2^13)"
+	BUILD=$(BUILD)/par_m29l2s$(OOO_L2S_BITS) python3 scripts/os_par.py --max-cycles 2000000000 --prompt-not-judged
 
 # Not in check (two builds and three runs; prints what it counts): what
 # the shared bus carries while the parallel workload runs on 2 and 4

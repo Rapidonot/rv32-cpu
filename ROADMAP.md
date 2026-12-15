@@ -1037,6 +1037,13 @@ few runs, its time stated.
   with a cache four times as large) against 33 with one each, so one
   for each core (`docs/OOO.md` on the branch, "A second level the
   cores share"). Box open: the merge, the bound in a check.
+  *Forty-ninth run (2026-12-15):* merged (`789d57a`; the quick gate on
+  `51ce69c`): the shared second level with `make ooo-l2s` in both
+  gates and its 24 injected bugs caught through the runner; the bound
+  on the speed-up (`make ooo-mp-par`, in `make ooo-mp` and on two
+  cores in the quick gate), which `xmp_cache_place_emptied` fails.
+  Nothing of the *Done when* is left. **Not ticked: `make check-long`
+  has not run on the merge.**
 - [ ] **X10 - Linux on several cores.** L1's Linux with SMP: OpenSBI
   starting every hart, the timer and the inter-processor interrupts it
   needs, `nproc` saying 4. On the model, on 4 pipelines (in the gate if it
@@ -1048,6 +1055,11 @@ few runs, its time stated.
   gated:* the build for four harts; on the model Linux brings up 4 CPUs
   and `nproc` says 4; the workload has not run right yet; nothing on
   the RTL.
+  *Forty-ninth run (2026-12-15), on the branch:* the session passes
+  whole on the model (4 CPUs, the workload ends, `smp.expected`
+  written). On four pipelines it boots and brings up 4 CPUs, then the
+  first typed byte is lost and the session does not run: failing, not
+  looked into. Nothing on out-of-order cores.
 - [ ] **X11 - Performance and efficiency cores.** One SoC with 2
   out-of-order cores and 2 or 4 pipelines, coherent, as Apple's P- and
   E-cores: the OS (and Linux, as far as it goes) knows which is which, and

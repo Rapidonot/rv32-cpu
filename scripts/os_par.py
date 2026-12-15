@@ -4,7 +4,7 @@ prints must be os/tests/par.expected on each (the results of the work do
 not depend on the number of processors), and the time it reports is the
 measurement (docs/MP.md, "The speed-up").
 
-Usage: scripts/os_par.py [--on verilator|ref] [--harts 1,2,4] [--min-compute X] [--min-memory Y] [--where PREFIX]
+Usage: scripts/os_par.py [--on verilator|ref] [--harts 1,2,4] [--min-compute X] [--min-memory Y] [--min-memory-2 Z] [--where PREFIX]
 
 On the RTL (the SoC of the operating system; with several cores
 soc/rv32_soc.v compiled with SOC_MP, `make sim-mp-soc` with the OS's
@@ -41,6 +41,10 @@ def main():
     ap.add_argument("--harts", default="1,2,4")
     ap.add_argument("--min-compute", type=float, default=0.0)
     ap.add_argument("--min-memory", type=float, default=0.0)
+    ap.add_argument("--min-memory-2", type=float, default=0.0,
+                    help="the least speed-up of the memory part on two cores, when the largest number is "
+                         "more than two (the out-of-order cores: an injected bug that the bound on four "
+                         "catches by 5 per cent is 6 per cent under this one too)")
     ap.add_argument("--max-cycles", type=int, default=400_000_000)
     ap.add_argument("--where")
     ap.add_argument("--prompt-not-judged", action="store_true",
@@ -100,6 +104,9 @@ def main():
             print(f"speed-up with {n} cores over one: compute {sc:.2f}, memory {sm:.2f}")
             if n == max(harts) and (sc < a.min_compute or sm < a.min_memory):
                 print(f"  BELOW the least allowed ({a.min_compute}, {a.min_memory})")
+                failed = True
+            if n == 2 and n != max(harts) and sm < a.min_memory_2:
+                print(f"  BELOW the least allowed on two cores (memory {a.min_memory_2})")
                 failed = True
     sys.exit(1 if failed else 0)
 

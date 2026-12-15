@@ -204,12 +204,19 @@ def main():
                 # (the cache by itself and the core with it; then the
                 # benchmarks' budgets with it).
                 checks = [("l2", "ooo-l2"), ("bench", "ooo-bench")]
+            if m["name"].startswith("l2s_"):
+                # A second level the cores share: only builds with
+                # OOO_L2S have it (the cache and the model of its two
+                # latencies by themselves, then several cores with it).
+                checks = [("l2s", "ooo-l2s")]
             if m["name"].startswith("xmp_"):
                 # Several of this core on one bus (docs/OOO.md, "Several
                 # of this core"): a core that is alone has none of it.
                 # (Then with a memory that answers late: an answer that
-                # another core's write overtakes exists only there.)
-                checks = [("mp", "mp-verilator"), ("mplat", "ooo-mp-lat")]
+                # another core's write overtakes exists only there. Last
+                # the parallel workload's speed-up on four: a bug that
+                # only makes several cores slower is caught by its bound.)
+                checks = [("mp", "mp-verilator"), ("mplat", "ooo-mp-lat"), ("par", "ooo-mp-par")]
             if m["name"].startswith("s_"):
                 # ... and with a memory that takes its time: only then are
                 # several fetches under way together (Makefile).
