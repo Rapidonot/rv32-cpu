@@ -559,8 +559,8 @@ by **2026-12-20T12:00Z**. The owner wants no half-finished branch, no box left o
 no "not run yet". Fewer things, each whole:
 
 1. **What is left, and nothing else.** Main builder: close X4, X9, X10,
-   then X11. Second builder: X7, L2, W2, then W3 (added by the owner later
-   the same day; below). The items under "Set aside" below are not to be
+   then X11. Second builder: X7, L2, W2, then W3 and, on a
+   condition, N2 (both added by the owner later the same day; below). The items under "Set aside" below are not to be
    started. No new items of your own.
 2. **One item at a time.** Finish, gate, merge and tick one before starting
    the next. X11 is begun only once X9 and X10 are merged and ticked, and
@@ -574,9 +574,9 @@ no "not run yet". Fewer things, each whole:
    finished, do not weaken its *Done when*, and do not tick it as a whole:
    split it. The part that works is gated, merged and ticked under its own
    words; the rest goes to "Set aside" with the reason and what was seen.
-5. **From 2026-12-19T00:00Z only finishing** (W3's parts excepted, by the
-   dates in W3; this goes over `CLAUDE.md`'s "stop starting new features"
-   for W3 only): every injected bug judged and
+5. **From 2026-12-19T00:00Z only finishing** (W3's parts and N2
+   excepted, by the dates they give; this goes over `CLAUDE.md`'s "stop
+   starting new features" for those two only): every injected bug judged and
    every survivor caught or explained; every `claude/wip-*` branch that is
    ahead of `claude/dev` either merged or listed in `docs/STATUS.md` as a
    closed experiment with its result (`wip-ooo-fill8`, `wip-ooo-hold` and
@@ -658,6 +658,40 @@ threads were slower.
   *Dates:* no part begun after 2026-12-19T12:00Z; the last merge by
   2026-12-20T00:00Z. At that time the parts that are done are ticked as
   W3, named one by one, and the others go to "Set aside" with the reason.
+
+### N2, added by the owner (2026-12-15): second builder, last, on a condition
+
+- [ ] **N2 - A die shot of the neural engine.** Lay out the 8 x 8 engine of
+  N1 (`npu/npu.v`, read only, `N=8`) as a block of its own on GF180, with
+  its memories made small by its parameters (`AW_A`, `AW_W`, `AW_O`; about
+  1 KiB in all, say which sizes: they become flip-flops here), so that the
+  64 multiply-accumulate units are seen as the grid they are.
+  **Begun only if W3 is closed (each part done or set aside) by
+  2026-12-19T06:30Z.** If it is not, N2 is not begun: move it to "Set
+  aside" with that reason.
+  1. **Size first:** synthesize for the PDK's cells as `asic/synth2.ys`
+     does. Over 120,000 cells (the second chip was 97,537): smaller
+     memories, then `N=4`; say which was laid out and why.
+  2. **The grid:** the placer makes a cloud of cells by itself, so each of
+     the 64 units gets a region of its own in an 8 x 8 arrangement, found
+     from the names in the netlist (`pa`, `pb`, `acc`) or from modules kept
+     whole, with the memories and the control beside it. `npu/npu.v` is not
+     edited. If units of their own cannot be had in the time, lay it out in
+     regions for grid, memories and control, and say so.
+  3. **The picture:** `docs/npu-layout.png` from the GDS, as X6's, with the
+     regions' names and their cell counts; the transistor count in
+     `docs/CHIP.md` and the README, as for the other chips.
+  *Done when:* the router ends with 0 violations; the routed netlist gives
+  the engine's right answers on at least one test of `scripts/npu_test.py`'s
+  kind at those memory sizes; the picture and the counts are in. The
+  design-rule check and LVS are run as X6's were, and `docs/CHIP.md` and
+  the picture's caption say what each gave. If one has not finished, the
+  caption says "laid out, not signed off": that is the honest name of the
+  picture, not a reason to leave the box open.
+  *Tools:* the owner's approval of 2026-12-10 for OpenROAD, the GF180MCU
+  process data, KLayout and Netgen is extended to N2 (2026-12-15). Nothing
+  is submitted anywhere.
+  *Dates:* merged by 2026-12-20T00:00Z, or set aside with what was seen.
 
 ### Set aside (owner, 2026-12-15): not started, not owed
 
