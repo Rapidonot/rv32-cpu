@@ -180,10 +180,20 @@ if {[info exists ::env(ANT_LIST)] && [file exists $::env(ANT_LIST)]} {
 
 # ---- clock tree ----------------------------------------------------------
 stage cts
+# Sink clusters of at most 10 flip-flops: the design's fan-out limit
+# (set_max_fanout above) holds for the clock's nets too. With the default
+# clusters each leaf buffer drove up to about 25 sinks: chip3 had 2,174
+# fan-out violations, all on the clock tree (seventeenth backup run).
 clock_tree_synthesis -root_buf ${lib}__clkbuf_16 \
-    -buf_list "${lib}__clkbuf_2 ${lib}__clkbuf_4 ${lib}__clkbuf_8" -sink_clustering_enable
+    -buf_list "${lib}__clkbuf_2 ${lib}__clkbuf_4 ${lib}__clkbuf_8" -sink_clustering_enable \
+    -sink_clustering_size 10
 set_propagated_clock [all_clocks]
 estimate_parasitics -placement
+# The clock tree's buffers and the wires to them are new loads: the edges
+# and capacitances repaired before CTS are repaired again (as OpenROAD's
+# own flow scripts do after CTS).
+repair_clock_nets
+repair_design
 repair_timing -setup -hold -hold_margin 0.1
 if {[info exists ::env(REGIONS)]} { adopt_new_cells }
 detailed_placement
