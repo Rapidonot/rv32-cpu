@@ -102,8 +102,8 @@ speed-up over one core on the same memory). The first four memories were
 measured in the forty-third run, the last on 2026-12-15 on `bb43dea`, a
 later commit whose kernel is a page larger, so its row is not on exactly
 the same footing ([docs/OOO.md](docs/OOO.md), "The table over the
-memories", has the first four and why the memory part moves with which
-pages the processes get; it does not have the last row yet).
+memories", has it too, and why the memory part moves with which pages the
+processes get).
 
 | every answer | cores | work in registers | work in memory | the whole run, clock cycles |
 |---|---|---|---|---|

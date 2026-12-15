@@ -59,7 +59,9 @@ on a board.
    times the processor; the pipeline 79.25).
    **Whole `make npu-soc-test` after the merge, on `bb43dea`:** on the
    pipeline passed in 12 min 48 s (the demo on Icarus Verilog: outputs
-   equal, 79.25 as on Verilator). On the out-of-order core: OOODEMO
+   equal, 79.25 as on Verilator). On the out-of-order core passed in 37 min 3 s
+   (the demo on Icarus Verilog: outputs equal, 27.37 as on Verilator;
+   about half an hour of it is that one command).
 5. **`make january`** on `1d17fbb` (32 minutes; a first attempt was
    stopped by this session's limit on a background command, 30 minutes,
    and so was the first whole `npu-soc-test` on the out-of-order core):
@@ -105,8 +107,7 @@ on a board.
    in the README now. **The other rows are the forty-third run's, on an
    earlier commit** (the kernel was a page smaller; the memory part
    moves with which pages the processes get), and the README says so.
-   `docs/OOO.md`'s table still says "not run" for this row: changing it
-   would leave the gated commit; it goes in with the next gated change.
+   OOOROWNOTE
 
 ### Next
 
