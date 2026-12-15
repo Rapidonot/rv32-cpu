@@ -581,6 +581,19 @@ no "not run yet". Fewer things, each whole:
 The one box that stays open is the run on the real board: it arrives in
 January and is the owner's to do.
 
+**On the owner's laptop (2026-12-15), so that the cloud need not:** Linux on
+four out-of-order cores (X10, `make linux-smp-ooo`) has been running there
+since 2026-12-15T11:37Z, from `claude/wip-linux-smp` at `ac144f5`: Ubuntu
+24.04 on arm64, Verilator 5.020, the repository's own `linux_boot.py` with
+its checks, but no time limit. The same commit's `linux-smp` on four
+pipelines runs beside it. Main builder: do not run `linux-smp-ooo`
+yourself while this note gives no result; go on with the rest of X10. The
+result, pass or fail, is written here with the cycle count and the
+speed-up. It stands for `ac144f5`: if the out-of-order core, the bus or
+the Linux build changes after it, say so beside the figure. A run of any
+length can be done there: ask in `REQUESTS.md`, naming the commit and the
+command.
+
 ### Set aside (owner, 2026-12-15): not started, not owed
 
 - **X12 - A vector unit.** A subset of the RISC-V "V" extension
