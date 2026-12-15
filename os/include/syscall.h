@@ -137,6 +137,10 @@ struct procinfo {
     int  state;             /* 1 runnable, 2 running, 3 sleeping, 4 zombie */
     int  pages;             /* of memory of its own or shared */
     char name[16];
+    /* In a machine with fast cores and small ones (0 otherwise, but for
+     * ticks_small, which then counts them all): */
+    int  busy;              /* the kernel holds it for a process that computes: one for a fast core */
+    unsigned ticks_fast, ticks_small;   /* timer ticks that ended a turn of its, by the kind of core */
 };
 
 /* open(): flags */

@@ -1,0 +1,8 @@
+rv32 kernel: 4096 KiB of RAM, <n> pages free
+pe: 2 busy, 4 that wait
+busy: <x> <x>
+waiters: <x> <x> <x> <x>
+busy turns ended by a tick: <n> on fast cores, <n> on small
+waiters' turns ended by a tick: <n> on fast cores, <n> on small
+pe took <n> ticks
+init exited, status 0: stopping

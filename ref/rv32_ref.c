@@ -29,6 +29,11 @@
  *                      for +disk_cut and for the disk_writes the run reports
  *   +harts=<n>        several harts (1 to 8) sharing the memory and the
  *                      devices: see "Several harts" below
+ *   +big=<k>           with +harts: harts 0 to k-1 are the fast cores of a
+ *                      system with two kinds (roadmap X11). All the model
+ *                      has of that is the register that says so, a bit
+ *                      for each fast hart at KINDS_ADDR, read only; without
+ *                      +big nothing is at that address
  *   +order=<file>      with +harts: which hart executes each trace line
  *   +interleave=<seed> with +harts and no +order: a random interleaving
  *   +tso=1             with +harts and +order: every hart has a store
@@ -177,6 +182,7 @@ static int      soc = 0;            /* the SoC's devices (+soc=) */
 static uint32_t x[32];
 #define MAX_HARTS 8
 static int      nharts = 1;         /* +harts= */
+static int      nbig;               /* +big=: how many of them are fast cores; 0: one kind */
 static int      cur;                /* the hart whose state the variables below hold */
 
 /* ---- privilege and CSR state ------------------------------------------- */
@@ -215,6 +221,7 @@ static int      minstret_written;   /* a write suppresses that instruction's inc
 #define MSIP_ADDR     0x02000000u
 #define MTIMECMP_ADDR 0x02004000u
 #define MTIME_ADDR    0x0200bff8u
+#define KINDS_ADDR    0x02008000u   /* which harts are fast cores (+big=), read only */
 #define EXTIRQ_ADDR   0x03000000u
 static uint32_t msip, extirq, mtimecmp[2] = { 0xffffffffu, 0xffffffffu }, mtime[2];
 
@@ -655,6 +662,12 @@ static uint32_t *dev_word(uint32_t addr) {
     if (nharts > 1) {
         uint32_t *w = other_hart_word(addr);
         if (w) return w;
+    }
+    if (nbig && addr == KINDS_ADDR) {
+        /* Read only: whatever a store left here is gone at the next look. */
+        static uint32_t kinds;
+        kinds = (1u << nbig) - 1;
+        return &kinds;
     }
     switch (addr) {
     case MSIP_ADDR:         return &msip;
@@ -1164,6 +1177,9 @@ int main(int argc, char **argv) {
     int il_left = 0, il_hart = 0;
     if (hartsarg) nharts = atoi(hartsarg);
     if (nharts < 1 || nharts > MAX_HARTS) { printf("RESULT ERROR bad +harts\n"); return 0; }
+    const char *bigarg = arg_val(argc, argv, "+big=");
+    if (bigarg) nbig = atoi(bigarg);
+    if (nbig < 0 || nbig > nharts) { printf("RESULT ERROR bad +big\n"); return 0; }
     if (nharts > 1 && ordername && !(order = fopen(ordername, "r"))) {
         printf("RESULT ERROR cannot open order %s\n", ordername); return 0;
     }

@@ -41,6 +41,10 @@ OUTDIR = Path(os.environ.get("OS_OUT", isa.BUILD / "os")).resolve()
 # with +harts, the RTL of the SoC compiled with SOC_MP. OS_INTERLEAVE: a
 # seed for the model's order of the harts' steps (default: in turns).
 HARTS = int(os.environ.get("OS_HARTS", "1"))
+# OS_BIG: of those harts, the first so many are fast cores (roadmap X11;
+# docs/MP.md, "Fast cores and small cores"): the model with +big, the RTL
+# of `make sim-pe-soc`. 0: one kind of core.
+BIG = int(os.environ.get("OS_BIG", "0"))
 INTERLEAVE = os.environ.get("OS_INTERLEAVE", "")
 FW_SIZE = 0x4000
 DEFAULT_RAM = 4 << 20
@@ -162,12 +166,13 @@ def build_disk(hexf, blocks=2048, extra=None, tests=True):
 
 def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None, disk_cut=0, cut_block=None, idle=0,
         prompts="$", idle_unasked=0, timeout=3000, frames=None, video=True, harts=None, interleave=None,
-        extra=()):
+        extra=(), big=None):
     """idle: type the lines of typed the other way (tb/tb_soc.v, +uart_idle):
     when the last thing printed was one of prompts and nothing for idle
     cycles."""
     harts = HARTS if harts is None else harts
     interleave = INTERLEAVE if interleave is None else interleave
+    big = BIG if big is None else big
     args = [f"+hex={hexf}", f"+max_cycles={max_cycles}"]
     args += list(extra)     # more switches for the simulator (scripts/os_par.py --where)
     if idle:
@@ -209,11 +214,15 @@ def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None, disk_cut=0, 
         cmd = [str(isa.BUILD / "ref/rv32_ref"), "+soc=1", "+smode=1", f"+ram={ram}"] + args
         if harts > 1:
             cmd.append(f"+harts={harts}")
+            if big:
+                cmd.append(f"+big={big}")
             if interleave:
                 cmd.append(f"+interleave={interleave}")
     elif on == "verilator":
         # (Several cores: `make BUILD=build/os VEXTRA="$(OS_VEXTRA)" sim-mp-soc`.)
-        cmd = [str(isa.BUILD / ("os/sim_soc" if harts == 1 else f"os/mp/soc{harts}") / "Vtb_soc")] + args
+        # (Two kinds of core: `make BUILD=build/os VEXTRA="$(OS_VEXTRA)" sim-pe-soc PE_SOCS=4b2`.)
+        sim = "os/sim_soc" if harts == 1 else f"os/pe/soc{harts}b{big}" if big else f"os/mp/soc{harts}"
+        cmd = [str(isa.BUILD / sim / "Vtb_soc")] + args
     else:
         cmd = ["vvp", "-n", str(isa.BUILD / "os/sim_soc_iverilog/tb.vvp")] + args
     r = subprocess.run(cmd, capture_output=True, timeout=timeout)
@@ -242,14 +251,17 @@ def compare(output, expected):
     return []
 
 
-def expected_text(text, harts=None):
-    """The expected console output on the machine of OS_HARTS: with several
-    harts the kernel says so in its second line; nothing else may differ."""
+def expected_text(text, harts=None, big=None):
+    """The expected console output on the machine of OS_HARTS and OS_BIG:
+    with several harts the kernel says so in its second line, and with two
+    kinds of core in its third; nothing else may differ."""
     harts = HARTS if harts is None else harts
+    big = BIG if big is None else big
     if harts == 1:
         return text
     first, _, rest = text.partition("\n")
-    return f"{first}\nrv32 kernel: {harts} processors\n{rest}"
+    kinds = f"rv32 kernel: {big} fast cores, {harts - big} small\n" if 0 < big < harts else ""
+    return f"{first}\nrv32 kernel: {harts} processors\n{kinds}{rest}"
 
 
 def main():

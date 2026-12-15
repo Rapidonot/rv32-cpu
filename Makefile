@@ -807,6 +807,24 @@ sim-mp-soc-iverilog: $(BUILD)/mp/soc2_iverilog/tb.vvp
 $(BUILD)/mp/soc%_iverilog/tb.vvp: $(MPSOC_SRC) tb/tb_soc_iverilog.v
 	@mkdir -p $(BUILD)/mp/soc$*_iverilog
 	iverilog -g2005 -Wall -DSOC_GPU -DSOC_NPU -DSOC_MP=$* -s tb_soc_iverilog -o $@ tb/tb_soc_iverilog.v $(MPSOC_SRC)
+# The SoC with two kinds of core (roadmap X11; docs/MP.md, "Fast cores and
+# small cores"): build/pe/soc<n>b<k>/Vtb_soc has n cores of which harts 0
+# to k-1 are out-of-order cores and the rest pipelines, whatever OOO is.
+# The pipeline is read under another module name, which the build gives a
+# copy of it (scripts/pe_gen.py).
+PE_GEN := $(BUILD)/pe_gen
+PE_RTL := $(PE_GEN)/rv32_ecore.v $(PE_GEN)/rv32_ecsr.v
+$(PE_GEN)/rv32_ecore.v: $(RTL_DIR)/rv32_core.v $(RTL_DIR)/rv32_csr.v scripts/pe_gen.py
+	python3 scripts/pe_gen.py $(RTL_DIR)/rv32_core.v $(RTL_DIR)/rv32_csr.v $(PE_GEN)
+$(PE_GEN)/rv32_ecsr.v: $(PE_GEN)/rv32_ecore.v
+PESOC_SRC := tb/tb_soc.v tb/video_capture.v $(SOC) $(GPU_RTL) $(NPU_RTL) $(MPSOC_OOO_RTL) $(PE_RTL)
+PE_SOCS ?= 4b2
+sim-pe-soc: $(foreach s,$(PE_SOCS),$(BUILD)/pe/soc$(s)/Vtb_soc)
+$(BUILD)/pe/soc%/Vtb_soc: $(PESOC_SRC) tb/sim_soc.cpp
+	@mkdir -p $(BUILD)/pe/soc$*
+	verilator --cc --exe -O2 -Wall -Wno-fatal -DTB_OOO -DSOC_GPU -DSOC_NPU -DSOC_MP=$(firstword $(subst b, ,$*)) -DMP_BIG=$(lastword $(subst b, ,$*)) --top-module tb_soc $(VEXTRA) -Mdir $(BUILD)/pe/soc$* -o Vtb_soc \
+		$(PESOC_SRC) $(abspath tb/sim_soc.cpp) > $(BUILD)/pe/soc$*/verilate.log 2>&1 || (cat $(BUILD)/pe/soc$*/verilate.log; exit 1)
+	$(MAKE) -s -C $(BUILD)/pe/soc$* -f Vtb_soc.mk -j $(NPROC) > $(BUILD)/pe/soc$*/compile.log 2>&1 || (cat $(BUILD)/pe/soc$*/compile.log; exit 1)
 # sw/mpsoc on it with 2 and 4 cores, on the one-core SoC and on the model
 # under ten interleavings; with 2 cores on Icarus Verilog too.
 mp-soc: sim-soc sim-mp-soc sim-mp-soc-iverilog ref
