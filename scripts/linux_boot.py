@@ -18,7 +18,8 @@ Checked on each:
 --update writes session.expected from the reference model's run instead.
 --on ooo runs the out-of-order core (OOO=1) in the same SoC instead, built
 in build/linux_ooo, with the session typed at the board's rate
-(+uart_pause=2300; not part of make linux-boot).
+(+uart_pause=2300, as the pipeline's RTL now is too; not part of make
+linux-boot).
 
 --harts 4 (ROADMAP X10; make linux-smp): the system built for four harts
 (build/linux/linux-smp.hex) on the model with +harts=4 and on the SoC
@@ -73,7 +74,11 @@ def run(on, hexf, typed, timeout, harts=1):
         # the next one at the faster rate (docs/OOO.md, "Linux").
         cmd = [OOO_OUT / "sim_soc/Vtb_soc"] + args + ["+uart_pause=2300"]
     else:
-        cmd = [OUT / "sim_soc/Vtb_soc"] + args
+        # The pipeline too is typed at the board's rate since Lua came into
+        # the image (ROADMAP L2): at the testbench's faster rate the first
+        # typed line lost a byte (an SBI call under way when it came, as
+        # above; the image's new timing, not a fault of the core).
+        cmd = [OUT / "sim_soc/Vtb_soc"] + args + ["+uart_pause=2300"]
     r = subprocess.run([str(c) for c in cmd], capture_output=True, timeout=timeout)
     lines = r.stdout.decode("latin-1").splitlines(keepends=True)
     cut = next((i for i, l in enumerate(lines) if l.startswith("RESULT ")), len(lines))

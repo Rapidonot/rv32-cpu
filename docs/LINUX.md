@@ -74,20 +74,98 @@ core, and on four of either core, see "Not done" and "Several harts".
 
 ## Measured
 
-`make linux-boot` (image md5 8569af0d6f7346966473c2c1928ea0cb; the build
-is reproducible, so the same tree gives the same image and the same
-counts):
+`make linux-boot` (image `build/linux/linux.hex` md5
+50b08a8e75449bc7654574295d8f02f8, with Lua; the build is reproducible, so
+the same tree gives the same image and the same counts), 2026-12-15:
 
-| | to boot, run the 20-line session and power off |
+| | to boot, run the 24-line session and power off |
 |---|---|
-| reference model | 78,428,222 instructions |
-| RTL (the pipeline), Verilator, 32 MiB of RAM | 177,474,670 clock cycles; 0 typed bytes lost |
-| out-of-order core (`OOO=1`), same SoC, typed at the testbench's rate (not in the gate; `--on ooo` now types at the board's rate: "Not done") | 141,669,110 clock cycles, but 13 typed bytes lost and the session garbled from its tenth line (`REQUESTS.md`, 1); with the earlier image the kernel oopsed instead |
+| reference model | 85,783,665 instructions |
+| RTL (the pipeline), Verilator, 32 MiB of RAM, typed at the board's rate | 196,048,356 clock cycles; 0 typed bytes lost |
 
-Both runs together took 125 s of wall-clock time on the cloud machine
-with the image already built (sharing the machine with `make check`); a
-build from nothing (fetching, musl, BusyBox, the kernel, OpenSBI) took
-about 3 minutes.
+The image before Lua (md5 8569af0d6f7346966473c2c1928ea0cb, the 20-line
+session) took 78,428,222 instructions and 177,474,670 cycles, typed at
+the testbench's faster rate; on the out-of-order core, at that rate, 13
+typed bytes were lost (`REQUESTS.md`, 1, answered: the rate, not the
+core). With Lua in the image the pipeline too lost a byte at that rate
+(at the first typed line, while an SBI call was under way), so since
+2026-12-15 `linux_boot.py` types at the board's rate (`+uart_pause=2300`)
+on both cores. The RTL's run took 3 min 35 s of wall-clock time at the
+lowest priority beside the quick gate; a build from nothing (fetching,
+musl, BusyBox, Lua, the kernel, OpenSBI) about 8 minutes beside it.
+
+## Lua (ROADMAP L2)
+
+`/usr/bin/lua` is Lua 5.4.7 from `third_party/lua` (the same unmodified
+source as the OS's port, S4), compiled by `rv32-linux-cc` as one program
+(`onelua.c`, `-DLUA_USE_POSIX`, static against musl, 381 KB stripped;
+only in the one-hart system: the four-hart image stays as X10 built it).
+The session runs `lua -v`, a table sorted and joined, a coroutine
+resumed twice, and a script written by `printf` that reads
+`/tmp/fruit` with `io.lines` and prints 64-bit integers (`1 << 40`,
+`math.maxinteger`), floor and float division, `math.pi` (soft float) and
+its own arguments; the output is in `session.expected` and the same on
+the model and the RTL. Without `/usr/bin/lua` in the initramfs the
+comparison fails at line 56 (`lua: not found`), tried 2026-12-15.
+
+## Boot time (ROADMAP L2)
+
+`make linux-boottime` (`scripts/linux_boottime.py --check`, about 3
+minutes) boots the image on the reference model with its retire trace
+written into a pipe (85.8 million lines, never on disk) and splits the
+instructions to the first prompt by phase, by function (OpenSBI's ELF
+and the kernel's `System.map`), by console line and by kernel initcall
+(a call from `do_one_initcall` to outside it starts the next; everything
+until then is charged to it, other kernel threads included). With
+`--rtl` it also boots the RTL and reads the kernel's stamps there (the
+SoC's timer counts clock cycles at the device tree's 27 MHz). `--check`
+fails unless the phases are found on the console in order, add up to
+the trace and each spends something in its own part of the system;
+shown to fail with the mark "Run /init as init process" misspelt.
+
+To the first prompt, measured 2026-12-15 on the image above:
+
+| phase | instructions (model) | in OpenSBI | in the kernel | in user mode |
+|---|---:|---:|---:|---:|
+| OpenSBI, to the kernel's first line | 560,954 | 295,248 | 265,706 | 0 |
+| the kernel, to "Run /init" | 52,083,721 | 7,651,272 | 44,432,449 | 0 |
+| BusyBox's init and boot script, to the first prompt | 4,856,100 | 669,179 | 3,857,357 | 329,564 |
+| **to the first prompt** | **57,500,775** | | | |
+
+On the RTL the kernel stamps "Run /init" at 2.312141 s, which is
+62.4 million clock cycles from reset (1.876170 s on the model, where the
+timer counts instructions: 50.7 million); so the pipeline boots the
+kernel at about 1.23 cycles per instruction.
+
+**The biggest costs:**
+
+1. **`pty_init`: 32.4 million instructions, 56% of the boot.** tinyconfig
+   leaves `CONFIG_LEGACY_PTYS=y` with 256 pairs, so the kernel registers
+   512 BSD pseudo-terminal devices that nothing here uses (the shell has
+   the console; Unix98 ptys are separate). Measured by building with
+   `CONFIG_LEGACY_PTYS=n` (an experiment, not committed): the kernel's
+   phase falls from 52.1 to 23.4 million instructions, `pty_init` to
+   3.8 million, the stamp at "Run /init" from 1.88 to 0.82 s on the model.
+   Not changed in `linux/kernel.config` because the four-hart system
+   (X10) merges the same file and its figures stand for that image.
+2. **BLAKE2s, the random pool's hash: 14.3 million instructions, 25% of
+   the boot**, spread over every initcall that registers devices (21% of
+   `pty_init`, 20% of `chr_dev_init`) and, as 8.7 million (15%),
+   `blake2s_mod_init`, which runs BLAKE2s's self-test at boot
+   (`CONFIG_CRYPTO_MANAGER_DISABLE_TESTS` cannot be set without the
+   crypto manager, which tinyconfig leaves out).
+3. **OpenSBI during the kernel's boot: 7.7 million instructions (15% of
+   that phase)**, mostly its trap handler: the core has no `time` CSR, so
+   every `rdtime` traps to OpenSBI and is emulated, as are misaligned
+   accesses (the kernel's own probe of them, `check_unaligned_access`,
+   is 0.7 million).
+4. `chr_dev_init` (the memory devices, 4.4 million, 8%); everything else
+   under 2% each: `memset`/`memcpy` (5% each, over the whole boot),
+   `printk`'s formatting (`format_decode`, `vsnprintf`, 5%), the early
+   page tables (`create_pgd_mapping`, 0.3 million).
+
+BusyBox's init and the boot script (`mount`, `hostname`, the banner
+line, which runs `busybox | head | cut`) are 4.9 million, 8%.
 
 ## How the test can fail
 
@@ -184,11 +262,12 @@ speed-up by itself.
 ## Not done
 
 - On one out-of-order core Linux is not in a gate. At the testbench's
-  typing rate it lost typed bytes (the row above); typed at the board's
+  typing rate it lost typed bytes ("Measured"); typed at the board's
   rate, as `--on ooo` has done since, the session passed by hand in the
   main builder's twenty-first run (142,676,690 clock cycles;
   `REQUESTS.md`, "Done", and docs/OOO.md, "Linux on this core"). Not run
-  again since.
+  again since, nor with the longer session that has Lua in it.
 - Four out-of-order cores under Linux are not in a gate either (`make
   linux-smp-ooo`, by hand: "Several harts").
 - No disk, no network, no framebuffer under Linux; no drivers were written.
+  Networking (L2) is not done yet.

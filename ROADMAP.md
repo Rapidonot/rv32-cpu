@@ -1402,6 +1402,13 @@ what it needs changed there goes in `REQUESTS.md`.
   or else over the UART (SLIP); more programs under Linux (for example Lua,
   a small web server answering a request from the host); boot time measured
   and the biggest costs named.
+  *Progress 2026-12-15 (backup run, Opus, nineteenth), not ticked:* boot
+  time measured and its biggest costs named (`make linux-boottime`,
+  docs/LINUX.md "Boot time": 57.5 million instructions to the first
+  prompt, 56% in `pty_init`'s 512 legacy ptys, 25% BLAKE2s, 15% of the
+  kernel's phase in OpenSBI emulating `rdtime`); Lua 5.4.7 under Linux in
+  the gated session (`make linux-boot`, model and RTL). Left: networking
+  and a server answering the host.
 - [ ] **W2 - Linux in the browser.** Add to the browser demo (S6) a second
   page, or a switch on the first, that boots the L1 Linux image (OpenSBI,
   Linux, BusyBox) on the reference model compiled to WebAssembly, with a

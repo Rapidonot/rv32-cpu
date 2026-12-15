@@ -1,7 +1,9 @@
 ## Typed at Linux's shell by scripts/linux_boot.py (make linux-boot), each
 ## line after the prompt '$' and then silence; notation as os/tests/sessions.
 ## BusyBox's ash and programs, linked with musl: pipes, redirection, files
-## in tmpfs, awk and sed, shell arithmetic, a program that is not there.
+## in tmpfs, awk and sed, shell arithmetic, a program that is not there;
+## then Lua 5.4.7 (ROADMAP L2): tables, closures, coroutines, a script
+## that reads a file, integers and floats.
 uname -a
 ls /
 cat /proc/cpuinfo
@@ -16,4 +18,8 @@ echo $((0x7fffffff + 1)) $((-7 / 2)) $((1 << 40))
 find /etc -type f | sort
 ls /bin | wc -l
 nosuchthing; echo status $?
+lua -v
+lua -e 'local t = {} for i = 1, 10 do t[i] = (i * 7) % 11 end table.sort(t) print(table.concat(t, " "))'
+lua -e 'local co = coroutine.wrap(function(a) local b = coroutine.yield(a + 1) print("got", b) return "end" end) print(co(1)) print(co(42))'
+printf 'local s = 0\nfor w in io.lines("/tmp/fruit") do s = s + #w end\nprint(s, math.pi, 7 // 2, 7 / 2, 1 << 40, math.maxinteger)\nprint(("%%q"):format("a\\tb"), select("#", ...), ...)\n' > /tmp/t.lua; lua /tmp/t.lua x y
 poweroff

@@ -11,8 +11,9 @@ Usage: scripts/linux_build.py            (make linux; everything in build/linux)
    project's own lives in linux/.
 2. Builds the userland: musl 1.2.5 for rv32 Linux into a sysroot
    (build/linux/sysroot, with the kernel's UAPI headers), then BusyBox
-   1.36.1, static, configured by linux/busybox.config; and lists the
-   initramfs: BusyBox, a link for each of its programs, linux/rootfs/.
+   1.36.1, static, configured by linux/busybox.config, and Lua 5.4.7
+   (third_party/lua); and lists the initramfs: BusyBox, a link for each
+   of its programs, /usr/bin/lua (one hart only), linux/rootfs/.
 3. Configures the kernel (tinyconfig plus linux/kernel.config) with the
    initramfs built in, and builds arch/riscv/boot/Image, with LLVM.
 4. Compiles linux/rv32soc.dts and builds OpenSBI's fw_payload for the
@@ -165,6 +166,18 @@ def userland(env, smp=""):
     print("linux: building BusyBox")
     sh(bmake + [f"-j{os.cpu_count() or 2}", "busybox", "busybox.links"], cwd=bsrc, env=env)
 
+    # Lua 5.4.7 (ROADMAP L2), from the same unmodified source the OS's port
+    # uses (third_party/lua), as one static program: onelua.c with the
+    # POSIX features musl has (no dlopen: the userland is static). In the
+    # one-hart system only: the four-hart system's image stays as X10 left it.
+    lua = OUT / "lua"
+    if not smp:
+        lua.mkdir(parents=True, exist_ok=True)
+        print("linux: building Lua")
+        sh([cc, "-O2", "-std=gnu99", "-DLUA_USE_POSIX", "-o", lua / "lua", ROOT / "third_party/lua/onelua.c"],
+           env=env)
+        sh(["llvm-strip", lua / "lua"], env=env)
+
     # The initramfs: BusyBox, its links, linux/rootfs/ (init's table, the
     # boot script, the shell's profile). /init is BusyBox's init.
     entries = ["dir /dev 0755 0 0", "nod /dev/console 0600 0 0 c 5 1", "dir /proc 0555 0 0",
@@ -181,6 +194,8 @@ def userland(env, smp=""):
             if p.is_dir():
                 dirs.add(rel)
     entries += [f"dir {d} 0755 0 0" for d in sorted(dirs)]
+    if not smp:
+        entries.append(f"file /usr/bin/lua {lua / 'lua'} 0755 0 0")
     entries.append(f"file /bin/busybox {bb / 'busybox'} 0755 0 0")
     for rootfs in roots:
         for p in sorted(rootfs.rglob("*")):
