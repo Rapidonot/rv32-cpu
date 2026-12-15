@@ -1269,3 +1269,132 @@
 @rtl_ooo/ooo_dcache.v
 -    wire               x_gone = x_en && (dc_tag[x_word[DC_BITS+2:3]] == x_word[29:DC_BITS+3] ||
 +    wire               x_gone = x_en && (1'b1 ||
+
+# ------------------------------------------- a second level the cores share
+# (docs/OOO.md, "A second level the cores share"; rtl_ooo/ooo_l2s.v and
+# ooo_memlat2.v. Only builds with OOO_L2S have it: these are tried on
+# `make ooo-l2s`, which is the cache and the model of its two latencies by
+# themselves, tb/tb_l2s.v and tb/tb_memlat2.v, and then several cores
+# with it.)
+
+== l2s_write_missed: a write the bus accepts does not change the word the shared second level has
+@rtl_ooo/ooo_l2s.v
+-    wire          w_do    = wr_fire && d_plain && d_here;
++    wire          w_do    = 1'b0;
+
+== l2s_answer_in_write_cycle: memory's answer that arrives in the cycle of a write to its word is kept
+@rtl_ooo/ooo_l2s.v
+-                            !(wr_fire && d_word == df_word) && !(x_en && x_word == df_word);
++                            !(x_en && x_word == df_word);
+
+== l2s_fetch_in_write_cycle: an instruction port's read in the cycle its word is written is kept
+@rtl_ooo/ooo_l2s.v
+-                               !(wr_fire && d_word == word) && !(x_en && x_word == word);
++                               !(x_en && x_word == word);
+
+== l2s_fetch_answer_in_write_cycle: an instruction port's answer that arrives in the cycle of a write to its word is kept
+@rtl_ooo/ooo_l2s.v
+-                       !(wr_fire && d_word == if_word[30*k +: 30]) &&
++                       1'b1 &&
+
+== l2s_engine_word_kept: a write that does not come over the bus leaves the shared second level's copy of the word
+@rtl_ooo/ooo_l2s.v
+-                    c_wv[x_line][x_word[2:0]] <= 1'b0;
++                    c_wv[x_line][x_word[2:0]] <= c_wv[x_line][x_word[2:0]];
+
+== l2s_engine_fetch_kept: an instruction port's read in the cycle of a write that does not come over the bus is kept
+@rtl_ooo/ooo_l2s.v
+-                               !(wr_fire && d_word == word) && !(x_en && x_word == word);
++                               !(wr_fire && d_word == word);
+
+== l2s_engine_fetch_answer_kept: an instruction port's answer that arrives in the cycle of a write that does not come over the bus is kept
+@rtl_ooo/ooo_l2s.v
+-                       !(x_en && x_word == if_word[30*k +: 30]) &&
++                       1'b1 &&
+
+== l2s_engine_answer_kept: the data side's answer that arrives in the cycle of a write that does not come over the bus is kept
+@rtl_ooo/ooo_l2s.v
+-                            !(wr_fire && d_word == df_word) && !(x_en && x_word == df_word);
++                            !(wr_fire && d_word == df_word);
+
+== l2s_two_answers_one_line: two instruction ports' answers for one line of the shared second level in one cycle are both kept
+@rtl_ooo/ooo_l2s.v
+-                if (if_ok[j] && if_word[30*j + 3 +: LB] == if_word[30*k + 3 +: LB])
++                if (1'b0)
+
+== l2s_two_sides_one_line: the data side's answer and an instruction port's for one line in one cycle are both kept
+@rtl_ooo/ooo_l2s.v
+-                       !(df_do && df_line == if_word[30*k + 3 +: LB]);
++                       1'b1;
+
+== l2s_error_kept: an answer with an error is kept in the shared second level
+@rtl_ooo/ooo_l2s.v
+-    wire          df_do   = up && df_en && m_rsp_valid && !m_rsp_err &&
++    wire          df_do   = up && df_en && m_rsp_valid &&
+
+== l2s_device_kept: a device's answer is kept in the shared second level
+@rtl_ooo/ooo_l2s.v
+-            df_en <= fire && !d_hit && d_plain && d_read && !(x_en && x_word == d_word);
++            df_en <= fire && !d_hit && d_read && !(x_en && x_word == d_word);
+-    wire          d_hit   = c_req_valid && d_plain && d_read && d_here;
++    wire          d_hit   = c_req_valid && d_read && d_here;
+
+== l2s_write_answered: a write whose word the shared second level has is answered there and does not reach memory
+@rtl_ooo/ooo_l2s.v
+-    wire          d_hit   = c_req_valid && d_plain && d_read && d_here;
++    wire          d_hit   = c_req_valid && d_plain && d_here;
+
+== l2s_hit_passed_on: a read answered from the shared second level goes to memory too
+@rtl_ooo/ooo_l2s.v
+-    assign m_req_valid = c_req_valid && !d_hit;
++    assign m_req_valid = c_req_valid;
+
+== l2s_tag_not_compared: the shared second level answers with whatever word its line holds
+@rtl_ooo/ooo_l2s.v
+-    wire          d_here  = up && c_wv[d_line][d_word[2:0]] && c_tag[d_line] == d_word[29:LB+3];
++    wire          d_here  = up && c_wv[d_line][d_word[2:0]];
+
+== l2s_line_not_emptied: a line of the shared second level taken by another address keeps its words
+@rtl_ooo/ooo_l2s.v
+-                    c_wv[df_line]  <= (c_tag[df_line] == df_tag ? c_wv[df_line] : 8'd0) | (8'd1 << df_word[2:0]);
++                    c_wv[df_line]  <= c_wv[df_line] | (8'd1 << df_word[2:0]);
+
+== l2s_used_before_cleared: the shared second level answers before its lines are cleared after a reset
+@rtl_ooo/ooo_l2s.v
+-    wire          d_here  = up && c_wv[d_line][d_word[2:0]] && c_tag[d_line] == d_word[29:LB+3];
++    wire          d_here  = c_wv[d_line][d_word[2:0]] && c_tag[d_line] == d_word[29:LB+3];
+
+== l2s_fetch_used_before_cleared: the shared second level answers an instruction port before its lines are cleared after a reset
+@rtl_ooo/ooo_l2s.v
+-            wire          here  = up && c_wv[line][word[2:0]] && c_tag[line] == word[29:LB+3];
++            wire          here  = c_wv[line][word[2:0]] && c_tag[line] == word[29:LB+3];
+
+== l2s_data_never_answered: the shared second level answers no read of the data side (only the count of its answers can tell)
+@rtl_ooo/ooo_l2s.v
+-    wire          d_hit   = c_req_valid && d_plain && d_read && d_here;
++    wire          d_hit   = 1'b0;
+
+== l2s_fetch_never_answered: the shared second level answers no instruction port (only the count of its answers can tell)
+@rtl_ooo/ooo_l2s.v
+-            assign i_hit[g]  = ci_req_valid[g] && plain && here;
++            assign i_hit[g]  = 1'b0;
+
+== l2s_cache_overtakes: the shared second level's answer is handed to the core before memory's answer to an older request
+@rtl_ooo/ooo_memlat2.v
+-            wire [31:0]  fast_at = (low < P) ? low : P;
++            wire [31:0]  fast_at = P;
+
+== l2s_cache_as_late_as_memory: the shared second level's answer is handed to the core as late as memory's
+@rtl_ooo/ooo_memlat2.v
+-            wire [31:0]  at      = in_fast ? fast_at : 32'd0;
++            wire [31:0]  at      = 32'd0;
+
+== l2s_memory_as_soon_as_cache: memory's answer is handed to the core as soon as the shared second level's
+@rtl_ooo/ooo_memlat2.v
+-            wire [31:0]  at      = in_fast ? fast_at : 32'd0;
++            wire [31:0]  at      = fast_at;
+
+== l2s_cache_a_cycle_late: the shared second level's answer is handed to the core a cycle later than stated
+@rtl_ooo/ooo_memlat2.v
+-            localparam integer P = (LAT <= FAST_LAT) ? 0 : (FAST_LAT == 0) ? LAST : LAT - FAST_LAT;
++            localparam integer P = (LAT <= FAST_LAT) ? 0 : (FAST_LAT == 0) ? LAST - 1 : LAT - FAST_LAT - 1;

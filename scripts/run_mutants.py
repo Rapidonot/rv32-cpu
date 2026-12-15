@@ -204,6 +204,11 @@ def main():
                 # (the cache by itself and the core with it; then the
                 # benchmarks' budgets with it).
                 checks = [("l2", "ooo-l2"), ("bench", "ooo-bench")]
+            if m["name"].startswith("l2s_"):
+                # A second level the cores share: only builds with
+                # OOO_L2S have it (the cache and the model of its two
+                # latencies by themselves, then several cores with it).
+                checks = [("l2s", "ooo-l2s")]
             if m["name"].startswith("xmp_"):
                 # Several of this core on one bus (docs/OOO.md, "Several
                 # of this core"): a core that is alone has none of it.

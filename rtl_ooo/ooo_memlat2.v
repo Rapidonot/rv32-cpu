@@ -24,7 +24,8 @@
 // answer arrives in a cycle and every one moves.
 //
 // LAT = 0: wires, whatever in_fast says. FAST_LAT >= LAT: every answer
-// LAT cycles late.
+// LAT cycles late. FAST_LAT = 0 with a LAT that is not is taken as 1 (the
+// line has no way round it).
 `default_nettype none
 
 module ooo_memlat2 #(
@@ -53,7 +54,7 @@ module ooo_memlat2 #(
             localparam LAST = LAT - 1;
             // The place an answer of the cache's enters at if nothing is
             // in its way.
-            localparam integer P = (LAT > FAST_LAT) ? LAT - FAST_LAT : 0;
+            localparam integer P = (LAT <= FAST_LAT) ? 0 : (FAST_LAT == 0) ? LAST : LAT - FAST_LAT;
             reg [LAST:0] v;             // v[i]: an answer i + 1 places along
             reg [LAST:0] e;
             reg [31:0]   d [0:LAST];
