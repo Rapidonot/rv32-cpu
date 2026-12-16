@@ -127,6 +127,57 @@ module gpu #(
     reg  [7:0]  good_size;
     wire        tex_good = good_v && good_at == tex_at && good_size == tex_size[7:0];
 
+    // Which cores a triangle is for: those with a tile its box touches.
+    // The box here may be larger than the one the core will draw in, never
+    // smaller (a core given a triangle it has no pixel of only loses time;
+    // one not given a triangle it has pixels of would lose the pixels).
+    // TRI has its box in words 1 and 2. For the other two it is around the
+    // corners, which are signed sixteenths: the set-up's own box is
+    // floor((min + 7) / 16) to floor((max - 8) / 16), inside this one.
+    wire [31:0] cn0 = cmd[1];
+    wire [31:0] cn1 = op == OP_PERSP ? cmd[6]  : cmd[5];
+    wire [31:0] cn2 = op == OP_PERSP ? cmd[11] : cmd[9];
+    function signed [15:0] min3;
+        input signed [15:0] a, b, c;
+        min3 = (a < b) ? ((a < c) ? a : c) : ((b < c) ? b : c);
+    endfunction
+    function signed [15:0] max3;
+        input signed [15:0] a, b, c;
+        max3 = (a > b) ? ((a > c) ? a : c) : ((b > c) ? b : c);
+    endfunction
+    wire signed [15:0] v_x0 = min3(cn0[15:0], cn1[15:0], cn2[15:0]) >>> 4;
+    wire signed [15:0] v_x1 = max3(cn0[15:0], cn1[15:0], cn2[15:0]) >>> 4;
+    wire signed [15:0] v_y0 = min3(cn0[31:16], cn1[31:16], cn2[31:16]) >>> 4;
+    wire signed [15:0] v_y1 = max3(cn0[31:16], cn1[31:16], cn2[31:16]) >>> 4;
+    // The box on the screen, and whether anything of it is.
+    wire        raw     = op == OP_TRI;
+    wire [15:0] b_x0    = raw ? cmd[1][15:0]  : v_x0[15] ? 16'd0 : v_x0;
+    wire [15:0] b_y0    = raw ? cmd[1][31:16] : v_y0[15] ? 16'd0 : v_y0;
+    wire        x1_off  = raw ? cmd[2][15:0]  > FB_W - 1 : (!v_x1[15] && v_x1 > FB_W - 1);
+    wire        y1_off  = raw ? cmd[2][31:16] > FB_H - 1 : (!v_y1[15] && v_y1 > FB_H - 1);
+    wire [15:0] b_x1    = x1_off ? FB_W - 1 : raw ? cmd[2][15:0]  : v_x1;
+    wire [15:0] b_y1    = y1_off ? FB_H - 1 : raw ? cmd[2][31:16] : v_y1;
+    wire        b_none  = (!raw && (v_x1[15] || v_y1[15])) || b_x0 > b_x1 || b_y0 > b_y1;
+    // Its tiles: columns t_x0 to t_x1, rows t_y0 to t_y1. Their cores are
+    // the sums from t_x0 + t_y0 to t_x1 + t_y1, every one, modulo N.
+    wire [15:0] t_x0 = b_x0 >> TILE_LOG, t_x1 = b_x1 >> TILE_LOG;
+    wire [15:0] t_y0 = b_y0 >> TILE_LOG, t_y1 = b_y1 >> TILE_LOG;
+    wire [15:0] t_span = (t_x1 - t_x0) + (t_y1 - t_y0);
+    wire [15:0] t_sum  = t_x0 + t_y0;
+    reg  [N-1:0] targets;
+    integer      ti;
+    reg  [15:0]  t_at;
+    always @(*) begin
+        targets = {N{1'b0}};
+        for (ti = 0; ti < N; ti = ti + 1) begin
+            t_at = (t_sum + ti[15:0]) & (N - 1);
+            if (ti[15:0] <= t_span)
+                targets[t_at[1:0]] = 1'b1;
+        end
+        if (b_none)
+            targets = {N{1'b0}};
+    end
+
     wire reg_wr   = reg_sel && reg_wstrb[0];
     assign busy   = wstate != W_IDLE;
     wire do_start = reg_wr && reg_addr == 2'd0 && reg_wdata[0] && !busy && !reg_wdata[1];
@@ -382,7 +433,7 @@ module gpu #(
                     if (!is_tri)
                         wstate <= W_SWAIT;
                     else if (!textured || tex_good) begin
-                        pend   <= {N{1'b1}};
+                        pend   <= targets;
                         wstate <= W_OFFER;
                     end else if (tex_end[32])
                         wstate <= W_SWAIT;      // it runs past the last address there is
@@ -399,7 +450,7 @@ module gpu #(
                         good_v    <= 1'b1;
                         good_at   <= tex_at;
                         good_size <= tex_size[7:0];
-                        pend      <= {N{1'b1}};
+                        pend      <= targets;
                         wstate    <= W_OFFER;
                     end
                 end
