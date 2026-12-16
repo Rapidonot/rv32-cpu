@@ -716,19 +716,25 @@ threads were slower.
     buttons must type; a button no session clicks fails the test. Six
     injected faults, all caught (the sixth only once the test clicked
     while the game ran). `web/README.md`, "The buttons".
-  - **Part 2 (rcc): begun 2026-12-16, not merged** (`claude/wip-playground`).
-    `/bin/rcc` is 162 KiB and compiles a ten-line program in the page's
-    4 MiB, but it writes assembly, and the system had no assembler or
-    linker. `os/bin/as.c` is one for rcc's output: on the host its bytes
-    equal the GNU assembler's and linker's for rcc's assembly of all 52
-    files of `cc/`, `tests/cc` and `os/bin` (`make as-test`, not in a
-    gate yet); inside the OS on the model rcc and it build a program,
-    `libtest`, `wc`, `sort`, `grep`, `echo`, the shell and the assembler
-    itself, each printing what `/bin`'s prints (`make as-os-test`, passed
-    by hand, shown to fail). Left: both tests in the gates with injected
-    faults judged,
-    the three sessions that list `/bin`, the page's disk, the button and
-    its session, documents. PROGRESS.md, fifty-seventh run, item 6.
+  - **Part 2, compile C with rcc: done 2026-12-16** (main builder,
+    fifty-seventh and fifty-eighth runs; merged as `799c0df`, quick gate
+    passed on its second parent `b5ac1fe`, 07:57:02 to 08:31:18 UTC). The
+    third button shows `/home/fib.c`, compiles it with `/bin/rcc`, makes
+    the program with `as` and runs it; each command is typed at the
+    terminal. rcc writes assembly and the system had no assembler or
+    linker: `os/bin/as.c` is one for rcc's output (no kernel change), the
+    C library one file made beforehand (`scripts/os_cc.py`). Its test is
+    in both gates (`q-cc`, `cc-test`): its bytes equal the GNU
+    assembler's and linker's on rcc's assembly of 52 files and on
+    `tests/as/directed.s`; inside the OS rcc and it build programs that
+    print what `/bin`'s print (three in `make check`, in the page's 4
+    MiB; eight in `make check-long`, the shell and the assembler among
+    them). 28 injected bugs in `as.c`, all caught (`make as-mutants`);
+    seven survived the first test and each got a test. `make web-test`
+    loads the page a fourth time: Chromium clicks the button, the console
+    must equal the model's and hold the program's ten lines; five
+    injected faults caught. `docs/CC.md`, "Inside the system";
+    `web/README.md`, "The third button".
 
 ### G2a and G2b, added by the owner (2026-12-16): Fable track, after W3
 
