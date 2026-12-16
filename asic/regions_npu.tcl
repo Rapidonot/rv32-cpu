@@ -70,6 +70,32 @@ foreach {name fx0 fy0 fx1 fy1} $regions {
     puts "chip-layout: region $name ($x0 $y0) ($x1 $y1): $n cells"
     puts $rf "$name $x0 $y0 $x1 $y1 $n"
 }
+# Each cell starts at a random point of its region (control's in its box),
+# and the placer's own first placement is skipped (asic/layout.tcl,
+# gpl_skip_initial). With that first placement, which gathers every cell
+# near the middle of the core, the 64 units' regions (in the middle)
+# converged, but the memories' and control's, at the edges, kept an
+# overflow of 0.9999 (1.2 for control) for 3,500 iterations: their cells
+# stayed outside their regions, where the density's pull does not reach
+# (twentieth backup run).
+expr {srand(20261216)}
+proc scatter {inst x0 y0 x1 y1} {
+    set m [$inst getMaster]
+    set w [$m getWidth]
+    set h [$m getHeight]
+    set x [expr {$x0 + int(rand() * max(1, $x1 - $x0 - $w))}]
+    set y [expr {$y0 + int(rand() * max(1, $y1 - $y0 - $h))}]
+    $inst setLocation $x $y
+    $inst setPlacementStatus PLACED
+}
+foreach g [$block getGroups] {
+    set b [lindex [[$g getRegion] getBoundaries] 0]
+    foreach inst [$g getInsts] {
+        scatter $inst [$b xMin] [$b yMin] [$b xMax] [$b yMax]
+    }
+}
+set ::gpl_skip_initial 1
+
 # Control: the netlist's cells in no group.
 foreach rec $later {
     lassign $rec name x0 y0 x1 y1
@@ -77,6 +103,7 @@ foreach rec $later {
     foreach inst $insts {
         if {![dict exists $grouped [$inst getName]] && [[$inst getMaster] isCoreAutoPlaceable]
             && ![string match "TAP_*" [$inst getName]] && ![string match "PHY_*" [$inst getName]]} {
+            scatter $inst $x0 $y0 $x1 $y1
             incr n
         }
     }
