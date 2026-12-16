@@ -322,16 +322,36 @@
 +wire [22:0] qd = q_acc[31] ? 23'd1 : q_acc[30:8];
 
 == p_div_short: the division stops a step early
--if (pd_cnt == 6'd32) begin
-+if (pd_cnt == 6'd31) begin
+-if (pd_cnt == 5'd16) begin
++if (pd_cnt == 5'd15) begin
 
-== p_div_ge: the divider's comparison is strict
--wire        pu_ge = pu_sh >= {1'b0, qd};
-+wire        pu_ge = pu_sh > {1'b0, qd};
+== p_div_ge3: the divider's comparison with 3 q is strict
+-if (r >= d3)      div_step = {r[22:0] - d3[22:0], 2'd3};    // the differences are under d,
++if (r > d3)       div_step = {r[22:0] - d3[22:0], 2'd3};    // the differences are under d,
 
-== p_div_v_ge: the row's divider compares with the column's remainder
--wire        pv_ge = pv_sh >= {1'b0, qd};
-+wire        pv_ge = pu_sh >= {1'b0, qd};
+== p_div_ge2: the divider's comparison with 2 q is strict
+-else if (r >= d2) div_step = {r[22:0] - d2[22:0], 2'd2};    // so their low 23 bits are all of them
++else if (r > d2)  div_step = {r[22:0] - d2[22:0], 2'd2};    // so their low 23 bits are all of them
+
+== p_div_ge1: the divider's comparison with q is strict
+-else if (r >= d1) div_step = {r[22:0] - d1[22:0], 2'd1};
++else if (r > d1)  div_step = {r[22:0] - d1[22:0], 2'd1};
+
+== p_div_3q: 3 q is taken as 2 q
+-d3 = d1 + d2;
++d3 = d2;
+
+== p_div_sub2: after a quotient digit of 2 only q is taken from the remainder
+-else if (r >= d2) div_step = {r[22:0] - d2[22:0], 2'd2};    // so their low 23 bits are all of them
++else if (r >= d2) div_step = {r[22:0] - d1[22:0], 2'd2};    // so their low 23 bits are all of them
+
+== p_div_v_bits: the row's divider takes the column's dividend bits
+-wire [24:0] pv_step = div_step(pv_rem, pv_n[31:30], qd);
++wire [24:0] pv_step = div_step(pv_rem, pu_n[31:30], qd);
+
+== p_div_v_rem: the row's remainder is not kept
+-pv_rem <= pv_step[24:2];
++pv_rem <= 23'd0;
 
 == p_div_rem_kept: the remainder is not cleared for a new pixel
 -pu_rem <= 23'd0;

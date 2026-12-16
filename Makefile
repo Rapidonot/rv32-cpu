@@ -704,6 +704,7 @@ gpu-soc-test: ref sim-soc
 	python3 scripts/gpu_demo.py --docs --check
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA)" GPU_RTL=gpu/rtl/gpu2.v sim-soc
 	python3 scripts/gpu_bench.py --v2
+	python3 scripts/gpu_bench.py --persp --docs --check
 
 # Not a check: yosys synth_gowin cell counts for the GPU alone, without
 # place and route (so no clock frequency, and the counts are before packing).
@@ -724,6 +725,7 @@ gpu-bench: ref
 	python3 scripts/gpu_bench.py --docs --check
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA)" GPU_RTL=gpu/rtl/gpu2.v sim-soc
 	python3 scripts/gpu_bench.py --v2
+	python3 scripts/gpu_bench.py --persp --docs --check
 
 # The demo's cube (sw/demo) by the GPU, by the processor from the same
 # command list, and by the demo's own code (scripts/gpu_demo.py,

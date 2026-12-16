@@ -45,8 +45,8 @@
 // GPU v2, step 2: the command TRI_PERSP is TRI_VERTS with q = 1/w at each
 // corner and u/w, v/w for u, v. gpu_setup makes q a plane of its own (an
 // eighth accumulator here), and a textured pixel's texel is u/w and v/w
-// each divided by q: two dividers side by side, 33 cycles a textured pixel
-// (S_TRI_DIV). What is new for it is marked "TRI_PERSP".
+// each divided by q: two dividers side by side, two bits of the quotient
+// a cycle, 17 cycles a textured pixel (S_TRI_DIV). What is new for it is marked "TRI_PERSP".
 `default_nettype none
 
 // The module keeps G1's name in a file of another: see above.
@@ -248,21 +248,37 @@ module gpu #(
     // acc[5] and acc[6] hold u/w and v/w. A textured pixel that is to be
     // drawn has its column floor((u/w) / q) and its row likewise, q without
     // its low 8 bits and at least 1 (so 23 bits), as tri() in
-    // gpu/model/gpu_model.c: two restoring dividers side by side, 32 steps.
+    // gpu/model/gpu_model.c: two restoring dividers side by side, two bits
+    // of the quotient a step (the remainder with the dividend's next two
+    // bits is compared with q, 2 q and 3 q), 16 steps.
     // For a negative dividend n, floor(n / d) is ~(~n / d).
     reg  [31:0] cq [0:2];               // q's value at the box's first pixel, its steps right and down
     reg  [31:0] q_acc, q_row;
     wire [22:0] qd = (q_acc[31] || q_acc[30:8] == 23'd0) ? 23'd1 : q_acc[30:8];
-    reg  [5:0]  pd_cnt;
+    reg  [4:0]  pd_cnt;
     reg  [31:0] pu_n, pv_n;             // the dividend's magnitude, then the quotient
     reg  [22:0] pu_rem, pv_rem;
     reg         pu_neg, pv_neg;
-    wire [23:0] pu_sh = {pu_rem, pu_n[31]};
-    wire [23:0] pv_sh = {pv_rem, pv_n[31]};
-    wire        pu_ge = pu_sh >= {1'b0, qd};
-    wire        pv_ge = pv_sh >= {1'b0, qd};
-    wire [22:0] pu_sub = pu_sh[22:0] - qd;      // right where pu_ge: then it is under qd
-    wire [22:0] pv_sub = pv_sh[22:0] - qd;
+    // One step: the remainder (under d) and two more bits of the dividend
+    // in; the new remainder and two bits of the quotient out.
+    function [24:0] div_step;
+        input [22:0] rem;
+        input [1:0]  top;
+        input [22:0] d;
+        reg   [24:0] r, d1, d2, d3;
+        begin
+            r  = {rem, top};                    // under 4 d
+            d1 = {2'b00, d};
+            d2 = {1'b0, d, 1'b0};
+            d3 = d1 + d2;
+            if (r >= d3)      div_step = {r[22:0] - d3[22:0], 2'd3};    // the differences are under d,
+            else if (r >= d2) div_step = {r[22:0] - d2[22:0], 2'd2};    // so their low 23 bits are all of them
+            else if (r >= d1) div_step = {r[22:0] - d1[22:0], 2'd1};
+            else              div_step = {r[22:0], 2'd0};
+        end
+    endfunction
+    wire [24:0] pu_step = div_step(pu_rem, pu_n[31:30], qd);
+    wire [24:0] pv_step = div_step(pv_rem, pv_n[31:30], qd);
     wire [15:0] pu_q = pu_neg ? ~pu_n[15:0] : pu_n[15:0];
     wire [15:0] pv_q = pv_neg ? ~pv_n[15:0] : pv_n[15:0];
     // The texel's address from the quotients, as tex_addr from u and v.
@@ -508,7 +524,7 @@ module gpu #(
             // And a textured pixel waits for its two divisions.
             if (persp && to_tex) begin
                 state  <= S_TRI_DIV;
-                pd_cnt <= 6'd0;
+                pd_cnt <= 5'd0;
                 pu_neg <= acc[5][31];
                 pv_neg <= acc[6][31];
                 pu_n   <= acc[5][31] ? ~acc[5] : acc[5];
@@ -517,14 +533,14 @@ module gpu #(
                 pv_rem <= 23'd0;
             end
             if (state == S_TRI_DIV) begin
-                if (pd_cnt == 6'd32) begin
+                if (pd_cnt == 5'd16) begin
                     state <= S_TRI_TEX;
                 end else begin
-                    pu_rem <= pu_ge ? pu_sub : pu_sh[22:0];
-                    pv_rem <= pv_ge ? pv_sub : pv_sh[22:0];
-                    pu_n   <= {pu_n[30:0], pu_ge};
-                    pv_n   <= {pv_n[30:0], pv_ge};
-                    pd_cnt <= pd_cnt + 6'd1;
+                    pu_rem <= pu_step[24:2];
+                    pv_rem <= pv_step[24:2];
+                    pu_n   <= {pu_n[29:0], pu_step[1:0]};
+                    pv_n   <= {pv_n[29:0], pv_step[1:0]};
+                    pd_cnt <= pd_cnt + 5'd1;
                 end
             end
 
