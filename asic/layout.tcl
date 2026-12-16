@@ -137,12 +137,11 @@ stage placement
 # (A small block, where the well taps take a larger share, needs more:
 # PL_DENSITY overrides it; the self-test uses 0.5.)
 set density [expr {[info exists ::env(PL_DENSITY)] ? $::env(PL_DENSITY) : $util / 100.0 + 0.02}]
-# A floorplan script may have put the cells where they start (the neural
-# engine's, asic/regions_npu.tcl): then the placer's own first placement,
-# which gathers the cells near the middle, is skipped.
-set gpl_opts {}
-if {[info exists ::gpl_skip_initial]} { lappend gpl_opts -skip_initial_place }
-global_placement -density $density -pad_left 0 -pad_right 0 {*}$gpl_opts
+global_placement -density $density -pad_left 0 -pad_right 0
+# A floorplan script may move the cells into its regions after global
+# placement instead of giving the placer regions (the neural engine's,
+# asic/regions_npu.tcl, which says why).
+if {[info procs after_global_placement] ne ""} { after_global_placement }
 # (Not with regions: on the second chip the core's edge lies inside the
 # blocks' regions, where the wrapper's buffers may not go, and detailed
 # placement failed, DPL-0036; seventeenth backup run.)

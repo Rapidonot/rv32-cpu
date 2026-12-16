@@ -7,9 +7,23 @@
 # (REGION_DATA, its regions_npu_data.tcl): one region for each of the 64
 # multiply-accumulate units, in the grid's 8 x 8 arrangement, one each for
 # the memories A, W and O, and the control's, which is the cells in no
-# group (as the second chip's bus is, asic/regions2.tcl). The regions are
-# inclusive, as the second chip's are, and for the same reasons; the procs
-# below are asic/regions2.tcl's, which the layout calls by these names.
+# group (as the second chip's bus is, asic/regions2.tcl).
+#
+# Unlike the second chip's, the regions are not given to the global
+# placer. Given them (as power domains, which is how the placer keeps a
+# group in its region), it converged for the 64 units, in the middle of
+# the core, but not for the memories and the control at its edges: their
+# overflow stayed at 0.9999 (1.2 for the control) for 3,500 iterations,
+# their cells drawn out of their regions towards the grid their nets go
+# to; with the cells first scattered in their regions, the same after 500
+# iterations (twentieth backup run). So the placer places the whole
+# engine as one (as the first chip's), and then after_global_placement
+# moves each group's cells into its region, keeping their arrangement:
+# the box around the group's cells is mapped onto the region's box,
+# scaled in x and y. Only then are the regions and groups made, inclusive
+# as the second chip's are, for the detailed placer and the repairs; the
+# procs after them are asic/regions2.tcl's, which the layout calls by
+# these names.
 
 source $::env(REGION_DATA)
 
@@ -32,85 +46,89 @@ proc snap_y {f} {
     return [expr {$cy0 + int(round($f * $ch / double($row_h))) * $row_h}]
 }
 
-set insts [$block getInsts]
 set ::netlist_cells [dict create]
-foreach inst $insts {
+foreach inst [$block getInsts] {
     dict set ::netlist_cells [$inst getName] 1
 }
-set grouped [dict create]
-set rf [open regions.txt w]
-foreach {name fx0 fy0 fx1 fy1} $regions {
-    set x0 [snap_x $fx0]
-    set y0 [snap_y $fy0]
-    set x1 [snap_x $fx1]
-    set y1 [snap_y $fy1]
-    if {![info exists members($name)]} {
-        lappend later [list $name $x0 $y0 $x1 $y1]
-        continue
-    }
-    set r [odb::dbRegion_create $block $name]
-    $r setRegionType INCLUSIVE
-    odb::dbBox_create $r $x0 $y0 $x1 $y1
-    set g [odb::dbGroup_create $r $name]
-    set pd [odb::dbPowerDomain_create $block $name]
-    $pd setGroup $g
-    set n 0
-    foreach iname $members($name) {
-        set inst [$block findInst $iname]
-        if {$inst eq "NULL"} {
-            error "regions_npu.tcl: no instance $iname (region $name)"
-        }
-        $g addInst $inst
-        dict set grouped $iname 1
-        incr n
-    }
-    if {$n == 0} {
-        error "regions_npu.tcl: region $name has no cells"
-    }
-    puts "chip-layout: region $name ($x0 $y0) ($x1 $y1): $n cells"
-    puts $rf "$name $x0 $y0 $x1 $y1 $n"
-}
-# Each cell starts at a random point of its region (control's in its box),
-# and the placer's own first placement is skipped (asic/layout.tcl,
-# gpl_skip_initial). With that first placement, which gathers every cell
-# near the middle of the core, the 64 units' regions (in the middle)
-# converged, but the memories' and control's, at the edges, kept an
-# overflow of 0.9999 (1.2 for control) for 3,500 iterations: their cells
-# stayed outside their regions, where the density's pull does not reach
-# (twentieth backup run).
-expr {srand(20261216)}
-proc scatter {inst x0 y0 x1 y1} {
-    set m [$inst getMaster]
-    set w [$m getWidth]
-    set h [$m getHeight]
-    set x [expr {$x0 + int(rand() * max(1, $x1 - $x0 - $w))}]
-    set y [expr {$y0 + int(rand() * max(1, $y1 - $y0 - $h))}]
-    $inst setLocation $x $y
-    $inst setPlacementStatus PLACED
-}
-foreach g [$block getGroups] {
-    set b [lindex [[$g getRegion] getBoundaries] 0]
-    foreach inst [$g getInsts] {
-        scatter $inst [$b xMin] [$b yMin] [$b xMax] [$b yMax]
-    }
-}
-set ::gpl_skip_initial 1
 
-# Control: the netlist's cells in no group.
-foreach rec $later {
-    lassign $rec name x0 y0 x1 y1
-    set n 0
-    foreach inst $insts {
+# Each region's box in database units, and its cells (control: the
+# netlist's placeable cells in no other group).
+set grouped [dict create]
+foreach {name fx0 fy0 fx1 fy1} $regions {
+    dict set ::npu_box $name [list [snap_x $fx0] [snap_y $fy0] [snap_x $fx1] [snap_y $fy1]]
+    if {[info exists members($name)]} {
+        set l {}
+        foreach iname $members($name) {
+            set inst [$block findInst $iname]
+            if {$inst eq "NULL"} {
+                error "regions_npu.tcl: no instance $iname (region $name)"
+            }
+            lappend l $inst
+            dict set grouped $iname 1
+        }
+        if {[llength $l] == 0} {
+            error "regions_npu.tcl: region $name has no cells"
+        }
+        dict set ::npu_cells $name $l
+    }
+}
+foreach {name fx0 fy0 fx1 fy1} $regions {
+    if {[info exists members($name)]} continue
+    set l {}
+    foreach inst [$block getInsts] {
         if {![dict exists $grouped [$inst getName]] && [[$inst getMaster] isCoreAutoPlaceable]
             && ![string match "TAP_*" [$inst getName]] && ![string match "PHY_*" [$inst getName]]} {
-            scatter $inst $x0 $y0 $x1 $y1
-            incr n
+            lappend l $inst
         }
     }
+    dict set ::npu_cells $name $l
+    set ::npu_free $name
+}
+set rf [open regions.txt w]
+foreach {name fx0 fy0 fx1 fy1} $regions {
+    lassign [dict get $::npu_box $name] x0 y0 x1 y1
+    set n [llength [dict get $::npu_cells $name]]
     puts "chip-layout: region $name ($x0 $y0) ($x1 $y1): $n cells"
     puts $rf "$name $x0 $y0 $x1 $y1 $n"
 }
 close $rf
+
+# After global placement (asic/layout.tcl): each group's cells into its
+# region, the box around them scaled onto the region's; then the regions.
+proc after_global_placement {} {
+    set block [ord::get_db_block]
+    dict for {name insts} $::npu_cells {
+        lassign [dict get $::npu_box $name] x0 y0 x1 y1
+        set ax0 1e18; set ay0 1e18; set ax1 -1e18; set ay1 -1e18
+        foreach inst $insts {
+            lassign [$inst getLocation] x y
+            set ax0 [expr {min($ax0, $x)}]; set ax1 [expr {max($ax1, $x)}]
+            set ay0 [expr {min($ay0, $y)}]; set ay1 [expr {max($ay1, $y)}]
+        }
+        set sx [expr {double($x1 - $x0) / max(1.0, $ax1 - $ax0)}]
+        set sy [expr {double($y1 - $y0) / max(1.0, $ay1 - $ay0)}]
+        foreach inst $insts {
+            set m [$inst getMaster]
+            lassign [$inst getLocation] x y
+            set nx [expr {int($x0 + ($x - $ax0) * $sx)}]
+            set ny [expr {int($y0 + ($y - $ay0) * $sy)}]
+            set nx [expr {min($nx, $x1 - [$m getWidth])}]
+            set ny [expr {min($ny, $y1 - [$m getHeight])}]
+            $inst setLocation $nx $ny
+        }
+        if {$name eq $::npu_free} continue
+        set r [odb::dbRegion_create $block $name]
+        $r setRegionType INCLUSIVE
+        odb::dbBox_create $r $x0 $y0 $x1 $y1
+        set g [odb::dbGroup_create $r $name]
+        set pd [odb::dbPowerDomain_create $block $name]
+        $pd setGroup $g
+        foreach inst $insts {
+            $g addInst $inst
+        }
+    }
+    puts "chip-layout: the cells moved into their regions after global placement"
+}
 
 # Before routing (asic/layout.tcl): every cell is placed by then, inside
 # its region. The regions are recorded and released, because with them in
