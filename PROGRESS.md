@@ -101,10 +101,13 @@ next. Blockers go under **Blocked** at the bottom.
 
 1. **Gate on arrival:** the whole of `make check` passed on `906af11`
    (item 5). If `git diff --stat 906af11 HEAD` shows only the five
-   files of CLAUDE.md's exception, it may be skipped. **Then
-   `claude/wip-runner-par` first:** `scripts/gate.sh 2e8bc3f`, and merge
-   it when the quick gate has passed (half an hour); the long gate of 2
-   is then started on the merge.
+   files of CLAUDE.md's exception, it may be skipped. **It will not
+   show only those:** this run's last commit (`2bcfbfa`) changed
+   `docs/MP.md`, `docs/OOO.md` and `docs/STATUS.md` after `906af11`, so
+   the gate on arrival is owed. One gate does for both: merge
+   `claude/wip-runner-par` (`2e8bc3f`) locally, `scripts/gate.sh` on
+   the merge, push when "GATE PASSED" (half an hour); the long gate of
+   2 is then started on that merge.
 2. **The long gate once on the tree as it is**, started at once and
    with nothing beside it: `scripts/gate.sh --long`, piece 5 cut in
    three from the start (`GATE_PIECES=5 GATE_FROM5=`, the fifty-fourth
