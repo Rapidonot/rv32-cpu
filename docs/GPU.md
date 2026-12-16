@@ -718,7 +718,10 @@ cycles go: 7,904 textured pixels a frame are divided, 17 cycles each,
 134,000 cycles; against that the set-up has 24 triangles for 84 (about
 39,000 cycles for 115,000 with the triangles off the screen), and drawing
 is as before. With one bit a cycle the GPU took 400,845 cycles a frame
-(65.6 frames a second). What the step buys is the picture: the left half
+(65.6 frames a second). **These are step 2's numbers, without step 3's
+texture cache**; `make gpu-bench` prints them still, in its last part,
+beside what the cache makes of them (139.6 and 97.2 frames a second:
+step 3, below). What the step buys is the picture: the left half
 above cannot be had from affine triangles of this size at any speed. As
 before: one scene, from simulation, 27 MHz an assumption.
 
@@ -734,6 +737,137 @@ The two dividers with their three comparisons each, the eighth
 accumulator and the fifth plane's three corners are 289 flip-flops and
 2,528 LUT cells. `gpu2.v` has no switch for step 2 alone: "off" is step
 1's row, measured on the commit before.
+
+## GPU v2, step 3: a texture cache
+
+A textured pixel asked the memory bus for the word its texel is in: one
+request a pixel, two cycles on the SoC when the processor wants nothing
+(the memory answers in the cycle after), more when it does. Neighbouring
+pixels mostly want the same word, which holds four texels.
+
+**What it is** (`gpu/rtl/gpu2.v`, "texture cache"): the last words read
+for texels are kept, **eight of them, direct-mapped**: a word's place is
+bits 4:2 of its address, the other 27 bits are kept beside it and
+compared. A texel whose word is there is taken from it in one cycle with
+no request on the bus. Only texels use it: a `BLIT` reads each of its
+bytes once, and the list's own words are never read twice.
+
+**Never stale between lists:** the cache is emptied at every start (and
+at reset), so a texture the program writes between two lists is read
+again. A texture written *while* a list runs may be seen old, as without
+a cache it may be seen half old and half new.
+
+**The model does not change.** It has no cache, and every picture must
+still be its picture. `TEX_CACHE = 0` (or the macro
+`GPU2_NO_TEX_CACHE`) leaves the cache out; `TC_LOG` is its size.
+
+### How it is tested (`scripts/gpu_test.py --v2`, in `make gpu-test`)
+
+Pictures cannot show that a cache works, only that it does no harm. So
+the testbench (`tb/tb_gpu.v`) now also **counts, for each list, the
+requests for texture words on the bus**, and a scene may say how many
+there must be; it **writes words into the memory between lists**
+(`+pokes`, and the model's program the same); and it **requires a request
+to be held, its address unchanged, until it is answered** (only a stop
+may end one early).
+
+- **`texcache`** (17 lists):
+  - a texture of four words over two triangles and a `TRI_PERSP`; **the
+    texture written, the same list again**: the second picture must have
+    the new colours only (a check in Python), and each list must ask the
+    bus for exactly 4 words;
+  - one-texel textures at addresses that differ in a single bit from one
+    another, for every bit above the cache's index: bits 5 to 17 (another
+    word, another colour: the pixel must have it, checked in Python),
+    bit 31 (the same word of the testbench's memory, so only the count
+    can tell: 28 requests), and bits 18 to 30 (nothing there: **the list
+    must end in an error although the word one bit away is in the
+    cache**);
+  - a `BLIT` between two textured triangles, its bytes from words that
+    would take the texture's places: 4 requests for texels all the same.
+- **The random lists write textures between their lists** (in six of ten,
+  1 to 59 words of the area textures are taken from), from a random
+  stream of their own, so the lists are the ones they were.
+- **Without the cache** the same cases must give the same pictures
+  (`--no-texcache --random 4`), and `make lint` reads the file both ways.
+
+On Verilator (`--random 12`: 15 scenes, 14 random cases, 167 lists, with
+and without wait states): 784,480 texels from 125,998 requests, 84% of
+them from the cache. Tried by hand with other sizes (`--tc-log`), the
+same cases: 2 words 188,410 requests, 4 words 158,656, 8 words 125,990,
+16 words 96,972, 32 words 76,472 (of 770,480 texels, before the scene's
+last list was added). Random lists are a hard case, textures of noise at
+any angle; the benchmark's is below.
+
+**Injected bugs** (`tests/gpu2_mutants.txt`, "the texture cache"; `make
+gpu2-mutants`): 19 in the cache and the two of G1's that name a line the
+cache changed, **all 21 caught** (2026-12-16; with the 87 of steps 1 and 2 and G1's other 60, 168 of 168). Three were
+not caught at first:
+
+- *a word found in the cache is asked for on the bus all the same*: the
+  request was taken back a cycle later and the testbench's memory
+  answered into the air. Nothing checked the bus' rule; the testbench
+  does since. Caught.
+- *a `BLIT`'s words are put in the cache too*: no fault of a picture, a
+  fault of the count, and no scene had a `BLIT` between textured
+  triangles. `texcache`'s last list is there since. Caught.
+- *a word that could not be read is put in the cache*: no fault that can
+  be seen (the list ends with that error and the next start empties the
+  cache); a comment in the file says so, and the condition stays in the
+  RTL.
+
+### What it saves (`make gpu-bench`, `scripts/gpu_bench.py --texcache`)
+
+The SoC is built twice, with `gpu2.v` as it is and without the cache
+(`build/os2n`), and its testbench counts the GPU's reads of texture words
+(`tb/tb_soc.v`, `+gpu_bus=1`). Both programs' output must be as expected
+both ways, which includes the program's own finding that the screen
+equals the model's picture in every frame.
+
+| Four frames, 31,616 texels | requests on the memory bus | cycles they waited | the GPU, cycles a frame | frames a second at 27 MHz |
+|---|---:|---:|---:|---:|
+| `sw/gpubench2` (affine floor), no cache | 31,616 | 41,960 | 184,883 | 132.8 |
+| with the cache | **1,824** (94.2% fewer) | 2,284 | 174,962 | **139.6** |
+| `sw/gpubench3` (floor as `TRI_PERSP`), no cache | 31,616 | 32,112 | 274,381 | 94.7 |
+| with the cache | **1,980** (93.7% fewer) | 2,536 | 266,985 | **97.2** |
+
+**The bus is nearly left alone and the frame gains little,** 5% and 3%:
+a texel from the cache still takes one cycle, where a request took two
+or a few more, and most of a frame is the set-up and the pixels' other
+cycles (and, for `TRI_PERSP`, the divisions). What the cache is for is
+the bus: on this SoC the processor's own reads and writes go first and
+the GPU's request waits, so each request saved is a wait saved, and 94%
+fewer requests is what several rasterisers side by side (G2b) would
+need, each asking the one memory.
+
+So, for one scene, the three ways and where the cycles go (`make
+gpu-bench`; G1's column is `sw/gpubench`, the others `sw/gpubench2` and
+`sw/gpubench3` on `gpu2.v` as it is now):
+
+| Clock cycles per frame, mean of four | G1: `TRI` | G2a: `TRI_VERTS`, 84 triangles | G2a: floor as 12 `TRI_PERSP` |
+|---|---:|---:|---:|
+| the processor builds the list | 376,361 | 18,451 | 10,872 |
+| the GPU: fetch, set-up, drawing | 93,392 | 174,962 | 266,985 |
+| a frame | 469,753 | 193,413 | 277,857 |
+| frames per second at 27 MHz | **57.5** | **139.6** | **97.2** |
+
+As before: one scene, from simulation, 27 MHz an assumption.
+
+### How big (`make gpu-synth-stat`)
+
+| | LUT cells | wide-mux cells | carry cells | flip-flops | RAM16 cells | block RAMs |
+|---|---:|---:|---:|---:|---:|---:|
+| G1 (`gpu.v`) | 3,310 | 875 | 992 | 1,385 | 0 | 19 |
+| GPU v2 without the cache (`GPU2_NO_TEX_CACHE`) | 9,290 | 3,435 | 2,168 | 2,813 | 0 | 19 |
+| GPU v2 (`gpu2.v`) | 9,210 | 3,306 | 2,200 | 2,821 | 11 | 19 |
+
+The cache's words and addresses went into 11 cells of distributed RAM
+and its eight valid bits into flip-flops. That the whole has 80 LUT cells
+*fewer* with the cache than without is yosys' doing and not the cache's
+(these are cell counts before place and route, and the two netlists are
+optimised apart); the fair reading is that the cache costs about nothing
+beside the rest. Without the cache the count is 9,290 where step 2's
+table has 9,273: the texel's path has one more multiplexer in the source.
 
 ## What G1 leaves undone
 
