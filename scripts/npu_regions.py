@@ -46,6 +46,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LIB = ROOT / "build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib"
 N = 8
+READOUT = True      # each row's readout in a region beside its row (see assign)
 
 
 def read_lib(path):
@@ -132,13 +133,43 @@ def assign(insts, outs, seq):
             stack.extend(n for p, n in dp.items() if p not in outs.get(dc, ()))
     for k in range(len(insts)):
         group.setdefault(k, "ctrl")
+    # Each row's readout: the column multiplexer that picks one of the
+    # row's eight sums and the requantisation after it reach the memories
+    # (O raw, A requantised), so they fall to control above; but each is
+    # reached forward from one row's units only. Given control's region,
+    # 2,048 wires (every bit of every sum) crossed the core to its corner
+    # and the global route was still at its maze routing after 25 minutes (twentieth
+    # backup run). As groups r0..r7, beside their rows, they are short.
+    if READOUT:
+        loads = defaultdict(list)
+        for k, (cell, name, pins) in enumerate(insts):
+            for p, net in pins.items():
+                if p not in outs.get(cell, ()):
+                    loads[net].append(k)
+        rows = defaultdict(set)
+        for k, (cell, name, pins) in enumerate(insts):
+            if cell in seq and group[k].startswith("u"):
+                r = group[k][1]
+                stack, seen = [pins.get("Q")], set()
+                while stack:
+                    for ld in loads.get(stack.pop(), ()):
+                        if ld in seen or insts[ld][0] in seq or group[ld] != "ctrl":
+                            continue
+                        seen.add(ld)
+                        rows[ld].add(r)
+                        lc, _, lp = insts[ld]
+                        stack.extend(n for p, n in lp.items() if p in outs.get(lc, ()))
+        for k, rs in rows.items():
+            if len(rs) == 1:
+                group[k] = "r" + rs.pop()
     return group
 
 
 def floorplan(area):
     """The regions as fractions of the core: (name, x0, y0, x1, y1)."""
     tot = sum(area.values())
-    grid = sum(v for g, v in area.items() if g.startswith("u"))
+    grid = sum(v for g, v in area.items() if re.fullmatch(r"[ur]\d+", g))
+    cols = N + 1 if READOUT else N            # the readout's column on the left
     gw = (grid + area["wmem"]) / tot          # the grid's and W's width
     gh = grid / (grid + area["wmem"])         # the grid's height
     lw = 1 - gw
@@ -150,10 +181,12 @@ def floorplan(area):
             ("ctrl", 0, o_h + a_h, lw, 1),
             ("wmem", lw, gh, 1, 1)]
     for i in range(N):
+        y1 = gh * (N - i) / N                 # row 0 at the top
+        if READOUT:
+            regs.append((f"r{i}", lw, y1 - gh / N, lw + gw / cols, y1))
         for j in range(N):
-            x0 = lw + gw * j / N
-            y1 = gh * (N - i) / N             # row 0 at the top
-            regs.append((f"u{i}{j}", x0, y1 - gh / N, x0 + gw / N, y1))
+            x0 = lw + gw * (j + cols - N) / cols
+            regs.append((f"u{i}{j}", x0, y1 - gh / N, x0 + gw / cols, y1))
     return regs
 
 
@@ -197,7 +230,7 @@ def main():
     uc = [count[g] for g in units]
     print(f"npu_regions: {len(insts)} cells; 64 units of {min(uc)} to {max(uc)} cells "
           f"({min(ua):.0f} to {max(ua):.0f} um2), {sum(uc)} in all")
-    for g in ("amem", "wmem", "omem", "ctrl"):
+    for g in [f"r{i}" for i in range(N) if READOUT] + ["amem", "wmem", "omem", "ctrl"]:
         print(f"npu_regions: {g}: {count[g]} cells, {area[g]:.0f} um2")
     print(f"npu_regions: wrote {a.out / 'regions_npu_data.tcl'}")
 

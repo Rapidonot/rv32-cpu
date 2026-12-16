@@ -289,6 +289,11 @@ def label(png):
         text = names.get(name, name)
         cxp, cyp = (ax + bx) / 2, (ay + by) / 2
         f = font if bx - ax > W / 6 else small
+        if re.fullmatch(r"r\d", name):
+            # Row i's readout: its column multiplexer and requantisation.
+            draw.text((cxp, cyp), f"row {name[1]}\nreadout\n{n} cells", font=tiny, fill=(255, 255, 255),
+                      anchor="mm", align="center", stroke_width=2, stroke_fill=(0, 0, 0))
+            continue
         if re.fullmatch(r"u\d\d", name):
             # One of the neural engine's 64 units: row and column, cells.
             draw.text((cxp, cyp), f"unit {name[1]},{name[2]}\n{n} cells", font=tiny, fill=(255, 255, 255),
@@ -384,6 +389,7 @@ def main():
     ap.add_argument("what", choices=["run", "check", "pictures", "report", "sta"])
     ap.add_argument("--period", type=float, help="sta: the clock period in ns")
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--out", type=Path, help="another directory for the layout than build/<chip>_layout (a trial beside it)")
     ap.add_argument("--chip", choices=["chip", "chip2", "chip3", "npu"], default="chip")
     ap.add_argument("--rounds", type=int, default=3,
                     help="chip3: antenna rounds at most (0: one pass of the flow; its check still lists the gates)")
@@ -419,6 +425,8 @@ def main():
             OUT.mkdir(parents=True, exist_ok=True)
             (OUT / "antenna_list.txt").write_bytes(Path(a.antenna_list).read_bytes())
             KEEP_LIST = True
+    if a.out:
+        OUT = a.out.resolve()
     if a.what == "pictures":
         if not (OUT / "chip.gds").exists():
             sys.exit(f"chip_layout: no {OUT / 'chip.gds'}: run make {CHIP}-layout first")
