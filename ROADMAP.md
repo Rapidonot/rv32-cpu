@@ -879,7 +879,7 @@ unchanged.
 
 ### N2, added by the owner (2026-12-15): second builder, its first item
 
-- [ ] **N2 - A die shot of the neural engine.** Lay out the 8 x 8 engine of
+- [x] **N2 - A die shot of the neural engine.** Lay out the 8 x 8 engine of
   N1 (`npu/npu.v`, read only, `N=8`) as a block of its own on GF180, with
   its memories made small by its parameters (`AW_A`, `AW_W`, `AW_O`; about
   1 KiB in all, say which sizes: they become flip-flops here), so that the
@@ -913,6 +913,13 @@ unchanged.
   process data, KLayout and Netgen is extended to N2 (2026-12-15). Nothing
   is submitted anywhere.
   *Dates:* merged by 2026-12-20T00:00Z, or set aside with what was seen.
+  *Done (twenty-first backup run, 2026-12-16; docs/CHIP.md, "The neural
+  engine"):* N = 8, memories A 32 x 8 B, W 64 x 8 B, O 8 x 32 B (1 KiB,
+  flip-flops), 82,306 cells synthesized; every unit, row readout, memory
+  and the control in a region of its own; router 0 violations; the routed
+  netlist passes the engine's 21 cases; `docs/npu-layout.png`; design rules
+  0, LVS matching; 2,350,094 transistors. Known limits: 17.7 MHz at the slow
+  corner (20 aimed at), hold not met at the fast corner, 1,032 antenna nets.
 
 ### Set aside (owner, 2026-12-15): not started, not owed
 

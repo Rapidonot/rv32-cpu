@@ -603,17 +603,21 @@ the die's centre), written by `make chip2-pictures` from the GDS.
 
 
 
-## The neural engine (N2): begun, not yet laid out
+## The neural engine (N2): laid out with its 64 units as a grid
 
 Roadmap N2 asks for the neural engine of N1 (`npu/npu.v`, read only) laid
 out as a block of its own on GF180, its 64 multiply-accumulate units seen
-as the grid they are. **State on 2026-12-16 (twentieth backup run):
-synthesized, and the netlist passes the engine's own tests; not yet
-laid out with its regions** (below). Its progress is in
+as the grid they are. **State on 2026-12-16 (twenty-first backup run):
+laid out with every unit in a region of its own, routed with 0
+violations, the routed netlist passing the engine's 21 cases**;
+design rules 0 and LVS matching; not met: the slow corner's timing at
+20 MHz (17.7 MHz at most), hold at the fast corner, and 1,032 nets over
+the antenna ratios (below). A die shot, not a chip ready to make. Its progress is in
 [`docs/OPUS-LOG.md`](OPUS-LOG.md).
 
     make npu-chip          # synthesis and the netlist's tests, about 10 minutes
-    make npu-chip-layout   # the layout (not yet run to the end)
+    make npu-chip-layout   # the layout, its routed netlist's cases, report, transistors
+    make npu-pictures      # docs/npu-layout.png and docs/npu-closeup.png from the GDS
 
 **What is synthesized.** [`asic/synth_npu.ys`](../asic/synth_npu.ys)
 sets `npu/npu.v`'s parameters, the file unchanged: N = 8 (the grid of
@@ -647,23 +651,51 @@ the requantisation) by the units that reach it. 64 units of 610 to 664
 cells (40,339 in all), eight readouts of about 700, memory A 6,548, W
 12,951, O 5,932, control 10,886.
 
-**Placement with regions: not yet routable.** Each group in a region of
-an 8 x 8 (+ readout) floorplan, the memories and control beside the grid
-([`asic/regions_npu.tcl`](../asic/regions_npu.tcl)), was tried several
-ways (`docs/OPUS-LOG.md`, twentieth run): as the second chip's regions
-(power domains for the global placer), the units converged but the
-memories and control never did; placed flat and then moved into their
-regions, the detailed placement is legal but the global router was still
-working on its overflow after 45 minutes, where the same netlist placed
-flat without regions routes globally in about five and to 0 violations
-after four passes of the detailed router, meeting 20 MHz at every corner
-(a trial, `scripts/chip_layout.py --chip npu --no-regions`; design rules
-and LVS not run on it). The router's report put the regions' congestion
-in the memories and the control, whose multiplexer trees are dense in
-wires; regions for them larger than their share of the cells
-(`npu_regions.py --room`) cut the overflow after five passes of the
-global router from 13,763 to 4,031. Nothing of N2 is
-merged, and there is no picture yet.
+**Placement with regions: how it was made routable.** Each group in a
+region of an 8 x 8 (+ readout) floorplan, the memories and control
+beside the grid ([`asic/regions_npu.tcl`](../asic/regions_npu.tcl)).
+Given to the global placer as the second chip's regions are (power
+domains), the units converged but the memories and the control at the
+core's edges never did (overflow stuck near 1.0). What works: **the whole
+netlist placed flat by the global placer, then each group's cells moved
+into its region by rank** (their order across and up the flat placement
+kept), the regions used by detailed placement; the regions are released
+before routing. Regions sized by cell area left the memories and control,
+whose multiplexer trees are dense in wires, too congested to route; so
+their regions are larger than their share (`NPU_ROOM` in
+`scripts/chip_layout.py`: W x 1.7, A x 1.7, O x 1.4, control x 1.6) and
+the core is at 25% utilisation (`NPU_UTIL`). With these the global route
+ended in about 18 minutes (three threads), and the detailed router came
+to **0 violations** after its seventeenth optimisation pass (66,256 after its first pass). The trials
+that led here (seven of them) are in `docs/OPUS-LOG.md`, twentieth and
+twenty-first runs. The same netlist placed flat without regions also
+routes, and met 20 MHz at every corner (a trial); the regions cost speed
+at the slow corner (below).
+
+### Layout figures (2026-12-16, `scripts/chip_layout.py --chip npu run`, built for 20 MHz)
+
+| | |
+|---|---|
+| Die | 2,993.9 x 2,993.9 um = **8.963 mm²** (core and power ring; no pads) |
+| Cells | 3.157 mm², 36% of the core after buffering and resizing; 93,911 logic cells (buffers, 1,925 clock buffers and 6,820 antenna diodes included) and 267,301 taps, end caps and fillers |
+| Regions | 76 (64 units, 8 row readouts, memories A, W, O, control); after the layout's buffering each unit has 627 to 683 cells, of which 0 to 9 lie just outside its region; memories O, A, W: 0, 0 and 3 outside (`scripts/chip_layout.py --chip npu report`) |
+| Clock tree | 13,207 flip-flops, 1,925 buffers, 7 to 8 in each path |
+| Router | **0 violations** (66,256 after its first pass, 2,995 after the third optimisation pass, 37 after the tenth, 0 after the seventeenth) |
+| Timing after routing at 50 ns, a fresh session (`asic/sta.tcl`) | typical: +20.20 ns (at most 33.6 MHz); fast: +24.37 ns (39.0 MHz); **slow (125 °C, 4.5 V): −6.42 ns, not met: at most 17.7 MHz**. Hold: met at typical (+0.09 ns) and slow (+0.60 ns), **not met at the fast corner (−0.136 ns)**. Known limits, not repaired: the flat trial met both at every corner, so the regions' longer wires cost this |
+| Electrical rules (`report_check_types`) | 732 pins over the maximum slew, 691 over the fan-out limit of 10, 109 over their load capacitance |
+| Antenna (OpenROAD's check after routing) | 1,032 nets (1,393 pins) over the ratios: diodes inserted after global routing only, as for the second chip |
+| Design rules (KLayout, the GF180MCU deck, variant C, without its connectivity rules, as for the other chips) | **0 violations** in 53 rule tables (56 minutes on three threads) |
+| LVS | **netlists match** (`scripts/chip_lvs.py --comparer netgen`: the deck's extraction about 20 minutes on one thread, Netgen 713 s): 127 kinds of cell and the top cell; every transistor's body on its supply (2,350,094 checked), the substrate's 58,749 tap shapes all on VSS. The netlist has two output ports on one net (`m_addr[1:0]`, both 0, driven by one tie cell): the extraction names that net `m_addr[0]|m_addr[1]`, one pin, and `chip_lvs.py`, which refused such a netlist before, now names the schematic's net the same way (twenty-first backup run). That this naming can fail (a schematic with `m_addr[1]` as a pin of its own must not match) is **not yet shown**: the one try ended without a Netgen report (twenty-first backup run, `docs/OPUS-LOG.md`) |
+| Transistors | **2,350,094 MOS transistors** (1,172,988 n-channel, 1,177,106 p-channel) and 13,640 diodes, counted on the layout's extraction and agreeing with the routed netlist times the PDK's cell netlists (`scripts/chip_transistors.py --chip npu`; one clock buffer drawn with two devices merged). Of them 1,228,384 are decoupling capacitors (fillcap), so **1,121,710 that switch**: logic gates 564,258, flip-flops 344,230, buffers, inverters and clock tree 213,222. With the 1 KiB of memories as 6-transistor SRAM cells instead of flip-flops (an estimate): about 2,202,596 |
+| Routed netlist (`npu_test.py --netlist`, Verilator, cell models checked against the PDK's) | **21 of 21 cases pass**: the directed cases, 12 shape cases, 6 random, each with the bus granting at once and refusing about half |
+
+The pictures: [`docs/npu-layout.png`](npu-layout.png) (the whole die,
+routing layers, each region's box with its name and its count of the
+netlist's cells, from `regions.txt`) and
+[`docs/npu-closeup.png`](npu-closeup.png) (25 um at the die's centre),
+written by `make npu-pictures` from the GDS. The layout pictured: router 0, design rules 0, LVS matching, the routed netlist 21 of 21 cases.
+
+![The neural engine: 64 multiply-accumulate units as an 8 x 8 grid, each row's readout to its left, memories A, W, O and the control beside them; design rules 0, LVS matching](npu-layout.png)
 
 ## The pad ring (X7a done; X7b, the second chip in it, set aside)
 

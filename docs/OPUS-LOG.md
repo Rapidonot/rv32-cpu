@@ -5,6 +5,57 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-16, twenty-first backup run (20:44 UTC): N2 laid out with its 64 units as a grid: router 0, routed netlist 21 of 21, DRC 0, LVS matching, 2,350,094 transistors; not merged yet
+
+- **Lock:** OPUSLOCK taken 20:44Z (9510c35); `claude/dev` merged in
+  (a1116c3; conflict only in `Makefile`'s `.PHONY` line: theirs plus my
+  `npu-chip npu-chip-layout npu-pictures`). New machine: setup, PDK and
+  OpenROAD fetched again (same checksums).
+- **Synthesis and netlist:** `make npu-chip` again: 21 of 21 cases.
+- **The layout with regions routes** (`chip_layout.py --chip npu run
+  --threads 3`, the settings the last run left: 25% utilisation, the
+  memories' and control's regions larger, flat global placement then each
+  group moved into its region by rank): global route about 18 minutes,
+  1,733 antenna violations and 6,820 diodes; detailed router 66,256 ->
+  23,459 -> 21,600 -> 2,995 -> ... -> 37 -> 2 (six passes) -> **0** after
+  the seventeenth optimisation pass (21:37 to 22:03). A trial beside it at
+  22% (1 thread, `build/npu_layout_u22`) was stopped when this one
+  finished (18,998 after its second pass).
+- **Figures** (docs/CHIP.md, "The neural engine"): die 8.963 mm²,
+  cells 3.157 mm² (36%), 93,911 logic cells; timing at 50 ns: typical
+  +20.20 (33.6 MHz), slow -6.42 (17.7 MHz, not met), fast +24.37; hold
+  not met at the fast corner (-0.136 ns): known limits (the flat trial met
+  all). Antenna: 1,032 nets. **Routed netlist: 21 of 21 cases**.
+  **DRC: 0 violations**, 53 tables, 3,349 s on 3 threads. **LVS: netlists
+  match** (Netgen 713 s). **Transistors: 2,350,094 MOS + 13,640 diodes**
+  (1,121,710 without the fill capacitors), layout and netlist counts
+  agreeing. Pictures `docs/npu-layout.png`, `docs/npu-closeup.png`: the
+  8 x 8 grid with names and cell counts.
+- **Found on the way: `chip_lvs.py` refused the netlist** ("ports
+  m_addr[1] and m_addr[0] are joined by an assign": both 0, from one tie
+  cell). Changed: such ports are one net, named as the deck's extraction
+  names it (`m_addr[0]|m_addr[1]`, one pin; seen in the extracted
+  netlist). First tried listing the net twice: would not have matched the
+  extraction's single pin (stopped before Netgen ended). **Not yet shown to fail:** a copy of the prepared schematic with `m_addr[1]` a pin of its own (on no net) was given to `netgen_run` by hand (`build/npu_layout/lvs/netgen_fault`, script in the scratchpad); it returned "not matched" but wrote no report and no result lines, so Netgen probably stopped on an error, which proves nothing. To do next run, before the merge: run it again and read Netgen's output; better, a case in `scripts/lvs_prepare_test.py` or `chip_lvs.py --netgen-selftest` with two joined ports.
+  `lvs_prepare_test.py` passes. Note: the first LVS started by hand died
+  on that refusal, and `chip_layout.py run` (whose own LVS in the same
+  directory would have overwritten the files) was stopped after its DRC.
+- **N2 ticked** on this branch (ROADMAP.md), README's chip row and
+  docs/CHIP.md updated. **Not merged:** the gate did not fit in this run.
+- **Next** (the next run, tonight from 23:44Z to 02:42Z at the latest, or
+  from 2026-12-18T09:00Z): merge `origin/claude/dev` in, run the whole
+  gate (`scripts/gate.sh` or `make check`) on that commit, and if every
+  target passes merge `claude/wip-opus` into `claude/dev` with the
+  PROGRESS.md entry "backup builder (Opus), merge" (N2, the
+  `chip_lvs.py` change). `make npu-chip-layout` is not in the gate (about
+  2 h 30 min: synthesis 10 min, layout 70, DRC 56, LVS 35; on a new
+  machine first `python3 scripts/chip_tools.py; python3
+  scripts/chip_pdk.py --signoff`); it reproduces the figures above (the
+  flow is deterministic). After the merge: upkeep, then the out-of-order
+  core's injected bugs not yet judged (ROADMAP "The injected bugs, shared
+  without overlap"), then `make os-mutants`.
+- **Blocked:** nothing.
+
 ## 2026-12-16, twentieth backup run (17:44 UTC): N2 begun: synthesized, the netlist tested, the units found; placement with regions not yet routable
 
 - **Lock:** OPUSLOCK taken 17:44Z (f697d81); `claude/dev` merged in
