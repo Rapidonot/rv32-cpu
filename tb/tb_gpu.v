@@ -12,8 +12,9 @@
 //                   the start and only that is reported
 //   +out=<file>     the report
 //   +words=<file>   GPU v2 only (gpu/rtl/gpu2.v, compiled with GPU_V2
-//                   defined): for every TRI_VERTS of a list that is not
-//                   stopped, the 26 words it was set up as ("T ...") or
+//                   defined): for every TRI_VERTS or TRI_PERSP of a list
+//                   that is not stopped, the 26 words it was set up as
+//                   (29 for TRI_PERSP, with q's plane; "T ...") or
 //                   "E" for nothing to draw, as gpu/model/gpu_main.c writes
 //   +stall=<n>      0: the memory answers in the cycle after a request;
 //                   otherwise it waits a pseudo-random 0 to 3 cycles more,
@@ -127,6 +128,10 @@ module tb_gpu (
                 $fwrite(words_fd, "T");
                 for (wi = 0; wi < 26; wi = wi + 1)
                     $fwrite(words_fd, " %08x", dut.cw[wi]);
+                // TRI_PERSP: and the three of q's plane.
+                if (dut.persp)
+                    for (wi = 0; wi < 3; wi = wi + 1)
+                        $fwrite(words_fd, " %08x", dut.cq[wi]);
                 $fwrite(words_fd, "\n");
             end
         end

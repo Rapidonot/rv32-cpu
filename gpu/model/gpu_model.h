@@ -22,7 +22,7 @@
  * command is an error, as every number above 4 was in G1. */
 #define GPU_TRI_VERTS 5 /* 15 words: a triangle by its three corners; the GPU sets it up */
 #define GPU_TRI_PERSP 6 /* 18 words: the same with 1/w at each corner; its texture is perspective-correct
-                         * (G2a step 2: in the model only so far, not in gpu/rtl/gpu2.v) */
+                         * (G2a step 2; gpu_model.v2 = 2, as gpu/rtl/gpu2.v) */
 
 /* Flags in a command's first word. */
 #define GPU_F_COLOUR   (1u << 8)    /* FILL: write the colour */
@@ -51,10 +51,11 @@ typedef struct gpu_model {
     int (*read)(void *ctx, uint32_t addr, uint32_t *data);
     void *ctx;
     int v2;                         /* nonzero: the commands of GPU v2 are there (off in G1's machine);
-                                     * 1: TRI_VERTS, as gpu/rtl/gpu2.v has it; 2: TRI_PERSP too */
+                                     * 1: TRI_VERTS only (G2a step 1); 2: TRI_PERSP too, as gpu/rtl/gpu2.v */
     /* For tests, or null: called for every TRI_VERTS with the 26 words of
-     * the TRI it is drawn as, or with null where there is nothing to draw. */
-    void (*on_setup)(void *ctx, const uint32_t *tri);
+     * the TRI it is drawn as (n = 26; TRI_PERSP: 29, the last three q's
+     * plane), or with null where there is nothing to draw. */
+    void (*on_setup)(void *ctx, const uint32_t *tri, int n);
 } gpu_model;
 
 /* What writing 1 to CTRL does, run to the end: the list at LIST is executed. */

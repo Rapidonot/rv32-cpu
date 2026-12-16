@@ -15,8 +15,8 @@
 # (Beginning it at word 13, a word early, is no fault and was not caught:
 # the set-up reads nothing but words 1 to 12. PROGRESS.md, sixtieth run.)
 == v2_go_early: the set-up begins before the corners are there
--.go(v_word && widx == 5'd14),
-+.go(v_word && widx == 5'd1),
+-.go(v_word && vidx == 5'd14),
++.go(v_word && vidx == 5'd1),
 
 == v2_tex_word: the texture's address goes to the wrong word
 -cw[24] <= m_rdata;
@@ -34,13 +34,13 @@
 -state <= su_empty ? S_FETCH : S_SETUP;
 +state <= S_SETUP;
 
-== v2_any_word_5: a 5 in any word's low byte begins a TRI_VERTS
--widx == 5'd0 && new_op == OP_VERTS;
-+new_op == OP_VERTS;
+== v2_any_word_5: a 5 or 6 in any word's low byte begins a TRI_VERTS or TRI_PERSP
+-widx == 5'd0 && (new_op == OP_VERTS || new_op == OP_PERSP);
++(new_op == OP_VERTS || new_op == OP_PERSP);
 
 == v2_words_to_setup: the last corner's v does not reach the set-up
--.w_en(v_word && widx <= 5'd12),
-+.w_en(v_word && widx <= 5'd11),
+-.w_en(v_word && vidx <= 5'd12),
++.w_en(v_word && vidx <= 5'd11),
 
 # -------------------------------------------------------------- the corners
 
@@ -165,11 +165,11 @@
 +T_S1:  begin sel_a = nx;         sel_b = cxd; end
 
 == v2_no_half: depth and shade start without their half unit
--wire [31:0] half = pk[1] ? 32'd0 : 32'h0000_8000;
+-wire [31:0] half = (pk[2] || pk[1]) ? 32'd0 : 32'h0000_8000;
 +wire [31:0] half = 32'd0;
 
 == v2_half_everywhere: the texel coordinates get the half unit too
--wire [31:0] half = pk[1] ? 32'd0 : 32'h0000_8000;
+-wire [31:0] half = (pk[2] || pk[1]) ? 32'd0 : 32'h0000_8000;
 +wire [31:0] half = 32'h0000_8000;
 
 == v2_start_without_corner: a plane's starting value leaves out the corner's own
@@ -185,8 +185,8 @@
 +wire [63:0] div_n = st == T_D0 ? acc : st == T_D1 ? {nx[59:0], 4'd0} : {nx[59:0], 4'd0};
 
 == v2_plane_word: a plane's step down is written over its step to the right
--c_idx  <= 5'd14 + {1'b0, q0i};
-+c_idx  <= 5'd13 + {1'b0, q0i};
+-c_idx  <= p_word + 5'd2;
++c_idx  <= p_word + 5'd1;
 
 # ------------------------------------------------ multiplier and divider
 
@@ -227,3 +227,139 @@
 == v2_area_narrow: the area is a bit short
 -area <= acc[31:0];
 +area <= {1'b0, acc[30:0]};
+
+# ------------------------------------------------- TRI_PERSP (G2a step 2)
+# The fetch of its 18 words, q's plane in the set-up, the eighth
+# accumulator and the two divisions of a textured pixel.
+
+== p_never: 6 is not taken for a command
+-widx == 5'd0 && (new_op == OP_VERTS || new_op == OP_PERSP);
++widx == 5'd0 && new_op == OP_VERTS;
+
+== p_stays: once a TRI_PERSP, every later triangle is taken for one
+-persp <= !m_err && new_op == OP_PERSP;
++persp <= persp || (!m_err && new_op == OP_PERSP);
+
+== p_map_q_late: the second corner's q is taken from the word after it
+-5'd10:   p_map = 5'd17;
++5'd11:   p_map = 5'd17;
+
+== p_map_third: the third corner's words are counted one off
+-widx < 5'd15 ? widx - 5'd2 : widx - 5'd3;
++widx < 5'd15 ? widx - 5'd3 : widx - 5'd3;
+
+== p_q_corner: every q goes to the first corner
+-.q_en(v_word && vidx[4]), .q_c(vidx[1:0]),
++.q_en(v_word && vidx[4]), .q_c(2'd0),
+
+== p_q_16_bits: q's top bit is dropped
+-vq[4'd12 + {2'd0, q_c}] <= {8'd0, w_data[16:0], 8'd0};
++vq[4'd12 + {2'd0, q_c}] <= {9'd0, w_data[15:0], 8'd0};
+
+== p_q_18_bits: a bit above q's 17 counts
+-vq[4'd12 + {2'd0, q_c}] <= {8'd0, w_data[16:0], 8'd0};
++vq[4'd12 + {2'd0, q_c}] <= {7'd0, w_data[17:0], 8'd0};
+
+== p_q_no_fraction: q's plane without its 8 bits more
+-vq[4'd12 + {2'd0, q_c}] <= {8'd0, w_data[16:0], 8'd0};
++vq[4'd12 + {2'd0, q_c}] <= {16'd0, w_data[16:0]};
+
+== p_q_not_swapped: q's corners keep their order when the others are exchanged
+-for (i = 0; i < 5; i = i + 1) begin
++for (i = 0; i < 4; i = i + 1) begin
+
+== p_no_plane: the set-up ends before q's plane
+-wire [2:0]  pk_last = persp ? 3'd4 : 3'd3;
++wire [2:0]  pk_last = 3'd3;
+
+== p_plane_always: TRI_VERTS gets a fifth plane too
+-wire [2:0]  pk_last = persp ? 3'd4 : 3'd3;
++wire [2:0]  pk_last = 3'd4;
+
+== p_plane_words: q's plane is written a word late
+-wire [4:0]  p_word = pk[2] ? 5'd26 : 5'd12 + {1'b0, q0i};
++wire [4:0]  p_word = pk[2] ? 5'd27 : 5'd12 + {1'b0, q0i};
+
+== p_q_half: q's plane gets the half unit of depth and shade
+-wire [31:0] half = (pk[2] || pk[1]) ? 32'd0 : 32'h0000_8000;
++wire [31:0] half = pk[1] ? 32'd0 : 32'h0000_8000;
+
+== p_cq_index: q's step down is stored where its step right belongs
+-cq[su_idx[1:0] - 2'd2] <= su_data;
++cq[su_idx[1:0] == 2'd0 ? 2'd1 : su_idx[1:0] - 2'd2] <= su_data;
+
+== p_q_no_start: q is not loaded at the box's first pixel
+-q_acc <= cq[0];
++q_acc <= q_acc;
+
+== p_q_no_step: q does not step to the right
+-q_acc <= q_acc + cq[1];
++q_acc <= q_acc;
+
+== p_q_row_down: at a new row q starts from where the last row ended
+-q_acc <= q_row + cq[2];
++q_acc <= q_acc + cq[2];
+
+== p_q_row_kept: q's row value does not step down
+-q_row <= q_row + cq[2];
++q_row <= q_row;
+
+== p_q_last_pixel: q does not step after the row's last but one pixel
+-if (box_step && !box_last) begin
++if (box_step && !box_last && state != S_TRI_WR) begin
+
+== p_q_low_bits: the divisor keeps q's low 8 bits
+-wire [22:0] qd = (q_acc[31] || q_acc[30:8] == 23'd0) ? 23'd1 : q_acc[30:8];
++wire [22:0] qd = (q_acc[31] || q_acc[30:8] == 23'd0) ? 23'd1 : q_acc[22:0];
+
+== p_q_negative: a negative q is not raised to 1
+-wire [22:0] qd = (q_acc[31] || q_acc[30:8] == 23'd0) ? 23'd1 : q_acc[30:8];
++wire [22:0] qd = q_acc[30:8] == 23'd0 ? 23'd1 : q_acc[30:8];
+
+== p_q_zero: a q of zero is not raised to 1
+-wire [22:0] qd = (q_acc[31] || q_acc[30:8] == 23'd0) ? 23'd1 : q_acc[30:8];
++wire [22:0] qd = q_acc[31] ? 23'd1 : q_acc[30:8];
+
+== p_div_short: the division stops a step early
+-if (pd_cnt == 6'd32) begin
++if (pd_cnt == 6'd31) begin
+
+== p_div_ge: the divider's comparison is strict
+-wire        pu_ge = pu_sh >= {1'b0, qd};
++wire        pu_ge = pu_sh > {1'b0, qd};
+
+== p_div_v_ge: the row's divider compares with the column's remainder
+-wire        pv_ge = pv_sh >= {1'b0, qd};
++wire        pv_ge = pu_sh >= {1'b0, qd};
+
+== p_div_rem_kept: the remainder is not cleared for a new pixel
+-pu_rem <= 23'd0;
++pu_rem <= pu_rem;
+
+== p_neg_u: a negative u/w is divided as its magnitude
+-pu_neg <= acc[5][31];
++pu_neg <= 1'b0;
+
+== p_neg_v_round: a negative v/w rounds towards zero
+-pv_n   <= acc[6][31] ? ~acc[6] : acc[6];
++pv_n   <= acc[6][31] ? 32'd0 - acc[6] : acc[6];
+
+== p_v_from_u: the row is the column's quotient
+-wire [15:0] ptv = pv_q & ~(16'hffff << lh);
++wire [15:0] ptv = pu_q & ~(16'hffff << lh);
+
+== p_no_wrap_u: the column is not wrapped to the texture's width
+-wire [15:0] ptu = pu_q & ~(16'hffff << lw);
++wire [15:0] ptu = pu_q;
+
+== p_addr_affine: TRI_PERSP's texel is fetched from u and v undivided
+-wire [31:0] byte_addr = state == S_BLIT ? blit_addr : persp ? p_tex_addr : tex_addr;
++wire [31:0] byte_addr = state == S_BLIT ? blit_addr : tex_addr;
+
+== p_div_untested: a pixel behind what is there is divided and its texel fetched
+-(state == S_TRI_Z && f9 && !(t_ztest && !(z < zq)));
++(state == S_TRI_Z && f9);
+
+== p_div_no_ztest: without the depth test a TRI_PERSP's texel is not divided
+-wire        to_tex = (state == S_TRI_PIX && covered && !t_ztest && f9) ||
++wire        to_tex = (state == S_TRI_PIX && covered && !t_ztest && f9 && 1'b0) ||

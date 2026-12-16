@@ -306,7 +306,7 @@ void gpu_model_run(gpu_model *g)
             case GPU_TRI_PERSP: {
                 int draws = tri_setup(w, t, op == GPU_TRI_PERSP);
                 if (g->on_setup)
-                    g->on_setup(g->ctx, draws ? t : 0);
+                    g->on_setup(g->ctx, draws ? t : 0, op == GPU_TRI_PERSP ? 29 : 26);
                 err = draws ? tri(g, t, op == GPU_TRI_PERSP) : 0;
                 break;
             }

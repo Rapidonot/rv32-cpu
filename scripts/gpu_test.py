@@ -31,11 +31,14 @@ checked here against something that is not the model:
 copy of gpu/rtl/gpu.v and must make at least one case differ.
 
 --v2 (ROADMAP G2a): GPU v2, gpu/rtl/gpu2.v, and the model with its v2
-set, so that command 5 is TRI_VERTS, a triangle by its corners. G1's
-scenes are run on that file too ('errors' with 6 as the command that is
-none, where G1 has 5), then scenes of TRI_VERTS (V2_SCENES below) and random lists
-in which triangles come as TRI_VERTS, as TRI, and as fifteen words of
-noise; and the 26 words of every set-up must be the model's. With
+set, so that command 5 is TRI_VERTS, a triangle by its corners, and 6
+TRI_PERSP, the same with 1/w at each corner and a perspective-correct
+texture. G1's scenes are run on that file too ('errors' with 7 as the
+command that is none, where G1 has 5), then scenes of TRI_VERTS and
+TRI_PERSP (V2_SCENES below) and random lists in which triangles come as
+TRI_VERTS, as TRI_PERSP, as TRI, and as fifteen or eighteen words of
+noise; and the 26 words of every set-up (29 for TRI_PERSP) must be the
+model's. With
 --mutants the bugs are those of tests/gpu2_mutants.txt and, since gpu2.v
 holds all of G1 again, those of tests/gpu_mutants.txt applied to gpu2.v
 (all but gpu_bad_op_accepted, "5 is taken for a command": there it is one).
@@ -57,6 +60,7 @@ BASE = 0x8000_0000
 MEM_WORDS = 65536
 END, FILL, COPY, BLIT, TRI = range(5)
 TRI_VERTS = 5          # GPU v2
+TRI_PERSP = 6          # GPU v2, step 2
 F_COLOUR, F_DEPTH, F_KEY = 1 << 8, 1 << 9, 1 << 8
 T_GOURAUD, T_TEX, T_ZTEST, T_ZWRITE, T_DITHER, T_KEY = (1 << b for b in range(8, 14))
 M32 = 0xffff_ffff
@@ -155,6 +159,22 @@ def tri_verts(verts, flags=0, colour=0, key=0, tex=0, lw=0, lh=0):
     """GPU v2's command for the triangle that tri() sets up: the corners as
     they are, 15 words, whether or not there is anything to draw."""
     return [TRI_VERTS | flags | colour << 16 | key << 20] + sum((fixed_corner(c) for c in verts), []) + [tex, lw | lh << 4]
+
+
+def tri_persp(verts, ws, flags=0, colour=0, key=0, tex=0, lw=0, lh=0, raw_q=None):
+    """GPU v2's TRI_PERSP, 18 words: tri_verts' corners, each with its w (1
+    or more): a fifth word q = 65536 / w, and u and v multiplied by q (as
+    the driver's gpu_tri_persp does). raw_q: the three q words as given
+    instead (bits above the 17 are for the GPU to ignore)."""
+    words = [TRI_PERSP | flags | colour << 16 | key << 20]
+    for i, (c, w) in enumerate(zip(verts, ws)):
+        q = min(0x1ffff, round(65536 / w))
+        f = fixed_corner(c)
+
+        def by_q(t):
+            return ((t - (1 << 32) if t >> 31 else t) * q >> 16) & M32
+        words += [f[0], f[1], by_q(f[2]), by_q(f[3]), q if raw_q is None else raw_q[i]]
+    return words + [tex, lw | lh << 4]
 
 
 # ------------------------------------------------------------------ a case
@@ -477,7 +497,7 @@ def scene_blit(checks):
 
 
 def scene_errors(checks, none=TRI + 1):
-    """none: a number that is no command (6 for GPU v2, where 5 is one)."""
+    """none: a number that is no command (7 for GPU v2, where 5 and 6 are)."""
     c = Case("errors")
     last = BASE + 4 * MEM_WORDS
     good = clear(2) + fill(10, 10, 20, 20, 5)
@@ -625,7 +645,7 @@ def scene_verts_errors(checks):
     q = [(20, 10, 0, 0, 0, 0), (140, 10, 0, 0, 16, 0), (20, 110, 0, 0, 0, 16)]
     good = clear(2) + tri_verts(q, 0, 5)
     c.step(good)
-    bad_op = c.step(tri_verts(q, 0, 6) + [0x06], end=False)                # 6 is no command
+    bad_op = c.step(tri_verts(q, 0, 6) + [0x07], end=False)                # 7 is no command
     c.step(good)
     words = fill(30, 30, 40, 40, 8) + tri_verts(q, 0, 9)[:7]       # the command cut off by the end of memory
     c.put(words, at=MEM_WORDS - len(words))                         # (the random lists cut it elsewhere)
@@ -650,7 +670,125 @@ def scene_verts_errors(checks):
     return c
 
 
-V2_SCENES = [scene_verts, scene_verts_errors]
+def scene_persp(checks):
+    """TRI_PERSP. With a w of 1 at every corner it must draw what TRI_VERTS
+    draws; bits above q's 17 must not count; a floor seen at a slant, drawn
+    both ways, for the documents (and the two must differ); q of zero at
+    corners, where the divisor is under 1 and is taken as 1."""
+    c = Case("persp")
+    tex = checker_texture(c, 4, 4, 12, 8, cell=2)
+    zt = T_ZTEST | T_ZWRITE
+    q = [(12, 8, 30000, 2, -20, -12), (150, 20, 9000, 14, 44, -3), (60, 112, 52000, 7, 5, 50), (140, 100, 100, 11, 60, 60)]
+    tris = [([q[0], q[1], q[2]], T_TEX | zt, 0, 0, tex, 4, 4),
+            ([q[1], q[3], q[2]], T_TEX | T_GOURAUD | T_DITHER | zt, 0, 0, tex, 4, 4),
+            ([q[0], q[3], q[1]], T_TEX | T_KEY | T_ZTEST, 0, 8, tex, 4, 4),
+            ([q[2], q[3], q[0]], T_GOURAUD, 0, 0, 0, 0, 0)]             # no texture: q is not used
+    one = [1, 1, 1]
+    c.step(clear(1) + sum((tri_verts(*t) for t in tris), []))
+    c.step(clear(1) + sum((tri_persp(t[0], one, *t[1:]) for t in tris), []), picture="w1")
+    c.step(clear(1) + sum((tri_persp(t[0], one, *t[1:], raw_q=[0x10000 | 0xfffe0000, 0x10000 | 0x5a5a0000, 0x10000 | 0x80000000])
+                           for t in tris), []))
+    # A floor seen at a slant, a true projection of a square of 64 texels:
+    # the far edge (w = 3) a third as wide as the near one (w = 1). Left as
+    # TRI_VERTS, right as TRI_PERSP.
+    def floor(x):
+        return [(x + 25, 30, 0, 0, 0, 0), (x + 50, 30, 0, 0, 64, 0), (x + 75, 110, 0, 0, 64, 64), (x + 0, 110, 0, 0, 0, 64)]
+    ws = [3, 3, 1, 1]
+    words = clear(1)
+    for x, how in ((2, "verts"), (82, "persp")):
+        f = floor(x)
+        for i, j, k in ((0, 1, 2), (0, 2, 3)):
+            vs = [f[i], f[j], f[k]]
+            words += tri_verts(vs, T_TEX, 0, 0, tex, 4, 4) if how == "verts" else \
+                tri_persp(vs, [ws[i], ws[j], ws[k]], T_TEX, 0, 0, tex, 4, 4)
+    c.step(words, picture="floor")
+    # q = 0 at two corners and at all three (the divisor under 1 over much
+    # of the triangle, and by the steps' rounding under 0); u/w and v/w
+    # negative with it; a q of all 17 bits.
+    t = [(10, 10, 0, 0, 30, 5), (150, 30, 0, 0, -40, 9), (70, 115, 0, 0, 12, -33)]
+    words = clear(2)
+    for n, raw in enumerate(([0x10000, 0, 0], [0, 0, 0x1ffff], [0, 0, 0], [0x1ffff, 1, 2], [3, 0x1ffff, 0x1ffff])):
+        vs = [(x * 0.45 + 75 * (n % 2), y * 0.3 + 38 * (n // 2), z, s, u, v) for x, y, z, s, u, v in t]
+        if n % 2:
+            vs = vs[::-1]
+            raw = raw[::-1]
+        words += tri_persp(vs, one, T_TEX, 0, 0, tex, 4, 4, raw_q=raw)
+    c.step(words, picture="zero_q")
+    checks.append(("persp", None, same_pictures([(0, 1), (0, 2)]),
+                   "TRI_PERSP with a w of 1 does not draw what TRI_VERTS draws, or bits above q's 17 count"))
+
+    def floors(reps):
+        """The right floor's pixels are the exact texels: 1/w and v/w are
+        linear down the screen and u is linear along a row. Pixels within
+        0.3 of a texel of a cell's border, or near the floor's edge, are not
+        judged. And the left floor (affine) must differ from the right."""
+        fb = reps[3][1]
+        judged = wrong = differ = 0
+        for y in range(30, 110):
+            t = (y + 0.5 - 30) / 80             # 0 at the far edge, 1 at the near
+            qf = (1 - t) / 3 + t                # 1/w
+            v = 64 * t / qf                     # v/w is 0 far and 64 near
+            xl, xr = 82 + 25 * (1 - t), 82 + 50 + 25 * t
+            for x in range(82, 158):
+                differ += fb[y][x] != fb[y][x - 80]
+                along = (x + 0.5 - xl) / (xr - xl)
+                u = 64 * along
+                if not 0.05 < along < 0.95 or min(u % 4, 4 - u % 4, v % 4, 4 - v % 4) < 0.3:
+                    continue
+                judged += 1
+                wrong += fb[y][x] != (12 if ((int(u) >> 2) ^ (int(v) >> 2)) & 1 else 8)
+        return judged > 1500 and wrong == 0 and differ > 500
+    checks.append(("persp", None, floors,
+                   "the floor by TRI_PERSP is not the exact perspective-correct texels, or equals TRI_VERTS' floor"))
+    return c
+
+
+def scene_persp_errors(checks):
+    """TRI_PERSP where lists go wrong, and stopped in its set-up and in a pixel's division."""
+    c = Case("persp_errors")
+    last = BASE + 4 * MEM_WORDS
+    tex = checker_texture(c, 4, 4, 12, 8, cell=2)
+    q = [(20, 10, 0, 0, 0, 0), (140, 10, 0, 0, 16, 0), (20, 110, 0, 0, 0, 16)]
+    ws = [1, 3, 2]
+    good = clear(2) + tri_persp(q, ws, T_TEX, tex=tex, lw=4, lh=4)
+    c.step(good)
+    bad_op = c.step(tri_persp(q, ws, 0, 6) + [0x07], end=False)             # 7 is no command
+    c.step(good)
+    words = fill(30, 30, 40, 40, 8) + tri_persp(q, ws, 0, 9)[:16]           # cut off by the end of memory, a word of
+    c.put(words, at=MEM_WORDS - len(words))                                 # the texture's short
+    c.steps.append((last - 4 * len(words), 0))
+    c.step(good)
+    c.step(clear(1) + tri_persp(q, ws, T_TEX, tex=0x7fff_fff0, lw=4, lh=4) + fill(0, 0, 5, 5, 3))  # texels that are not there
+    # After a TRI_PERSP, a TRI_VERTS and a TRI with textures are affine again.
+    affine = clear(2) + tri_persp(q, ws, T_TEX, tex=tex, lw=4, lh=4) + clear(2) + tri_verts(q, T_TEX, tex=tex, lw=4, lh=4)
+    c.step(affine)
+    c.step(clear(2) + tri_verts(q, T_TEX, tex=tex, lw=4, lh=4))
+    c.step(clear(2) + tri_persp(q, ws, T_TEX, tex=tex, lw=4, lh=4) + clear(2) + tri(q, T_TEX, tex=tex, lw=4, lh=4))
+    slow = clear(4) + tri_persp(q, ws, T_TEX, tex=tex, lw=4, lh=4) * 3
+    c.step(slow, stop=19236)                    # in the fetch of the first TRI_PERSP
+    c.step(good)
+    c.step(slow, stop=20200)                    # in its set-up
+    c.step(good)
+    for stop in (23001, 23017, 23040, 30011):   # in its pixels: most cycles there are a division's
+        c.step(slow, stop=stop)
+        c.step(good)
+    c.pictures.append((len(c.steps) - 1, "after_stops"))
+
+    def errs(reps):
+        want = [0, 2, 0, 2, 0, 2]
+        n = len(reps)
+        return [int(re.search(r"ctrl=(\w+)", r[0])[1], 16) for r in reps[:6]] == want and \
+            f"pc={bad_op + 4 * 19:08x}" in reps[1][0] and f"pc={last:08x}" in reps[3][0] and \
+            reps[3][1][35][35] == 8 and \
+            reps[6][1] == reps[7][1] == reps[8][1] and reps[6][1] != reps[0][1] and \
+            [r[0].split()[-1] for r in reps[9:n:2]] == ["stopped"] * 6 and \
+            all(reps[i][1] == reps[0][1] and "ctrl=0 " in reps[i][0] for i in range(10, n, 2))
+    checks.append(("persp_errors", None, errs,
+                   "the error bit, PC or picture after bad or stopped lists with TRI_PERSP is not as documented"))
+    return c
+
+
+V2_SCENES = [scene_verts, scene_verts_errors, scene_persp, scene_persp_errors]
 
 SCENES = [scene_fills, scene_tris, scene_depth, scene_shade, scene_texture, scene_copy, scene_blit, scene_errors,
           scene_stop, scene_cube]
@@ -679,7 +817,15 @@ def random_case(seed, v2=False):
                     if rnd.random() < 0.3:
                         return rnd.choice([0, 1, M32, 0x8000_0000, 0x7fff_ffff, 0x8000_8000, 0x7fff_7fff])
                     return rnd.getrandbits(32) if rnd.random() < 0.6 else rnd.randrange(-2 ** 22, 2 ** 22) & M32
-                words += [TRI_VERTS | rnd.getrandbits(24) << 8] + [word(i) for i in range(12)] + [tex, rnd.getrandbits(32)]
+                if rnd.random() < 0.5:
+                    words += [TRI_VERTS | rnd.getrandbits(24) << 8] + [word(i) for i in range(12)] + [tex, rnd.getrandbits(32)]
+                else:
+                    # TRI_PERSP: the same with a fifth word for each corner, any 32 bits or a q near 1/w.
+                    ws = [word(i) for i in range(12)]
+                    for i in (12, 8, 4):
+                        ws.insert(i, rnd.getrandbits(32) if rnd.random() < 0.3 else
+                                  rnd.choice([0, 1, 0x10000, 0x1ffff, rnd.randrange(0x2000, 0x20000)]))
+                    words += [TRI_PERSP | rnd.getrandbits(24) << 8] + ws + [tex, rnd.getrandbits(32)]
             elif kind < 0.5:
                 def corner():
                     return (rnd.uniform(-40, 200) if rnd.random() < 0.8 else rnd.randrange(-2, 162),
@@ -689,8 +835,14 @@ def random_case(seed, v2=False):
                 vs = [corner() for _ in range(3)]
                 if v2 and rnd.random() < 0.1:
                     vs[2] = vs[rnd.randrange(2)]            # no area
-                words += (tri_verts if v2 and rnd.random() < 0.7 else tri)(
-                    vs, flags, rnd.randrange(16), rnd.randrange(16), tex, rnd.randrange(8), rnd.randrange(8))
+                how = rnd.random() if v2 else 1
+                rest = (flags, rnd.randrange(16), rnd.randrange(16), tex, rnd.randrange(8), rnd.randrange(8))
+                if how < 0.35:
+                    words += tri_verts(vs, *rest)
+                elif how < 0.7:
+                    words += tri_persp(vs, [rnd.choice([1, 1, rnd.uniform(1, 8), rnd.uniform(1, 40)]) for _ in range(3)], *rest)
+                else:
+                    words += tri(vs, *rest)
             elif kind < 0.58:
                 # Noise as a triangle: any words at all, in a small box.
                 x0, y0 = rnd.randrange(170), rnd.randrange(130)
@@ -716,7 +868,7 @@ def random_case(seed, v2=False):
         if how < 0.8:
             c.step(words)
         elif how < 0.9:
-            c.step(words + [rnd.randrange(6 if v2 else 5, 256) | rnd.getrandbits(24) << 8], end=False)
+            c.step(words + [rnd.randrange(7 if v2 else 5, 256) | rnd.getrandbits(24) << 8], end=False)
         else:
             # The list runs into the end of memory.
             at = MEM_WORDS - len(words) - rnd.randrange(0, 3)
@@ -765,7 +917,13 @@ def setups_case(seed, n=400):
             if 0.36 <= kind < 0.4:
                 vs[1][0] = (vs[1][0] & 0xffff) | (vs[0][0] & 0xffff_0000)   # a horizontal edge
             flags = sum(f for f in (T_GOURAUD, T_ZTEST, T_ZWRITE, T_DITHER) if rnd.random() < 0.5)
-            words += [TRI_VERTS | flags | rnd.randrange(16) << 16] + sum(vs, []) + [0, 0]
+            if rnd.random() < 0.35:
+                # As TRI_PERSP: a q for each corner, any 32 bits (17 count) or small.
+                vs = [v + [rnd.getrandbits(32) if rnd.random() < 0.5 else rnd.choice([0, 1, 0x10000, 0x1ffff, rnd.randrange(0x20000)])]
+                      for v in vs]
+                words += [TRI_PERSP | flags | rnd.randrange(16) << 16] + sum(vs, []) + [0, 0]
+            else:
+                words += [TRI_VERTS | flags | rnd.randrange(16) << 16] + sum(vs, []) + [0, 0]
         c.step(words)
     return c
 
@@ -1020,7 +1178,7 @@ def main():
         # What is new first: a bug in the set-up is then caught soonest.
         cases = [s(checks) for s in V2_SCENES] + [setups_case(seed) for seed in range(2)] + \
             [random_case(seed, v2=True) for seed in range(args.random)] + \
-            [scene_errors(checks, none=TRI_VERTS + 1) if s is scene_errors else s(checks) for s in SCENES]
+            [scene_errors(checks, none=TRI_PERSP + 1) if s is scene_errors else s(checks) for s in SCENES]
     else:
         cases = [s(checks) for s in SCENES] + [random_case(seed) for seed in range(args.random)]
     if args.only:
@@ -1113,7 +1271,7 @@ def main():
     print(f"GPU ({args.sim} vs model, {how} memory wait states): {len(cases) - nrand} scenes and {nrand} random cases, "
           f"{steps} command lists, every framebuffer and depth buffer equal; {cycles} clock cycles; "
           f"{len(checks)} checks of the model against Python" +
-          (f"; the words of {run_cases.setups} set-ups of TRI_VERTS equal the model's" if v2 else ""))
+          (f"; the words of {run_cases.setups} set-ups of TRI_VERTS and TRI_PERSP equal the model's" if v2 else ""))
 
 
 if __name__ == "__main__":
