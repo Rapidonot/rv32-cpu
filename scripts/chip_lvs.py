@@ -192,8 +192,10 @@ def main():
     pins, empty = parse_cdl_pins(cdl)
     top, ports, insts, joins = parse_verilog(a.verilog)
     # Nets joined by assigns are one net, named after a port if one is among
-    # them. Two ports joined so would be one net with two pins, which a
-    # SPICE subcircuit cannot say: refused (the chip has none).
+    # them. Two ports joined so (the neural engine's m_addr[1:0], both tied
+    # to 0 by one cell) are one net with two pins: the subcircuit lists that
+    # net once for each of them, as the layout's extraction does for one
+    # net with two pin labels.
     rep = {}
 
     def find(n):
@@ -206,8 +208,9 @@ def main():
         if x == y:
             continue
         if x in pset and y in pset:
-            sys.exit(f"chip_lvs: ports {x} and {y} are joined by an assign")
-        if y in pset:
+            print(f"chip_lvs: ports {x} and {y} are joined by an assign: one net, two pins")
+            x, y = min(x, y), max(x, y)
+        elif y in pset:
             x, y = y, x
         rep[y] = x
     insts = [(c, i, {p: (find(n) if n else n) for p, n in conns.items()})
@@ -227,7 +230,7 @@ def main():
     power = {"VDD": "VDD", "VNW": "VDD", "VSS": "VSS", "VPW": a.sub, "DVDD": "VDD", "DVSS": "VSS"}
     lines = [f"* {top}: {a.verilog} and the physical cells of {a.def_}",
              f".INCLUDE \"{cdl}\"",
-             f".SUBCKT {top} " + " ".join(spice_name(p) for p in ports) + f" VDD VSS {a.sub}"]
+             f".SUBCKT {top} " + " ".join(spice_name(find(p)) for p in ports) + f" VDD VSS {a.sub}"]
     nc = 0
     # Cells without devices (end caps, fillers, well taps) leave nothing in
     # the extracted netlist: they are left out of the schematic too.
