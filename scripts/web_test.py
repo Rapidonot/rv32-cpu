@@ -2,7 +2,7 @@
 """The web page's test (`make web-test`): the page boots the system and works,
 and what it shows is what the reference model and the RTL show.
 
-Usage: scripts/web_test.py [--page FILE] [--no-rtl] [--only session|game|pictures] [-v]
+Usage: scripts/web_test.py [--page FILE] [--no-rtl] [--only session|game|pictures|compile] [-v]
 
 1. Builds the page (scripts/web_build.py) unless --page names one.
 2. Loads it in headless Chromium (scripts/web_test.js) and types
@@ -26,7 +26,10 @@ Usage: scripts/web_test.py [--page FILE] [--no-rtl] [--only session|game|picture
    command line is typed what the button must type ("@types"); steps 2 and
    3 for each, and the game's keys must be shown beside the picture after
    the game's button and not otherwise. Every button of the page must be
-   clicked by one of the sessions.
+   clicked by one of the sessions. tests/web_compile.txt (part 2) is the
+   button that compiles a C program inside the system and runs it; its
+   "@expect" lines must be in the console one after another: what the
+   compiled program must print.
 """
 import argparse
 import json
@@ -45,7 +48,8 @@ OUT = web_build.BUILD / "web"
 # compared with the model only: what they run is on the RTL in make os-check.
 RUNS = [("session", "tests/web_session.txt", True, False),
         ("game", "tests/web_game.txt", False, True),
-        ("pictures", "tests/web_pictures.txt", False, False)]
+        ("pictures", "tests/web_pictures.txt", False, False),
+        ("compile", "tests/web_compile.txt", False, False)]
 IDLE = 200_000              # as scripts/os_session.py
 MAX_CYCLES = 400_000_000
 
@@ -59,7 +63,7 @@ def steps_of(session):
     button types) are left out."""
     steps = []
     for line in session.splitlines():
-        if line.startswith("##") or line.startswith("@types "):
+        if line.startswith(("##", "@types ", "@expect ")):
             continue
         if line.startswith("@click "):
             steps.append({"click": "#" + line.split()[1]})
@@ -93,7 +97,7 @@ def command_line(session):
     """The same session for the model on the command line: the clicks left
     out, what the buttons type put in their place."""
     lines = [l[len("@types "):] if l.startswith("@types ") else l
-             for l in session.splitlines() if not l.startswith(("@click ", "@press ")) and l != "@wait"]
+             for l in session.splitlines() if not l.startswith(("@click ", "@press ", "@expect ")) and l != "@wait"]
     return "\n".join(lines) + "\n"
 
 
@@ -142,6 +146,15 @@ def one(name, page, session, hexf, disk, rtl, keys, verbose):
         if got.get("keys") != keys:
             failed.append("the game's keys are " + ("not shown beside the picture after the click on its button"
                                                     if keys else "shown though the game's button was not clicked"))
+        # What the session says the console must hold ("@expect"): those
+        # lines, one after another.
+        expect = [l[len("@expect "):] for l in session.splitlines() if l.startswith("@expect ")]
+        have = shown.replace("\f", "").replace("\r", "").split("\n")
+        if expect and not any(have[i:i + len(expect)] == expect for i in range(len(have))):
+            at = have.index(expect[0]) if expect[0] in have else None
+            failed.append(f"the console does not hold the session's {len(expect)} expected lines one after another; "
+                          + (f"after {expect[0]!r} it has {have[at + 1:at + len(expect)]}" if at is not None
+                             else f"it has no line {expect[0]!r}"))
         # The terminal: with no escape sequences in the session, its rows at
         # the end are the last lines of the text (the form feeds draw nothing).
         lines = shown.replace("\f", "").split("\n")
@@ -165,8 +178,8 @@ def one(name, page, session, hexf, disk, rtl, keys, verbose):
             if want != have:
                 bad = sum(want[j:j + 6] != have[j:j + 6] for j in range(0, len(want), 6))
                 problems.append(f"picture {i}: {bad} of {160 * 120} pixels differ from the page's")
-        if not pics:
-            problems.append("the session took no pictures")
+        if not pics and "@expect " not in session:
+            problems.append("the session took no pictures and expects no lines")
         for p in problems:
             failed.append(f"against the reference model on the command line: {p}")
         print(f"  reference model: {result}; console {'equal' if shown == output else 'DIFFERENT'}, "

@@ -544,7 +544,7 @@ linux-smp-ooo:
 # the framebuffer, and (ROADMAP W2) build/web/linux.html, the same page and
 # model booting Linux (which fetches and builds Linux as `make linux` does).
 # Needs Emscripten (scripts/setup.sh).
-web:
+web: $(BUILD)/cc/rcc
 	python3 scripts/web_build.py --linux
 
 # In the gate: the page in headless Chromium boots the system and runs
@@ -553,7 +553,7 @@ web:
 # Then the page's buttons (ROADMAP W3): clicked by the browser, console and
 # pictures against the model typed what they must type (tests/web_game.txt,
 # tests/web_pictures.txt).
-web-test: ref os-verilator
+web-test: ref os-verilator $(BUILD)/cc/rcc
 	python3 scripts/web_test.py
 
 os-check: ref os-verilator
