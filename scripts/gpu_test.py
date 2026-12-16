@@ -32,8 +32,8 @@ copy of gpu/rtl/gpu.v and must make at least one case differ.
 
 --v2 (ROADMAP G2a): GPU v2, gpu/rtl/gpu2.v, and the model with its v2
 set, so that command 5 is TRI_VERTS, a triangle by its corners. G1's
-scenes are run on that file too (all but 'errors', where 5 is the command
-that is none), then scenes of TRI_VERTS (V2_SCENES below) and random lists
+scenes are run on that file too ('errors' with 6 as the command that is
+none, where G1 has 5), then scenes of TRI_VERTS (V2_SCENES below) and random lists
 in which triangles come as TRI_VERTS, as TRI, and as fifteen words of
 noise; and the 26 words of every set-up must be the model's. With
 --mutants the bugs are those of tests/gpu2_mutants.txt and, since gpu2.v
@@ -475,14 +475,15 @@ def scene_blit(checks):
     return c
 
 
-def scene_errors(checks):
+def scene_errors(checks, none=TRI + 1):
+    """none: a number that is no command (6 for GPU v2, where 5 is one)."""
     c = Case("errors")
     last = BASE + 4 * MEM_WORDS
     good = clear(2) + fill(10, 10, 20, 20, 5)
     c.step(good)
-    bad_op = c.step(fill(0, 0, 9, 9, 6) + [0x05], end=False)            # not a command, after one that is
+    bad_op = c.step(fill(0, 0, 9, 9, 6) + [none], end=False)            # not a command, after one that is
     c.step(good)
-    c.step(fill(0, 0, 9, 9, 7) + [0xff00 | TRI + 1, END], end=False)
+    c.step(fill(0, 0, 9, 9, 7) + [0xff00 | none, END], end=False)
     c.put(fill(30, 30, 40, 40, 8) + [FILL | F_COLOUR, 0], at=MEM_WORDS - 6)   # a command cut off by the end of memory
     c.steps.append((last - 24, 0))
     c.put([END], at=MEM_WORDS - 1)                                      # the last word of memory is usable
@@ -1018,7 +1019,7 @@ def main():
         # What is new first: a bug in the set-up is then caught soonest.
         cases = [s(checks) for s in V2_SCENES] + [setups_case(seed) for seed in range(2)] + \
             [random_case(seed, v2=True) for seed in range(args.random)] + \
-            [s(checks) for s in SCENES if s is not scene_errors]
+            [scene_errors(checks, none=TRI_VERTS + 1) if s is scene_errors else s(checks) for s in SCENES]
     else:
         cases = [s(checks) for s in SCENES] + [random_case(seed) for seed in range(args.random)]
     if args.only:

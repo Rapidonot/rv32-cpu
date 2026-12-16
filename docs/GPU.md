@@ -487,8 +487,8 @@ browser and the board designs do not use it.**
 `make gpu-test` (in both gates) runs, besides G1's tests, `scripts/gpu_test.py
 --v2`: `gpu2.v` against the model with `v2`.
 
-- G1's scenes on that file (all but `errors`, where 5 is the command that
-  is none), with and without wait states.
+- G1's scenes on that file (`errors` with 6 as the command that is none,
+  where G1 has 5), with and without wait states.
 - `verts`: 33 triangles drawn by `TRI` and by `TRI_VERTS` (a fan through
   every slope in both windings, corners on pixels' centres and on the
   screen's edges, triangles that leave the screen, one without area, one
