@@ -518,11 +518,12 @@ nothing but words 1 to 12), and a divider's remainder four bits short of
 36 (the area is under 2^32, so the remainder is 32 bits since; a bit fewer
 than that is caught). One bug is caught only by the set-up's words: a box
 one column too wide where the rightmost corner is on a pixel's centre
-leaves the picture the same. `make gpu2-mutants` also applies G1's 63 bugs
-to `gpu2.v`, which holds G1's lines again; one of them cannot be caught
-there, `gpu_bad_op_accepted` ("5 is taken for a command"), because in GPU
-v2 it is one. `PROGRESS.md` (sixtieth run) has how many of the others were
-judged.
+leaves the picture the same. `make gpu2-mutants` also applies G1's bugs to
+`gpu2.v`, which holds G1's lines again: 62 of the 63, **62 caught**
+(2026-12-16; four of them only once G1's scene `errors` was among GPU v2's
+cases, which it was not at first). The one left out,
+`gpu_bad_op_accepted` ("5 is taken for a command"), is no bug in GPU v2,
+where 5 is one; it was applied once and survived, as it must.
 
 ### How fast (`make gpu-bench`, `scripts/gpu_bench.py --v2`)
 

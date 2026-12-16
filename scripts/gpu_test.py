@@ -37,7 +37,8 @@ none, where G1 has 5), then scenes of TRI_VERTS (V2_SCENES below) and random lis
 in which triangles come as TRI_VERTS, as TRI, and as fifteen words of
 noise; and the 26 words of every set-up must be the model's. With
 --mutants the bugs are those of tests/gpu2_mutants.txt and, since gpu2.v
-holds all of G1 again, those of tests/gpu_mutants.txt applied to gpu2.v.
+holds all of G1 again, those of tests/gpu_mutants.txt applied to gpu2.v
+(all but gpu_bad_op_accepted, "5 is taken for a command": there it is one).
 """
 import argparse
 import random
@@ -1029,8 +1030,12 @@ def main():
     if args.mutants:
         muts = parse_mutants(ROOT / "tests/gpu_mutants.txt")
         if v2:
+            # G1's bugs on gpu2.v, but for the one that is no bug there:
+            # "5 is taken for a command", which in GPU v2 it is (it
+            # survived the sixtieth run's judging, as it must).
             muts = parse_mutants(ROOT / "tests/gpu2_mutants.txt", "gpu/rtl/gpu2.v") + \
-                parse_mutants(ROOT / "tests/gpu_mutants.txt", "gpu/rtl/gpu2.v")
+                [m for m in parse_mutants(ROOT / "tests/gpu_mutants.txt", "gpu/rtl/gpu2.v")
+                 if m["name"] != "gpu_bad_op_accepted"]
         muts = [m for m in muts if re.search(args.match, m["name"])]
         bad = 0
         if args.check:
