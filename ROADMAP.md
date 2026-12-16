@@ -809,7 +809,7 @@ touched. `make gpu-test`, `gpu-soc-test`, `gfx-test` (with `lamps -g`),
 `web-test` and `january-test` stay green with their expected pictures
 unchanged.
 
-- [ ] **G2a - GPU v2: triangle setup in hardware, perspective-correct
+- [x] **G2a - GPU v2: triangle setup in hardware, perspective-correct
   textures, a texture cache.** Three steps, each gated and merged by itself:
   1. **Triangle setup.** A new command (for example `TRI_VERTS`) takes the
      three corners in place of `TRI`'s 26 words with their planes worked out
@@ -857,11 +857,35 @@ unchanged.
   RTL's video output; 9,273 LUT cells for step 1's 6,745; 149 of 149
   injected bugs caught. `docs/GPU.md`, "GPU v2, step 2". Not done in it:
   the operating system's driver and the page do not use either command.
-  Step 3 (the texture cache) is not begun.
+  **Step 3 done and merged, 2026-12-16** (sixty-second run; quick gate on
+  `282c0db`, merged as `6d2dfe6`): a texture cache in `gpu/rtl/gpu2.v`,
+  eight words, direct-mapped, emptied at every start (`TEX_CACHE = 0` or
+  `GPU2_NO_TEX_CACHE` leaves it out); the model does not change. The
+  testbench counts the requests for texture words, writes memory between
+  lists and requires a request to be held (`scripts/gpu_test.py`, scene
+  `texcache`; in `make gpu-test`, with the same cases once more without
+  the cache); on the SoC, `scripts/gpu_bench.py --texcache` in `make
+  gpu-bench` and `gpu-soc-test`: **1,824 requests for 31,616 texels where
+  there were 31,616 (94.2% fewer), 139.6 frames a second for 132.8; with
+  the floor as `TRI_PERSP` 1,980 and 97.2 for 94.7.** A texture written
+  between two lists is drawn new (the scene, and the random lists write
+  textures between their lists). 21 injected bugs, all caught (168 of 168
+  with the rest); size with and without from `make gpu-synth-stat` (9,210
+  and 9,290 LUT cells). `docs/GPU.md`, "GPU v2, step 3".
+  **G2a ticked 2026-12-16.** Its *Done when*, item by item: the tests
+  pass and are in both gates (`gpu-test`, `gpu-soc-test`); `docs/GPU.md`
+  ("What it saves") and the README give one scene by G1's way and G2a's
+  with the frames a second and where the cycles go (57.5; 139.6; 97.2);
+  `docs/gpu-persp.png`; the sizes above. Two things stay as said under
+  step 1 (a second file, not a parameter; the bugs in
+  `tests/gpu2_mutants.txt`). The long gate has not run on the tree with
+  G2a in it.
   *Dates:* begun only when W2 and W3 are merged and closed, and not after
   2026-12-18T00:00Z; otherwise to "Set aside". A step not merged by
   2026-12-19T00:00Z is split off by rule 4.
-- [ ] **G2b - Several GPU cores on tiles** (`GPU_CORES` = 1, 2, 4). That many
+- [ ] **G2b - Several GPU cores on tiles** (`GPU_CORES` = 1, 2, 4).
+  **Begun 2026-12-16** (sixty-second run), on `claude/wip-gpu-mc`, not
+  gated, not merged: PROGRESS.md, that run's entry. That many
   rasterisers side by side, each with a texture cache of its own, given
   tiles by a dispatcher; the framebuffer and the depth buffer reached
   without conflicts, by tiles or banks.
