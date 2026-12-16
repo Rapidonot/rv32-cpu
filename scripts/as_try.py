@@ -8,8 +8,7 @@ prelinked file (/lib/libc.elf, main at os/bin/as.c's BASE) and its names
 like every program of os/bin) and runs a small program and some of the
 system's own programs. To become the second half of scripts/as_test.py, with
 the library built by scripts/run_os.py. Known gap: the list of libgcc's
-routines is taken from rcc's source by a pattern that misses the
-floating-point ones (libtest.c: "undefined: __divsf3").
+routines rcc can call is written out here (46 names).
 """
 import sys, subprocess, re
 from pathlib import Path
@@ -34,12 +33,22 @@ elf = work / "rcc.elf"
 link = [gcc, *run_os.CFLAGS, f"-T{run_os.OS / 'user/user.ld'}", "-Wl,-z,max-page-size=4096", "-Wl,--build-id=none"]
 c.sh([*link, "-Wl,--gc-sections", "-s", out / "bin/crt0.o", *objs, *libobjs, "-lgcc", "-o", elf])
 # the library, whole, main at the assembler's BASE
-names = sorted(set(re.findall(r'"(__[a-z0-9]+)"', "".join(p.read_text() for p in (ROOT / "cc").glob("*.c")))))
-print("libgcc names in rcc:", len(names))
+# libgcc's routines that rcc's code can call (cc/gen.c builds the names):
+# 64-bit integers, and float and double in software.
+names = ["__muldi3", "__divdi3", "__udivdi3", "__moddi3", "__umoddi3", "__ashldi3", "__lshrdi3", "__ashrdi3",
+         "__extendsfdf2", "__truncdfsf2"]
+for f in ("sf", "df"):
+    names += [f"__{o}{f}3" for o in ("add", "sub", "mul", "div")]
+    names += [f"__{o}{f}2" for o in ("eq", "ne", "lt", "le", "gt", "ge")]
+    names += [f"__fix{u}{f}{i}" for u in ("", "uns") for i in ("si", "di")]
+    names += [f"__float{u}{i}{f}" for u in ("", "un") for i in ("si", "di")]
+print("libgcc names:", len(names))
 lib = work / "libc.elf"
 c.sh([*link, "-Wl,--defsym,main=0x400000", *[f"-Wl,-u,{n}" for n in names], out / "bin/crt0.o", *libobjs, "-lgcc", "-o", lib])
 nm = c.sh([pre + "nm", "-g", "--defined-only", lib])
 sym = work / "libc.sym"
+missing = [n for n in names if not any(l.split()[2] == n for l in nm.splitlines())]
+print("not in the library:", missing)
 sym.write_text("".join(f"{l.split()[0]} {l.split()[2]}\n" for l in nm.splitlines() if l.split()[2] != "main"))
 c.sh([pre + "strip", lib])
 print("libc.elf", lib.stat().st_size, "libc.sym", sym.stat().st_size, "as.elf", (out / "bin/as").stat().st_size if (out / "bin/as").exists() else "?")
