@@ -662,7 +662,9 @@ module gpu #(
             if (state == S_FETCH && m_ready && widx == 5'd0) begin
                 triq <= new_op == OP_TRIQ;
                 if (new_op == OP_TRIQ) begin
-                    cw[0]  <= {m_rdata[31:8], OP_TRI};
+                    // (One space before "<=": the line of TRI_VERTS above
+                    // is named by an injected bug and must be the only one.)
+                    cw[0] <= {m_rdata[31:8], OP_TRI};
                     widx   <= 5'd1;
                     error  <= 1'b0;
                     state  <= S_FETCH;
