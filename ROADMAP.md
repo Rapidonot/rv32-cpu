@@ -1285,6 +1285,24 @@ few runs, its time stated.
   Not begun after 2026-12-19T00:00Z; merged by 2026-12-19T18:00Z, or a
   plain line here says that it was not done and why. X11 stays ticked
   either way.
+  *Fifty-fifth run (2026-12-15 to 16): done and merged (`0218cd1`).* The
+  command is `pe`, a program of `os/bin` (`pe` draws in place, `pe -l`
+  one picture below the other); the kernel got one system call for it,
+  `cpu()` (what is on each core at one moment; the scheduler's heed of
+  the kinds off and on). **On the RTL of two out-of-order cores and two
+  pipelines: blind 57 ticks of 100,000 clock cycles, aware 40, 1.43 times
+  as long blind** (`make pe`, its last command). The aware time is
+  steady; the blind one is not (52, and 41 aware, in a build of the
+  command that differed in one line): `docs/MP.md`, "Shown plainly",
+  says what the figure is worth and has the capture. On the model the
+  command is typed in the gate under four orders of the harts (`q-pe`),
+  and says that its ticks mean nothing there. 7 of the 8 `pe_` bugs fail
+  it (the eighth is caught by X11's own check), and 7 of 7 new ones in
+  the system call and the command (`pev_`). The quick gate passed on the
+  work and again on the merge; of the long gate `pe`, `web-test`,
+  `cc-test`, `os-test` and `gfx-test` were run on it and passed
+  (PROGRESS.md, fifty-fifth run: the rest of the long gate has not run
+  on it).
 - [x] **X14 - The neural engine joined.** When the backup builder's N1
   leaves its request in `REQUESTS.md`, before the next of these: the
   engine on the SoC's bus, the reference model's device, an OS driver

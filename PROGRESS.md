@@ -3,6 +3,126 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-15/16 - fifty-fifth scheduled run: **X11 ticked** (the long gate's last three targets passed on arrival); **X11's last step done and merged: the command `pe`**, the mixed workload with the scheduler blind to fast and small cores and then aware, and what is on each core while it runs: on the RTL of 2 + 2 **blind 57 ticks, aware 40** (the blind time is not steady: 52 in another build); the session's worker was restarted once mid-run and took the background jobs with it
+
+**State:** X11 ticked; its last step merged (`0218cd1`). The main builder's track has no item left. `REQUESTS.md` empty. Nothing has been on a board.
+
+1. **Gate on arrival: the three targets owed**, as the fifty-fourth
+   run's entry said. `scripts/setup.sh`: a new machine, "all tools
+   present". On `70f4dd2` (the head with this run's `RUNLOCK`; `git diff
+   --stat 04f6112 70f4dd2`: `PROGRESS.md`, `README.md`, `ROADMAP.md`,
+   `RUNLOCK` only), side by side, nothing else heavy beside them, all
+   started 23:16:04 UTC, each returning 0:
+   - `make pe` (main checkout), ended 23:25:58;
+   - `make OOO=1 BUILD=build/ooo ooo-mp` (a worktree), ended 23:45:13;
+   - `make OOO=1 BUILD=build/ooo npu-soc-test` (a worktree), ended 23:44:37.
+   With the fifty-fourth run's lists, every target of `make check-long`
+   has now passed on the merge of X11, in parts, on `0ddf895`, `04f6112`
+   and `70f4dd2`, which differ in one line of `sort.expected` and in the
+   three text files. **X11 ticked** (`fe5208f`).
+2. **X11's last step** (ROADMAP, under X11; `docs/MP.md`, "Shown
+   plainly: the command `pe`", has it at length with a capture). I wrote
+   the draft on `claude/wip-pe-view`, in a worktree of its own, while
+   item 1's targets ran, and put nothing of it on `claude/dev` before
+   the tick.
+   - *The kernel:* one system call, `cpu(op, a, b)`. `CPU_INFO`: for all
+     cores at one moment, whether each is fast and the pid on it.
+     `CPU_KINDS`: the scheduler heeds the kinds or not (not: the path of
+     a machine of one kind, which is the scheduler from before X11).
+     The first version asked about one core a call; the check found the
+     display process "on two cores at once" in a picture (it had moved
+     between two calls), so it is one call for all. Checks of both
+     operations in the kernel's tests (bad pointers, counts, the switch
+     in machines of one kind and of two).
+   - *The command:* `os/bin/pe.c`. The workload of `os/user/pe.c` (two
+     busy, four that wait) twice, blind then aware; a line for each core
+     (P or E) with what is on it, every two ticks (`pe` in place, `pe
+     -l` one below the other); each process's turns by kind of core from
+     the kernel's counts; both times and the ratio; a last line saying
+     that on the reference model the ticks mean nothing. Compiles with
+     `rcc` too, and that build runs as gcc's does.
+   - *The check:* `scripts/os_pe.py --view`: the command typed at the
+     shell of a machine of 2 + 2. On the model in `make q-pe` (so in
+     `make check`), four orders of the harts, `pe -l` and `pe`; on the
+     RTL as the last command of `make pe` (`check-long`). What it
+     requires is in the script's first lines and in `docs/MP.md`.
+   - *Figures, RTL, `make pe` on `576ff2d`:* **blind 57 ticks, aware 40,
+     1.43 times as long blind** (the whole session 11,760,577 clock
+     cycles; in the aware run 73 of the busy processes' 78 turns on fast
+     cores, in the blind run 36 of 97). **Not a steady figure:** the
+     build before, whose only difference was how the last `printf`
+     rounds, took 52 blind and 41 aware (1.27). The aware time was 40 or
+     41 every time; the blind one is where chance leaves two processes.
+   - *X11's own figures moved by a tick* with the kernel a system call
+     larger (image 159,268 to 159,664 bytes): four pipelines 61 ticks
+     (60), two and two 40 (40), four out-of-order cores 39 (38); busy
+     turns on fast cores 71 of 78 (72 of 77), waiters' on small 63 of 64
+     (64 of 64); the kernel's tests on 2 + 2 21,089,226 clock cycles
+     (21,447,260). The README and `docs/MP.md` give the new ones and say
+     so. The Makefile's comment at `PE_MAX_MIXED` still quotes the old
+     ones as "when this was written"; I left it, not to change the
+     Makefile after its gate.
+   - *Proved able to fail* (`scripts/os_mutants.py --only pev_,pe_
+     --pe-by-view`, on the model, after its baselines): of the 8 `pe_`
+     bugs of the scheduler judged by the new check, **7 caught**;
+     `pe_not_left_for_fast` survives it (X11's own check catches it, on
+     the machine of 2 + 4). **7 of 7** new `pev_` bugs caught. I wrote
+     nine: two were not kept because nothing on the model can judge them
+     (they change times only: a blind scheduler that still wakes small
+     cores first; the time taken when the command notices the end). That
+     run was before the two were removed and before the rounding change;
+     the seven kept were not run again after it.
+   - *What else changed because `/bin` has one more program:* two lines
+     of `os/tests/sessions/shell.expected` (`/bin/??` and the count, 31
+     to 32) and one of `os/tests/gfx/console.expected` (`ls /bin`; its
+     pictures are the same). The second I missed: the quick gate's
+     second piece failed on it (`q-os`, 23:55), I wrote the line
+     (`57c7dbb`) and started that piece again.
+   - `sort.lua`'s printed time did not move this time (`os_lua_test.py
+     --only sort --part suite`: as expected).
+3. **Gates on the work.**
+   - Quick gate, `scripts/gate.sh`: pieces 1, 3 and 4 on `576ff2d`
+     (started 23:45:20; ended 00:18:45, 00:19:36, 00:10:42, each 0);
+     piece 2 failed on `576ff2d` as said, and on `57c7dbb` (which
+     differs by that one expected line) started 23:56:33 and ended
+     00:21:31 with 0. "GATE PASSED (quick: 4 pieces)". Beside it, at the
+     lowest priority, the targets below.
+   - Of the long gate, at the lowest priority beside it, each returning
+     0: `make pe` and `make web-test` on `576ff2d` (23:45 to 00:06);
+     `make cc-test`, `make os-test` and `make gfx-test` on `57c7dbb`
+     (23:56 to 00:16). **The rest of `make check-long` has not run on
+     this work.** What the work touches that only the long gate runs and
+     that was not run: `os-check`'s other steps (the kernel's tests and
+     sessions on Icarus Verilog, the filesystem's tests on the RTL,
+     `lua-test` whole, `os-mp`'s sessions on several processors),
+     `ooo-os`, `linux-*` not at all (Linux does not use this kernel).
+   - Merged into `claude/dev`: `0218cd1` (since `57c7dbb`:
+     `docs/MP.md`, `docs/STATUS.md`, `docs/GATE.md`, `ROADMAP.md`).
+4. **The session's worker process was restarted at about 00:24 UTC**
+   (not by me; the tool said so), and everything running in the
+   background died with it: a second quick gate, started 00:22 on the
+   merge commit itself so that the next run would owe none, and the
+   runner over X9's 17 bugs. Both started again at 00:30. Their results
+   are in item 5 if they ended before the run did.
+
+### Next
+
+1. **Gate on arrival:** see item 5 below for whether the quick gate
+   passed on `0218cd1`. If it did, CLAUDE.md's exception applies (only
+   the three text files and `RUNLOCK` since). If it did not end:
+   `scripts/gate.sh` on arrival (25 to 50 minutes).
+2. **The long gate once on the tree as it is** (it has not run whole
+   since the merge of X11's last step; item 3 says what did). It does
+   not fit one run on these machines as five pieces: start `os-check`
+   first and cut piece 5 in three from the start (`GATE_PIECES=5
+   GATE_FROM5=`, the fifty-fourth run's entry).
+3. **X9's 17 injected bugs** (`scripts/run_mutants.py --ooo --first
+   --beside -j 2 --match '^(xmp_|l2_other_core_)'`): item 5.
+4. From 2026-12-19 only finishing: `docs/OS.md` and `docs/STATUS.md`
+   still say 237 OS bugs (`tests/os_mutants.txt` has 278 now, of which
+   the `pe_` and `pev_` ones were judged in the fifty-second run and
+   this one; the whole file has not been run since 2026-12-10).
+
 ## 2026-12-15 - fifty-fourth scheduled run: **the long gate on the merge of X11: not whole.** One real failure, found and mended (`sort.lua`'s expected output: one printed time a tick later with the kernel that carries `pe`); every other target that ended passed; **three targets had not ended when the run had to stop (`pe`, and `ooo-mp` and `npu-soc-test` of `make ooo`), so X11's box is still open**
 
 **State:** X11 merged, not ticked. `REQUESTS.md` empty. Nothing has been on a board. No design or test logic changed in this run: one line of one expected file.
