@@ -282,6 +282,8 @@ Programs are looked for along `$PATH`.
 
 ### The tools
 
+`as` (an assembler and linker for what rcc writes, so that C can be compiled inside the system when
+`/bin/rcc` and the library's file are on the disk: `docs/CC.md`, "Inside the system"),
 `cat`, `cmp`, `cp`, `echo`, `env` (prints the environment), `free`, `grep` (`-n -v -i -c`; patterns with
 `.`, `*`, `^`, `$`, `[...]`, `\x`), `head`, `hexdump`, `kill`, `ln`, `ls`
 (`-l -a`), `mkdir` (`-p`), `mv`, `pe` (what runs on each core while a mixed

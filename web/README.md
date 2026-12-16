@@ -1,6 +1,6 @@
 # The system in a web page (ROADMAP S6, W2, W3)
 
-`make web` writes `build/web/index.html`: one file, about 480 KiB, that
+`make web` writes `build/web/index.html`: one file, 718 KiB (with the C compiler on its disk; 541 KiB before), that
 boots this project's operating system in a browser, with a terminal on the
 UART and the framebuffer drawn on a canvas. It needs no other file and no
 network, so it can be opened from disk or put on any static host. It is not
@@ -30,6 +30,8 @@ writes only the first page. "Linux in the page" below.
 | `scripts/web_build.py` | `make web`: builds the OS image and disk exactly as `make os-check`'s sessions do, runs `emcc`, writes the page (and `os.hex`, `disk.img` beside it) |
 | `scripts/web_test.js`, `scripts/web_test.py`, `tests/web_session.txt` | `make web-test`, in `make check` |
 | `tests/web_game.txt`, `tests/web_pictures.txt` | the buttons' sessions for the same test (W3) |
+| `tests/web_compile.txt`, `web/fib.c` | the third button's session, and the C program it compiles (W3, part 2) |
+| `scripts/os_cc.py` | what compiling inside the system needs on a disk: `/bin/rcc`, the library for `as` to link with, the headers |
 
 ## How it is tested (`make web-test`)
 
@@ -58,8 +60,9 @@ removed from the page, the '/' key ignored (the keyboard handler).
 
 ## The buttons (ROADMAP W3, part 1)
 
-The operating system's page has two buttons, so that a visitor sees
-something without knowing a command (the Linux page has none):
+The operating system's page has buttons, so that a visitor sees
+something without knowing a command (the Linux page has none). The
+first two:
 
 - **Play the game, drawn by the GPU** types `lamps -g` and shows the
   game's keys under the picture; the visitor plays at the console.
@@ -75,8 +78,8 @@ click made during the boot waits, and so does one made while a program
 has the terminal. A button is on the page only if a session of the test
 clicks it: the test fails on a button that none does.
 
-**Tested in `make web-test`** (both gates): the page is loaded three
-times. Besides the typed session above, headless Chromium clicks the
+**Tested in `make web-test`** (both gates): the page is loaded once for
+the typed session and once for each button's (three times for these two). Besides the typed session above, headless Chromium clicks the
 game's button as soon as the page is loaded, plays fifteen keys of the
 first level (two lamps) on the keyboard, clicks the pictures' button
 while the game has the terminal, plays two more keys and `q`, waits for
@@ -101,6 +104,60 @@ Deliberate faults, each tried by hand and put back (2026-12-16):
 | a third button that no session clicks | "the page's buttons are ['b-game', 'b-pictures', 'b-soon'], the sessions click ['b-game', 'b-pictures']" |
 | the pictures' button forgets its last key | timed out before `exit`; "got 'xpaint: read back ok ...'" |
 | a command typed without waiting for the prompt | first **passed**: with the click during the boot only, the console holds what is typed ahead and the shell echoes it when it reads, so nothing differs. The game's session now also clicks the other button while the game has the terminal; then: "gputest draw" is typed at the game, 31 pictures for 21, timed out |
+
+## The third button: compile a C program (ROADMAP W3, part 2)
+
+**Compile a C program and run it** types five commands, each when the
+shell's prompt is back:
+
+    cd /home
+    cat fib.c
+    rcc -I/include -o fib.s fib.c
+    as -l /lib/libc.elf /lib/libc.sym -o fib fib.s
+    ./fib
+
+The visitor sees the source, then the project's own C compiler (`rcc`,
+compiled by itself, 162 KiB) turn it into assembly inside the system, the
+system's assembler (`os/bin/as.c`) make a program of it and link it with
+the C library, and the program print its ten lines. No script hides the
+two commands. `edit fib.c` and another click compile what the visitor
+wrote; `docs/CC.md` says what rcc accepts and what `as` is ("Inside the
+system").
+
+For this the page's disk (and only it; `scripts/web_build.py`) carries
+`/bin/rcc`, `/lib/libc.elf` (the library as one file, 67 KiB) with
+`/lib/libc.sym` (its 232 names), 26 headers in `/include`, and
+`/home/fib.c` (`web/fib.c`): 1,226 of the disk's 1,989 data blocks of 1
+KiB are used, 75 of 256 inodes. The system still boots with 4 MiB of RAM,
+in which rcc compiles a short program; rcc never frees memory, so a
+program of several hundred lines will not compile here (the shell's
+1,300 lines need the tests' 64 MiB).
+
+**Tested in `make web-test`** (both gates), as the other buttons: the page
+is loaded a fourth time, headless Chromium clicks the button and types
+`exit` when the shell is back (`tests/web_compile.txt`). The console must
+equal the reference model's on the command line typed the same five
+commands. That alone would pass if the compiled program printed nonsense
+on both, so the session also names fourteen lines that the console must
+hold one after another: the `rcc`, `as` and `./fib` commands, `fib(1) =
+1` to `fib(10) = 55`, and then the prompt with `exit` (nothing between,
+such as "Segmentation fault"). The typed session of the test still runs
+on the RTL with this disk; the button's session is not run on the RTL
+(22 million instructions on the page, 12 million on the command line,
+where nothing waits for a browser).
+
+Deliberate faults, each tried by hand and put back (2026-12-16):
+
+| fault | the test said |
+|---|---|
+| the button's `as` line without the library | "after '$ rcc -I/include -o fib.s fib.c' it has ['$ as -o fib fib.s', 'as: fib.s:73: undefined: printf', '$ ./fib', 'sh: ./fib: not found', ..." and "line 16: got '$ as -o fib fib.s', expected '$ as -l /lib/libc.elf /lib/libc.sym -o fib fib.s'" |
+| the button forgets `./fib` | "line 17: got '$ exit', expected '$ ./fib'" |
+| the library's names not on the disk | console equal to the model's; "'as: cannot open /lib/libc.sym', '$ ./fib', 'sh: ./fib: not found'" |
+| `fib.c`'s loop one short (page and model agree) | console equal to the model's; "the console does not hold the session's 14 expected lines one after another; ... 'fib(9) = 34', '$ exit'" |
+| `/bin/rcc` not on the disk | console equal to the model's; "'sh: rcc: not found', ... 'as: cannot open fib.s'" |
+
+The assembler itself has its own test and 28 injected bugs (`make
+as-test`, `make as-mutants`; `docs/CC.md`).
 
 ## Linux in the page (`make web-linux-test`, in `make check-long`)
 
