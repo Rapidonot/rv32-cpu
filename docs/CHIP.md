@@ -603,6 +603,61 @@ the die's centre), written by `make chip2-pictures` from the GDS.
 
 
 
+## The neural engine (N2): begun, not yet laid out
+
+Roadmap N2 asks for the neural engine of N1 (`npu/npu.v`, read only) laid
+out as a block of its own on GF180, its 64 multiply-accumulate units seen
+as the grid they are. **State on 2026-12-16 (twentieth backup run):
+synthesized, and the netlist passes the engine's own tests; not yet
+laid out with its regions** (below). Its progress is in
+[`docs/OPUS-LOG.md`](OPUS-LOG.md).
+
+    make npu-chip          # synthesis and the netlist's tests, about 10 minutes
+    make npu-chip-layout   # the layout (not yet run to the end)
+
+**What is synthesized.** [`asic/synth_npu.ys`](../asic/synth_npu.ys)
+sets `npu/npu.v`'s parameters, the file unchanged: N = 8 (the grid of
+N1) and memories made small, because here they are flip-flops: **A 32
+words of 8 bytes (`AW_A = 5`), W 64 words of 8 bytes (`AW_W = 6`), O 8
+words of 8 x 32 bits (`AW_O = 3`): 256 + 512 + 256 bytes, 1 KiB.** The
+steps are the second chip's (`asic/synth2.ys`), flattened. Result:
+**82,306 cells, 2.205 mm² of cell area, 13,207 flip-flops**, under the
+120,000 cells the roadmap set before N = 4 would be needed.
+
+**The netlist's test.** `scripts/npu_test.py --netlist` runs the engine's
+own cases on a gate netlist, with the cells' models of
+`scripts/chip_cells.py`, under Verilator, through
+[`tb/npu_chip_shim.v`](../tb/npu_chip_shim.v): the directed cases (every
+product of the extremes with every requantisation, sums that wrap, output
+over input), 12 shape cases made to fit the small memories (one tile of
+columns; checked against numpy as well as the reference model) and 6
+random command sequences, each with the bus granting at once and refusing
+about half. **21 of 21 pass.** A copy of the netlist with one bit of one
+unit's sum held (its flip-flop's D tied to its Q) fails 5 of 17.
+
+**The units in a flat netlist.** The units are a generate loop, not
+modules, so synthesis cannot keep them whole.
+[`scripts/npu_regions.py`](../scripts/npu_regions.py) finds them again:
+flip-flops by the register named on their Q net (`pa[k]`, `pb[k]`,
+`acc[k]` for unit k; `amem`, `wmem`, `omem` and their read registers for
+the memories; the rest control), each logic cell by the flip-flops whose
+inputs it reaches (one group only: that group's; several: control's), and
+each row's readout (the multiplexer choosing one of the row's sums, and
+the requantisation) by the units that reach it. 64 units of 610 to 664
+cells (40,339 in all), eight readouts of about 700, memory A 6,548, W
+12,951, O 5,932, control 10,886.
+
+**Placement with regions: not yet routable.** Each group in a region of
+an 8 x 8 (+ readout) floorplan, the memories and control beside the grid
+([`asic/regions_npu.tcl`](../asic/regions_npu.tcl)), was tried several
+ways (`docs/OPUS-LOG.md`, twentieth run): as the second chip's regions
+(power domains for the global placer), the units converged but the
+memories and control never did; placed flat and then moved into their
+regions, the detailed placement is legal but the global router was still
+working on its overflow after 45 minutes, where the same netlist placed
+flat without regions routes globally in about five. Nothing of N2 is
+merged, and there is no picture yet.
+
 ## The pad ring (X7a done; X7b, the second chip in it, set aside)
 
 Roadmap X7 asks for the chip of X6 made ready for a GF180 shuttle, the
