@@ -563,6 +563,66 @@ The set-up doubles the logic: 1,139 flip-flops (the corners, 12 values of
 multiplexers that choose among them. No multiplier cells: the products
 are shift-and-add.
 
+## GPU v2, step 2: perspective-correct textures (the model only so far)
+
+**Not in the hardware yet.** What follows is defined in the reference
+model (`gpu/model/gpu_model.c`, there with `gpu_model.v2 = 2`) and tested
+there; `gpu/rtl/gpu2.v` does not have the command, and with `v2 = 1`,
+which is what `gpu2.v` is compared with, 6 is still an error.
+
+G1's textures (and `TRI_VERTS`') are affine: u and v are stepped evenly
+across the screen, which is right only for a surface that faces the
+viewer. On a surface at an angle the pattern bends along the diagonal
+where two triangles meet. The cure is to step u/w, v/w and 1/w evenly,
+which is exact, and divide at each pixel.
+
+### 6 `TRI_PERSP` (18 words)
+
+`TRI_VERTS` with a fifth word for each corner:
+
+| Word | |
+|---|---|
+| 0 | as `TRI`'s word 0 |
+| 1 + 5i, 2 + 5i | corner i: x and y; depth and shade, as in `TRI_VERTS` |
+| 3 + 5i, 4 + 5i | its u and v **divided by its w**: signed 16.16 |
+| 5 + 5i | q = 65536 / w in bits 16:0 (0x10000 for a w of 1) |
+| 16, 17 | the texture's address and size |
+
+`gpu_tri_persp` in `gpu/driver/gpu_cmd.h` takes the corners with u and v
+in texels as before and the three q, and multiplies. The set-up makes
+`TRI`'s 26 words as for `TRI_VERTS` and three more, q's value at the first
+pixel and its steps right and down, **with 8 bits more of fraction than u
+and v have**: q changes little from pixel to pixel, and steps rounded to
+1/65536 are 2% out after 160 of them (the test below found it: 0.6% of
+pixels more than a quarter of a texel out). For each pixel that takes a
+texel, its column is floor(u's value / q's value), q without those 8 bits
+and taken as 1/65536 if it is less; its row likewise. Everything else
+(depth, shade, the key colour, the edges) is `TRI`'s.
+
+### How it is tested (`make gpu-persp-test`, hung on `make gpu-test`)
+
+`gpu/model/gpu_persp_test.c`, 2 x 2,000 random triangles:
+
+- With q = 1 at every corner `TRI_PERSP` must draw exactly what
+  `TRI_VERTS` draws: framebuffer, depth buffer, COUNT, CTRL, with every
+  combination of flags over a random background.
+- With a w from 1 to 8 at each corner and a texture whose texel is its own
+  column (then its own row), every pixel drawn must show the texel that
+  the exact formula gives at the pixel's centre, computed in floating
+  point from the corners: the sum of b u q over the sum of b q, b the
+  barycentric weights. **All 10,557,170 textured pixels are within a
+  quarter of a texel of it.**
+- The check can fail: the same triangles by the affine `TRI_VERTS` miss
+  the exact texel in 72% of the pixels, and the test requires at least a
+  quarter.
+
+Eight bugs put into the model by hand, seven caught (`PROGRESS.md`,
+sixtieth run, has the list). Not caught: a q of zero raised to 1/65536
+but a negative one not. A q under 1/65536 at a pixel happens only where q
+is zero along an edge, where the exact value is 0 / 0 and there is
+nothing to compare with; it wants a directed case, model against RTL,
+when the RTL is there.
+
 ## What G1 leaves undone
 
 1. In the browser demo through the C model: with roadmap S6, which is the
