@@ -170,7 +170,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot linux-smp linux-smp-ooo ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-par ooo-mp-table ooo-l2s q-ooo-l2s ooo-mp-table-l2s ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp q-pe pe-soc pe pe-synth-stat sim-pe-soc sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean chip-padring-check
+.PHONY: npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test web-linux-test linux linux-boot linux-smp linux-smp-ooo ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-par ooo-mp-table ooo-l2s q-ooo-l2s ooo-mp-table-l2s ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp q-pe pe-soc pe pe-synth-stat sim-pe-soc sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean chip-padring-check
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -180,7 +180,7 @@ $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 # about two hours as five pieces side by side (scripts/gate.sh --long). It
 # runs on claude/dev at least once a day and before a milestone's box is
 # ticked.
-CHECK_LONG := lint mutants-apply mp ooo isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test pe os-check web-test linux-boot linux-smp board-demo chip chip-layout-selftest chip-padring-check cc-test cc-rtl npu-test npu-soc-test
+CHECK_LONG := lint mutants-apply mp ooo isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test pe os-check web-test linux-boot web-linux-test linux-smp board-demo chip chip-layout-selftest chip-padring-check cc-test cc-rtl npu-test npu-soc-test
 check-long: $(CHECK_LONG)
 	@echo "CHECK-LONG PASSED"
 
@@ -500,9 +500,10 @@ OS_FS_RTL_CUTS ?= 12
 linux-boottime:
 	python3 scripts/linux_boottime.py --check
 
-# Linux in the browser (ROADMAP W2, begun; scripts/web_linux_test.py):
+# Linux in the browser (ROADMAP W2, scripts/web_linux_test.py; in make
+# check-long, after linux-boot, which has built the image):
 # build/web/linux.html booted in headless Chromium, linux/tests/web.txt typed,
-# its console equal to the model's on the command line. Not in a gate yet.
+# its console from /init on equal to the model's on the command line.
 web-linux-test: ref
 	python3 scripts/web_linux_test.py
 
@@ -535,9 +536,11 @@ linux-smp-ooo:
 
 # The reference model in a web page (ROADMAP S6, web/): build/web/index.html,
 # one self-contained file that boots the operating system with a terminal and
-# the framebuffer. Needs Emscripten (scripts/setup.sh).
+# the framebuffer, and (ROADMAP W2) build/web/linux.html, the same page and
+# model booting Linux (which fetches and builds Linux as `make linux` does).
+# Needs Emscripten (scripts/setup.sh).
 web:
-	python3 scripts/web_build.py
+	python3 scripts/web_build.py --linux
 
 # In the gate: the page in headless Chromium boots the system and runs
 # tests/web_session.txt; its console must equal the reference model's on the
