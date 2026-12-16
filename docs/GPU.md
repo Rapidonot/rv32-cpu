@@ -16,7 +16,8 @@ It has not been placed and routed.** What is here:
 
 | | |
 |---|---|
-| `gpu/rtl/gpu.v` | the GPU, 365 lines of Verilog as G1 made it; with GPU v2's triangle set-up (`gpu_setup`, off unless `SETUP = 1`) 787 |
+| `gpu/rtl/gpu.v` | the GPU, 365 lines of Verilog |
+| `gpu/rtl/gpu2.v` | GPU v2 (the last section but one): the same with the triangle's set-up in hardware, 777 lines; `scripts/gpu2_same.py` keeps the two in step |
 | `gpu/model/gpu_model.c` | the reference model: the definition of what every command draws |
 | `gpu/model/gpu_main.c` | runs the model on a memory image, as the testbench runs the RTL |
 | `gpu/driver/gpu_cmd.h` | for C programs: builds command lists, including triangle setup |
@@ -407,13 +408,30 @@ block RAMs) with little block RAM to spare; that has not been tried, and
 the SoC would also need the RAM for the lists. No clock frequency is
 known.
 
-## GPU v2, step 1: triangle set-up in the GPU (`SETUP = 1`)
+## GPU v2, step 1: triangle set-up in the GPU (`gpu/rtl/gpu2.v`)
 
-Roadmap G2a, its first step of three. G1 as described above is unchanged:
-what follows is built only where the parameter `SETUP` of `gpu/rtl/gpu.v`
-is 1, and it is 0 unless asked for (the board designs, the second chip and
-the operating system's SoC do not ask). Without it command 5 is an error,
-as before.
+Roadmap G2a, its first step of three. G1 as described above is unchanged,
+and `gpu/rtl/gpu.v` is the same file to the byte: GPU v2 is a second file,
+`gpu/rtl/gpu2.v`, with the same module name and ports, which a build takes
+in place of `gpu.v`. Nothing takes it but GPU v2's own tests and benchmark:
+the board designs, the second chip, the operating system's SoC and the
+page in the browser have G1, where command 5 is an error as before.
+
+**Why a file and not a parameter**, which is what the roadmap asked for
+("behind parameters that are off by default ... `make chip2` must give the
+same cells as before (97,537)"). It was first written as a parameter of
+`gpu.v`, off by default, with everything new inside tests of that
+parameter. `make chip2` then gave **97,464 cells, not 97,537** (the GPU
+block 35,986 for 36,059; on the same machine the unchanged file gave
+97,537). The logic was not different; yosys' result is: G1's `gpu.v` with
+nothing changed but an unused module added at its end synthesizes to
+26,712 generic cells for 26,710 (`synth`, at the chip's screen size). The
+chip's layout, its design-rule check and its LVS belong to the netlist of
+97,537 cells, so `gpu.v` may not change at all, and the two demands cannot
+both be kept. The chip was kept. The price is that G1's 365 lines are in
+the repository twice; `scripts/gpu2_same.py` (in `make lint`) requires
+every line of `gpu.v` to be in `gpu2.v`, in order, but for three it names,
+so that a change to one that is not made in the other fails the gate.
 
 ### 5 `TRI_VERTS` (15 words)
 
@@ -440,8 +458,7 @@ as they are, no arithmetic.
 
 ### The hardware
 
-`gpu_setup`, a second module in `gpu/rtl/gpu.v` (the file is named as the
-GPU's one source in many places). The words of `TRI_VERTS` are fetched as
+`gpu_setup`, a second module in `gpu/rtl/gpu2.v`. The words of `TRI_VERTS` are fetched as
 any command's; the corners go to `gpu_setup`, which writes `TRI`'s words 1
 to 23 into the GPU's command words, and from there the command is a `TRI`.
 One multiplier and one divider, both sequential:
@@ -459,19 +476,18 @@ scene `verts` of `scripts/gpu_test.py --v2` draws 24 triangles both ways:
 same arithmetic. Nothing was done to make it faster than that: a
 multiplier and a divider that take two bits a cycle would about halve it.
 
-`SETUP` cannot be given through `soc/rv32_soc.v`, which is one of the
-January kit's sources and is not changed: a simulation of the SoC with the
-set-up is built with the macro `GPU_SETUP=1`, which is the parameter's
-value where an instance gives none (`build/os2`, `make gpu-bench`). The
-machine's reference model has it with `+gpu2=1`. **The operating system's
-driver, the page in the browser and the board designs do not use it.**
+A simulation of the SoC with GPU v2 is the operating system's SoC built
+with `GPU_RTL=gpu/rtl/gpu2.v` (`build/os2`, `make gpu-bench`);
+`soc/rv32_soc.v` is not changed. The machine's reference model has the
+command with `+gpu2=1`. **The operating system's driver, the page in the
+browser and the board designs do not use it.**
 
 ### How it is verified
 
 `make gpu-test` (in both gates) runs, besides G1's tests, `scripts/gpu_test.py
---v2`: the RTL built with `SETUP = 1` against the model with `v2`.
+--v2`: `gpu2.v` against the model with `v2`.
 
-- G1's scenes on that build (all but `errors`, where 5 is the command that
+- G1's scenes on that file (all but `errors`, where 5 is the command that
   is none), with and without wait states.
 - `verts`: 33 triangles drawn by `TRI` and by `TRI_VERTS` (a fan through
   every slope in both windings, corners on pixels' centres and on the
@@ -495,13 +511,24 @@ driver, the page in the browser and the board designs do not use it.**
 - `make gpu-bench`: `sw/gpubench2` on the SoC (below).
 
 **Injected bugs** (`tests/gpu2_mutants.txt`, `make gpu2-mutants`, not in
-the gate; the gate checks that each applies): MUTANTS_RESULT
+the gate; the gate checks that each applies): 50 bugs in the set-up and in the fetch of `TRI_VERTS`, **50
+caught** (2026-12-16). Two earlier ones were not caught and were no
+faults: the set-up begun a word before the command's last (it reads
+nothing but words 1 to 12), and a divider's remainder four bits short of
+36 (the area is under 2^32, so the remainder is 32 bits since; a bit fewer
+than that is caught). One bug is caught only by the set-up's words: a box
+one column too wide where the rightmost corner is on a pixel's centre
+leaves the picture the same. `make gpu2-mutants` also applies G1's 63 bugs
+to `gpu2.v`, which holds G1's lines again; one of them cannot be caught
+there, `gpu_bad_op_accepted` ("5 is taken for a command"), because in GPU
+v2 it is one. `PROGRESS.md` (sixtieth run) has how many of the others were
+judged.
 
 ### How fast (`make gpu-bench`, `scripts/gpu_bench.py --v2`)
 
 `sw/gpubench2` is `sw/gpubench` with every triangle given to the GPU as
 `TRI_VERTS` (all 84; the GPU finds the 18 that are off the screen). It
-runs on the operating system's SoC built with `GPU_SETUP=1` and on the
+runs on the operating system's SoC built with `gpu2.v` and on the
 reference model; its pictures must be those of `sw/gpubench`, and the
 script measures `sw/gpubench` again on the SoC without the set-up, where
 `sw/gpubench2`'s lists must end with the error bit.
@@ -523,7 +550,17 @@ assumption.
 
 ### How big (`make gpu-synth-stat`)
 
-SIZE_RESULT
+yosys `synth_gowin`, cell counts before place and route, as above:
+
+| | LUT cells | wide-mux cells | carry cells | flip-flops | block RAMs |
+|---|---:|---:|---:|---:|---:|
+| G1 (`gpu.v`) | 3,310 | 875 | 992 | 1,385 | 19 |
+| GPU v2 (`gpu2.v`) | 6,745 | 1,758 | 1,722 | 2,524 | 19 |
+
+The set-up doubles the logic: 1,139 flip-flops (the corners, 12 values of
+33 bits, the 64-bit accumulator and shifted factor, the divider) and the
+multiplexers that choose among them. No multiplier cells: the products
+are shift-and-add.
 
 ## What G1 leaves undone
 
