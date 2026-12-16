@@ -104,20 +104,40 @@ next. Blockers go under **Blocked** at the bottom.
    merge commit itself so that the next run would owe none, and the
    runner over X9's 17 bugs. Both started again at 00:30. Their results
    are in item 5 if they ended before the run did.
+5. **After the restart.**
+   - **The quick gate passed on the merge commit itself, `0218cd1`:**
+     `scripts/gate.sh`, started 00:29:55, pieces ended 00:58:05,
+     00:54:44, 00:56:35 and 00:44:57 UTC, each 0, "GATE PASSED (quick: 4
+     pieces)". Since `0218cd1` only `PROGRESS.md`, `README.md`,
+     `ROADMAP.md` and `RUNLOCK` have changed.
+   - **X9's 17 injected bugs: not judged.** The runner printed "CAUGHT
+     ... by mp" for six of them (`xmp_no_lock`, `xmp_lock_dropped`,
+     `xmp_cache_keeps_word`, `xmp_load_not_made_again`,
+     `xmp_read_under_way_kept`, `xmp_load_of_the_cycle_kept`), but **the
+     worker was restarted a second time at about 01:00 UTC and the
+     runner died before its baseline's line**, and by the runner's own
+     rule lines printed before that line mean nothing. So: no result.
+   - `make OOO=1 BUILD=build/ooo ooo-os` on `0218cd1`, started 00:58 at
+     the lowest priority, died in the same restart; its sessions on the
+     RTL up to `script` had printed "as expected". Not a pass.
+   - Two restarts about 35 minutes apart killed every background job
+     each time (started with `setsid nohup`); the files stayed. **A job
+     longer than half an hour did not survive in this session.** I
+     wound the run up at 01:10 UTC rather than start a third time.
 
 ### Next
 
-1. **Gate on arrival:** see item 5 below for whether the quick gate
-   passed on `0218cd1`. If it did, CLAUDE.md's exception applies (only
-   the three text files and `RUNLOCK` since). If it did not end:
-   `scripts/gate.sh` on arrival (25 to 50 minutes).
+1. **Gate on arrival:** the whole of `make check` passed on `0218cd1`
+   (item 5), and only `PROGRESS.md`, `README.md`, `ROADMAP.md` and
+   `RUNLOCK` have changed since: CLAUDE.md's exception applies.
 2. **The long gate once on the tree as it is** (it has not run whole
    since the merge of X11's last step; item 3 says what did). It does
    not fit one run on these machines as five pieces: start `os-check`
    first and cut piece 5 in three from the start (`GATE_PIECES=5
    GATE_FROM5=`, the fifty-fourth run's entry).
 3. **X9's 17 injected bugs** (`scripts/run_mutants.py --ooo --first
-   --beside -j 2 --match '^(xmp_|l2_other_core_)'`): item 5.
+   --beside -j 2 --match '^(xmp_|l2_other_core_)'`): not judged (item
+   5). Start it first and alone; six took 28 minutes beside a gate.
 4. From 2026-12-19 only finishing: `docs/OS.md` and `docs/STATUS.md`
    still say 237 OS bugs (`tests/os_mutants.txt` has 278 now, of which
    the `pe_` and `pev_` ones were judged in the fifty-second run and
