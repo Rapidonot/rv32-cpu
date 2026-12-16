@@ -91,7 +91,7 @@ next. Blockers go under **Blocked** at the bottom.
    `/bin/rcc` (162 KiB, built as `scripts/cc_self_test.py` builds it)
    compiles a ten-line program in the page's 4 MiB, but it writes
    assembly, and the system had neither assembler nor linker. On
-   `claude/wip-playground` (`8d71e68` and what follows), **not gated**:
+   `claude/wip-playground` (`8d71e68` to `0c9e80c`), **not gated**:
    - **`os/bin/as.c`** (about 470 lines): an assembler for what rcc
      writes and nothing else (some 60 mnemonics with the pseudo-
      instructions, ten directives, `1:` with `1f`/`1b`, no relocation
@@ -127,11 +127,16 @@ next. Blockers go under **Blocked** at the bottom.
      "Segmentation fault", "0 of 6 print what the programs in /bin
      print". The small program also ran in the page's 4 MiB (12.4
      million instructions with the boot). **Neither half is in a gate.**
-   - **What this branch breaks:** every program of `os/bin` goes to
-     `/bin` of every disk, so the sessions that list `/bin`
-     (`os/tests/sessions/script.txt`, `shell.txt`,
-     `os/tests/gfx/console.txt` and its pictures) do not pass there
-     until their expected text has the new name, as when `pe` was added.
+   - **The sessions that name the programs in `/bin`:** every program of
+     `os/bin` goes to `/bin` of every disk, so `as` appears in
+     `os/tests/sessions/shell.expected` (two listings and the count, 33
+     programs) and `os/tests/gfx/console.expected` (one line); changed
+     on the branch (`0c9e80c`), lines that only name the program, as
+     when `pe` was added. With them the eight shell sessions and the
+     console's seven pictures (unchanged) pass on the model. **Not run
+     on the branch:** the same on the RTL, `cc-test` (rcc compiling
+     `as.c` for the sessions; `make as-test` does compile it with rcc),
+     the quick gate.
 
 ### Next
 
@@ -144,9 +149,8 @@ next. Blockers go under **Blocked** at the bottom.
      branch, `1f`/`1b`, alignment, the library's names, the segments;
    - the library's file moved from `scripts/as_test.py` (`library()`)
      to where the page's disk can use it too;
-   - the expected text and pictures of the three sessions that list
-     `/bin` (one line each, the pictures made again as for `pe`:
-     fifty-fifth run, `57c7dbb`);
+   - the quick gate on the branch as it is (the sessions' expected
+     lines are in; the RTL has not run them);
    - the page: `/bin/rcc`, the library, the headers and `/home/fib.c` on
      its disk (2 MiB now: rcc 162 KiB, the library 67 KiB, headers; check
      the room, the RTL's run of `make web-test` boots the same disk), a
