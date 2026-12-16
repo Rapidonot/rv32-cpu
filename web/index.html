@@ -35,6 +35,8 @@
   #screen { width: 480px; height: 360px; image-rendering: pixelated; background: #000;
             display: block; max-width: 100%; height: auto; aspect-ratio: 4 / 3; }
   #status { font: 13px ui-monospace, Menlo, Consolas, monospace; color: var(--muted); margin-top: 8px; }
+  #boot { font: 13px ui-monospace, Menlo, Consolas, monospace; color: var(--muted); margin-top: 6px; }
+  #boot progress { width: 220px; vertical-align: middle; }
   .termbox { flex: 1 1 640px; min-width: 0; }
   .termbox pre { max-width: 100%; }
   .buttons { margin: 0 0 16px; max-width: 75ch; }
@@ -69,6 +71,7 @@
       <h2>Console (the UART)</h2>
       <pre id="term" tabindex="0" aria-label="terminal"></pre>
       <div id="status">loading...</div>
+      <div id="boot" hidden><progress id="bootbar" max="1000" value="0"></progress> <span id="boottext"></span></div>
     </div>
     <div class="box">
       <h2>Screen (the framebuffer, 160 x 120)</h2>
@@ -80,7 +83,7 @@
     </div>
   </div>
   <footer>Built by <code>make web</code> from commit @COMMIT@. Machine: RV32IMAC with
-  supervisor and user modes and Sv32 paging, <span id="ram"></span> of RAM, the SoC's timer, UART,
+  supervisor and user modes and Sv32 paging, <span id="cores"></span>, <span id="ram"></span> of RAM, the SoC's timer, UART,
   video device, GPU and disk.</footer>
 </main>
 <script>
@@ -94,7 +97,13 @@
 const OS_HEX_GZ = "@OS_HEX_GZ@";
 const DISK_GZ = "@DISK_GZ@";
 const RAM = @RAM@;
+const HARTS = @HARTS@;      // processors (the model's +harts)
+// Instructions from the start to the shell's first prompt, as measured when
+// the page was built into the repository (scripts/web_build.py says by which
+// command); 0: no bar. Only the bar below the console uses it.
+const BOOT = @BOOT@;
 document.getElementById("ram").textContent = `${RAM / 1048576} MiB`;
+document.getElementById("cores").textContent = HARTS === 1 ? "one core" : `${HARTS} cores`;
 
 async function gunzip(b64) {
   const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -120,6 +129,8 @@ window.rv = {
   type: (s) => { for (const ch of s) mod._web_key(ch.charCodeAt(0)); },
   busy: () => script !== null,          // a button's commands are still being typed
   typedMarks: () => typedMarks,         // prompts and pictures shown when a button last typed
+  boot: () => booted,                   // the first prompt: instructions and milliseconds from the start, or null
+  bar: () => barSeen,                   // the bar's values while it was shown: the first, the last, how many differed
 };
 
 // The buttons (ROADMAP W3). A click does nothing a visitor could not do at
@@ -280,11 +291,38 @@ function drawScreen() {
   screen.putImageData(image, 0, 0);
 }
 
+// The boot's progress (ROADMAP W3, part 5), on a page that is given BOOT:
+// a bar under the console, of the instructions executed against those the
+// boot took when it was measured, until the first process's shell shows its
+// prompt. The time left is this browser's rate so far, not a promise.
+let booted = null;
+const barSeen = { first: null, last: null, changes: 0, boot: BOOT };
+function bootProgress(n, secs) {
+  if (booted) return;
+  const at = term.text.indexOf("Run /init as init process");
+  if (at >= 0 && term.text.indexOf("$ ", at) >= 0) {
+    booted = { n, ms: Math.round(secs * 1000) };
+    document.getElementById("boot").hidden = true;
+    return;
+  }
+  if (!BOOT) return;
+  const v = Math.min(999, Math.floor(1000 * n / BOOT));
+  document.getElementById("boot").hidden = false;
+  document.getElementById("bootbar").value = v;
+  const left = n > 0 && n < BOOT ? `about ${Math.ceil((BOOT - n) * secs / n)} s left at this rate` : "nearly there";
+  document.getElementById("boottext").textContent =
+    `booting: ${Math.floor(v / 10)}% of the ${Math.round(BOOT / 1e6)} million instructions to the shell's prompt, ${left}`;
+  if (barSeen.first === null) barSeen.first = v;
+  if (barSeen.last !== v) barSeen.changes++;
+  barSeen.last = v;
+}
+
 function slice() {
   drawScreen();
   term.render(focused);
   const secs = (performance.now() - started) / 1000;
   const n = mod._web_executed();
+  bootProgress(n, secs);
   statusEl.textContent = `${(n / 1e6).toFixed(1)} million instructions, ` +
     `${(n / 1e6 / Math.max(secs, 1e-3)).toFixed(1)} million a second` + (result ? ` - ${result}` : "");
 }
@@ -339,7 +377,7 @@ termEl.addEventListener("blur", () => { focused = false; term.dirty = true; term
   mod.FS.writeFile("/disk.img", disk);
   started = performance.now();
   termEl.focus();
-  mod._web_start(RAM);
+  mod._web_start(RAM, HARTS);
 })().catch((err) => { statusEl.textContent = "could not start: " + err; });
 </script>
 </body>

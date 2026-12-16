@@ -507,8 +507,13 @@ linux-boottime:
 # check-long, after linux-boot, which has built the image):
 # build/web/linux.html booted in headless Chromium, linux/tests/web.txt typed,
 # its console from /init on equal to the model's on the command line.
+# Then the same for build/web/linux4.html (ROADMAP W3, part 5): the model
+# with four harts booting the system of linux-smp, reached by its link,
+# linux/tests/web4.txt typed; nproc says 4, the boot's progress was shown,
+# and the wait to the first prompt is under three minutes.
 web-linux-test: ref
 	python3 scripts/web_linux_test.py
+	python3 scripts/web_linux_test.py --harts 4
 
 # Linux (ROADMAP L1, linux/, docs/LINUX.md): OpenSBI 1.5.1, Linux 6.12,
 # musl 1.2.5 and BusyBox 1.36.1 fetched at fixed commits into

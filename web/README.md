@@ -18,7 +18,10 @@ a turn for the browser every 200,000 instructions; the file says how).
 and model booting Linux (OpenSBI, Linux 6.12, BusyBox; the one-hart image
 of `make linux`, 32 MiB of RAM), 3.6 MiB. That needs Linux built, which
 fetches its sources the first time; `python3 scripts/web_build.py` alone
-writes only the first page. "Linux in the page" below.
+writes only the first page. "Linux in the page" below. And
+`build/web/linux4.html` (ROADMAP W3, part 5): the model with four
+processors booting the Linux built for four, 2.6 MiB. "Linux on four
+cores" below.
 
 ## Files
 
@@ -32,6 +35,7 @@ writes only the first page. "Linux in the page" below.
 | `tests/web_game.txt`, `tests/web_pictures.txt` | the buttons' sessions for the same test (W3) |
 | `tests/web_compile.txt`, `web/fib.c` | the third button's session, and the C program it compiles (W3, part 2) |
 | `tests/web_digit.txt`, `scripts/web_digit.py` | the drawing box's session, and its scaling done a second time for the test (W3, part 3) |
+| `linux/tests/web4.txt` | the session typed at Linux on four cores (W3, part 5; `scripts/web_linux_test.py --harts 4`) |
 | `scripts/os_cc.py` | what compiling inside the system needs on a disk: `/bin/rcc`, the library for `as` to link with, the headers |
 
 ## How it is tested (`make web-test`)
@@ -263,6 +267,87 @@ Deliberate faults, each tried and put back (2026-12-16):
 | the link back leads to Linux's own page | "the link back from Linux's page: the link #b-os did not lead to index.html (at linux.html)" |
 | the operating system's page built without the link | "the link #b-linux did not lead to linux.html (at index.html)" |
 
+## Linux on four cores (ROADMAP W3, part 5)
+
+`build/web/linux4.html` is the same page with the model started as the
+command line starts it with `+harts=4`: four processors that take turns,
+one instruction each, sharing the memory and the devices, booting the
+system of ROADMAP X10 (`scripts/linux_build.py --harts 4`: OpenSBI
+starting every hart, a kernel with `CONFIG_SMP`, BusyBox with `nproc`,
+the workload `par`). The operating system's page and the one-core Linux
+page each have a link to it, "Boot Linux on four cores", and it has
+links back to both.
+
+**The wait, measured.** The boot executes 138,800,000 instructions (steps
+of all four harts together, counted by the page in slices of 200,000;
+the same on every load, since nothing is typed before the prompt) before
+the shell's first prompt. In headless Chromium 158 on the cloud machine
+with nothing else running that took **37.7 s** (2026-12-16; `python3
+scripts/web_linux_test.py --harts 4` prints both figures); beside the
+quick gate at the lowest priority, 70 and 88 s. The roadmap's limit for
+having the page at all is three minutes, and the test fails over it. One
+core boots in 7.6 to 8.1 s: four take five times as long, not four,
+because the model changes hart at every step.
+
+**The boot's progress.** Under the console a bar shows the instructions
+executed against that figure (`LINUX4_BOOT` in `scripts/web_build.py`),
+with the time left at the browser's rate so far, until the shell's
+prompt appears; the kernel's log scrolls in the console meanwhile. The
+page's words give the wait as what it was in headless Chromium on the
+machine that tested it, not as a promise.
+
+**What the page says and does not.** `nproc` answers 4, and `par 40`
+runs four jobs one after another and then at once and prints two times.
+Those are the model's clock, which counts instructions: they show that
+Linux uses the four processors and are no measurement of the Verilog.
+The page says so, and quotes 3.48 (four pipelines in simulation, `make
+linux-smp`) as the RTL's figure with that label.
+
+**When Linux is idle.** With several harts the model does not skip the
+time a waiting hart waits (WFI is a no-op there), so the four idle loops
+go on executing. `web/ref_web.c` takes the system to be idle when a slice
+had no step in user mode, nothing is typed and nothing was printed for
+two seconds, and then rests 100 ms after each slice: 1.2 to 1.4 million
+steps a second after the prompt against 3.7 to 4.0 while booting, and a
+typed `nproc` was answered in 1.7 s (by hand, 2026-12-16). That changes
+how fast the machine's time passes and nothing that it computes. A typed
+byte's time is four times as many steps as with one hart, for the same
+reason that the model's clock counts one for every four steps.
+
+**Tested in `make web-linux-test`** (`make check-long`), its second
+command: headless Chromium loads the operating system's page, clicks
+"Boot Linux on four cores", must arrive at `linux4.html`, and types
+`linux/tests/web4.txt` (`nproc`, the processors in `/proc/cpuinfo` and
+in `/sys`, `par 40`, `poweroff -f`). Required: the run powers off; the
+console from "Run /init" on equals the model's on the command line with
+`+harts=4` and the same lines (the kernel's stamps, the first processes'
+numbers and `par`'s times hidden, as `make linux-smp` hides them);
+`nproc` answered 4; the bar was shown from under a tenth to over nine
+tenths in at least twenty values and is gone at the prompt; the page's
+count to the prompt is within a tenth of `LINUX4_BOOT`; the wait is
+under 180 s; the page's foot says 4 cores; and the link back arrives at
+the operating system's page, which boots and obeys `exit`.
+
+The session ends with `poweroff -f`: with the plain `poweroff`, whether
+the shell prints a prompt before or after init's "Sent SIGKILL" depends
+on timing among the four harts, and the page is typed at other moments
+than the command line (the consoles differed there in one run of two).
+
+Deliberate faults, each built into a page of its own and put back
+(2026-12-16). **The third passed the first time:** the test compared the
+page's count with the figure in `scripts/web_build.py`, not with the one
+inside the page; it now reads the page's own figure (and its words).
+
+| fault | the test said |
+|---|---|
+| `web_start` does not hand `+harts=4` to the model (four-hart Linux on one hart) | "timed out before step 0" after the 30 minutes allowed (OpenSBI's `sbi_trap_error: hart0` on the console; the kernel never came to `/init`); "nproc did not answer 4 on the page" |
+| the bar is never moved (`bootProgress` not called) | "the page did not see the first prompt"; "the page did not show the boot's progress from start to end: its bar went {'hidden': True, 'first': None, 'last': None, 'changes': 0}" |
+| the page built with a stale figure for its bar (half) | first: passed. Now: "the page's bar counts against 69400000, not web_build.LINUX4_BOOT"; "the page's words do not give web_build.LINUX4_BOOT in millions" |
+| the link's address wrong (`linux4.htm`) | "the link #b-linux4 did not lead to linux4.html" |
+
+A change that is no fault passed, as it should: a typed byte's time left
+at one hart's 2,340 steps (no key was lost at a quarter of the time).
+
 ## Linux in the page (`make web-linux-test`, in `make check-long`)
 
 `scripts/web_linux_test.py` loads `build/web/linux.html` in headless
@@ -283,6 +368,10 @@ the browser", has both and the figures.
   as fast as the browser lets it (about 5 million instructions a second in
   headless Chromium here). When the system waits in WFI the model jumps to
   the next timer interrupt, so `sleep` ends quickly.
+- Linux on four cores in the page: the four harts take turns strictly, one
+  step each, which is one interleaving of many; what the RTL's four cores
+  do at once is `make linux-smp`'s business. The idle rest was tried by
+  hand, not by the test.
 - The disk lives in the page's memory; it is the same disk on every load.
 - Only Chromium has run it. It uses `DecompressionStream`, which current
   Firefox and Safari also have.

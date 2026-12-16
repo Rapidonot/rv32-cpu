@@ -37,6 +37,16 @@ EMCC_FLAGS = [
     "-sEXPORTED_RUNTIME_METHODS=[\"FS\"]",
     "-sEXPORTED_FUNCTIONS=[\"_web_start\",\"_web_key\",\"_web_fb\",\"_web_palette\",\"_web_executed\",\"_web_mtime\"]",
 ]
+# ROADMAP W3, part 5: Linux on four cores. The instructions (steps of all
+# four harts together) from the start to the shell's first prompt, for the
+# page's progress bar: what `python3 scripts/web_linux_test.py --harts 4`
+# prints for the page, and that test fails if the page's own count is more
+# than a tenth away from this. LINUX4_SECONDS is the wall-clock time the same
+# test printed, in headless Chromium on the cloud machine that ran it
+# (PROGRESS.md, fifty-ninth run): the page quotes it as that and no more.
+LINUX4_HARTS = 4
+LINUX4_BOOT = 138_800_000
+LINUX4_SECONDS = 38
 OS_TRY = """Click the terminal and type. Try <code>ls /bin</code>, <code>cat /home/poem.txt</code>,
     <code>edit notes.txt</code> (control-S saves, control-Q leaves), or <code>exit</code> to shut down.
     Nothing typed here leaves the page; the disk lives in memory and is lost on reload."""
@@ -83,10 +93,31 @@ OS_LINK = """<div class="box buttons" id="links">
     <p><a id="b-linux" href="linux.html">Boot Linux on this machine</a>: a second page beside this one
     (3.6 MiB), the same model of the same processor booting OpenSBI, Linux 6.12 and BusyBox on one core
     with 32 MiB of RAM, to a shell's prompt. That page says what to type.</p>
+    @LINUX4@
+  </div>"""
+# ROADMAP W3, part 5: the link to Linux on four cores, on the two other
+# pages, only when that page is built (it is when LINUX4_BOOT is measured).
+LINUX4_LINK = """<p><a id="b-linux4" href="linux4.html">Boot Linux on four cores</a>: a third page, the same
+    model with four processors taking turns, an instruction each, booting a Linux built for four. It executes
+    @MILLIONS@ million instructions before the shell's prompt, which took @SECONDS@ s in headless Chromium on
+    the machine that tested it (8 s for one core); a bar shows how far the boot is.</p>"""
+LINUX4_TRY = """<strong>Four cores.</strong> The model runs four processors in turns, one instruction each, and
+    Linux (built for four) brings them all up. The boot executes about @MILLIONS@ million instructions before
+    the shell's prompt: @SECONDS@ s in headless Chromium on the machine that tested this page; the bar under
+    the console shows how far it is in yours. Then click the terminal and type: <code>nproc</code>,
+    <code>cat /proc/cpuinfo</code>, <code>par 40</code> (four jobs one after another, then the four at once),
+    or <code>poweroff</code>. The times <code>par</code> prints are the model's clock, which counts
+    instructions and not seconds: they show that Linux uses the four processors, and are no measurement of
+    the Verilog (in simulation, on four of its pipelines, four jobs at once ran 3.48 times as fast as one
+    after another; that figure was measured there, not on this page). Nothing typed here leaves the page."""
+LINUX4_BACK = """<div class="box buttons" id="links">
+    <p><a id="b-os" href="index.html">Back to this project's own operating system</a>, or
+    <a id="b-linux" href="linux.html">Linux on one core</a> (a fifth of the wait).</p>
   </div>"""
 LINUX_LINK = """<div class="box buttons" id="links">
     <p><a id="b-os" href="index.html">Back to this project's own operating system</a>, on the same
     machine: its page has buttons for the game, the pictures, the C compiler and the neural engine.</p>
+    @LINUX4@
   </div>"""
 RAM = 4 << 20           # what the OS sessions boot with (scripts/run_os.py, DEFAULT_RAM)
 DISK_BLOCKS = 2048      # ... and their disk (scripts/os_session.py)
@@ -126,7 +157,7 @@ def build(out, linux=False):
     os_hex = (out / "os.hex").read_text()
     page = make_page(js, os_hex, disk.read_bytes(), RAM, "rv32 reference model",
                      "A RISC-V machine and its operating system, in the browser", OS_TRY,
-                     OS_BUTTONS + ("\n  " + OS_LINK if linux else ""))
+                     OS_BUTTONS + ("\n  " + linux4_words(OS_LINK) if linux else ""))
     (out / "index.html").write_text(page)
     print(f"web: {out / 'index.html'} ({len(page) // 1024} KiB; OS image {size} bytes, "
           f"disk {DISK_BLOCKS} blocks, built from {commit()})")
@@ -141,7 +172,7 @@ def commit():
     return c + (" with changes not committed" if dirty else "")
 
 
-def make_page(js, hex_text, disk, ram, title, heading, try_text, buttons=""):
+def make_page(js, hex_text, disk, ram, title, heading, try_text, buttons="", harts=1, boot=0):
     """web/index.html with its parts filled in: the model, an image for it
     to boot (hex words) and a disk, the RAM it boots with, the words."""
     # RAM is zero when the model starts (calloc), so the zero words at the
@@ -165,6 +196,8 @@ def make_page(js, hex_text, disk, ram, title, heading, try_text, buttons=""):
         "@OS_HEX_GZ@": blob(hex_text.encode()),
         "@DISK_GZ@": blob(disk),
         "@RAM@": str(ram),
+        "@HARTS@": str(harts),
+        "@BOOT@": str(boot),
         "@COMMIT@": commit(),
     }
     for key, val in parts.items():
@@ -172,6 +205,28 @@ def make_page(js, hex_text, disk, ram, title, heading, try_text, buttons=""):
             sys.exit(f"error: web/index.html must contain {key} exactly once")
         page = page.replace(key, val)
     return page
+
+
+def linux4_words(text):
+    """The words about Linux on four cores filled in: the link (where
+    @LINUX4@ stands) and the measured figures; no link while there is no
+    measured boot to show a bar for."""
+    text = text.replace("@LINUX4@", LINUX4_LINK if LINUX4_BOOT else "")
+    return text.replace("@MILLIONS@", str(round(LINUX4_BOOT / 1e6))).replace("@SECONDS@", str(LINUX4_SECONDS))
+
+
+def build_linux4(out, js):
+    """ROADMAP W3, part 5: DIR/linux4.html, the model with four harts
+    booting the system of ROADMAP X10 (scripts/linux_build.py --harts 4)."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import linux_build  # noqa: E402
+    hexf = linux_build.build(LINUX4_HARTS)
+    page = make_page(js, hexf.read_text(), bytes(1024), linux_build.RAM_BYTES,
+                     "Linux on four cores of the rv32 reference model",
+                     "Linux on four RISC-V cores, in the browser", linux4_words(LINUX4_TRY), LINUX4_BACK,
+                     harts=LINUX4_HARTS, boot=LINUX4_BOOT)
+    (out / "linux4.html").write_text(page)
+    print(f"web: {out / 'linux4.html'} ({len(page) // 1024} KiB; built from {commit()})")
 
 
 def build_linux(out, js):
@@ -183,7 +238,7 @@ def build_linux(out, js):
     import linux_build  # noqa: E402
     hexf = linux_build.build()
     page = make_page(js, hexf.read_text(), bytes(1024), linux_build.RAM_BYTES, "Linux on the rv32 reference model",
-                     "Linux on a RISC-V machine, in the browser", LINUX_TRY, LINUX_LINK)
+                     "Linux on a RISC-V machine, in the browser", LINUX_TRY, linux4_words(LINUX_LINK))
     (out / "linux.html").write_text(page)
     print(f"web: {out / 'linux.html'} ({len(page) // 1024} KiB; built from {commit()})")
 
@@ -197,6 +252,7 @@ def main():
     js = build(out, a.linux)
     if a.linux:
         build_linux(out, js)
+        build_linux4(out, js)
 
 
 if __name__ == "__main__":
