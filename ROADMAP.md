@@ -560,7 +560,9 @@ no "not run yet". Fewer things, each whole:
 
 1. **What is left, and nothing else.** Main builder: close X4, X9, X10,
    then X11. Second builder: X7, L2, W2, then W3 and, on a
-   condition, N2 (both added by the owner later the same day; below). The items under "Set aside" below are not to be
+   condition, N2 (both added by the owner later the same day; below). On
+   2026-12-16 the owner gave W2 and W3 to the main builder and added G2a and
+   G2b to its track (below). The items under "Set aside" below are not to be
    started. No new items of your own.
 2. **One item at a time.** Finish, gate, merge and tick one before starting
    the next. X11 is begun only once X9 and X10 are merged and ticked, and
@@ -609,9 +611,30 @@ builder's track is done and the second builder is paused until
    `claude/wip-playground`, finish W2, gate, merge, tick. Do not commit to
    `claude/wip-opus` itself.
 3. **W3**, its parts in their order, each gated and merged before the next.
-4. The long gate whole, on the tree with W2 and W3 in it, and the
-   out-of-order core's injected bugs in lists. The long gate's "once a day"
-   still holds: if W3 takes longer than a day, run it between two parts.
+4. **G2a**, then **G2b** (below), by their dates.
+5. The final sweep: the long gate whole, on the tree with all of the above
+   in it, and the out-of-order core's injected bugs in lists. The long
+   gate's "once a day" still holds: run it between two parts.
+
+**In W2, a quick win (owner, 2026-12-16): the 512 legacy ptys.** `make
+linux-boottime` gives `pty_init` 54% of the instructions to the first
+prompt. Try `CONFIG_LEGACY_PTYS=n` in `linux/kernel.config`. That file is
+also the four-hart kernel's, so it is kept only if every Linux test still
+passes with it: `make linux-boot` (L1, L2) and `make linux-smp` (X10) on the
+model and the RTL, and W2's browser test. No expected output is rewritten to
+make it pass, beyond a line that only names those ptys. Measure before and
+after: the instructions to the first prompt and the time to the prompt in
+the browser; bring the figures that the new image changes up to date, and
+say which image a figure is from where it was not run again (four
+out-of-order cores, 56 minutes by hand). If anything breaks, leave the
+configuration as it is and write one line on what broke.
+
+**The injected bugs, shared without overlap:** the second builder, once N2
+is done or set aside, spends the rest of its runs on the out-of-order core's
+untried lists ("Less time lost", 4), from the first list in `docs/OOO.md` on;
+the main builder, when it comes to 5, takes them from the last list back.
+Each names the list it is starting in its log and pushes that first.
+Survivors go to the main builder through `REQUESTS.md`.
 
 N2 stays the second builder's, from 2026-12-18T09:00Z. Whatever of W2 and W3
 is not merged by then stays with the main builder; the second builder does
@@ -680,7 +703,60 @@ threads were slower.
   2026-12-20T00:00Z. At that time the parts that are done are ticked as
   W3, named one by one, and the others go to "Set aside" with the reason.
 
-### N2, added by the owner (2026-12-15): second builder, last, on a condition
+### G2a and G2b, added by the owner (2026-12-16): Fable track, after W3
+
+For both, G1 as it is stays whole. Commands 0 to 4, the 160 x 120 default and
+`GPU_CORES=1` behave as before, bit for bit. What is new in hardware is
+behind parameters that are off by default, because `gpu/rtl/gpu.v` is also
+built into the second chip: `make chip2` must give the same cells as before
+(97,537), and `asic/`, the January kit and the board designs are not
+touched. `make gpu-test`, `gpu-soc-test`, `gfx-test` (with `lamps -g`),
+`web-test` and `january-test` stay green with their expected pictures
+unchanged.
+
+- [ ] **G2a - GPU v2: triangle setup in hardware, perspective-correct
+  textures, a texture cache.** Three steps, each gated and merged by itself:
+  1. **Triangle setup.** A new command (for example `TRI_VERTS`) takes the
+     three corners in place of `TRI`'s 26 words with their planes worked out
+     by the processor, which is 80% of a frame in `make gpu-bench` today
+     (`docs/GPU.md`).
+  2. **Perspective-correct textures:** 1/w interpolated and a divide for
+     each pixel, so that a textured surface at an angle no longer bends
+     along the triangles' diagonals.
+  3. **A small texture cache,** with the stalls on the memory bus counted
+     with and without it. It must not give stale texels when a program
+     writes a texture between two lists: a test for that.
+
+  The C model (`gpu/model/`) defines each, and the SoC, the machine's
+  reference model and the driver follow it bit for bit. Directed scenes and
+  random command lists with the new commands, with and without wait states,
+  on Verilator and Icarus; injected bugs for each step in
+  `tests/gpu_mutants.txt`, judged.
+  *Done when:* those pass and are in the gates; `docs/GPU.md` and the README
+  give, for one scene drawn by G1's way and by G2a's, the frames a second at
+  27 MHz and where the cycles go; a picture of the two side by side made
+  from simulation output is in `docs/`; the size from `make gpu-synth-stat`
+  with the new parts on and off.
+  *Dates:* begun only when W2 and W3 are merged and closed, and not after
+  2026-12-18T00:00Z; otherwise to "Set aside". A step not merged by
+  2026-12-19T00:00Z is split off by rule 4.
+- [ ] **G2b - Several GPU cores on tiles** (`GPU_CORES` = 1, 2, 4). That many
+  rasterisers side by side, each with a texture cache of its own, given
+  tiles by a dispatcher; the framebuffer and the depth buffer reached
+  without conflicts, by tiles or banks.
+  *The rule:* 1, 2 and 4 cores give exactly the C model's framebuffer and
+  depth buffer, pixel for pixel, on every scene and every random command
+  list, with the commands' order kept where they overlap. Injected bugs for
+  the dispatcher and the arbitration, judged.
+  *Done when:* that holds and is in the gates, and the README and
+  `docs/GPU.md` have a measured table of the RTL's cycles and frames a second
+  at 27 MHz for 1, 2 and 4 cores, as they are, with what limits it.
+  *Dates:* begun only once G2a is merged and ticked, and only before
+  2026-12-18T12:00Z; merged by 2026-12-19T00:00Z. If not, G2a stays ticked
+  and G2b goes to "Set aside" with what was seen, its branch listed as a
+  closed experiment (rule 5).
+
+### N2, added by the owner (2026-12-15): second builder, first on 2026-12-18
 
 - [ ] **N2 - A die shot of the neural engine.** Lay out the 8 x 8 engine of
   N1 (`npu/npu.v`, read only, `N=8`) as a block of its own on GF180, with
