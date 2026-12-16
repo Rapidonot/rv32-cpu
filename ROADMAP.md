@@ -596,6 +596,27 @@ no "not run yet". Fewer things, each whole:
 The one box that stays open is the run on the real board: it arrives in
 January and is the owner's to do.
 
+**W2 and W3 go to the main builder (owner, 2026-12-16), over the two tracks
+and over "second builder" wherever this section says it of them.** The main
+builder's track is done and the second builder is paused until
+2026-12-18T09:00Z, so nobody else is on them. In this order:
+
+1. The gate on arrival, with `claude/wip-runner-par` merged, as the
+   fifty-sixth run's "Next" 1 says.
+2. **W2:** merge `claude/wip-opus` (the second builder's branch; its state and
+   what is left are in `docs/OPUS-LOG.md`, nineteenth run, "Next", and in
+   W2's entry on that branch) into a branch of your own,
+   `claude/wip-playground`, finish W2, gate, merge, tick. Do not commit to
+   `claude/wip-opus` itself.
+3. **W3**, its parts in their order, each gated and merged before the next.
+4. The long gate whole, on the tree with W2 and W3 in it, and the
+   out-of-order core's injected bugs in lists. The long gate's "once a day"
+   still holds: if W3 takes longer than a day, run it between two parts.
+
+N2 stays the second builder's, from 2026-12-18T09:00Z. Whatever of W2 and W3
+is not merged by then stays with the main builder; the second builder does
+not touch it.
+
 **On the owner's laptop (2026-12-15): done, passed.** X10's two RTL
 sessions were run there too, from `ac144f5` (Ubuntu 24.04 on arm64,
 Verilator 5.020, the repository's own `linux_boot.py` with its checks, but
