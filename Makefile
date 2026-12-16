@@ -438,6 +438,10 @@ lint: $(OOO_CSR) $(PE_GEN)/rv32_ecore.v
 	@# GPU v2 (ROADMAP G2a): a second file, which must stay gpu.v with things added.
 	verilator --lint-only -Wall --top-module gpu gpu/rtl/gpu2.v
 	verilator --lint-only -Wall -DGPU2_NO_TEX_CACHE --top-module gpu gpu/rtl/gpu2.v
+	@# Several rasterisers (ROADMAP G2b): gpu_mc.v has the module gpu, gpu2.v with GPU_MC is one core.
+	verilator --lint-only -Wall -DGPU_MC -DGPU_CORES=1 --top-module gpu gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v
+	verilator --lint-only -Wall -DGPU_MC -DGPU_CORES=2 --top-module gpu gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v
+	verilator --lint-only -Wall -DGPU_MC -DGPU_CORES=4 --top-module gpu gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v
 	python3 scripts/gpu2_same.py
 	verilator --lint-only -Wall -DSOC_GPU -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 --top-module rv32_soc $(RTL) $(SOC) $(GPU_RTL)
 	verilator --lint-only -Wall -DSOC_GPU -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(RTL) $(SOC) $(GPU_RTL)
@@ -624,6 +628,10 @@ gpu-test: gpu-verts-test gpu-persp-test
 	python3 scripts/gpu_test.py --v2 --random 12
 	python3 scripts/gpu_test.py --v2 --sim iverilog --random 2
 	python3 scripts/gpu_test.py --v2 --no-texcache --random 4
+	python3 scripts/gpu_test.py --v2 --cores 1 --random 6
+	python3 scripts/gpu_test.py --v2 --cores 2 --random 12
+	python3 scripts/gpu_test.py --v2 --cores 4 --random 12
+	python3 scripts/gpu_test.py --v2 --cores 2 --sim iverilog --random 1
 	python3 scripts/gpu_test.py --v2 --mutants --check
 
 # GPU v2 (ROADMAP G2a, step 1): the model's triangle setup (the command
@@ -712,6 +720,10 @@ gpu-soc-test: ref sim-soc
 	python3 scripts/gpu_bench.py --persp --docs --check
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2n VEXTRA="$(OS_VEXTRA) -DGPU2_NO_TEX_CACHE" GPU_RTL=gpu/rtl/gpu2.v sim-soc
 	python3 scripts/gpu_bench.py --texcache
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2c1 VEXTRA="$(OS_VEXTRA) -DGPU_MC -DGPU_CORES=1" GPU_RTL="gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v" sim-soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2c2 VEXTRA="$(OS_VEXTRA) -DGPU_MC -DGPU_CORES=2" GPU_RTL="gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v" sim-soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2c4 VEXTRA="$(OS_VEXTRA) -DGPU_MC -DGPU_CORES=4" GPU_RTL="gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v" sim-soc
+	python3 scripts/gpu_bench.py --cores
 
 # Not a check: yosys synth_gowin cell counts for the GPU alone, without
 # place and route (so no clock frequency, and the counts are before packing).
@@ -738,6 +750,10 @@ gpu-bench: ref
 	python3 scripts/gpu_bench.py --persp --docs --check
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2n VEXTRA="$(OS_VEXTRA) -DGPU2_NO_TEX_CACHE" GPU_RTL=gpu/rtl/gpu2.v sim-soc
 	python3 scripts/gpu_bench.py --texcache
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2c1 VEXTRA="$(OS_VEXTRA) -DGPU_MC -DGPU_CORES=1" GPU_RTL="gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v" sim-soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2c2 VEXTRA="$(OS_VEXTRA) -DGPU_MC -DGPU_CORES=2" GPU_RTL="gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v" sim-soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2c4 VEXTRA="$(OS_VEXTRA) -DGPU_MC -DGPU_CORES=4" GPU_RTL="gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v" sim-soc
+	python3 scripts/gpu_bench.py --cores
 
 # The demo's cube (sw/demo) by the GPU, by the processor from the same
 # command list, and by the demo's own code (scripts/gpu_demo.py,

@@ -47,6 +47,14 @@ both (so the screen equal to the program's own run of the GPU's model in
 every frame, cache or none), the same number of texels both ways, fewer
 requests with the cache, and no frame slower with it. Prints the table.
 
+--cores (G2b): sw/gpubench2 and sw/gpubench3 on the SoC with
+gpu/rtl/gpu_mc.v and 1, 2 and 4 rasterisers (build/os2c1, os2c2, os2c4)
+and, beside them, with gpu2.v alone (build/os2). Required: each program's
+output as expected on every one (so the screen equal to the program's own
+run of the GPU's model in every frame, however many cores), and a frame
+taking fewer cycles with 2 cores than with 1 and with 4 than with 2.
+Prints the table.
+
 --docs writes docs/gpu-bench.png (the third frame, from the reference
 model); with --check it must be current. --sim-dir: another build of the
 RTL (for mutants).
@@ -141,6 +149,37 @@ def texcache():
               f"the GPU {g1:.0f} cycles a frame; {CLOCK_HZ / f1:.1f} frames a second")
 
 
+def cores():
+    problems, rows = [], []
+    for prog in ("gpubench2", "gpubench3"):
+        hexf, _ = run_soc.build(isa.find_prefix(), prog, ram_bytes=RAM)
+        got = []
+        for name, d in (("gpu2.v alone", "os2"), ("1 core", "os2c1"), ("2 cores", "os2c2"), ("4 cores", "os2c4")):
+            result, out = run([str(isa.BUILD / d / "sim_soc/Vtb_soc"), f"+hex={hexf}", f"+max_cycles={MAX_CYCLES}"])
+            problems += check_output(f"sw/{prog}, {name}", result, out, prog)
+            times = [tuple(map(int, m)) for m in re.findall(r"frame \d+ cycles: setup (\d+), gpu (\d+),", out)]
+            if len(times) != FRAMES:
+                problems.append(f"sw/{prog}, {name}: not four frames")
+                times = [(0, 0)] * FRAMES
+            got.append((name, sum(t[0] for t in times) / FRAMES, sum(t[1] for t in times) / FRAMES))
+        for a, b in ((1, 2), (2, 3)):
+            if not got[b][2] < got[a][2]:
+                problems.append(f"sw/{prog}: {got[b][0]} are not faster than {got[a][0]}")
+        rows.append((prog, got))
+    if problems:
+        print("GPU, several cores on the SoC: FAILED")
+        for p in problems:
+            print("  " + p)
+        sys.exit(1)
+    print("GPU v2 with several rasterisers on the SoC (gpu/rtl/gpu_mc.v; RTL in Verilator; mean of four frames; each "
+          "program's output as expected on every one):")
+    for prog, got in rows:
+        print(f"  sw/{prog}: the processor builds the list in {got[0][1]:.0f} cycles")
+        for name, setup, gpu in got:
+            print(f"    {name:13}the GPU {gpu:7.0f} cycles a frame; {CLOCK_HZ / (setup + gpu):6.1f} frames a second at 27 MHz"
+                  + ("" if name != "4 cores" else f"; {got[1][2] / gpu:.2f} times one core's speed in the GPU"))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--docs", action="store_true")
@@ -149,7 +188,10 @@ def main():
     ap.add_argument("--persp", action="store_true")
     ap.add_argument("--sim-dir")
     ap.add_argument("--texcache", action="store_true")
+    ap.add_argument("--cores", action="store_true")
     args = ap.parse_args()
+    if args.cores:
+        return cores()
     if args.texcache:
         return texcache()
     global OUT
