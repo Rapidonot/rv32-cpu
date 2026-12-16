@@ -1250,12 +1250,20 @@ ooo-mp: sim-mp $(BUILD)/mp/sim2_iverilog/tb.vvp sim-soc sim-mp-soc ref
 # kernel puts the processes' pages (1.63 and 1.35 with a kernel a page
 # smaller; the bug then 1.32 and 1.24): if a change to the kernel trips a
 # bound, measure both again before moving it.
+# Fifty-sixth run (2026-12-16): the kernel a system call larger (cpu(),
+# X11's last step) moved them the other way, and the bug passed the
+# bounds as they were (1.45 and 1.3): the cores as they are 1.88 on two
+# and 2.27 on four (75, 40 and 33 ticks), with the bug 1.60 and 1.47 (75,
+# 47 and 51). The bounds are now halfway between, 1.74 and 1.85. So the
+# other direction too: after a change to the kernel, run the bug
+# (scripts/run_mutants.py --ooo --first --match '^xmp_cache_place_emptied')
+# and see that it still fails.
 # (Called with OOO=1, by the above and by scripts/run_mutants.py for the
 # xmp_ bugs.)
 OOO_PAR_HARTS ?= 1,2,4
 OOO_PAR_MIN_C ?= 3.5
-OOO_PAR_MIN_M ?= 1.3
-OOO_PAR_MIN_M2 ?= 1.45
+OOO_PAR_MIN_M ?= 1.85
+OOO_PAR_MIN_M2 ?= 1.74
 ooo-mp-par:
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc sim-mp-soc
 	python3 scripts/os_par.py --harts $(OOO_PAR_HARTS) --min-compute $(OOO_PAR_MIN_C) --min-memory $(OOO_PAR_MIN_M) --min-memory-2 $(OOO_PAR_MIN_M2)
