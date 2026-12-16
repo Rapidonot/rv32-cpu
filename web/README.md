@@ -235,6 +235,34 @@ that `npu` session on the model:
 | `digits`: a character's bits in the other order | the picture's rows differ; session the same |
 | `digits`: the picture given to the engine as the second of eight | no line "reads: 4 ..."; session: "got 'the engine reads: 7 (second guess: 1)'" |
 
+## The link to Linux and back (ROADMAP W3, part 4)
+
+`make web` writes both pages side by side, and each now has a link to the
+other: "Boot Linux on this machine" on the operating system's page
+(`linux.html`), "Back to this project's own operating system" on Linux's
+(`index.html`). They are plain links between two files, so the pair works
+from disk or from any static host as long as both files are there. The
+operating system's page gets its link only when the Linux page is built
+with it (`scripts/web_build.py --linux`, which is what `make web` runs);
+the page that `make web-test` builds alone has none.
+
+**Tested in `make web-linux-test`** (`make check-long`): headless Chromium
+loads the operating system's page, clicks the link, must arrive at
+`linux.html`, and the Linux session of that test runs on the page arrived
+at (console from `/init` equal to the command line's, as before). Then
+`linux.html` is loaded by itself, its link back clicked: the browser must
+arrive at `index.html`, which must boot to the shell's prompt and shut
+down at `exit`. By hand, 2026-12-16: passed; Linux's first prompt 10.0 s
+after arriving by the link (a machine with other work on it).
+
+Deliberate faults, each tried and put back (2026-12-16):
+
+| fault | the test said |
+|---|---|
+| the link's address wrong (`linux.htm`) | "the link #b-linux did not lead to linux.html" |
+| the link back leads to Linux's own page | "the link back from Linux's page: the link #b-os did not lead to index.html (at linux.html)" |
+| the operating system's page built without the link | "the link #b-linux did not lead to linux.html (at index.html)" |
+
 ## Linux in the page (`make web-linux-test`, in `make check-long`)
 
 `scripts/web_linux_test.py` loads `build/web/linux.html` in headless
