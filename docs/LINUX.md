@@ -291,7 +291,7 @@ No other browser has run it.
 also writes `build/web/linux4.html`: the model with `+harts=4` booting
 the four-hart system of "Several harts" above, reached by a link from
 the two other pages. 138,800,000 instructions (the four harts' steps
-together) to the shell's first prompt, **37.7 s** in the same headless
+together) to the shell's first prompt, **37.0 s** in the same headless
 Chromium on the idle cloud machine; a bar shows the boot's progress.
 `make web-linux-test` runs it second: `nproc` must answer 4 and the
 console from `/init` on must equal the command line's model's with

@@ -282,9 +282,10 @@ links back to both.
 of all four harts together, counted by the page in slices of 200,000;
 the same on every load, since nothing is typed before the prompt) before
 the shell's first prompt. In headless Chromium 158 on the cloud machine
-with nothing else running that took **37.7 s** (2026-12-16; `python3
-scripts/web_linux_test.py --harts 4` prints both figures); beside the
-quick gate at the lowest priority, 70 and 88 s. The roadmap's limit for
+with nothing else running that took **37.0 s** (2026-12-16; `python3
+scripts/web_linux_test.py --harts 4` prints both figures; 35.8 and 33.8 s
+with the page loaded by itself, twice); beside the quick gate at the
+lowest priority, 70 and 88 s. The roadmap's limit for
 having the page at all is three minutes, and the test fails over it. One
 core boots in 7.6 to 8.1 s: four take five times as long, not four,
 because the model changes hart at every step.
@@ -307,12 +308,24 @@ linux-smp`) as the RTL's figure with that label.
 time a waiting hart waits (WFI is a no-op there), so the four idle loops
 go on executing. `web/ref_web.c` takes the system to be idle when a slice
 had no step in user mode, nothing is typed and nothing was printed for
-two seconds, and then rests 100 ms after each slice: 1.2 to 1.4 million
+two seconds, once the page has seen the shell's first prompt
+(`web_rest`), and then rests 100 ms after each slice: 1.2 to 1.4 million
 steps a second after the prompt against 3.7 to 4.0 while booting, and a
 typed `nproc` was answered in 1.7 s (by hand, 2026-12-16). That changes
 how fast the machine's time passes and nothing that it computes. A typed
 byte's time is four times as many steps as with one hart, for the same
 reason that the model's clock counts one for every four steps.
+
+**A fault of this rest, found by measuring again and not by the test.**
+As first merged (`19816e2`) the rest did not wait for the prompt, and the
+boot, which is all in the kernel and has silent stretches, rested too:
+64 to 69 s to the prompt in five runs where it had been 37.7 s before
+the rest was written, while the page's words said 38 s. I took the
+longer times for the other work on the machine until a run with nothing
+beside it gave 64.4 s. The test passed throughout: it holds the wait
+only to the roadmap's 180 s, because a tighter limit would fail beside
+the gate's other pieces. Put right the same day (the rest only after
+the prompt; 37.0 s again).
 
 **Tested in `make web-linux-test`** (`make check-long`), its second
 command: headless Chromium loads the operating system's page, clicks
@@ -371,7 +384,8 @@ the browser", has both and the figures.
 - Linux on four cores in the page: the four harts take turns strictly, one
   step each, which is one interleaving of many; what the RTL's four cores
   do at once is `make linux-smp`'s business. The idle rest was tried by
-  hand, not by the test.
+  hand, not by the test, and the wait in the page's words (37 s) is held
+  by the test only to under 180 s.
 - The disk lives in the page's memory; it is the same disk on every load.
 - Only Chromium has run it. It uses `DecompressionStream`, which current
   Firefox and Safari also have.
