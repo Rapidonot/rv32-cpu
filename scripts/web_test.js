@@ -4,7 +4,19 @@
 //
 // Usage: node scripts/web_test.js PAGE STEPS.json OUT.json
 //
-// STEPS.json is a list of strings, each typed as it is (scripts/web_test.py
+// STEPS.json is a list. A step {"click": "#id"} clicks that button of the
+// page at once (not waiting for a prompt: the page's buttons wait themselves),
+// then waits until the page has typed all the button's commands (rv.busy());
+// with "wait": false it does not wait (a click while a program has the
+// terminal: the button's commands must not be typed until the shell is back),
+// and a later step {"wait": true} is that wait by itself.
+// A step {"draw": [[x, y], ...]} draws one stroke with the mouse in the
+// page's drawing box (#pad), the points counted from its corner.
+// A step {"disabled": "#id"} requires that button to be disabled now.
+// A step {"follow": "#id", "to": "file.html"} clicks that link and requires
+// the browser to arrive at that file beside the page; the later steps are
+// typed at the page arrived at.
+// The other steps are strings, each typed as it is (scripts/web_test.py
 // has turned the session's notation into bytes). Each is typed the way
 // tb/tb_soc.v types under +uart_idle: once the console has shown a prompt
 // ('$') or a form feed since the last thing typed, and then nothing for
@@ -31,7 +43,7 @@ async function main() {
   page.on("pageerror", (e) => errors.push(String(e)));
   const start = Date.now();
   await page.goto("file://" + path.resolve(pagePath));
-  const banner = await page.textContent("#what");
+  let banner = await page.textContent("#what");
   const shown = () => page.evaluate(() => (window.rv ? window.rv.shown() : ""));
   const result = () => page.evaluate(() => (window.rv ? window.rv.result() : null));
 
@@ -42,7 +54,13 @@ async function main() {
                   shown: await shown().catch(() => null), result: await result().catch(() => null),
                   pictures: await page.evaluate(() => window.rv.pictures()).catch(() => []),
                   screen: await page.evaluate(() => window.rv.screen()).catch(() => []),
-                  status: await page.textContent("#status").catch(() => null) };
+                  status: await page.textContent("#status").catch(() => null),
+                  boot: await page.evaluate(() => window.rv.boot()).catch(() => null),
+                  bar: await page.evaluate(() => Object.assign({ hidden: document.getElementById("boot").hidden },
+                                                               window.rv.bar())).catch(() => null),
+                  footer: await page.textContent("footer").catch(() => null),
+                  keys: await page.isVisible("#keys").catch(() => null),
+                  buttons: await page.$$eval("#buttons button", (bs) => bs.map((b) => b.id)).catch(() => []) };
     if (process.env.WEB_SCREENSHOT) await page.screenshot({ path: process.env.WEB_SCREENSHOT, fullPage: true });
     await browser.close();
     fs.writeFileSync(outPath, JSON.stringify(out));     // not stdout: process.exit can cut a pipe short
@@ -51,6 +69,64 @@ async function main() {
 
   let seen = 0;     // marks when the last step was typed
   for (let i = 0; i <= steps.length; i++) {
+    if (i < steps.length && typeof steps[i] === "object" && steps[i].follow) {
+      // A link of the page to another page of make web (ROADMAP W3, part
+      // 4): click it; the browser must arrive at the file named, and the
+      // rest of the steps are for the system on that page.
+      try {
+        await page.click(steps[i].follow, { timeout: 10000 });
+        await page.waitForURL((u) => u.pathname.endsWith("/" + steps[i].to), { timeout: 20000 });
+        await page.waitForFunction(() => window.rv, null, { timeout: 20000 });
+      } catch (e) {
+        return report(false, `the link ${steps[i].follow} did not lead to ${steps[i].to} (at ${page.url().split("/").pop()})`);
+      }
+      banner = await page.textContent("#what");
+      seen = 0;
+      times.push(Date.now() - start);
+      continue;
+    }
+    if (i < steps.length && typeof steps[i] === "object" && steps[i].disabled) {
+      if (!(await page.isDisabled(steps[i].disabled).catch(() => false)))
+        return report(false, `the button ${steps[i].disabled} can be clicked at step ${i}, where it must not`);
+      times.push(Date.now() - start);
+      continue;
+    }
+    if (i < steps.length && typeof steps[i] === "object" && steps[i].draw) {
+      // One stroke with the mouse in the drawing box: down at the first
+      // point, one move to each of the others, up.
+      const pad = page.locator("#pad");
+      await pad.scrollIntoViewIfNeeded();
+      const box = await pad.boundingBox();
+      if (!box) return report(false, `no drawing box at step ${i}`);
+      const pts = steps[i].draw;
+      await page.mouse.move(box.x + pts[0][0], box.y + pts[0][1]);
+      await page.mouse.down();
+      for (const [x, y] of pts.slice(1)) await page.mouse.move(box.x + x, box.y + y, { steps: 1 });
+      await page.mouse.up();
+      times.push(Date.now() - start);
+      continue;
+    }
+    if (i < steps.length && typeof steps[i] === "object") {
+      const sel = steps[i].click;
+      if (sel) {
+        try {
+          await page.click(sel, { timeout: 10000 });
+        } catch (e) {
+          return report(false, `no button ${sel} to click at step ${i}`);
+        }
+        if (steps[i].wait === false) { times.push(Date.now() - start); continue; }
+      }
+      for (;;) {
+        if (errors.length) return report(false, "page error");
+        if (Date.now() - start > TIMEOUT_MS) return report(false, `timed out in the button of step ${i}`);
+        if (await result()) return report(false, `the run ended in the button of step ${i}`);
+        if (!(await page.evaluate(() => window.rv.busy()))) break;
+        await new Promise((r) => setTimeout(r, POLL_MS));
+      }
+      seen = await page.evaluate(() => window.rv.typedMarks());
+      times.push(Date.now() - start);
+      continue;
+    }
     // Wait for a new prompt and then silence (or the end of the run).
     let last = null, quietSince = Date.now();
     for (;;) {

@@ -155,10 +155,108 @@ static int tri(gpu_model *g, const uint32_t *w)
     return 0;
 }
 
+/* Division rounding down. */
+static int64_t floordiv(int64_t a, int64_t b)
+{
+    int64_t q = a / b;
+    if ((a % b != 0) && ((a < 0) != (b < 0)))
+        q--;
+    return q;
+}
+
+/* TRI_VERTS (GPU v2): the triangle's set-up, which G1 left to the program
+ * (gpu_tri in gpu/driver/gpu_cmd.h; docs/GPU.md, "What the driver
+ * computes"), done by the GPU. The command's 15 words:
+ *
+ *   0       as TRI's word 0 (the flags, the flat colour, the key colour)
+ *   1 + 4i  corner i: x in bits 15:0 and y in bits 31:16, each a signed
+ *           number of sixteenths of a pixel
+ *   2 + 4i  its depth in bits 15:0, its shade in bits 23:16 (sixteenths
+ *           of a colour number)
+ *   3 + 4i  its u; 4 + 4i its v (texel column and row, 16.16)
+ *   13, 14  as TRI's words 24 and 25 (the texture's address and size)
+ *
+ * The arithmetic is in 64 bits. It draws exactly what TRI draws with the 26 words below, and nothing if
+ * the corners have no area or no pixel's centre can be inside: t is those
+ * words, and the result is zero when there is nothing to draw. */
+static int tri_setup(const uint32_t *w, uint32_t *t)
+{
+    int32_t  x[3], y[3];
+    int64_t  q[4][3];
+    int      o[3] = {0, 1, 2};
+    for (int i = 0; i < 3; i++) {
+        x[i] = (int16_t)(w[1 + 4 * i] & 0xffff);
+        y[i] = (int16_t)(w[1 + 4 * i] >> 16);
+        q[0][i] = (int64_t)(w[2 + 4 * i] & 0xffff) << 16;
+        q[1][i] = (int64_t)((w[2 + 4 * i] >> 16) & 0xff) << 16;
+        q[2][i] = (int32_t)w[3 + 4 * i];
+        q[3][i] = (int32_t)w[4 + 4 * i];
+    }
+    int64_t area = (int64_t)(x[1] - x[0]) * (y[2] - y[0]) - (int64_t)(y[1] - y[0]) * (x[2] - x[0]);
+    if (area == 0)
+        return 0;
+    if (area < 0) {         /* the corners in the order that makes the area positive */
+        o[1] = 2;
+        o[2] = 1;
+        area = -area;
+    }
+    int32_t minx = x[0], maxx = x[0], miny = y[0], maxy = y[0];
+    for (int i = 1; i < 3; i++) {
+        if (x[i] < minx) minx = x[i];
+        if (x[i] > maxx) maxx = x[i];
+        if (y[i] < miny) miny = y[i];
+        if (y[i] > maxy) maxy = y[i];
+    }
+    /* The pixels whose centres (16 X + 8, 16 Y + 8) can be inside; the
+     * divisions round down. */
+    int32_t x0 = (int32_t)floordiv(minx + 7, 16), y0 = (int32_t)floordiv(miny + 7, 16);
+    int32_t x1 = (int32_t)floordiv(maxx - 8, 16), y1 = (int32_t)floordiv(maxy - 8, 16);
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > GPU_W - 1) x1 = GPU_W - 1;
+    if (y1 > GPU_H - 1) y1 = GPU_H - 1;
+    if (x0 > x1 || y0 > y1)
+        return 0;
+    int64_t cx = 16 * x0 + 8, cy = 16 * y0 + 8;
+    t[0] = (w[0] & ~0xffu) | GPU_TRI;
+    t[1] = (uint32_t)x0 | (uint32_t)y0 << 16;
+    t[2] = (uint32_t)x1 | (uint32_t)y1 << 16;
+    for (int i = 0; i < 3; i++) {
+        int a = o[i], b = o[(i + 1) % 3];
+        int64_t ea = -(int64_t)(y[b] - y[a]), eb = x[b] - x[a];
+        int64_t e = eb * (cy - y[a]) + ea * (cx - x[a]);
+        /* A centre exactly on the edge is inside only for a left edge or
+         * a horizontal top one. */
+        if (!(ea > 0 || (ea == 0 && eb > 0)))
+            e--;
+        t[3 + 3 * i] = (uint32_t)e;
+        t[4 + 3 * i] = (uint32_t)(16 * ea);
+        t[5 + 3 * i] = (uint32_t)(16 * eb);
+    }
+    int a = o[0], b = o[1], c = o[2];
+    for (int k = 0; k < 4; k++) {
+        int64_t nx = (q[k][b] - q[k][a]) * (y[c] - y[a]) - (q[k][c] - q[k][a]) * (y[b] - y[a]);
+        int64_t ny = (q[k][c] - q[k][a]) * (x[b] - x[a]) - (q[k][b] - q[k][a]) * (x[c] - x[a]);
+        /* 64 bits, wrapping: with corners or texels far outside what the
+         * driver allows (gpu_cmd.h) this sum can pass 64 bits, and the RTL
+         * keeps the low 64 as this does. Nothing else here can. */
+        int64_t num = (int64_t)((uint64_t)nx * (uint64_t)(cx - x[a]) + (uint64_t)ny * (uint64_t)(cy - y[a]));
+        int64_t start = q[k][a] + floordiv(num, area);
+        if (k < 2)
+            start += 0x8000;    /* half a unit: docs/GPU.md */
+        t[12 + 3 * k] = (uint32_t)start;
+        t[13 + 3 * k] = (uint32_t)floordiv(16 * nx, area);
+        t[14 + 3 * k] = (uint32_t)floordiv(16 * ny, area);
+    }
+    t[24] = w[13];
+    t[25] = w[14];
+    return 1;
+}
+
 void gpu_model_run(gpu_model *g)
 {
-    static const int words[5] = {1, 4, 4, 4, 26};
-    uint32_t w[26];
+    static const int words[6] = {1, 4, 4, 4, 26, 15};
+    uint32_t w[26], t[26];
 
     g->pc = g->list & ~3u;
     g->count = 0;
@@ -166,7 +264,7 @@ void gpu_model_run(gpu_model *g)
     for (;;) {
         int err = fetch(g, &w[0]);
         uint32_t op = w[0] & 0xff;
-        if (!err && op > GPU_TRI)
+        if (!err && op > (g->v2 ? GPU_TRI_VERTS : GPU_TRI))
             err = 1;
         for (int i = 1; !err && i < words[op]; i++)
             err = fetch(g, &w[i]);
@@ -177,6 +275,13 @@ void gpu_model_run(gpu_model *g)
             case GPU_COPY: copy(g, w); break;
             case GPU_BLIT: err = blit(g, w); break;
             case GPU_TRI:  err = tri(g, w); break;
+            case GPU_TRI_VERTS: {
+                int draws = tri_setup(w, t);
+                if (g->on_setup)
+                    g->on_setup(g->ctx, draws ? t : 0);
+                err = draws ? tri(g, t) : 0;
+                break;
+            }
             }
         if (err) {
             g->ctrl = GPU_ERROR;

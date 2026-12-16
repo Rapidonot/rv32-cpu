@@ -132,6 +132,10 @@ OOO_RTL  := $(wildcard $(OOO_DIR)/*.v) $(OOO_CSR) $(filter-out $(RTL_DIR)/rv32_c
 ifeq ($(OOO),1)
 RTL      := $(OOO_RTL)
 endif
+# The pipeline under another module name, for a SoC with both cores
+# (scripts/pe_gen.py; the rules are with sim-pe-soc, below).
+PE_GEN   := $(BUILD)/pe_gen
+PE_RTL   := $(PE_GEN)/rv32_ecore.v $(PE_GEN)/rv32_ecsr.v
 SOC_DIR  ?= soc
 SOC      := $(wildcard $(SOC_DIR)/*.v)
 # The GPU (docs/GPU.md) is in the simulated SoC only: tb/tb_soc.v's builds
@@ -166,7 +170,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test linux linux-boot linux-smp linux-smp-ooo ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-par ooo-mp-table ooo-l2s q-ooo-l2s ooo-mp-table-l2s ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean chip-padring-check
+.PHONY: gpu-verts-test npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants as-test as-os-test as-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test web-linux-test linux linux-boot linux-smp linux-smp-ooo ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-par ooo-mp-table ooo-l2s q-ooo-l2s ooo-mp-table-l2s ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu2-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp q-pe pe-soc pe pe-synth-stat sim-pe-soc sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean chip-padring-check
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -176,7 +180,7 @@ $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 # about two hours as five pieces side by side (scripts/gate.sh --long). It
 # runs on claude/dev at least once a day and before a milestone's box is
 # ticked.
-CHECK_LONG := lint mutants-apply mp ooo isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test os-check web-test linux-boot linux-smp board-demo chip chip-layout-selftest chip-padring-check cc-test cc-rtl npu-test npu-soc-test
+CHECK_LONG := lint mutants-apply mp ooo isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test pe os-check web-test linux-boot web-linux-test linux-smp board-demo chip chip-layout-selftest chip-padring-check cc-test cc-rtl npu-test npu-soc-test
 check-long: $(CHECK_LONG)
 	@echo "CHECK-LONG PASSED"
 
@@ -189,7 +193,7 @@ check-long: $(CHECK_LONG)
 # the quick gate where it runs a share (check-long: SEEDS, PSEEDS).
 QSEEDS  ?= 0:40
 QPSEEDS ?= 0:30
-CHECK_QUICK := lint mutants-apply isa-ref mp-ref q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-builds q-ooo-soc q-ooo-mp npu-test q-npu-soc
+CHECK_QUICK := lint mutants-apply isa-ref mp-ref q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-builds q-ooo-soc q-ooo-mp npu-test q-npu-soc q-pe
 check: $(CHECK_QUICK)
 	@echo "CHECK PASSED"
 
@@ -274,6 +278,9 @@ q-cc: ref $(BUILD)/cc/rcc
 	python3 scripts/cc_mutants.py --check
 	python3 scripts/cc_test.py
 	python3 scripts/cc_self_test.py
+	python3 scripts/as_mutants.py --check
+	python3 scripts/as_test.py
+	python3 scripts/as_test.py --os --short
 
 # Several pipelines: 1 and 2 cores on the testbench (a share of the
 # random programs; a few on Icarus Verilog), the bare program on the SoC
@@ -363,7 +370,7 @@ q-ooo-mp-run: ref sim-soc
 	BUILD=$(BUILD)/mp_lat3 python3 scripts/run_mp.py --sim verilator --harts 2 --random-only --random 0:20 --ooo
 	$(MAKE) --no-print-directory q-ooo-l2s
 
-lint: $(OOO_CSR)
+lint: $(OOO_CSR) $(PE_GEN)/rv32_ecore.v
 	verilator --lint-only -Wall --top-module rv32_core $(RTL)
 	verilator --lint-only -Wall -GRVC=0 --top-module rv32_core $(RTL)
 	verilator --lint-only -Wall -GBPRED=0 --top-module rv32_core $(RTL)
@@ -394,6 +401,11 @@ lint: $(OOO_CSR)
 	verilator --lint-only -Wall -DSOC_MP=2 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_OOO_RTL) $(SOC)
 	verilator --lint-only -Wall -DSOC_MP=2 -DOOO_MEM_LAT=9 -DOOO_L2S=4 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_OOO_RTL) $(SOC)
 	verilator --lint-only -Wall -DSOC_MP=4 -DOOO_MEM_LAT=29 -DOOO_L2S=13 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_OOO_RTL) $(SOC)
+	@# Out-of-order cores and pipelines in one SoC (docs/MP.md, "Fast cores
+	@# and small cores").
+	verilator --lint-only -Wall -DSOC_MP=2 -DMP_BIG=1 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_OOO_RTL) $(PE_RTL) $(SOC)
+	verilator --lint-only -Wall -DSOC_MP=4 -DMP_BIG=2 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_OOO_RTL) $(PE_RTL) $(SOC)
+	verilator --lint-only -Wall -DSOC_MP=4 -DMP_BIG=4 -GPMP_ENTRIES=4 -GMUL_FAST=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(MPSOC_OOO_RTL) $(PE_RTL) $(SOC)
 	@# The SoC, with the core in its default configuration. (The core is
 	@# not lint-clean yet with PMP_ENTRIES=0 or MUL_FAST=0: unused signals.)
 	verilator --lint-only -Wall -GPMP_ENTRIES=4 -GMUL_FAST=1 --top-module rv32_soc $(RTL) $(SOC)
@@ -423,6 +435,9 @@ lint: $(OOO_CSR)
 	@# The GPU (roadmap G1) alone, and the SoC with it; and that nothing of
 	@# it is left in the SoC's sources when SOC_GPU is not defined.
 	verilator --lint-only -Wall --top-module gpu $(GPU_RTL)
+	@# GPU v2 (ROADMAP G2a): a second file, which must stay gpu.v with things added.
+	verilator --lint-only -Wall --top-module gpu gpu/rtl/gpu2.v
+	python3 scripts/gpu2_same.py
 	verilator --lint-only -Wall -DSOC_GPU -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 --top-module rv32_soc $(RTL) $(SOC) $(GPU_RTL)
 	verilator --lint-only -Wall -DSOC_GPU -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(RTL) $(SOC) $(GPU_RTL)
 	python3 scripts/soc_gpu_inert.py
@@ -491,11 +506,17 @@ OS_FS_RTL_CUTS ?= 12
 linux-boottime:
 	python3 scripts/linux_boottime.py --check
 
-# Linux in the browser (ROADMAP W2, begun; scripts/web_linux_test.py):
+# Linux in the browser (ROADMAP W2, scripts/web_linux_test.py; in make
+# check-long, after linux-boot, which has built the image):
 # build/web/linux.html booted in headless Chromium, linux/tests/web.txt typed,
-# its console equal to the model's on the command line. Not in a gate yet.
+# its console from /init on equal to the model's on the command line.
+# Then the same for build/web/linux4.html (ROADMAP W3, part 5): the model
+# with four harts booting the system of linux-smp, reached by its link,
+# linux/tests/web4.txt typed; nproc says 4, the boot's progress was shown,
+# and the wait to the first prompt is under three minutes.
 web-linux-test: ref
 	python3 scripts/web_linux_test.py
+	python3 scripts/web_linux_test.py --harts 4
 
 # Linux (ROADMAP L1, linux/, docs/LINUX.md): OpenSBI 1.5.1, Linux 6.12,
 # musl 1.2.5 and BusyBox 1.36.1 fetched at fixed commits into
@@ -514,10 +535,12 @@ linux-boot:
 # mtimecmp each) on the model and on four pipelines, the session
 # linux/tests/smp.txt against smp.expected, 4 CPUs brought up, and the
 # workload's four jobs at once at least 2.5 times as fast as one after
-# another on the RTL (measured 3.33; in simulated time, so the same every
+# another on the RTL (measured 3.48, and 3.33 on the image with the legacy
+# ptys; in simulated time, so the same every
 # run). In make check-long. linux-smp-ooo is the same on four out-of-order
 # cores: most of an hour of simulation, so run by hand and not in either gate
-# (passed in the fifty-first run: 173,663,144 cycles, 3.25).
+# (passed in the fifty-first run: 173,663,144 cycles, 3.25, on the image
+# with the legacy ptys; not run again since).
 linux-smp:
 	python3 scripts/linux_boot.py --harts 4 --min-speedup 2.5
 
@@ -526,14 +549,19 @@ linux-smp-ooo:
 
 # The reference model in a web page (ROADMAP S6, web/): build/web/index.html,
 # one self-contained file that boots the operating system with a terminal and
-# the framebuffer. Needs Emscripten (scripts/setup.sh).
-web:
-	python3 scripts/web_build.py
+# the framebuffer, and (ROADMAP W2) build/web/linux.html, the same page and
+# model booting Linux (which fetches and builds Linux as `make linux` does).
+# Needs Emscripten (scripts/setup.sh).
+web: $(BUILD)/cc/rcc
+	python3 scripts/web_build.py --linux
 
 # In the gate: the page in headless Chromium boots the system and runs
 # tests/web_session.txt; its console must equal the reference model's on the
 # command line and the RTL's, its pictures the model's (scripts/web_test.py).
-web-test: ref os-verilator
+# Then the page's buttons (ROADMAP W3): clicked by the browser, console and
+# pictures against the model typed what they must type (tests/web_game.txt,
+# tests/web_pictures.txt).
+web-test: ref os-verilator $(BUILD)/cc/rcc
 	python3 scripts/web_test.py
 
 os-check: ref os-verilator
@@ -579,13 +607,35 @@ gfx-test: ref
 # and the model against expectations computed in Python. gpu-mutants (not
 # in the gate, about ten minutes): every bug in tests/gpu_mutants.txt must
 # make a case differ.
-gpu-test:
+#
+# GPU v2 (ROADMAP G2a, step 1), the same with --v2: gpu/rtl/gpu2.v and
+# the model with v2, G1's scenes on that file, scenes and random lists
+# with TRI_VERTS, and the 26 words of every set-up equal to the model's.
+# gpu2-mutants (not in the gate, about half an hour):
+# tests/gpu2_mutants.txt and tests/gpu_mutants.txt on gpu2.v.
+gpu-test: gpu-verts-test
 	python3 scripts/gpu_test.py --docs --check
 	python3 scripts/gpu_test.py --sim iverilog --random 4
 	python3 scripts/gpu_test.py --mutants --check
+	python3 scripts/gpu_test.py --v2 --random 12
+	python3 scripts/gpu_test.py --v2 --sim iverilog --random 2
+	python3 scripts/gpu_test.py --v2 --mutants --check
+
+# GPU v2 (ROADMAP G2a, step 1): the model's triangle setup (the command
+# TRI_VERTS, there only with gpu_model.v2) against the driver's gpu_tri on
+# 20,000 random triangles: the same framebuffer, depth buffer, COUNT and
+# CTRL; and the command an error without v2 (gpu/model/gpu_verts_test.c).
+gpu-verts-test:
+	@mkdir -p $(BUILD)/gpu
+	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -o $(BUILD)/gpu/gpu_verts_test gpu/model/gpu_verts_test.c gpu/model/gpu_model.c
+	$(BUILD)/gpu/gpu_verts_test 20000 1
+	$(BUILD)/gpu/gpu_verts_test 20000 2
 
 gpu-mutants:
 	python3 scripts/gpu_test.py --mutants
+
+gpu2-mutants:
+	python3 scripts/gpu_test.py --v2 --mutants --random 6
 
 # The neural engine (npu/, docs/NPU.md). Its unit tests on both simulators
 # against the reference model in scripts/npu_test.py (and numpy), every
@@ -641,6 +691,8 @@ gpu-soc-test: ref sim-soc
 	python3 scripts/gpu_soc_test.py
 	python3 scripts/gpu_bench.py --docs --check
 	python3 scripts/gpu_demo.py --docs --check
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA)" GPU_RTL=gpu/rtl/gpu2.v sim-soc
+	python3 scripts/gpu_bench.py --v2
 
 # Not a check: yosys synth_gowin cell counts for the GPU alone, without
 # place and route (so no clock frequency, and the counts are before packing).
@@ -649,6 +701,9 @@ gpu-synth-stat:
 	yosys -q -p "read_verilog $(GPU_RTL); synth_gowin -top gpu; tee -o $(BUILD)/synth/gpu_stat.txt stat" \
 		> $(BUILD)/synth/gpu_yosys.log 2>&1 || (tail -20 $(BUILD)/synth/gpu_yosys.log; exit 1)
 	@python3 scripts/synth_summary.py $(BUILD)/synth/gpu_stat.txt "the GPU alone (gpu/rtl/gpu.v)"
+	yosys -q -p "read_verilog gpu/rtl/gpu2.v; synth_gowin -top gpu; tee -o $(BUILD)/synth/gpu2_stat.txt stat" \
+		> $(BUILD)/synth/gpu2_yosys.log 2>&1 || (tail -20 $(BUILD)/synth/gpu2_yosys.log; exit 1)
+	@python3 scripts/synth_summary.py $(BUILD)/synth/gpu2_stat.txt "GPU v2, with the triangle's set-up (gpu/rtl/gpu2.v)"
 
 # The same scene by the GPU and by the processor alone, and the cycles each
 # takes (scripts/gpu_bench.py, sw/gpubench); also the last step of
@@ -656,6 +711,8 @@ gpu-synth-stat:
 gpu-bench: ref
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
 	python3 scripts/gpu_bench.py --docs --check
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA)" GPU_RTL=gpu/rtl/gpu2.v sim-soc
+	python3 scripts/gpu_bench.py --v2
 
 # The demo's cube (sw/demo) by the GPU, by the processor from the same
 # command list, and by the demo's own code (scripts/gpu_demo.py,
@@ -820,6 +877,69 @@ sim-mp-soc-iverilog: $(BUILD)/mp/soc2_iverilog/tb.vvp
 $(BUILD)/mp/soc%_iverilog/tb.vvp: $(MPSOC_SRC) tb/tb_soc_iverilog.v
 	@mkdir -p $(BUILD)/mp/soc$*_iverilog
 	iverilog -g2005 -Wall -DSOC_GPU -DSOC_NPU -DSOC_MP=$* -s tb_soc_iverilog -o $@ tb/tb_soc_iverilog.v $(MPSOC_SRC)
+# The SoC with two kinds of core (roadmap X11; docs/MP.md, "Fast cores and
+# small cores"): build/pe/soc<n>b<k>/Vtb_soc has n cores of which harts 0
+# to k-1 are out-of-order cores and the rest pipelines, whatever OOO is.
+# The pipeline is read under another module name, which the build gives a
+# copy of it (scripts/pe_gen.py).
+$(PE_GEN)/rv32_ecore.v: $(RTL_DIR)/rv32_core.v $(RTL_DIR)/rv32_csr.v scripts/pe_gen.py
+	python3 scripts/pe_gen.py $(RTL_DIR)/rv32_core.v $(RTL_DIR)/rv32_csr.v $(PE_GEN)
+$(PE_GEN)/rv32_ecsr.v: $(PE_GEN)/rv32_ecore.v
+PESOC_SRC := tb/tb_soc.v tb/video_capture.v $(SOC) $(GPU_RTL) $(NPU_RTL) $(MPSOC_OOO_RTL) $(PE_RTL)
+PE_SOCS ?= 4b2
+sim-pe-soc: $(foreach s,$(PE_SOCS),$(BUILD)/pe/soc$(s)/Vtb_soc)
+$(BUILD)/pe/soc%/Vtb_soc: $(PESOC_SRC) tb/sim_soc.cpp
+	@mkdir -p $(BUILD)/pe/soc$*
+	verilator --cc --exe -O2 -Wall -Wno-fatal -DTB_OOO -DSOC_GPU -DSOC_NPU -DSOC_MP=$(firstword $(subst b, ,$*)) -DMP_BIG=$(lastword $(subst b, ,$*)) --top-module tb_soc $(VEXTRA) -Mdir $(BUILD)/pe/soc$* -o Vtb_soc \
+		$(PESOC_SRC) $(abspath tb/sim_soc.cpp) > $(BUILD)/pe/soc$*/verilate.log 2>&1 || (cat $(BUILD)/pe/soc$*/verilate.log; exit 1)
+	$(MAKE) -s -C $(BUILD)/pe/soc$* -f Vtb_soc.mk -j $(NPROC) > $(BUILD)/pe/soc$*/compile.log 2>&1 || (cat $(BUILD)/pe/soc$*/compile.log; exit 1)
+# The model's part of it and the short part on the RTL, for the quick
+# gate: the kernel's tests on a machine of two fast cores and two small,
+# and the mixed workload on 2 + 2 and 2 + 4 under four orders of the
+# harts, the busy processes' turns on fast cores and the waiters' on small
+# ones (scripts/os_pe.py; PE_REF is also what scripts/os_mutants.py judges
+# the pe_ bugs by); then pe-soc, below. Left to check-long (`make pe`):
+# the operating system on the RTL of such a machine.
+PE_REF := --machines 4b2,6b2 --interleave 0,1,2,3 --min-share 0.85 --min-waiters 0.85
+# The command `pe` (os/bin/pe.c) typed at the shell on 2 + 2: the workload
+# with the scheduler blind to the kinds and then aware, and the pictures
+# of what is on each core (scripts/os_pe.py --view; PEV_REF is also what
+# scripts/os_mutants.py judges the pev_ bugs by). The waiters' share is
+# held lower than above: here a tick ends a turn of theirs a dozen times
+# in a run, not sixty.
+PEV_REF := --view --interleave 0,1,2,3 --min-share 0.85 --min-waiters 0.6
+q-pe: ref
+	OS_HARTS=4 OS_BIG=2 python3 scripts/run_os.py --on ref
+	OS_HARTS=4 OS_BIG=2 OS_INTERLEAVE=1 python3 scripts/run_os.py --on ref
+	OS_HARTS=4 OS_BIG=2 python3 scripts/run_os.py --on ref --init smoke
+	python3 scripts/os_pe.py --on ref $(PE_REF)
+	python3 scripts/os_pe.py --on ref $(PEV_REF)
+	$(MAKE) --no-print-directory pe-soc
+# The whole of it (check-long): the above, then the operating system on
+# the RTL: the kernel's tests and the short session on two out-of-order
+# cores and two pipelines, and the mixed workload on four pipelines, on two
+# and two, and on four out-of-order cores, with the shares as on the model
+# and the mixed machine at most PE_MAX_MIXED times as long as four fast
+# cores (1.05 when this was written: 40 ticks against 38; four small: 60).
+# Last, the command `pe` on two and two: its times with the scheduler
+# blind and aware are printed, not judged (52 and 41 ticks when this was
+# written).
+PE_MAX_MIXED ?= 1.2
+pe: q-pe
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" MPSOC_N=4 sim-mp-soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" PE_SOCS="4b2 4b4" sim-pe-soc
+	OS_HARTS=4 OS_BIG=2 python3 scripts/run_os.py --on verilator --max-cycles $(OS_MAX_CYCLES)
+	OS_HARTS=4 OS_BIG=2 python3 scripts/run_os.py --on verilator --init smoke
+	python3 scripts/os_pe.py --on verilator --machines 4,4b2,4b4 --min-share 0.85 --min-waiters 0.85 --max-mixed $(PE_MAX_MIXED)
+	python3 scripts/os_pe.py --on verilator --view --min-share 0.85 --min-waiters 0.6
+# The hardware's part: sw/pesoc and sw/mpsoc on the SoC of two out-of-order
+# cores and two pipelines and on the model (scripts/run_pe_soc.py): the
+# harts the register calls fast must do the same work in less time than
+# the others (2.56 times less when this was written; at least 1.5).
+# tests/mutants.txt's pe_soc_ entries are judged by this.
+pe-soc: ref
+	$(MAKE) --no-print-directory sim-pe-soc PE_SOCS=4b2
+	python3 scripts/run_pe_soc.py --machines 4b2 --min-ratio 1.5
 # sw/mpsoc on it with 2 and 4 cores, on the one-core SoC and on the model
 # under ten interleavings; with 2 cores on Icarus Verilog too.
 mp-soc: sim-soc sim-mp-soc sim-mp-soc-iverilog ref
@@ -964,6 +1084,15 @@ ooo:
 ooo-synth-stat: $(OOO_CSR)
 	python3 scripts/synth_lut6.py "pipeline" $(BUILD)/synth6 $(wildcard $(RTL_DIR)/*.v)
 	python3 scripts/synth_lut6.py "out-of-order core" $(BUILD)/ooo/synth6 $(OOO_RTL)
+
+# Not a check (roadmap X11): what a fast core costs beside a small one.
+# Both cores as six-input LUTs, flip-flops and bits of memory, the
+# memories left as memories (scripts/synth_mem.py says what that is and is
+# not). ooo-synth-stat above does not finish on the out-of-order core as
+# it is now.
+pe-synth-stat: $(OOO_CSR)
+	python3 scripts/synth_mem.py "pipeline" $(BUILD)/synthm/pipe $(wildcard $(RTL_DIR)/*.v)
+	python3 scripts/synth_mem.py "out-of-order core" $(BUILD)/synthm/ooo $(OOO_RTL)
 
 # The same core with 64 physical registers, as many as the reorder buffer
 # has entries (128 is the default since the thirty-first run): only then
@@ -1175,12 +1304,20 @@ ooo-mp: sim-mp $(BUILD)/mp/sim2_iverilog/tb.vvp sim-soc sim-mp-soc ref
 # kernel puts the processes' pages (1.63 and 1.35 with a kernel a page
 # smaller; the bug then 1.32 and 1.24): if a change to the kernel trips a
 # bound, measure both again before moving it.
+# Fifty-sixth run (2026-12-16): the kernel a system call larger (cpu(),
+# X11's last step) moved them the other way, and the bug passed the
+# bounds as they were (1.45 and 1.3): the cores as they are 1.88 on two
+# and 2.27 on four (75, 40 and 33 ticks), with the bug 1.60 and 1.47 (75,
+# 47 and 51). The bounds are now halfway between, 1.74 and 1.85. So the
+# other direction too: after a change to the kernel, run the bug
+# (scripts/run_mutants.py --ooo --first --match '^xmp_cache_place_emptied')
+# and see that it still fails.
 # (Called with OOO=1, by the above and by scripts/run_mutants.py for the
 # xmp_ bugs.)
 OOO_PAR_HARTS ?= 1,2,4
 OOO_PAR_MIN_C ?= 3.5
-OOO_PAR_MIN_M ?= 1.3
-OOO_PAR_MIN_M2 ?= 1.45
+OOO_PAR_MIN_M ?= 1.85
+OOO_PAR_MIN_M2 ?= 1.74
 ooo-mp-par:
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc sim-mp-soc
 	python3 scripts/os_par.py --harts $(OOO_PAR_HARTS) --min-compute $(OOO_PAR_MIN_C) --min-memory $(OOO_PAR_MIN_M) --min-memory-2 $(OOO_PAR_MIN_M2)
@@ -1519,6 +1656,28 @@ cc-test: ref $(BUILD)/cc/rcc
 	python3 scripts/os_session.py --rcc $(BUILD)/cc/rcc --rcc-skip=$(RCC_SKIP)
 	python3 scripts/os_gfx.py --rcc $(BUILD)/cc/rcc --rcc-skip=$(RCC_SKIP)
 	python3 scripts/cc_self_test.py
+	python3 scripts/as_mutants.py --check
+	python3 scripts/as_test.py
+	python3 scripts/as_test.py --os
+# The system's own assembler and linker for rcc's output (os/bin/as.c;
+# ROADMAP W3, part 2; docs/CC.md, "Inside the system"). Both gates run its
+# test: on the host its bytes must equal the GNU assembler's and linker's
+# for rcc's assembly of every C file of cc/, tests/cc and os/bin and for
+# tests/as/directed.s; inside the operating system on the model rcc and it
+# build programs, which must print what /bin's print (make check: two
+# programs in 4 MiB, half a minute; make check-long: seven, about five
+# minutes). These targets are the same by hand.
+as-test: $(BUILD)/cc/rcc
+	python3 scripts/as_test.py
+
+as-os-test: ref $(BUILD)/cc/rcc
+	python3 scripts/as_test.py --os
+
+# Not in check (four minutes): every bug of tests/as_mutants.txt put into
+# as.c must make that test fail (the gates check that each still applies).
+as-mutants: ref $(BUILD)/cc/rcc
+	python3 scripts/as_mutants.py
+
 # Not in check (rcc's CoreMark alone is 380 million cycles of simulation):
 # rcc's code against gcc -O2's on the benchmarks that rcc can compile, on
 # the pipeline's RTL, each result verified (docs/CC.md, "Against gcc").

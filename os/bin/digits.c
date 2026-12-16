@@ -8,6 +8,14 @@
  *
  *   digits        the digits as read, the labels, how many are right
  *   digits -c     the same without the processor's own pass
+ *   digits -d PICTURE
+ *                 one digit from outside (ROADMAP W3, part 3: the web page's
+ *                 drawing box): PICTURE is its 256 pixels row by row,
+ *                 four bits each (0 nothing, 15 full ink), written six
+ *                 bits to a character of 0-9 a-z A-Z + - (171 characters:
+ *                 the console takes a line of at most 256). Prints the
+ *                 picture, what the engine reads in it and its second
+ *                 guess, and whether the processor's arithmetic agrees.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -65,11 +73,11 @@ static int setup(void) {
 /* Eight digits from the given one on: both layers and the answers back,
  * in one list, so that no other program's use of the engine comes
  * between them. */
-static int npu_net(int first) {
+static int npu_net(const int8_t *images, int32_t (*out)[NET_OUT]) {
     struct npu_cmd c[4];
     for (int k = 0; k < NET_IN; k++)
         for (int i = 0; i < T; i++)
-            batch[k * T + i] = net_images[(first + i) * NET_IN + k];
+            batch[k * T + i] = images[i * NET_IN + k];
     memset(c, 0, sizeof c);
     c[0].cmd = NPU_LOAD_A; c[0].addr = (uint32_t)batch; c[0].len = sizeof batch / 4;
     c[1].cmd = NPU_MATMUL; c[1].k = NET_IN; c[1].obase = H_BASE; c[1].nt = HID_TILES;
@@ -80,7 +88,7 @@ static int npu_net(int first) {
     if (npu(c, 4) != 4) return -1;
     for (int i = 0; i < T; i++)
         for (int o = 0; o < NET_OUT; o++)
-            npu_out[first + i][o] = raw[o][i];
+            out[i][o] = raw[o][i];
     return 0;
 }
 
@@ -91,14 +99,78 @@ static int argmax(const int32_t *v) {
     return best;
 }
 
+/* digits -d: one picture given on the command line. It goes to the engine
+ * as the first of eight (the other seven empty), through the same list of
+ * commands as the demo's digits. */
+#define PIC_CHARS ((NET_IN * 4 + 5) / 6)
+static int one(const char *text) {
+    static int8_t x[T * NET_IN];
+    static int32_t out[T][NET_OUT], cpu[NET_OUT];
+    static const char digits64[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+-";
+    uint8_t six[PIC_CHARS];
+    if (strlen(text) != PIC_CHARS) {
+        printf("digits: -d needs %d characters (%d given)\n", PIC_CHARS, (int)strlen(text));
+        return 2;
+    }
+    for (int i = 0; i < PIC_CHARS; i++) {
+        const char *at = strchr(digits64, text[i]);
+        if (!at) {
+            printf("digits: -d: '%c' is not one of 0-9 a-z A-Z + -\n", text[i]);
+            return 2;
+        }
+        six[i] = (uint8_t)(at - digits64);
+    }
+    for (int k = 0; k < NET_IN; k++) {          /* pixel k is bits 4k to 4k+3, the first bit the highest */
+        int v = 0;
+        for (int n = 4 * k; n < 4 * k + 4; n++)
+            v = v << 1 | (six[n / 6] >> (5 - n % 6) & 1);
+        x[k] = (int8_t)(v * 8);                 /* 0..120 of the network's 0..127 */
+    }
+    for (int r = 0; r < 16; r++) {
+        printf("  |");
+        for (int k = 0; k < 16; k++) {
+            int v = x[r * 16 + k] / 8;
+            putchar(v == 0 ? ' ' : v < 5 ? '.' : v < 10 ? '+' : '#');
+        }
+        printf("|\n");
+    }
+    if (setup() != 4) {
+        printf("digits: no neural engine\n");
+        return 1;
+    }
+    if (npu_net(x, out) < 0) {
+        printf("digits: the engine failed\n");
+        return 1;
+    }
+    int best = argmax(out[0]), second = best == 0 ? 1 : 0, differ = 0;
+    for (int c = 0; c < NET_OUT; c++)
+        if (c != best && out[0][c] > out[0][second]) second = c;
+    cpu_net(x, cpu);
+    for (int c = 0; c < NET_OUT; c++)
+        differ += cpu[c] != out[0][c];
+    printf("the engine reads: %d (second guess: %d)\n", best, second);
+    if (differ)
+        printf("the engine and the processor DIFFER in %d outputs\n", differ);
+    else
+        printf("the engine and the processor agree on all %d outputs\n", NET_OUT);
+    return differ != 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "-d") == 0) {
+        if (argc != 3) {
+            printf("usage: digits [-c | -d PICTURE]\n");
+            return 2;
+        }
+        return one(argv[2]);
+    }
     int check = !(argc > 1 && strcmp(argv[1], "-c") == 0);
     if (setup() != 4) {
         printf("digits: no neural engine\n");
         return 1;
     }
     for (int i = 0; i < NET_IMAGES; i += T)
-        if (npu_net(i) < 0) {
+        if (npu_net(&net_images[i * NET_IN], &npu_out[i]) < 0) {
             printf("digits: the engine failed\n");
             return 1;
         }

@@ -21,6 +21,14 @@
 #include "gpu_cmd.h"
 #include "gpu_model.h"
 
+/* sw/gpubench2 is this file compiled with GPU_V2 (ROADMAP G2a): every
+ * triangle goes into the list as TRI_VERTS, its three corners, and the GPU
+ * sets it up; "setup" is then what is left to the processor, the scene's
+ * own arithmetic. Needs GPU v2 (gpu/rtl/gpu2.v) and a model with v2. */
+#ifdef GPU_V2
+#define gpu_tri gpu_tri_verts
+#endif
+
 #define GPU_CTRL   REG32(0x20040000u)
 #define GPU_LIST   REG32(0x20040004u)
 #define GPU_COUNT  REG32(0x2004000cu)
@@ -138,6 +146,9 @@ int main(void) {
         for (unsigned x = 0; x < 16; x++)
             texture[y * 16 + x] = ((x >> 2) ^ (y >> 2)) & 1 ? 4 : 6;
     model.read = model_read;
+#ifdef GPU_V2
+    model.v2 = 1;
+#endif
 
     for (int frame = 0; frame < FRAMES; frame++) {
         uint32_t t0 = MTIME_LO;

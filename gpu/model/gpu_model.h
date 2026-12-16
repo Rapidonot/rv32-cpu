@@ -18,6 +18,9 @@
 #define GPU_COPY  2     /* 4 words */
 #define GPU_BLIT  3     /* 4 words */
 #define GPU_TRI   4     /* 26 words */
+/* GPU v2 (ROADMAP G2a), only where gpu_model.v2 is set: without it the
+ * command is an error, as every number above 4 was in G1. */
+#define GPU_TRI_VERTS 5 /* 15 words: a triangle by its three corners; the GPU sets it up */
 
 /* Flags in a command's first word. */
 #define GPU_F_COLOUR   (1u << 8)    /* FILL: write the colour */
@@ -45,6 +48,10 @@ typedef struct gpu_model {
     /* Reads the word at addr (a multiple of 4); returns nonzero for a bus error. */
     int (*read)(void *ctx, uint32_t addr, uint32_t *data);
     void *ctx;
+    int v2;                         /* nonzero: the commands of GPU v2 are there (off in G1's machine) */
+    /* For tests, or null: called for every TRI_VERTS with the 26 words of
+     * the TRI it is drawn as, or with null where there is nothing to draw. */
+    void (*on_setup)(void *ctx, const uint32_t *tri);
 } gpu_model;
 
 /* What writing 1 to CTRL does, run to the end: the list at LIST is executed. */

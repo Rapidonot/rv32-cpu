@@ -2,6 +2,10 @@
 //   0x0000 + 4*h  msip of hart h      bit 0: software interrupt request
 //   0x4000 + 8*h  mtimecmp of hart h  64 bits, low word first; resets to
 //                                     all ones
+//   0x8000        which harts are the fast cores, a bit each, read only;
+//                 only in a system that has two kinds (BIG != 0: roadmap
+//                 X11; docs/MP.md, "Fast cores and small cores"), else
+//                 nothing is at this address, as before
 //   0xbff8        mtime               64 bits, counts clock cycles, writable
 // Every hart reads and writes every register: setting another hart's msip
 // is the inter-processor interrupt. Hart h's timer request is
@@ -9,7 +13,16 @@
 `default_nettype none
 
 module mp_timer #(
-    parameter N = 2
+    parameter N   = 2,
+    // Harts 0 to BIG-1 are the fast cores; 0: one kind. Its default is the
+    // build's MP_BIG (rtl_mp/mp_cores.v), so that soc/rv32_soc.v, which
+    // the board designs and the January kit are built from, need not
+    // change for a machine that exists only in simulation.
+`ifdef MP_BIG
+    parameter BIG = `MP_BIG
+`else
+    parameter BIG = 0
+`endif
 ) (
     input  wire         clk,
     input  wire         rst,
@@ -34,7 +47,10 @@ module mp_timer #(
     wire [13:0] cmp_off = addr - 14'h1000;
     wire        in_msip = addr < NV;
     wire        in_cmp  = addr >= 14'h1000 && cmp_off < (NV << 1);
-    assign exists = in_msip || in_cmp || is_timel || is_timeh;
+    wire        is_kinds = BIG != 0 && addr == 14'h2000;
+    assign exists = in_msip || in_cmp || is_timel || is_timeh || is_kinds;
+    // (BIG bits of ones; BIG <= N <= 8.)
+    wire [31:0] kinds = (32'd1 << BIG) - 32'd1;
 
     assign irq_software = msip;
 
@@ -51,6 +67,7 @@ module mp_timer #(
             rdata = rdata | hart_rdata[32*k +: 32];
         if (is_timel) rdata = mtime[31:0];
         if (is_timeh) rdata = mtime[63:32];
+        if (is_kinds) rdata = kinds;
     end
 
     genvar g;

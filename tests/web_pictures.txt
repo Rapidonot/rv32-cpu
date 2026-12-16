@@ -1,0 +1,11 @@
+## The button "Show the pictures" of the web page (ROADMAP W3, part 1;
+## scripts/web_test.py, make web-test). Notation as tests/web_game.txt: the
+## button types both commands and the key that ends each picture (a space);
+## the browser test only clicks, and types exit when the shell is back.
+@click b-pictures
+@types gputest draw
+@types  ^.
+@types fbtest paint
+@types  ^.
+@types  ^.
+exit

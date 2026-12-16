@@ -559,19 +559,26 @@ by **2026-12-20T12:00Z**. The owner wants no half-finished branch, no box left o
 no "not run yet". Fewer things, each whole:
 
 1. **What is left, and nothing else.** Main builder: close X4, X9, X10,
-   then X11. Second builder: X7, L2, W2. The items under "Set aside" below
-   are not to be started. No new items of your own.
+   then X11. Second builder: X7, L2, W2, then W3 and, on a
+   condition, N2 (both added by the owner later the same day; below). On
+   2026-12-16 the owner gave W2 and W3 to the main builder and added G2a and
+   G2b to its track (below). The items under "Set aside" below are not to be
+   started. No new items of your own.
 2. **One item at a time.** Finish, gate, merge and tick one before starting
    the next. X11 is begun only once X9 and X10 are merged and ticked, and
    not after 2026-12-17T12:00Z; W2 only once X7 and L2 are closed, and not
-   after 2026-12-18T00:00Z. An item not begun by then goes to "Set aside".
+   after 2026-12-18T00:00Z (it was begun on 2026-12-15, so it is to be
+   finished). An item not begun by then goes to "Set aside". W3's parts
+   have dates of their own.
 3. **X4 is closed now:** check its *Done when* against what is there, run
    what is missing, tick it. What was never begun is named under "Set aside".
 4. **Nothing is ticked that is not true.** If part of an item cannot be
    finished, do not weaken its *Done when*, and do not tick it as a whole:
    split it. The part that works is gated, merged and ticked under its own
    words; the rest goes to "Set aside" with the reason and what was seen.
-5. **From 2026-12-19T00:00Z only finishing:** every injected bug judged and
+5. **From 2026-12-19T00:00Z only finishing** (W3's parts and N2
+   excepted, by the dates they give; this goes over `CLAUDE.md`'s "stop
+   starting new features" for those two only): every injected bug judged and
    every survivor caught or explained; every `claude/wip-*` branch that is
    ahead of `claude/dev` either merged or listed in `docs/STATUS.md` as a
    closed experiment with its result (`wip-ooo-fill8`, `wip-ooo-hold` and
@@ -591,6 +598,48 @@ no "not run yet". Fewer things, each whole:
 The one box that stays open is the run on the real board: it arrives in
 January and is the owner's to do.
 
+**W2 and W3 go to the main builder (owner, 2026-12-16), over the two tracks
+and over "second builder" wherever this section says it of them.** The main
+builder's track is done and the second builder is paused until
+2026-12-18T09:00Z, so nobody else is on them. In this order:
+
+1. The gate on arrival, with `claude/wip-runner-par` merged, as the
+   fifty-sixth run's "Next" 1 says.
+2. **W2:** merge `claude/wip-opus` (the second builder's branch; its state and
+   what is left are in `docs/OPUS-LOG.md`, nineteenth run, "Next", and in
+   W2's entry on that branch) into a branch of your own,
+   `claude/wip-playground`, finish W2, gate, merge, tick. Do not commit to
+   `claude/wip-opus` itself.
+3. **W3**, its parts in their order, each gated and merged before the next.
+4. **G2a**, then **G2b** (below), by their dates.
+5. The final sweep: the long gate whole, on the tree with all of the above
+   in it, and the out-of-order core's injected bugs in lists. The long
+   gate's "once a day" still holds: run it between two parts.
+
+**In W2, a quick win (owner, 2026-12-16): the 512 legacy ptys.** `make
+linux-boottime` gives `pty_init` 54% of the instructions to the first
+prompt. Try `CONFIG_LEGACY_PTYS=n` in `linux/kernel.config`. That file is
+also the four-hart kernel's, so it is kept only if every Linux test still
+passes with it: `make linux-boot` (L1, L2) and `make linux-smp` (X10) on the
+model and the RTL, and W2's browser test. No expected output is rewritten to
+make it pass, beyond a line that only names those ptys. Measure before and
+after: the instructions to the first prompt and the time to the prompt in
+the browser; bring the figures that the new image changes up to date, and
+say which image a figure is from where it was not run again (four
+out-of-order cores, 56 minutes by hand). If anything breaks, leave the
+configuration as it is and write one line on what broke.
+
+**The injected bugs, shared without overlap:** the second builder, once N2
+is done or set aside, spends the rest of its runs on the out-of-order core's
+untried lists ("Less time lost", 4), from the first list in `docs/OOO.md` on;
+the main builder, when it comes to 5, takes them from the last list back.
+Each names the list it is starting in its log and pushes that first.
+Survivors go to the main builder through `REQUESTS.md`.
+
+N2 stays the second builder's (begun earlier than planned, see N2). Whatever of W2 and W3
+is not merged by then stays with the main builder; the second builder does
+not touch it.
+
 **On the owner's laptop (2026-12-15): done, passed.** X10's two RTL
 sessions were run there too, from `ac144f5` (Ubuntu 24.04 on arm64,
 Verilator 5.020, the repository's own `linux_boot.py` with its checks, but
@@ -603,6 +652,255 @@ the commit and the command. For one long simulation of four out-of-order
 cores, Verilator's `--threads 3` was 1.4 times as fast there as one thread
 (2,000,000 cycles in 14.0 s against 19.5 s, the same output); four or more
 threads were slower.
+
+### W3, added by the owner (2026-12-15): second builder, after W2
+
+- [x] **W3 - The browser demo as a playground.** The pages of S6 and W2 get
+  buttons, so that a visitor sees what the project does without knowing a
+  shell command. Five parts, in this order, each whole by itself: gated,
+  merged into `claude/dev` and named here as done before the next is begun.
+  A button appears on the page only when its part works; none says "soon".
+  1. **The buttons, with what is there already:** one click boots the
+     system and starts the game drawn by the GPU (`lamps -g`), with its
+     keys shown beside the picture; another runs the GPU's and the
+     framebuffer's pictures. A click types the command at the terminal, so
+     that the visitor sees what was run.
+  2. **Compile C with rcc:** `/bin/rcc` and a short example on the page's
+     disk; the button shows the source, compiles it inside the OS and runs
+     the result.
+  3. **Draw a digit:** a small drawing box; the drawing is centred and
+     scaled to the network's 16 x 16 input as its training pictures were,
+     handed to a program in the OS (an option of `os/bin/digits`, or one
+     beside it), read through the system call `npu`, and the answer shown.
+  4. **Linux** from the same page or a link to W2's page, one core.
+  5. **Linux on four cores:** X10's image with `+harts=4`, `nproc` saying 4.
+     It costs about four times the one-core boot's instructions (`/init`
+     starts at about 262 million for all four harts together, against 63
+     million to the one-core prompt): measure the wait, show the boot's
+     progress on the page and say how long it takes. If it is over three
+     minutes in headless Chromium on an idle machine, leave the button out
+     and write down the figure.
+
+  **What the page may say.** It runs the reference model, not the Verilog,
+  and goes on saying so. The model counts instructions, not clock cycles,
+  so no speed-up is shown as if measured live: the engine's 46.5 is quoted
+  as the RTL's measured figure, with that label. The digit network learned
+  from printed fonts (94.95% on held-out drawings, 91.10% on fonts never
+  seen), not from handwriting: the page says that it can be wrong, shows
+  its second guess too, and no accuracy is claimed for mouse drawings.
+
+  *Limits as for all of this track:* the kernel, the Verilog and the
+  reference model's behaviour are not changed; programs in `os/bin`,
+  `web/`, scripts and tests are yours. If a part needs more, it is dropped
+  with the reason. One self-contained page as now, no network, published
+  nowhere: that is the owner's to do.
+  *Done when, for each part:* headless Chromium clicks the button itself
+  (and, for part 3, draws fixed strokes with the mouse), the console equals
+  the command-line model's for the same input, the test is in a gate and
+  has been shown to fail on an injected fault, and `web/README.md` and the
+  README say what is there.
+  *Dates:* no part begun after 2026-12-19T12:00Z; the last merge by
+  2026-12-20T00:00Z. At that time the parts that are done are ticked as
+  W3, named one by one, and the others go to "Set aside" with the reason.
+  *Parts done:*
+  - **Part 1, the buttons: done 2026-12-16** (main builder, fifty-seventh
+    run; merged as `3270e79`, quick gate passed on it, 06:01:58 to 06:25:59 UTC).
+    Two buttons on the operating system's page: the game drawn by the
+    GPU, its keys shown under the picture; the GPU's and the
+    framebuffer's pictures, the button typing the key each waits for. A
+    click types at the terminal, when the shell's prompt is there. `make
+    web-test` (both gates) loads the page twice more: headless Chromium
+    clicks each button (the pictures' also while the game has the
+    terminal), plays some keys of the game, and console and pictures (21
+    and 3) must equal the model's on the command line typed what the
+    buttons must type; a button no session clicks fails the test. Six
+    injected faults, all caught (the sixth only once the test clicked
+    while the game ran). `web/README.md`, "The buttons".
+  - **Part 2, compile C with rcc: done 2026-12-16** (main builder,
+    fifty-seventh and fifty-eighth runs; merged as `799c0df`, quick gate
+    passed on its second parent `b5ac1fe`, 07:57:02 to 08:31:18 UTC). The
+    third button shows `/home/fib.c`, compiles it with `/bin/rcc`, makes
+    the program with `as` and runs it; each command is typed at the
+    terminal. rcc writes assembly and the system had no assembler or
+    linker: `os/bin/as.c` is one for rcc's output (no kernel change), the
+    C library one file made beforehand (`scripts/os_cc.py`). Its test is
+    in both gates (`q-cc`, `cc-test`): its bytes equal the GNU
+    assembler's and linker's on rcc's assembly of 52 files and on
+    `tests/as/directed.s`; inside the OS rcc and it build programs that
+    print what `/bin`'s print (three in `make check`, in the page's 4
+    MiB; eight in `make check-long`, the shell and the assembler among
+    them). 28 injected bugs in `as.c`, all caught (`make as-mutants`);
+    seven survived the first test and each got a test. `make web-test`
+    loads the page a fourth time: Chromium clicks the button, the console
+    must equal the model's and hold the program's ten lines; five
+    injected faults caught. `docs/CC.md`, "Inside the system";
+    `web/README.md`, "The third button".
+
+  - **Part 3, draw a digit: done 2026-12-16** (main builder, fifty-eighth
+    run; merged as `ee2e797`, quick gate passed on its second parent
+    `337b12b`, 08:47:10 to 09:20:52 UTC). A drawing box on the
+    operating system's page; the button brings the strokes to 16 x 16,
+    centred and scaled as the training pictures were (plain arithmetic,
+    no canvas), and types `digits -d` with the picture (171 characters:
+    the console holds a line of 256); `os/bin/digits.c -d` gives it to the
+    engine through the system call `npu` and prints the picture, the
+    digit read, the second guess, and the processor's agreement. The page
+    says that the network learned from fonts and can be wrong, claims no
+    accuracy for mouse drawings, and quotes 46.5 as the RTL's measured
+    figure. `make web-test` loads the page a fifth time: Chromium draws
+    fixed strokes with the mouse (a stroke cleared away, a small four in
+    a corner, a seven), the model is typed the command that
+    `scripts/web_digit.py` computes from the same strokes, the console
+    must be equal and hold "reads: 4" and "reads: 7" with the seven's
+    picture. `digits -d` is also in the OS's session `npu`, on the model
+    and the RTL. Eleven injected faults, all caught (one only after the
+    session was made to require the button disabled on an empty box).
+    `web/README.md`, "The drawing box".
+  - **Part 4, Linux from the same page: done 2026-12-16** (main builder,
+    fifty-eighth and fifty-ninth runs; merged as `3bf4568`, quick gate
+    passed on its second parent `cdc0c5e`, 10:16:55 to 10:56:14 UTC). A
+    link on the operating system's page to Linux's page (W2's, one core)
+    and one back, each there only when both pages are built. Its test is
+    `make web-linux-test`, in the long gate (`make check-long`), because
+    it needs Linux built: headless Chromium clicks the link, must arrive
+    at `linux.html`, and the Linux session runs there against the model
+    on the command line; then the link back is clicked and the page
+    arrived at must boot the operating system and obey `exit`. Passed by
+    hand in the fifty-eighth run; **the long gate has not run whole with
+    it yet.** Three injected faults, all caught. `web/README.md`, "The
+    link to Linux and back".
+  - **Part 5, Linux on four cores: done 2026-12-16** (main builder,
+    fifty-ninth run; merged as `19816e2`, quick gate passed on its second
+    parent `109a4f2`, 11:43:36 to 12:09:46 UTC). A third page,
+    `linux4.html`: the model with `+harts=4` booting X10's image, linked
+    from the two other pages. **The wait, measured: 138,800,000
+    instructions and 37.0 s** from the page's start to the shell's prompt
+    in headless Chromium on an idle machine (70 and 88 s beside the quick
+    gate): under three minutes, so the page is there. (As first merged
+    the page rested during the boot and took 64 to 69 s while its words
+    said 38; put right the same day, merged as `dc47774`, quick gate passed
+    on `8dcfeec`. PROGRESS.md, fifty-ninth run, item 4.) A bar under
+    the console shows the boot's progress, and the page's words give the
+    wait as measured there. `nproc` says 4. `make web-linux-test` (long
+    gate) runs it second: the link clicked, `linux/tests/web4.txt`
+    typed, the console from `/init` on equal to the command line's
+    model's with `+harts=4`, the bar seen from start to end, the page's
+    figure checked, under 180 s. Passed by hand, whole; **the long gate
+    has not run whole with it yet.** Four injected faults, all caught
+    (the stale figure only after the test was made to read the page's
+    own). `web/README.md`, "Linux on four cores".
+
+  **W3 ticked 2026-12-16: five parts of five,** each gated (the quick
+  gate) and merged before the next was begun. What is owed is the long
+  gate whole on the tree with parts 4 and 5, whose own test is in it.
+
+  **G2a begun 2026-12-16** (fifty-ninth run, after W3 was ticked):
+  `claude/wip-gpu2`, the C model's command `TRI_VERTS` and its test; not
+  gated, not merged, no RTL yet. PROGRESS.md, fifty-ninth run, item 5.
+
+### G2a and G2b, added by the owner (2026-12-16): Fable track, after W3
+
+For both, G1 as it is stays whole. Commands 0 to 4, the 160 x 120 default and
+`GPU_CORES=1` behave as before, bit for bit. What is new in hardware is
+behind parameters that are off by default, because `gpu/rtl/gpu.v` is also
+built into the second chip: `make chip2` must give the same cells as before
+(97,537), and `asic/`, the January kit and the board designs are not
+touched. `make gpu-test`, `gpu-soc-test`, `gfx-test` (with `lamps -g`),
+`web-test` and `january-test` stay green with their expected pictures
+unchanged.
+
+- [ ] **G2a - GPU v2: triangle setup in hardware, perspective-correct
+  textures, a texture cache.** Three steps, each gated and merged by itself:
+  1. **Triangle setup.** A new command (for example `TRI_VERTS`) takes the
+     three corners in place of `TRI`'s 26 words with their planes worked out
+     by the processor, which is 80% of a frame in `make gpu-bench` today
+     (`docs/GPU.md`).
+  2. **Perspective-correct textures:** 1/w interpolated and a divide for
+     each pixel, so that a textured surface at an angle no longer bends
+     along the triangles' diagonals.
+  3. **A small texture cache,** with the stalls on the memory bus counted
+     with and without it. It must not give stale texels when a program
+     writes a texture between two lists: a test for that.
+
+  The C model (`gpu/model/`) defines each, and the SoC, the machine's
+  reference model and the driver follow it bit for bit. Directed scenes and
+  random command lists with the new commands, with and without wait states,
+  on Verilator and Icarus; injected bugs for each step in
+  `tests/gpu_mutants.txt`, judged.
+  *Done when:* those pass and are in the gates; `docs/GPU.md` and the README
+  give, for one scene drawn by G1's way and by G2a's, the frames a second at
+  27 MHz and where the cycles go; a picture of the two side by side made
+  from simulation output is in `docs/`; the size from `make gpu-synth-stat`
+  with the new parts on and off.
+  **Step 1 done and merged, 2026-12-16** (sixtieth run; quick gate on
+  `34c0cf5`): `TRI_VERTS` in the model, in `gpu/rtl/gpu2.v`, in the
+  SoC's simulation (`build/os2`), the reference model (`+gpu2=1`) and the
+  driver; `scripts/gpu_test.py --v2` and `sw/gpubench2` in `make gpu-test`
+  and `gpu-soc-test`; 132.8 frames a second for 57.5; 112 of 113 injected
+  bugs caught. **Two things are not as written above, and why:** GPU v2
+  is a second file, `gpu/rtl/gpu2.v`, not a parameter of `gpu.v` (behind
+  a parameter that was off `make chip2` gave 97,464 cells, not 97,537;
+  `gpu.v` is unchanged to the byte and `make chip2` gives 97,537); and its
+  injected bugs are in `tests/gpu2_mutants.txt`, since `tests/gpu_mutants.txt`
+  is applied to `gpu.v` (and, by `make gpu2-mutants`, to `gpu2.v` too).
+  `docs/GPU.md`, "GPU v2, step 1". Step 2 is begun on `claude/wip-gpu2`
+  (the C model's `TRI_PERSP` and `make gpu-persp-test`; not gated, no
+  RTL); step 3 is not begun.
+  *Dates:* begun only when W2 and W3 are merged and closed, and not after
+  2026-12-18T00:00Z; otherwise to "Set aside". A step not merged by
+  2026-12-19T00:00Z is split off by rule 4.
+- [ ] **G2b - Several GPU cores on tiles** (`GPU_CORES` = 1, 2, 4). That many
+  rasterisers side by side, each with a texture cache of its own, given
+  tiles by a dispatcher; the framebuffer and the depth buffer reached
+  without conflicts, by tiles or banks.
+  *The rule:* 1, 2 and 4 cores give exactly the C model's framebuffer and
+  depth buffer, pixel for pixel, on every scene and every random command
+  list, with the commands' order kept where they overlap. Injected bugs for
+  the dispatcher and the arbitration, judged.
+  *Done when:* that holds and is in the gates, and the README and
+  `docs/GPU.md` have a measured table of the RTL's cycles and frames a second
+  at 27 MHz for 1, 2 and 4 cores, as they are, with what limits it.
+  *Dates:* begun only once G2a is merged and ticked, and only before
+  2026-12-18T12:00Z; merged by 2026-12-19T00:00Z. If not, G2a stays ticked
+  and G2b goes to "Set aside" with what was seen, its branch listed as a
+  closed experiment (rule 5).
+
+### N2, added by the owner (2026-12-15): second builder, its first item
+
+- [ ] **N2 - A die shot of the neural engine.** Lay out the 8 x 8 engine of
+  N1 (`npu/npu.v`, read only, `N=8`) as a block of its own on GF180, with
+  its memories made small by its parameters (`AW_A`, `AW_W`, `AW_O`; about
+  1 KiB in all, say which sizes: they become flip-flops here), so that the
+  64 multiply-accumulate units are seen as the grid they are.
+  *Condition dropped (owner, 2026-12-16):* it was to wait for W3, which is
+  now the main builder's. *Start moved forward (owner, 2026-12-16):*
+  the second builder works on N2 in the night of 2026-12-16, until
+  2026-12-17T02:42Z, is then paused again, and goes on from
+  2026-12-18T09:00Z. Not begun by 2026-12-19T06:30Z, it goes to "Set aside"
+  with the reason.
+  1. **Size first:** synthesize for the PDK's cells as `asic/synth2.ys`
+     does. Over 120,000 cells (the second chip was 97,537): smaller
+     memories, then `N=4`; say which was laid out and why.
+  2. **The grid:** the placer makes a cloud of cells by itself, so each of
+     the 64 units gets a region of its own in an 8 x 8 arrangement, found
+     from the names in the netlist (`pa`, `pb`, `acc`) or from modules kept
+     whole, with the memories and the control beside it. `npu/npu.v` is not
+     edited. If units of their own cannot be had in the time, lay it out in
+     regions for grid, memories and control, and say so.
+  3. **The picture:** `docs/npu-layout.png` from the GDS, as X6's, with the
+     regions' names and their cell counts; the transistor count in
+     `docs/CHIP.md` and the README, as for the other chips.
+  *Done when:* the router ends with 0 violations; the routed netlist gives
+  the engine's right answers on at least one test of `scripts/npu_test.py`'s
+  kind at those memory sizes; the picture and the counts are in. The
+  design-rule check and LVS are run as X6's were, and `docs/CHIP.md` and
+  the picture's caption say what each gave. If one has not finished, the
+  caption says "laid out, not signed off": that is the honest name of the
+  picture, not a reason to leave the box open.
+  *Tools:* the owner's approval of 2026-12-10 for OpenROAD, the GF180MCU
+  process data, KLayout and Netgen is extended to N2 (2026-12-15). Nothing
+  is submitted anywhere.
+  *Dates:* merged by 2026-12-20T00:00Z, or set aside with what was seen.
 
 ### Set aside (owner, 2026-12-15): not started, not owed
 
@@ -1098,7 +1396,7 @@ few runs, its time stated.
   *Fiftieth run (2026-12-15): done.* `make check-long` passed on
   `3f8a909` (the merge `789d57a` and record files; five pieces, 07:17:00
   to 09:15:38 UTC, nothing beside it; `PROGRESS.md`, fiftieth run).
-- [ ] **X10 - Linux on several cores.** L1's Linux with SMP: OpenSBI
+- [x] **X10 - Linux on several cores.** L1's Linux with SMP: OpenSBI
   starting every hart, the timer and the inter-processor interrupts it
   needs, `nproc` saying 4. On the model, on 4 pipelines (in the gate if it
   fits) and on 4 out-of-order cores; the typed session plus a parallel
@@ -1127,7 +1425,11 @@ few runs, its time stated.
   (`mp_soc_msip_hart0`) fails the test on four pipelines. Figures in
   the README and `docs/LINUX.md`, "Several harts". **Box open until
   `make check-long` passes with `linux-smp` in it.**
-- [ ] **X11 - Performance and efficiency cores.** One SoC with 2
+  *Fifty-second run (2026-12-15): done.* `make check-long` passed on
+  `90e1373` with `linux-smp` in it (2,341 s there: the model and four
+  pipelines, the same figures), the gate's fifth piece run as three
+  parts on that commit (`PROGRESS.md`, fifty-second run; `docs/GATE.md`).
+- [x] **X11 - Performance and efficiency cores.** One SoC with 2
   out-of-order cores and 2 or 4 pipelines, coherent, as Apple's P- and
   E-cores: the OS (and Linux, as far as it goes) knows which is which, and
   the OS's scheduler puts the busy task on a fast core and the waiting
@@ -1136,6 +1438,80 @@ few runs, its time stated.
   count, if the LUT mapping still fails) as the cost.
   *Done when:* its tests pass against the model and the figures are in
   the README.
+  *Fifty-third run (2026-12-15): finished but for the long gate, merged,
+  box open until `make check-long` passes with `pe` in it.* The SoC with
+  both kinds of core (`MP_BIG`), a register that says which harts are
+  fast, the kernel's scheduler for two kinds, a mixed workload
+  (`docs/MP.md`, "Fast cores and small cores"). On the model the busy
+  processes' turns are on fast cores 92 to 99% of the time. **On the
+  RTL** of two out-of-order cores and two pipelines: the cores the
+  register calls fast do the same work 2.56 times as fast (`make
+  pe-soc`); the kernel's 22 tests pass; the mixed workload takes 40
+  ticks against 60 on four pipelines and 38 on four out-of-order cores,
+  94% of the busy processes' turns on the fast cores (`make pe`). 8 of 8
+  injected bugs in the scheduler and 5 of 5 in the register caught. The
+  cores' size: `make pe-synth-stat`, in the README. `q-pe` is in `make
+  check` (every target passed on `af8eabe`, the first piece in two
+  parts: PROGRESS.md), `pe` in `make check-long` (passed by hand; the
+  long gate has not run with it).
+  *Fifty-fourth run (2026-12-15): the long gate on the merge, not whole.*
+  One failure (`lua-test`: a printed time of `sort.lua`, a tick later
+  with the larger kernel; its expected line written again, `04f6112`,
+  and passed); every other target that ended passed; `pe`, and `ooo-mp`
+  and `npu-soc-test` of `make ooo` had not ended when the run
+  stopped. The box stays open until those three pass.
+  *Fifty-fifth run (2026-12-15): ticked.* The three passed on arrival, on
+  `70f4dd2` (which differs from `04f6112` in `PROGRESS.md`, `README.md`,
+  `ROADMAP.md` and `RUNLOCK` only), side by side on a new machine, 23:16
+  to 23:45 UTC: `make pe`, `make OOO=1 BUILD=build/ooo ooo-mp`, `make
+  OOO=1 BUILD=build/ooo npu-soc-test`. With them every target of `make
+  check-long` has passed on the merge of X11, in parts, over two runs
+  (PROGRESS.md, fifty-fourth and fifty-fifth runs, name which on which
+  commit).
+  - Known limit: Linux is not told which core is which, and has never
+    run on a machine of two kinds ("as far as it goes" went no further:
+    `docs/MP.md` says what it would take). No lock-step comparison of a
+    mixed machine with the model; one mixed shape on the RTL (2 + 2).
+  *Then, shown plainly (owner, 2026-12-15): a small last step of X11, not
+  an item of its own.* Begun only once X11 is merged and ticked by its
+  *Done when* above, which this does not change. One command in the OS
+  (`pe` made a program of `os/bin`, or a live view beside `ps`; whichever
+  is less) that anyone can run and understand:
+  - a line for each core, named fast (P) or small (E), with what runs on it
+    now, drawn again a few times a second while the mixed workload runs, so
+    that the busy processes are seen on the P-cores and the waiting ones on
+    the E-cores; at the end each process's share of turns on each kind,
+    from the counts the kernel already keeps (`procinfo`);
+  - a before and after: the same workload on the same cores with the
+    scheduler blind to the kinds (as it was before X11) and then aware of
+    them, both times and the ratio. The figures are the RTL's, in clock
+    cycles or ticks, and stand in the README beside X11's against all small
+    and all large. The model has no speed: run there, the command shows
+    where processes run and says that it measures no time. Whatever the
+    ratio is, it is the one given; the workload is not tuned for it.
+  A typed session with it on the model in the gate, shown to fail with one
+  of the `pe_` bugs; a picture or short text capture of it in `docs/MP.md`.
+  Not begun after 2026-12-19T00:00Z; merged by 2026-12-19T18:00Z, or a
+  plain line here says that it was not done and why. X11 stays ticked
+  either way.
+  *Fifty-fifth run (2026-12-15 to 16): done and merged (`0218cd1`).* The
+  command is `pe`, a program of `os/bin` (`pe` draws in place, `pe -l`
+  one picture below the other); the kernel got one system call for it,
+  `cpu()` (what is on each core at one moment; the scheduler's heed of
+  the kinds off and on). **On the RTL of two out-of-order cores and two
+  pipelines: blind 57 ticks of 100,000 clock cycles, aware 40, 1.43 times
+  as long blind** (`make pe`, its last command). The aware time is
+  steady; the blind one is not (52, and 41 aware, in a build of the
+  command that differed in one line): `docs/MP.md`, "Shown plainly",
+  says what the figure is worth and has the capture. On the model the
+  command is typed in the gate under four orders of the harts (`q-pe`),
+  and says that its ticks mean nothing there. 7 of the 8 `pe_` bugs fail
+  it (the eighth is caught by X11's own check), and 7 of 7 new ones in
+  the system call and the command (`pev_`). The quick gate passed on the
+  work and again on the merge; of the long gate `pe`, `web-test`,
+  `cc-test`, `os-test` and `gfx-test` were run on it and passed
+  (PROGRESS.md, fifty-fifth run: the rest of the long gate has not run
+  on it).
 - [x] **X14 - The neural engine joined.** When the backup builder's N1
   leaves its request in `REQUESTS.md`, before the next of these: the
   engine on the SoC's bus, the reference model's device, an OS driver
@@ -1445,14 +1821,14 @@ what it needs changed there goes in `REQUESTS.md`.
   docs/LINUX.md "Networking"); the pipeline's RTL now types at the
   board's rate (`+uart_pause=2300`; at the testbench's faster rate a
   byte was lost once Lua was in the image).
-- [ ] **W2 - Linux in the browser.** Add to the browser demo (S6) a second
+- [x] **W2 - Linux in the browser.** Add to the browser demo (S6) a second
   page, or a switch on the first, that boots the L1 Linux image (OpenSBI,
   Linux, BusyBox) on the reference model compiled to WebAssembly, with a
   terminal to type into. The model unchanged; a headless browser test in
   the gate types a short session and compares it with the command line's.
   State the boot time in a common browser. Nothing is published anywhere:
   the page is built by `make web`, as now.
-  *Begun 2026-12-15 (backup run, Opus, nineteenth), not done:*
+  *Begun 2026-12-15 (backup run, Opus, nineteenth), finished by the main builder:*
   `scripts/web_build.py --linux` writes `build/web/linux.html`, the same
   page and model (`web/index.html` now has its title, heading and hints as
   parts) with the L1 image (with Lua and SLIP, 3.7 MB) and 32 MiB of RAM.
@@ -1467,3 +1843,19 @@ what it needs changed there goes in `REQUESTS.md`.
   after loading, beside the quick gate). Left: the test in the gate and
   shown to fail on an injected fault, `make web` building the page, the
   boot time measured on an idle machine, docs (web/README.md).
+  *Done 2026-12-16 (main builder, fifty-seventh run; merged as `dbc12bc`,
+  quick gate passed on it):* `make web` writes `build/web/linux.html`
+  beside the first page; `make web-linux-test` is in `make check-long`
+  (piece 5, after `linux-boot`); shown to fail on a key lost after every
+  space and on a page built with 16 MiB of RAM. **Boot time in headless
+  Chromium 158 on the idle cloud machine: 7.6 and 8.1 s** from loading
+  the page to the first prompt. **The owner's quick win is in:**
+  `CONFIG_LEGACY_PTYS=n`, to the first prompt 62,774,667 -> 32,753,109
+  instructions (15.3 and 16.5 s -> 7.6 and 8.1 s in the browser); with it
+  `make linux-boot` (71,261,567 instructions, 227,496,555 cycles), `make
+  linux-smp` (580,151,929 instructions; four pipelines 206,064,600
+  cycles, speed-up 3.48) and the browser's test pass, no expected output
+  changed. Not run again: Linux on out-of-order cores (their figures are
+  the earlier image's and say so). The long gate has not run with
+  `web-linux-test` in it; the target passed by hand. docs/LINUX.md, "In
+  the browser" and "Boot time".

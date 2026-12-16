@@ -1,0 +1,28 @@
+## The button "Compile a C program and run it" of the web page (ROADMAP W3,
+## part 2; scripts/web_test.py, make web-test). Notation as tests/web_game.txt.
+## The button types the five commands; the browser test only clicks, and
+## types exit when the shell is back. The "@expect" lines must be in the
+## console, one after another with nothing between: the program printed
+## this and ended without another word (the page and the model on the
+## command line agreeing would not show that the program is right).
+@click b-compile
+@types cd /home
+@types cat fib.c
+@types rcc -I/include -o fib.s fib.c
+@types as -l /lib/libc.elf /lib/libc.sym -o fib fib.s
+@types ./fib
+@expect $ rcc -I/include -o fib.s fib.c
+@expect $ as -l /lib/libc.elf /lib/libc.sym -o fib fib.s
+@expect $ ./fib
+@expect fib(1) = 1
+@expect fib(2) = 1
+@expect fib(3) = 2
+@expect fib(4) = 3
+@expect fib(5) = 5
+@expect fib(6) = 8
+@expect fib(7) = 13
+@expect fib(8) = 21
+@expect fib(9) = 34
+@expect fib(10) = 55
+@expect $ exit
+exit

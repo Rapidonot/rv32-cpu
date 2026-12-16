@@ -10,7 +10,11 @@ os/tests/ktest.input typed. A mutant whose name starts with fs_ is judged by the
 instead (scripts/os_fs_test.py: reboot, stress, power loss), run on the
 copy, one whose name starts with u_ by the sessions at the shell
 (scripts/os_session.py), one whose name starts with g_ by the pictures
-(scripts/os_gfx.py), one whose name starts with mp_ (several harts,
+(scripts/os_gfx.py), one whose name starts with pe_ (fast cores and small
+ones) by the mixed workload on the model (scripts/os_pe.py), one whose
+name starts with pev_ by the command pe typed at the shell on the model
+(scripts/os_pe.py --view; with --pe-by-view the pe_ ones too), one whose
+name starts with mp_ (several harts,
 docs/MP.md) by the kernel test suite on the model with two and with four
 harts, in turns and in a random order, and then by the parallel workload
 on two (os/user/par.c: a process that is woken must be taken up at once),
@@ -43,6 +47,12 @@ BASELINE = "baseline_unchanged"
 MAX_INSNS = 150_000_000      # the unchanged suite takes about 25 million
 FS_CUTS = 12                 # power cuts tried on each filesystem mutant
 # What judges an l_ mutant: the quicker files of Lua's suite, and its sessions.
+# What `make q-pe` asks of the mixed workload on the model (the Makefile's PE_REF).
+PE_ARGS = ["--machines", "4b2,6b2", "--interleave", "0,1,2,3", "--min-share", "0.85", "--min-waiters", "0.85"]
+# What `make q-pe` asks of the command pe on the model (the Makefile's PEV_REF):
+# the judge of the pev_ bugs, and with --pe-by-view of the pe_ ones too.
+PEV_ARGS = ["--view", "--interleave", "0,1,2,3", "--min-share", "0.85", "--min-waiters", "0.6"]
+PE_BY_VIEW = False
 MP_MACHINES = [(2, ""), (4, ""), (2, "1"), (4, "1")]    # harts, the model's +interleave
 LUA_FILES = "strings,math,literals,pm,sort,files,tpack,attrib,events,first,program"
 
@@ -82,6 +92,32 @@ def try_mutant(m):
             return m["name"], "error", (r.stderr.strip()[-400:] or (lines[-1] if lines else ""))
         failed = [l.split()[2] for l in lines if l.endswith("FAILED")]
         return m["name"], ("caught" if r.returncode else "survived"), ("by " + ", ".join(failed) if failed else "")
+    if m["name"].startswith("pev_") or (PE_BY_VIEW and m["name"].startswith("pe_")):
+        # The command pe and what the kernel tells it (os/bin/pe.c;
+        # docs/MP.md): judged by the command typed at the shell on the
+        # model (scripts/os_pe.py --view), on the copy, four orders.
+        r = subprocess.run([sys.executable, str(ROOT / "scripts/os_pe.py"), "--on", "ref"] + PEV_ARGS,
+                           capture_output=True, text=True,
+                           env=dict(os.environ, OS_ROOT=str(work / "os"), OS_OUT=str(work / "build")))
+        lines = r.stdout.strip().splitlines()
+        shutil.rmtree(work, ignore_errors=True)
+        if r.returncode not in (0, 1) or "build failed" in r.stderr or r.stderr.startswith("error:"):
+            return m["name"], "error", (r.stderr.strip()[-400:] or (lines[-1] if lines else ""))
+        detail = next((l.strip()[:160] for l in lines if l.startswith("  ") and "FAILED" in lines[max(0, lines.index(l) - 1)]), "")
+        return m["name"], ("caught" if r.returncode else "survived"), detail
+    if m["name"].startswith("pe_"):
+        # The scheduler for a machine with fast cores and small ones
+        # (docs/MP.md): judged by the mixed workload on the model
+        # (scripts/os_pe.py), on the copy, under four orders of the harts.
+        r = subprocess.run([sys.executable, str(ROOT / "scripts/os_pe.py"), "--on", "ref"] + PE_ARGS,
+                           capture_output=True, text=True,
+                           env=dict(os.environ, OS_ROOT=str(work / "os"), OS_OUT=str(work / "build")))
+        lines = r.stdout.strip().splitlines()
+        shutil.rmtree(work, ignore_errors=True)
+        if r.returncode not in (0, 1) or "build failed" in r.stderr or r.stderr.startswith("error:"):
+            return m["name"], "error", (r.stderr.strip()[-400:] or (lines[-1] if lines else ""))
+        detail = next((l.strip()[:160] for l in lines if l.startswith("  ")), "")
+        return m["name"], ("caught" if r.returncode else "survived"), detail
     if m["name"].startswith("g_"):
         # The framebuffer's terminal and the video device for programs:
         # judged by the pictures (scripts/os_gfx.py), on the copy.
@@ -148,7 +184,10 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--check", action="store_true", help="only check that every mutant still applies")
     ap.add_argument("-j", "--jobs", type=int, default=4)
+    ap.add_argument("--pe-by-view", action="store_true",
+                    help="judge the pe_ bugs by the command pe (scripts/os_pe.py --view) instead of the workload as the first process")
     a = ap.parse_args()
+    globals()["PE_BY_VIEW"] = a.pe_by_view
     mutants = run_mutants.parse(ROOT / "tests/os_mutants.txt")
     for m in mutants:
         if m["file"] == "rtl/rv32_core.v":
@@ -173,6 +212,14 @@ def main():
         name, verdict, detail = try_mutant({"name": "l_" + BASELINE, "file": "os/bin/sh.c"})
         if verdict != "survived":
             sys.exit(f"error: the unchanged system does not pass Lua's tests in the mutant machinery: {detail}")
+    if any(m["name"].startswith("pe_") for m in mutants):
+        name, verdict, detail = try_mutant({"name": "pe_" + BASELINE, "file": "os/kernel/proc.c"})
+        if verdict != "survived":
+            sys.exit(f"error: the unchanged system does not pass the mixed workload in the mutant machinery: {detail}")
+    if any(m["name"].startswith("pev_") for m in mutants):
+        name, verdict, detail = try_mutant({"name": "pev_" + BASELINE, "file": "os/kernel/proc.c"})
+        if verdict != "survived":
+            sys.exit(f"error: the unchanged system does not pass the command pe in the mutant machinery: {detail}")
     if any(m["name"].startswith("mp_") for m in mutants):
         name, verdict, detail = try_mutant({"name": "mp_" + BASELINE, "file": "os/kernel/proc.c"})
         if verdict != "survived":

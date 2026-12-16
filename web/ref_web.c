@@ -22,7 +22,15 @@
  * the model's own uart_tick runs right after, unchanged.
  *
  * What runs is therefore exactly the model that `make check` compares the
- * RTL against, in a different host. Two things differ from the command
+ * RTL against, in a different host. With several harts (web_start's second
+ * argument; ROADMAP W3, part 5: Linux on four cores) the model is started
+ * with +harts=<n> as the command line starts it: the harts take turns, a
+ * step each, and the model's clock counts one for every n steps, so a typed
+ * byte's time is n times KEY_GAP steps. The model does not skip the time a
+ * waiting hart waits when there are several (WFI is a no-op there), so an
+ * idle system goes on executing its idle loops: the page then gives the
+ * browser most of the time (see uart_tick_ below), which changes how fast
+ * the wall clock goes for the machine and nothing that it computes. Two things differ from the command
  * line, both outside the model: what is typed comes from a person, and
  * time (mtime counts instructions in the model) is not wall-clock time.
  */
@@ -47,7 +55,8 @@ static void uart_tick_(void);
 EM_JS(void, js_uart_out, (int c), { Module.onUartByte(c); });
 EM_JS(void, js_frame, (void), { Module.onSlice(); });
 
-static void web_putchar(int c) { js_uart_out(c & 0xff); }
+static double   last_out;            /* the wall clock (ms) at the last byte sent */
+static void web_putchar(int c) { last_out = emscripten_get_now(); js_uart_out(c & 0xff); }
 
 static unsigned char keys[4096];
 static unsigned key_head, key_tail;
@@ -55,6 +64,8 @@ static uint64_t key_last;
 static uint32_t slice_left = SLICE;
 static uint64_t slice_time;          /* mtime when the slice began */
 static uint64_t executed;
+static uint32_t user_steps;          /* steps in user mode in this slice */
+#define QUIET_MS 2000.0              /* several harts: idle is this long without output, and no user-mode step */
 
 EMSCRIPTEN_KEEPALIVE void web_key(int c) {
     if (key_tail - key_head < sizeof keys) keys[key_tail++ % sizeof keys] = (unsigned char)c;
@@ -63,10 +74,17 @@ EMSCRIPTEN_KEEPALIVE uint8_t *web_fb(void) { return fb_pix; }
 EMSCRIPTEN_KEEPALIVE uint32_t *web_palette(void) { return fb_palette; }
 EMSCRIPTEN_KEEPALIVE double web_executed(void) { return (double)executed; }
 EMSCRIPTEN_KEEPALIVE double web_mtime(void) { return (double)mtime64(); }
+/* The page says when the system has booted (its shell's first prompt):
+ * only from then on may a machine of several harts be taken to be idle.
+ * The boot too is all in the kernel and has silent stretches; resting in
+ * those made it 64 s where it is 38 (PROGRESS.md, fifty-ninth run). */
+static int may_rest;
+EMSCRIPTEN_KEEPALIVE void web_rest(int on) { may_rest = on; }
 
 static void uart_tick_(void) {
     executed++;
-    if (key_head != key_tail && uart_rx < 0 && executed - key_last >= KEY_GAP) {
+    if (priv == PRV_U) user_steps++;
+    if (key_head != key_tail && uart_rx < 0 && executed - key_last >= KEY_GAP * (uint64_t)nharts) {
         uart_rx = keys[key_head++ % sizeof keys];
         key_last = executed;
     }
@@ -77,7 +95,19 @@ static void uart_tick_(void) {
          * instructions: it is idle, so give the browser a frame's time
          * instead of spinning a processor for nothing. */
         int idle = mtime64() - slice_time > 4ull * SLICE && key_head == key_tail;
-        emscripten_sleep(idle ? 16 : 0);
+        /* Several harts: the model's time does not jump. The system is
+         * taken to be idle when no step of this slice was in user mode
+         * (all harts in the kernel: its idle loops, when nothing else is
+         * to do), nothing is typed and nothing was printed for a while,
+         * once the page has said that the system has booted. */
+        if (nharts > 1)
+            idle = may_rest && user_steps == 0 && key_head == key_tail &&
+                   emscripten_get_now() - last_out > QUIET_MS;
+        user_steps = 0;
+        /* One hart: a frame's time. Several: the idle loops go on executing,
+         * so a longer rest, or the page would keep a processor busy for
+         * nothing (a slice takes some tens of milliseconds). */
+        emscripten_sleep(idle ? (nharts > 1 ? 100 : 16) : 0);
         slice_time = mtime64();
     }
     uart_tick_void();
@@ -87,10 +117,12 @@ static void uart_tick_(void) {
  * file system (this Emscripten cannot export main for callMain). With
  * Asyncify the call returns to the page at the first turn it gives the
  * browser; the run continues from there. */
-EMSCRIPTEN_KEEPALIVE void web_start(int ram) {
-    static char ram_arg[32];
+EMSCRIPTEN_KEEPALIVE void web_start(int ram, int harts) {
+    static char ram_arg[32], harts_arg[32];
     snprintf(ram_arg, sizeof ram_arg, "+ram=%d", ram);
+    snprintf(harts_arg, sizeof harts_arg, "+harts=%d", harts);
     char *argv[] = { "rv32_ref", "+soc=1", "+smode=1", ram_arg, "+hex=/os.hex", "+disk=/disk.img",
-                     "+max_cycles=1000000000000000", NULL };
-    ref_main(7, argv);
+                     "+max_cycles=1000000000000000", harts_arg, NULL };
+    last_out = emscripten_get_now();
+    ref_main(harts > 1 ? 8 : 7, argv);
 }

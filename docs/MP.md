@@ -298,6 +298,249 @@ without bound**. A bus that served the plain requests already waiting
 before it gave the lock to the next core would bound the wait; it was not
 built.
 
+## Fast cores and small cores
+
+Roadmap X11: one SoC with out-of-order cores and pipelines, as a phone's
+processor has performance cores and efficiency cores.
+
+**The hardware.** `rtl_mp/mp_cores.v` compiled with `MP_BIG=<k>`: of its
+N cores, harts 0 to k-1 are out-of-order cores (`rtl_ooo/`) and the rest
+pipelines (`rtl/`). Both kinds already kept the rules of the one data bus
+(`mp_bus.v`: the lock for atomic instructions, every store shown to the
+others), so nothing between them is new; the out-of-order cores have
+their caches, the pipelines none. The two cores are modules of the same
+name on purpose, so the build reads the pipeline under another
+(`scripts/pe_gen.py` writes `rv32_ecore` and `rv32_ecsr` from `rtl/`,
+changing the names and nothing else; neither `rtl/` nor `rtl_ooo/` is
+touched). `make sim-pe-soc PE_SOCS=4b2` builds the SoC's simulator with
+four cores of which two are fast (`build/pe/soc4b2`); `4b4` is a machine
+of out-of-order cores alone. Simulation only, like every SoC of several
+cores here.
+
+**Which is which.** The timer block has one more register in such a
+machine, read only, at `0x0200_8000`: a bit for each hart that is a fast
+core (`rtl_mp/mp_timer.v`, parameter `BIG`). In a machine of one kind
+nothing is at that address, as before. The reference model has the same
+register with `+big=<k>`; that is all it has of this, a model having no
+speed.
+
+**The kernel** (`os/kernel/proc.c`, "two kinds of core") reads the
+register at boot and, if some cores are fast and some are not, says so
+("rv32 kernel: 2 fast cores, 2 small") and schedules by kind. What a
+process is, it shows: a turn that a timer tick ends counts it up, going
+to sleep sets it back to nothing; after two used-up turns in a row it is
+a *busy* process. A fast core takes a busy process if one can run, else
+any. A small core takes one that is not busy; a busy one it takes only
+if no fast core is free for it or about to be, and otherwise it wakes a
+fast core and leaves the process to it. A process that wakes from a
+sleep is offered to a small core first. Whatever can run is run by some
+core: the rule decides which only when there is a choice. With one kind
+of core none of this code is used, and the scheduler is what it was.
+
+Two faults of the first version of that rule, both found by the workload
+below on the model under random orders of the harts, neither by the
+kernel's tests: a small core that had found a waiter for itself did not
+wake a fast core for the busy process it passed over (three busy turns
+in ten on small cores); and a busy process stayed on a small core for a
+whole run when, at each of its ticks, the fast core happened to be busy
+with a waiter (one order in three).
+
+**The workload** (`os/user/pe.c`, `scripts/os_pe.py`): two processes
+that compute and four that sleep a tick, work a fraction of one and
+sleep again, at the same time. The results are the same on every
+machine. The kernel counts for each process the ticks that ended a turn
+of its, by the kind of core (`procinfo`), and the script requires that
+of the busy processes' at least 85% fell on fast cores and of the
+waiters' at least 85% on small ones. On the model, machines of 2 + 2
+and 2 + 4, the harts in turns and in three random orders: 92 to 99% and
+97% or more. The handful of busy turns on small cores are the first
+ones, before a process has shown what it is.
+
+Eight bugs injected into this part of the kernel (`tests/os_mutants.txt`,
+names `pe_...`; `scripts/os_mutants.py` judges them by that workload on
+the model): **8 of 8 caught**.
+
+**On the RTL** (fifty-third run). Three things, each in a gate:
+
+- *The register is true of the hardware* (`make pe-soc`, in `make check`;
+  `sw/pesoc`, `scripts/run_pe_soc.py`). On the SoC of two out-of-order
+  cores and two pipelines every hart does the same work alone (a
+  generator, a multiplication, a table of 256 words read and written)
+  and times it by `mtime`. The result is the same on every hart and is
+  the one the script computes for itself; the harts the register calls
+  fast took 140,742 and 140,847 clock cycles, the others 361,038 each:
+  **a small core takes 2.56 times as long**, and the check requires at
+  least 1.5. Before that all four add to shared words at once by AMO and
+  by LR/SC and keep a pair of words under a lock: nothing lost, nothing
+  torn, between the two kinds as between cores of one. `sw/mpsoc`,
+  unchanged, passes on the same machine (an interrupt from hart to hart
+  and a timer for each, whatever the kinds). Both also on the model with
+  `+big=2`, in turns and under ten random orders.
+- *The operating system on it* (`make pe`, in `make check-long`): the
+  kernel's 22 tests on two fast cores and two small in 21,089,226 clock
+  cycles, the short session, and the mixed workload on three machines of
+  four cores.
+
+  | machine | the workload, ticks of 100,000 cycles | busy turns on fast cores | waiters' turns on small cores |
+  |---|---|---|---|
+  | four pipelines (`4`) | 61 | | |
+  | two out-of-order cores and two pipelines (`4b2`) | 40 | 71 of 78 (91%) | 63 of 64 |
+  | four out-of-order cores (`4b4`) | 39 | | |
+
+  (The kernel of the fifty-fifth run, which has one system call more.
+  With the kernel as X11 was merged the same table read 60, 40 and 38,
+  72 of 77 and 64 of 64: a few hundred bytes of kernel move where the
+  ticks fall, and that is the size of what these figures cannot tell
+  apart.)
+
+  **Two fast cores and two small do the mixed workload in 0.66 of the
+  time of four small ones, and take 1.03 times as long as four fast
+  ones** (0.67 and 1.05 with the earlier kernel; the check allows 1.2). What that says and does not: the
+  workload has exactly two processes that compute, so two fast cores are
+  all it can use, and the two cores that cost the most are the two that
+  were left out. The time is counted in whole ticks, so 40 against 39 is
+  one tick and no finer. With three busy processes the mixed machine
+  would fall behind four fast cores by more; that was not measured.
+- *Its cost.* `make pe-synth-stat` (`scripts/synth_mem.py`; not in a
+  gate): each core by itself through yosys as six-input LUTs, flip-flops
+  and bits of memory, the memories left as memories. A count for
+  comparing the two, not a fit: the script says what it leaves out. The
+  figures are in the README's status block, "Several cores", with the
+  date they were taken.
+
+**Injected bugs in the hardware's part** (`tests/mutants.txt`, names
+`pe_soc_...`, judged by `make pe-soc` through `scripts/run_mutants.py
+--only pe_soc_`): the register missing, naming the pipelines, naming
+every hart, naming only hart 0, and answering at every address of the
+timer block. **5 of 5 caught** by the runner in the fifty-third run
+(when the register's parameter was still set from `soc/rv32_soc.v`; it
+is now the timer block's own default, with the same five fragments; the
+baseline, the unchanged RTL, passing in the same machinery): the
+missing register by hart 0's trap, the two that name the wrong number of
+harts by the output, and the one that names the pipelines by the times
+alone (the output is as expected; the harts it calls fast are the slower
+ones).
+
+**Shown plainly: the command `pe`** (fifty-fifth run; `os/bin/pe.c`,
+on the disk in `/bin`). Typed at the shell of a machine with two kinds
+of core, it runs the same workload twice, first with the scheduler
+*blind* to the kinds (every core the same to it: the scheduler of a
+machine of one kind, which is what the kernel was before X11) and then
+*aware* of them, and while it runs draws a line for each core, named P
+(fast) or E (small), with what is on it at that moment, again every two
+ticks. `pe` draws the picture in place; `pe -l` writes each below the
+last. After each run it prints, for each process, how many of its turns
+a timer tick ended on a core of each kind (the kernel's counts), and at
+the end both times and their ratio. In a machine of one kind it runs
+once and names no kinds.
+
+What it needed of the kernel is one system call, `cpu(op, a, b)`
+(`os/include/syscall.h`): `CPU_INFO` copies out, for all the cores at
+one moment, whether each is a fast one and the process running on it;
+`CPU_KINDS` switches the scheduler's heed of the kinds off and on (the
+kernel goes on counting each process's ticks by the kind of core either
+way; in a machine of one kind the call fails). The kernel's test suite
+has checks of both.
+
+On the RTL of two out-of-order cores and two pipelines (`make pe`, its
+last command; the whole session 11,760,577 clock cycles), parts of what
+the console showed:
+
+```
+$ pe -l
+pe: 2 busy processes, 4 that mostly wait, on 2 fast cores (P) and 2 small (E)
+scheduler blind to the kinds:
+core 0 P: waiter 4
+core 1 P: pe
+core 2 E: busy 1
+core 3 E: busy 2
+ ...
+busy 1: 29 turns ended by a tick on P, 15 on E
+busy 2: 7 turns ended by a tick on P, 46 on E
+ ...
+in the pictures a busy process was on a P core 14 times, on an E core 33 times
+scheduler blind to the kinds: 57 ticks
+scheduler aware of the kinds:
+ ...
+core 0 P: busy 2
+core 1 P: busy 1
+core 2 E: waiter 1
+core 3 E: pe
+ ...
+busy 1: 37 turns ended by a tick on P, 2 on E
+busy 2: 36 turns ended by a tick on P, 3 on E
+ ...
+in the pictures a busy process was on a P core 34 times, on an E core 1 times
+scheduler aware of the kinds: 40 ticks
+blind 57 ticks, aware 40 ticks: 1.43 times as long blind
+```
+
+**Blind 57 ticks of 100,000 clock cycles, aware 40: the same workload on
+the same cores takes 1.43 times as long when the scheduler does not know
+which cores are fast.** What that figure is and is not. It is one run of
+one workload, the one above, not tuned for it. The aware time is steady
+(40 here; 40 for the same workload as the first process, in the table
+above; 41 in another build of the command). **The blind time is not**: where a blind
+scheduler leaves the two busy processes is chance, and a build of the
+same program that differed in one line of its last `printf` took 52
+ticks blind and 41 aware (1.27). So: somewhere between a quarter and a
+half longer in the two runs made, and nothing finer is claimed. `pe`
+itself is a seventh process, which wakes every two ticks to draw, and is
+in the pictures; a time is that of the last process to end, taken by
+that process.
+
+The check (`scripts/os_pe.py --view`; on the model in `make check` as
+part of `q-pe`, under four orders of the harts, `pe -l` and `pe` typed
+one after the other; on the RTL in `make pe`): every picture has a line
+for each core with the kind the machine has there, and no process on two
+cores at once; the results are the same in both runs; in the aware run
+at least 85% of the busy processes' turns, and of their appearances in
+the pictures, are on fast cores, and 60% of the waiters' turns on small
+ones (a tick ends a turn of a waiter's only a dozen times in a run);
+in the blind run the busy processes' share on fast cores is at least
+0.15 below the aware run's, or the switch does nothing; the last line's
+ratio is that of the two times. The model has no speed: there the ticks
+are printed and not judged, and the command says so in its last lines.
+On the model the blind share was 0.23 to 0.52 and the aware 0.94 to
+0.96.
+
+Injected bugs, on the model. The eight `pe_` bugs of the scheduler
+judged by this check instead of their own (`scripts/os_mutants.py
+--pe-by-view --only pe_`): **7 of 8 caught**; `pe_not_left_for_fast`
+survives it (it is caught by the workload as the first process, under
+the machine of 2 + 4). Seven new ones in the system call and the command
+(`tests/os_mutants.txt`, names `pev_...`: the switch that changes
+nothing, the one that cannot be switched back on, the kernel naming no
+process on any core, naming the next core's, calling the small cores
+fast, and the command not switching back or never switching off):
+**7 of 7 caught**. Two more that I wrote were not kept, because nothing
+on the model can judge them (they change times only): a blind scheduler
+that still wakes small cores first, and the time taken when the command
+notices the end rather than when the last process ended.
+
+**Not done, and why.**
+
+- *Linux is not told which core is which.* It would take a device tree
+  with `capacity-dmips-mhz` for each hart and a `cpu-map`, an image built
+  for it and a boot on the mixed machine's RTL (the four-hart boot on
+  out-of-order cores is most of an hour of simulation, and Linux's
+  scheduler would then have to be shown to act on it). There was not the
+  time before the project's end; Linux has never been started on a
+  machine of two kinds here, on the model or on the RTL.
+- *No lock-step comparison of a mixed machine with the model.*
+  `tb/tb_mp.v` compares every retired instruction of several cores with
+  the model, but for cores of one kind: the order of effects it writes
+  for the model follows one core's rules (when a store is visible, when
+  an interrupt is taken), and a testbench for both at once was not
+  written. The mixed machine is judged by programs whose output does not
+  depend on how the harts' steps fall (`sw/pesoc`, `sw/mpsoc`, the
+  kernel's tests, the workload), each compared with what the model
+  prints; each kind of core by itself is compared in lock-step as before.
+- *Only one mixed shape on the RTL* (two and two). Two and four passes
+  on the model only.
+- *Nothing about power*, which is what efficiency cores are for in a
+  phone: there is no model of it here. What is measured is time and size.
+
 ## Injected bugs in the bus and the SoC
 
 `tests/mutants.txt`, names `mp_...`: 18 from the thirty-eighth run (the
@@ -307,26 +550,31 @@ bus as it was before the fault above was mended; and five in what the SoC
 adds (`mp_soc_...`, judged by `make mp-soc`). In the thirty-ninth run the
 runner (`scripts/run_mutants.py --first --match ...`, after its baseline)
 judged four and caught four: `mp_bus_answer_misrouted`, `mp_bus_lock_kept`,
-`mp_bus_lock_two` and `mp_bus_locked_takes_turn`. **Not judged yet:
-`mp_bus_wdata_core0` and the five `mp_soc_...`**, which have never been
-tried at all.
+`mp_bus_lock_two` and `mp_bus_locked_takes_turn`.
+
+**The last six, in the fifty-sixth run (2026-12-16), on `a88f4b4`:**
+`scripts/run_mutants.py --first --beside -j 2 --match
+'^(mp_bus_wdata_core0|mp_soc_)'`, the unchanged RTL passing `make
+mp-verilator` and `make mp-soc` in the same machinery.
+`mp_bus_wdata_core0` (every write carries core 0's data): caught by
+`mp-verilator`. The five `mp_soc_...` (`msip_hart0`, `msip_write_all`,
+`timer_one_cmp`, `hartid_zero`, `fetch_hart0`): each fails `make mp-soc`
+(`sw/mpsoc` runs to its limit of cycles on two and four harts, or prints
+something else), but the runner called all five "BROKEN: 'mp-soc' did
+not run", because it did not know that target's result line; it was
+taught the line (`b00fa1f`) and the five were run again: "5 of 5 caught,
+0 survived, 0 broken". **So all 24 bugs about several pipelines have
+been judged by the runner, and all 24 were caught**, in three runs on
+three states of the RTL (the thirty-eighth, the thirty-ninth and this
+one); they have not been run again together on the RTL as it is.
 
 ## Not done
 
-- The six injected bugs above that no check has been asked about. The
-  forty-first run started the runner on them; with the first,
-  `mp_bus_wdata_core0`, the programs on 2 and 4 cores ran to their cycle
-  limits and wrote 33 GB of traces (some 340 MB a program, 220 programs)
-  before the check ended, the disk filled and the runner was stopped. It
-  would surely have been called caught, and was not judged. Before the
-  next attempt `make mp-verilator` wants a way to stop at the first
-  program that fails (for the runner's `--first`) or to delete a trace
-  once compared.
-- The out-of-order core in a system of several: begun (`docs/OOO.md`,
-  "Several of this core").
+- (Done since: the out-of-order core in a system of several, X9:
+  `docs/OOO.md`, "Several of this core".)
 - An FPGA build with several cores (the memory, above).
 - The kernel's graphics, filesystem and Lua tests on several processors
   (the kernel tests and the seven sessions were run; nothing suggests they
   would differ, and nothing shows they do not).
-- Linux on several cores.
+- (Done since: Linux on several cores, X10: `docs/LINUX.md`.)
 - Finer locks in the kernel, and any workload that would need them.

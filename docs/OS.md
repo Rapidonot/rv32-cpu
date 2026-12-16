@@ -186,6 +186,7 @@ repair.
 | `sigign(mask)` | the signals the caller refuses from now on, a bit each; only SIGINT and SIGTERM can be; returns the old mask |
 | `consctl(op, arg)` | the console as a terminal: `CONS_GETMODE`, `CONS_SETMODE` (0 or `CONS_RAW`), `CONS_SETFG` and `CONS_GETFG` (the group control-C goes to), `CONS_INTR` (was control-C typed since this was last asked: for a shell's own loops), `CONS_ISATTY` (is this file descriptor the console) |
 | `procinfo(slot, &info)` | one entry of the process table, for `ps`: pid, parent, group, state, pages, name |
+| `cpu(op, a, b)` | the machine's processors (`docs/MP.md`, "Fast cores and small cores"): `CPU_INFO` copies out, for at most `a` of them at one moment, whether each is a fast core and the pid running on it, and returns how many there are; `CPU_KINDS` makes the scheduler heed the two kinds of core (`a` = 1) or not (0), returns what it was, and fails in a machine of one kind |
 | `fbmap()` | the video device in the caller's address space: returns `FB_UVA` (`0x7800_0000`), where the pixels are, one word each; the registers and the palette are at `FB_UVA + 0x2_0000`, as in physical memory (`docs/SOC.md`). -1 on a machine without the device. A child made by `fork` has it too; `exec` takes it away |
 | `gpu(list, nwords)` | the GPU draws a command list of the caller's (`docs/GPU.md`), up to its `END` or its last word; at most 65,536 words. Returns when everything is drawn, with the number of pixels written. -1 on a machine without the GPU, and for a list the kernel refuses ("The GPU" below) |
 | `npu(cmds, n)` | the neural engine carries out a list of at most 64 commands of the caller's (`docs/NPU.md`): copies between the caller's memory and the engine's memories, and products. Returns `n`; -1 on a machine without the engine and at the first command that is refused, the ones before it done ("The neural engine" below) |
@@ -281,9 +282,13 @@ Programs are looked for along `$PATH`.
 
 ### The tools
 
+`as` (an assembler and linker for what rcc writes, so that C can be compiled inside the system when
+`/bin/rcc` and the library's file are on the disk: `docs/CC.md`, "Inside the system"),
 `cat`, `cmp`, `cp`, `echo`, `env` (prints the environment), `free`, `grep` (`-n -v -i -c`; patterns with
 `.`, `*`, `^`, `$`, `[...]`, `\x`), `head`, `hexdump`, `kill`, `ln`, `ls`
-(`-l -a`), `mkdir` (`-p`), `mv`, `ps`, `rm` (`-r -f`), `rmdir`, `sleep`
+(`-l -a`), `mkdir` (`-p`), `mv`, `pe` (what runs on each core while a mixed
+workload runs, with the scheduler blind to fast and small cores and then
+aware of them: `docs/MP.md`), `ps`, `rm` (`-r -f`), `rmdir`, `sleep`
 (in ticks of 100,000 clock cycles: the system has no clock that knows
 seconds), `sort` (`-r -n -u`), `tail`, `tee`, `touch`, `wc` (`-l -w -c`).
 `mv` moves files only: the filesystem cannot give a directory a second

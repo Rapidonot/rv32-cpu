@@ -1,0 +1,14 @@
+## Typed at the shell of Linux on four harts in the browser page (ROADMAP
+## W3, part 5; scripts/web_linux_test.py --harts 4) and at the reference
+## model on the command line with +harts=4; the two consoles must be the
+## same from /init on (par's line of times apart, which counts time).
+## It ends with poweroff -f, which does not go through init: with the plain
+## poweroff, whether the shell prints its prompt before or after init's
+## "Sent SIGKILL" is a matter of timing among four harts, and the page is
+## typed at other moments than the command line (seen once in two runs).
+## Notation as os/tests/sessions; no ^~ lines.
+nproc
+grep -c '^^processor' /proc/cpuinfo
+cat /sys/devices/system/cpu/online
+par 40
+poweroff -f

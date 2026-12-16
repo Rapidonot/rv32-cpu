@@ -71,9 +71,9 @@ cat: /nosuchfile: cannot open
 $ N=3; echo "N is $N" 'and $N stays' and \$N too, ${N}rd
 N is 3 and $N stays and $N too, 3rd
 $ echo /bin/s* /bin/[a-c]* /bin/?? /bin/z*
-/bin/sh /bin/sleep /bin/sort /bin/cat /bin/cmp /bin/cp /bin/cp /bin/ln /bin/ls /bin/mv /bin/ps /bin/rm /bin/sh /bin/wc /bin/z*
+/bin/sh /bin/sleep /bin/sort /bin/as /bin/cat /bin/cmp /bin/cp /bin/as /bin/cp /bin/ln /bin/ls /bin/mv /bin/pe /bin/ps /bin/rm /bin/sh /bin/wc /bin/z*
 $ echo $(ls /bin | wc -l) programs, $((6 * 7 - 2)) and $((N > 2)) and $((2 + 3 * 4)) and $(((2 + 3) * -4 % 7))
-31 programs, 40 and 1 and 14 and -6
+33 programs, 40 and 1 and 14 and -6
 $ for f in /home/*.txt /home/c*; do wc -c $f; done
     144 /home/poem.txt
     181 /home/count.sh
@@ -99,9 +99,9 @@ to the screen
 $ echo a b c | sh -c 'read x y; echo "$y / $x"'
 b c / a
 $ ls /bin | sort -r | tail -3 | sort -r 2>&1
-cp
 cmp
 cat
+as
 $ cat < /home/poem.txt | head -1 > first; cat first
 The fog comes
 $ echo 'unfinished

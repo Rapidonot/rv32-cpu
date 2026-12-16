@@ -123,6 +123,7 @@ void trap(struct trapframe *tf) {
 
     if (p->killed) proc_exit(p->killed);
     if (tick) {
+        proc_tick();
         yield();
         if (p->killed) proc_exit(p->killed);
     }

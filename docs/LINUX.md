@@ -23,6 +23,7 @@ core, and on four of either core, see "Not done" and "Several harts".
 | `linux/kernel-net.config`, `linux/busybox-net.config`, `linux/rootfs-net/` | networking in the one-hart system (L2): IPv4 and six-bit SLIP; `slattach`, `ifconfig`, `nc`; `slip-answer` and its Lua `answer` ("Networking") |
 | `scripts/linux_slip.py` | the host's end of the SLIP link: its frame for the session, the decoding and checking of Linux's |
 | `scripts/linux_boottime.py` (`make linux-boottime`) | where the boot's instructions go, from the model's trace ("Boot time") |
+| `scripts/web_build.py --linux` (`make web`), `scripts/web_linux_test.py` (`make web-linux-test`), `linux/tests/web.txt` | the one-hart image in a web page on the model, and its test ("In the browser") |
 
 ## How the pieces fit the SoC
 
@@ -78,17 +79,21 @@ core, and on four of either core, see "Not done" and "Several harts".
 ## Measured
 
 `make linux-boot` (image `build/linux/linux.hex` md5
-44d8e056a7bd39e179a89f27475e13bf, with Lua and networking; the build is
+3b17def2a9e6bd97ef85bf9535200512, with Lua and networking and, since
+2026-12-16, without the legacy ptys ("Boot time"); the build is
 reproducible, so the same tree gives the same image and the same counts),
-2026-12-15:
+2026-12-16:
 
 | | to boot, run the 26-line session (with the SLIP exchange) and power off |
 |---|---|
-| reference model | 101,230,131 instructions |
-| RTL (the pipeline), Verilator, 32 MiB of RAM, typed at the board's rate | 267,094,191 clock cycles; 0 typed bytes lost |
+| reference model | 71,261,567 instructions |
+| RTL (the pipeline), Verilator, 32 MiB of RAM, typed at the board's rate | 227,496,555 clock cycles; 0 typed bytes lost |
 
 Both include the 30 million cycles (instructions on the model) of
-silence before the host's frame ("Networking"). With Lua but before
+silence before the host's frame ("Networking"). The image of 2026-12-15,
+with the legacy ptys (md5 44d8e056a7bd39e179a89f27475e13bf): 101,230,131
+instructions and 267,094,191 cycles; every figure below this paragraph
+is from that image or an earlier one, as each says. With Lua but before
 networking (md5 50b08a8e75449bc7654574295d8f02f8, 24 lines): 85,783,665
 instructions and 196,048,356 cycles.
 
@@ -132,7 +137,32 @@ fails unless the phases are found on the console in order, add up to
 the trace and each spends something in its own part of the system;
 shown to fail with the mark "Run /init as init process" misspelt.
 
-To the first prompt, measured 2026-12-15 on the image above (with
+**The legacy ptys are off since 2026-12-16** (`CONFIG_LEGACY_PTYS=n` in
+`linux/kernel.config`, the owner's suggestion; the first of "the biggest
+costs" below, which is kept as it was measured): **to the first prompt
+62,774,667 instructions before, 32,753,109 after**, both measured in the
+fifty-seventh run by `make linux-boottime` on the two images built from
+the same tree but for that line:
+
+| phase, without the legacy ptys | instructions (model) | in OpenSBI | in the kernel | in user mode |
+|---|---:|---:|---:|---:|
+| OpenSBI, to the kernel's first line | 569,796 | 295,248 | 274,548 | 0 |
+| the kernel, to "Run /init" | 27,167,338 | 3,324,893 | 23,842,445 | 0 |
+| BusyBox's init and boot script, to the first prompt | 5,015,975 | 683,295 | 3,997,145 | 335,535 |
+| **to the first prompt** | **32,753,109** | | | |
+
+`pty_init` is now 4.1 million instructions (the Unix98 ptys' side and
+the devices' names); the costliest initcall is `blake2s_mod_init` (8.7
+million, 27% of this shorter boot), then `chr_dev_init` (4.7 million).
+The kernel stamps "Run /init" at 0.952 s on the model (2.067 s before).
+Every Linux test passes with it and no expected output changed: `make
+linux-boot` on the model and the RTL ("Measured"), `make linux-smp` on
+the model and four pipelines ("Several harts"), the browser's test ("In
+the browser"). Not run again: Linux on one and on four out-of-order
+cores (by hand, 56 minutes for the four); their figures are the earlier
+images' and say so.
+
+With the legacy ptys, measured 2026-12-15 on the image of that day (with
 networking):
 
 | phase | instructions (model) | in OpenSBI | in the kernel | in user mode |
@@ -158,9 +188,9 @@ the rest of the network's initcalls add 5.2 million (8%).
    `CONFIG_LEGACY_PTYS=n` (an experiment on the image before networking,
    not committed): the kernel's phase fell from 52.1 to 23.4 million
    instructions, `pty_init` to 3.8 million, the stamp at "Run /init" from
-   1.88 to 0.82 s on the model. Not changed in `linux/kernel.config`
-   because the four-hart system (X10) merges the same file and its
-   figures stand for that image.
+   1.88 to 0.82 s on the model. Not changed then because the four-hart
+   system (X10) merges the same file; changed on 2026-12-16 with that
+   system's test run again (above).
 2. **BLAKE2s, the random pool's hash: 14.9 million instructions, 24% of
    the boot**, spread over every initcall that registers devices (20% of
    `pty_init`, 19% of `chr_dev_init`, 54% of `netlink_proto_init`) and,
@@ -231,6 +261,51 @@ line, as SLIP, the serial-line IP of the 1980s:
   before the link was up when the silence before it was the prompt's 2
   million cycles.
 
+## In the browser (ROADMAP W2)
+
+`make web` writes, beside the operating system's page, `build/web/linux.html`
+(`scripts/web_build.py --linux`; 3.6 MiB, one file, no network): the
+same page and the same model compiled to WebAssembly (`web/`,
+web/README.md), booting the one-hart image above with its 32 MiB of RAM,
+with a terminal to type into. **It runs the reference model, not the
+Verilog,** and says so at the top. The page has no disk (Linux here has
+no driver for it) and the screen stays black (no framebuffer driver).
+
+`make web-linux-test` (`scripts/web_linux_test.py`, in `make check-long`
+after `linux-boot`) loads the page in headless Chromium, types the four
+lines of `linux/tests/web.txt` on its keyboard (`uname -a`, shell
+arithmetic, a Lua one-liner, `poweroff`), each after the prompt and then
+silence; the run must power off, and the console from "Run /init" on,
+with the kernel's stamps hidden, must equal that of the model on the
+command line with the same lines typed.
+
+**Boot time, measured 2026-12-16** in headless Chromium 158 (Playwright)
+on the cloud machine with nothing else running (a 2.3 GHz Xeon, four
+processors), from loading the page to the shell's first prompt, two
+loads each: **7.6 and 8.1 s** (4.4 to 4.8 million instructions a
+second); with the legacy ptys, the image of the day before, 15.3 and
+16.5 s. Beside the quick gate at the lowest priority it was 25 to 38 s.
+No other browser has run it.
+
+**Four cores in the page (ROADMAP W3, part 5; 2026-12-16).** `make web`
+also writes `build/web/linux4.html`: the model with `+harts=4` booting
+the four-hart system of "Several harts" above, reached by a link from
+the two other pages. 138,800,000 instructions (the four harts' steps
+together) to the shell's first prompt, **37.0 s** in the same headless
+Chromium on the idle cloud machine; a bar shows the boot's progress.
+`make web-linux-test` runs it second: `nproc` must answer 4 and the
+console from `/init` on must equal the command line's model's with
+`+harts=4`. web/README.md, "Linux on four cores", has the rest.
+
+**Shown to fail** (fifty-seventh run, by hand, each put back): a key
+lost after every space in `web/ref_web.c` ("the consoles differ at line
+11 from /init: page '$ uname a', command line '$ uname -a'"); the page
+built with 16 MiB of RAM (no prompt within the time allowed, shortened
+to four minutes for the trial: "timed out before step 0"). A change
+that is not a fault passed, as it should: keys typed 100 instructions
+apart, not 2,340 (the model takes a byte when the receiver is free, so
+none is lost).
+
 ## How the test can fail
 
 Proven by hand on 2026-12-09, each caught by `make linux-boot`'s
@@ -291,13 +366,17 @@ one after another. `make linux-smp` is that with 2.5, and is in `make
 check-long`; `make linux-smp-ooo` is the same on four out-of-order cores
 and is run by hand (56 minutes with the build, beside other work, in the fifty-first run).
 
-Measured (fifty-first run, image md5 5589d6563bcf520235d6211a6552e1f8):
+Measured. The first two rows are the image without the legacy ptys
+("Boot time"; fifty-seventh run, 2026-12-16, md5 8df89f8c966c1e1367c8e621ea8cf5e4); the third was
+not run again and is the image before that (fifty-first run, md5
+5589d6563bcf520235d6211a6552e1f8), on which the first two were
+736,839,665 instructions and 278,411,732 cycles, 1.80 and 0.54 s, 3.33:
 
 | four harts | to boot, run the session and power off | four jobs one after another | at once | speed-up |
 |---|---|---|---|---|
-| reference model | 736,839,665 instructions | (1.01 s) | (0.29 s) | not a measurement: the model's time counts every hart's instructions |
-| four pipelines, Verilator | 278,411,732 clock cycles | 1.80 s | 0.54 s | **3.33** |
-| four out-of-order cores, Verilator (by hand) | 173,663,144 clock cycles | 0.78 s | 0.24 s | **3.25** |
+| reference model | 580,151,929 instructions | (1.02 s) | (0.30 s) | not a measurement: the model's time counts every hart's instructions |
+| four pipelines, Verilator | 206,064,600 clock cycles | 1.88 s | 0.54 s | **3.48** |
+| four out-of-order cores, Verilator (by hand), **the earlier image** | 173,663,144 clock cycles | 0.78 s | 0.24 s | **3.25** |
 
 The times are the system's own (`/proc/uptime`, hundredths of a second
 at the board's 27 MHz), in simulated time, so the same every run. The

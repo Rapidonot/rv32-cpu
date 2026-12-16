@@ -565,8 +565,8 @@ So eight buffers gain 3 to 4% of `memcpy` and 2 to 3% of `vvadd` on a
 slow memory, 1% of `memcpy` on a fast one, and cost `vvadd` 1.4% (14
 cycles) and `rsort` 0.2% on a fast one: a trade, not an improvement
 everywhere, and the programs the README's headline figures come from do
-not move. The default stays 4. Six is no better than eight. Left for
-whoever wants it: the branch, to be gated and merged as a switch.
+not move. The default stays 4. Six is no better than eight. The
+branch stays as it is, a closed experiment: not gated, not merged.
 
 ### The prefetcher
 
@@ -2107,6 +2107,25 @@ and 1.35, the bug 1.32 and 1.24): a change to the kernel can trip a
 bound without anything being slower, and then both are to be measured
 again (the Makefile says so at the target).
 
+**Fifty-sixth run (2026-12-16): it went the other way, and the bug got
+through.** X11's last step made the kernel a system call larger
+(`cpu()`). With that kernel the cores as they are take 75, 40 and 33
+ticks for the memory part on one, two and four (**1.88 and 2.27**; the
+whole runs 30,207,584, 19,397,033 and 15,197,386 clock cycles), and with
+the injected bug 75, 47 and 51 (1.60 and 1.47; 30,207,584, 20,197,468
+and 16,897,458): the bug passed the bounds of 1.45 and 1.3, and the
+runner said "SURVIVED". The bounds are now halfway between the two
+measurements, **1.74 on two cores and 1.85 on four**, and the bug fails
+both again ("Injected bugs" below has the runner's verdict). What this
+bound is worth, then: it holds for one kernel. The time of one core
+moved from 62 ticks (the table above) to 75 with the same core and the
+same program, and of four from 46 to 33; a bound on the ratio has to be measured again,
+with the bug, after every change to the kernel's size, and the Makefile
+now says that at the target. A check that did not depend on the pages'
+places (the workload's tables at fixed physical addresses, or a count
+of the lines other cores' writes empty) would be the mend; it is not
+made.
+
 **Four cores are slower than two on the memory part** (46 ticks
 against 38 for the same four processes). The forty-second run guessed
 at the reason; the forty-third counted, and the guess was half of it.
@@ -2418,6 +2437,48 @@ never wrong), and with the bounds first tried (1.2 on four cores, none
 on two) it passed `ooo-mp-par` too: "SURVIVED", 1.37 and 1.24. With the
 bounds as they are now it fails that target, by hand (the bug in a copy
 of `rtl_ooo/`, `OOO_DIR=<copy>`): the runner was not run again on it.
+
+**Third pass, all seventeen, fifty-sixth run (2026-12-16), on the RTL
+as it is (`a88f4b4`; nothing under `rtl_ooo/` has changed since).**
+Two goes of the runner, because the first had the wrong baseline:
+
+- `scripts/run_mutants.py --ooo --first --beside -j 2 --match
+  '^(xmp_|l2_other_core_)'`: "16 of 17 caught, 1 survived". **The four
+  `l2_other_core_...` caught by `make ooo-l2`** (`tb/tb_l2.v`), which
+  is the runner's verdict where the paragraph below has them by hand.
+  The survivor was `xmp_cache_place_emptied`: the speed-up's bounds no
+  longer caught it ("Several of this core", "Fifty-sixth run": the
+  kernel had grown). And with the two kinds of bug in one list the
+  runner's baseline is the single core's (official tests, directed,
+  random and the rest), not `mp-verilator`, `ooo-mp-lat` and
+  `ooo-mp-par`: the unchanged RTL was not put through the checks that
+  caught the thirteen. For the four of the second level no go of the
+  runner does that: `ooo-l2` is not among its baseline's checks; the
+  unchanged files pass `make ooo-l2` in both gates.
+- So again, `--match '^xmp_'` alone, with the bounds raised to 1.74 and
+  1.85 (`906af11`): **the unchanged RTL passes `mp-verilator`,
+  `ooo-mp-lat` and `ooo-mp-par` in the same machinery** (1.88 and 2.27),
+  and then "12 of 13 caught, 0 survived, 1 broken". Caught by
+  `mp-verilator`: `xmp_no_lock`, `xmp_lock_dropped`,
+  `xmp_cache_keeps_word`, `xmp_load_not_made_again`,
+  `xmp_read_under_way_kept`, `xmp_load_of_the_cycle_kept`,
+  `xmp_resv_not_ended`, `xmp_hartid_zero`, `xmp_fence_does_not_wait`,
+  `xmp_answer_of_the_cycle_cached` (this one had never been judged).
+  Caught by `ooo-mp-lat` and not by `mp-verilator`:
+  `xmp_stale_answer_cached`, `xmp_refill_keeps_word`. "Broken" was
+  `xmp_cache_place_emptied`: it failed `ooo-mp-par` as it should
+  ("BELOW the least allowed on two cores (memory 1.74)", 1.60; "BELOW
+  the least allowed (3.5, 1.85)", 1.47), and the runner did not know
+  that target's lines as a sign that the check had run.
+- The runner taught the line, and that one bug again with its baseline
+  (`--match '^xmp_cache_place_emptied'`, 03:34 to 03:51 UTC): the
+  unchanged RTL passes the three checks, and "CAUGHT
+  xmp_cache_place_emptied by par", "1 of 1 caught". That line of the
+  runner is on the branch `claude/wip-runner-par` (`2e8bc3f`), not yet
+  through the gate.
+
+**So: seventeen of seventeen caught**, the thirteen `xmp_` after a
+baseline through their own three checks.
 
 The second level's four against `tb/tb_l2.v` (which now has another
 core writing behind the cache's back, at least 500 times a case), by
@@ -3834,8 +3895,10 @@ tried**, and nothing here says what they would gain or cost:
   behind the head retiring with it.
 - **Eight fill buffers**: `claude/wip-ooo-fill8` has one commit that
   widens `OOO_DC_FILLS` to 8 (the default still 4). It lints at 1, 4
-  and 8 and was never measured, never through `make ooo`; it is not
-  merged and will not be.
+  and 8 and was measured ("Eight buffers, tried and not kept as the
+  default", above: a trade, not a gain everywhere); it was never
+  through `make ooo`, is not merged and will not be: a closed
+  experiment (`docs/STATUS.md`, "Branches ahead of `claude/dev`").
 
 Also left, not by that note but for want of a tool: the size of the
 core with the larger window ("Size" has the smaller one's;

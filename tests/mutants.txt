@@ -2013,3 +2013,32 @@
 -wire [32*(NC-1)-1:0]   ix_rsp_rdata;
 +wire [32*(NC-1)-1:0]   ix_rsp_rdata = {(NC-1){ibus_ram_rdata}}; wire [32*(NC-1)-1:0] ix_rsp_rdata_unused;
 
+
+# Fast cores and small cores in one SoC (roadmap X11; rtl_mp/mp_timer.v's
+# register that says which harts are fast; docs/MP.md, "Fast cores and
+# small cores"). Judged by `make pe-soc`, which runs sw/pesoc and sw/mpsoc
+# on the SoC built with two out-of-order cores and two pipelines.
+== pe_soc_kinds_missing: the register that names the fast cores is not there
+@rtl_mp/mp_timer.v
+-wire        is_kinds = BIG != 0 && addr == 14'h2000;
++wire        is_kinds = 1'b0 && BIG != 0 && addr == 14'h2000;
+
+== pe_soc_kinds_reversed: the register calls the last harts fast, which are the pipelines
+@rtl_mp/mp_timer.v
+-wire [31:0] kinds = (32'd1 << BIG) - 32'd1;
++wire [31:0] kinds = ((32'd1 << BIG) - 32'd1) << (N - BIG);
+
+== pe_soc_kinds_all: the register calls every hart fast
+@rtl_mp/mp_timer.v
+-wire [31:0] kinds = (32'd1 << BIG) - 32'd1;
++wire [31:0] kinds = (32'd1 << N) - 32'd1;
+
+== pe_soc_kinds_one: the register calls only hart 0 fast
+@rtl_mp/mp_timer.v
+-wire [31:0] kinds = (32'd1 << BIG) - 32'd1;
++wire [31:0] kinds = 32'd1;
+
+== pe_soc_kinds_anywhere: the register answers at every address of the timer block
+@rtl_mp/mp_timer.v
+-if (is_kinds) rdata = kinds;
++if (BIG != 0) rdata = kinds;

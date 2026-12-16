@@ -118,7 +118,12 @@ struct proc {
     struct file   *ofile[NOFILE];
     struct inode  *cwd;                     /* current directory; 0 without a filesystem */
     char           name[16];
+    /* For a machine with fast and small cores (proc.c, "two kinds"). */
+    int            busy;                    /* 0 to BUSY_MAX: up when a tick ends its turn, down to 0 when it sleeps */
+    uint32_t       ticks_fast, ticks_small; /* the ticks that ended its turns, by the kind of core it was on */
 };
+#define BUSY_MAX 3
+#define BUSY     2                          /* from here up it is a busy process: one for a fast core */
 
 /* ---- processors ------------------------------------------------------------- */
 /* The machine may have several harts (docs/MP.md). The kernel is one
@@ -139,9 +144,12 @@ struct cpu {
     uint32_t       hart;
     uint64_t       next_tick;               /* when its next timer interrupt is due */
     int            idle;                    /* waiting in the scheduler with nothing to run */
+    int            fast;                    /* a fast core, in a machine with two kinds */
 };
 extern struct cpu cpus[NCPU];
 extern int ncpu;                            /* harts the kernel runs on */
+extern int kinds;                           /* the scheduler heeds the two kinds (nfast != 0, until cpu(CPU_KINDS, 0)) */
+extern int nfast;                           /* how many are fast cores; 0 when all are of one kind */
 register struct cpu *thiscpu __asm__("tp");
 #define cur (thiscpu->proc)                 /* the running process, 0 in the scheduler */
 void klock(void);
@@ -150,6 +158,10 @@ void smp_count(void);                       /* find the other harts */
 void smp_init(void);                        /* and start them */
 void kick(void);                            /* wake a hart that has nothing to run */
 #define MSIP(h)     ((volatile uint32_t *)(DEV_BASE + 4 * (h)))
+/* Which harts are fast cores, a bit each; a bus error in a machine with
+ * one kind of core (rtl_mp/mp_timer.v). */
+#define KINDS       ((volatile uint32_t *)(DEV_BASE + 0x8000))
+void proc_tick(void);                       /* a timer tick ended the running process's turn */
 
 /* ---- files ------------------------------------------------------------------ */
 enum filetype { FD_NONE, FD_CONSOLE, FD_PIPE, FD_INODE };
@@ -244,6 +256,7 @@ int  proc_kill(int pid, int sig);
 int  proc_killpg(int pgid, int sig);
 int  proc_setpgid(int pid, int pgid);
 int  proc_info(uint32_t slot, uint32_t uinfo);
+int  cpu_ctl(uint32_t op, uint32_t a, uint32_t b);
 
 /* exec.c */
 int  exec(struct proc *p, const char *path, char *args, int argc, int envc, uint32_t arglen);

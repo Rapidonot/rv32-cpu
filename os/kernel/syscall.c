@@ -202,6 +202,7 @@ void syscall(struct proc *p) {
         p->sigign = a0 & SIG_IGNORABLE;
         break;
     case SYS_procinfo: r = proc_info(a0, a1); break;
+    case SYS_cpu:     r = cpu_ctl(a0, a1, a2); break;
     case SYS_sbrk:    r = sys_sbrk(p, (int32_t)a0); break;
     case SYS_sleep:   r = sys_sleep(p, a0); break;
     case SYS_yield:   yield(); r = 0; break;

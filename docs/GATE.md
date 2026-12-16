@@ -34,11 +34,12 @@ not the Makefile's lists.
 | `npu-test` | whole (the neural engine, merged 2026-12-14) | nothing |
 | `q-npu-soc` (and in `q-ooo-soc`: the same on the out-of-order core) | the engine in the SoC (X14): `sw/nputest` on the model and on both simulators, the demo on the model and on Verilator | the demo on Icarus Verilog (`npu-soc-test`) |
 | `q-os` | the kernel's tests on the model and the RTL, the short session on both simulators, the filesystem's tests with 6 power cuts restarted and 12 checked on the host (`Q_FS_CUTS`, `Q_FS_QUICK_CUTS`; the long gate: 24 and 40) and the shell sessions on the model, one shell session and two picture sessions on the RTL | the other power cuts on the model, the filesystem and the other sessions on the RTL, the other picture sessions, Lua |
-| `q-web` | `web-test` whole | Linux's boots (`linux-boot`, and `linux-smp`: four harts on the model and on four pipelines) |
-| `q-cc` | rcc's own tests and its bootstrap | the operating system's sessions with rcc's programs, on the model and on the RTL (`cc-rtl`) |
+| `q-web` | `web-test` whole | Linux's boots (`linux-boot`, and `linux-smp`: four harts on the model and on four pipelines) and Linux in the web page (`web-linux-test`, in the long gate since 2026-12-16, after `linux-boot` in piece 5; about 3 minutes with the image built) |
+| `q-cc` | rcc's own tests and its bootstrap; the system's assembler (`os/bin/as.c`) against the GNU assembler on the host, and inside the system in a short form (three programs built there in 4 MiB; since 2026-12-16, half a minute more) | the operating system's sessions with rcc's programs, on the model and on the RTL (`cc-rtl`); the assembler inside the system in full (eight programs, the shell and itself among them; in `cc-test`, five minutes more) |
 | `q-mp` | 1 and 2 pipelines: `tests/mp` and 10 random programs (a few on Icarus Verilog), the bare program on the SoC, the kernel's tests and the short session on 2 processors on the model and the RTL, the parallel workload on 1 and 2 (at least 1.8 times as fast) | 4 cores everywhere, the other random programs, the shell's sessions on several processors |
 | `q-ooo-builds` | four of the out-of-order core's nine other builds (`ooo-small`, `ooo-late`, `ooo-memlat`, `ooo-l2`), with 40 random programs | `ooo-rob64`, `ooo-mulp`, `ooo-nomdp`, `ooo-noload2`, `ooo-nost2`, `ooo-smode-memlat`, the other seeds |
 | `q-ooo-soc` | the out-of-order core in the SoC: the programs as `q-soc`, the benchmarks' budgets on the core as it is and at 30 cycles behind the second level, the kernel's tests and the short session, `q-npu-soc` | the budgets of the other five builds, the shell's sessions and the pictures on it (`ooo-os`) |
+| `q-pe` | fast cores and small cores (X11): on the model the kernel's tests and the short session on two fast cores and two small, the mixed workload on 2 + 2 and 2 + 4 under four orders of the harts, and the command `pe` typed at the shell on 2 + 2 under the same four; on the RTL of 2 + 2 `sw/pesoc` (the cores the register calls fast must be the faster ones) and `sw/mpsoc` | the operating system on the RTL of such a machine: its tests, the session, the workload on four small, 2 + 2 and four fast, and the command `pe` on 2 + 2 (`pe`) |
 | `q-ooo-mp` | 2 out-of-order cores: `tests/mp` and 10 random programs, the bare program on the SoC, the kernel's tests and short session, 20 random programs with a memory after four cycles; the second level the cores share (`q-ooo-l2s`): its two testbenches whole, 2 cores with 20 random programs | 4 cores, the other random programs; with the shared second level 4 cores, the other programs and the operating system (`ooo-l2s`) |
 
 **The injected bugs, by class** (which gate must catch them; the lists
@@ -149,6 +150,23 @@ nothing built and nothing beside it): pieces 1 to 5 took 7,111, 6,159,
 7,065, 6,176 and 7,083 seconds of wall-clock time (5,731, 5,123, 5,583,
 4,952 and 5,354 of processor time); `ooo-l2s` 586 s (452), `ooo-mp` 2,160
 s (1,923).
+
+The fifty-second run's (`scripts/gate.sh --long` on `90e1373`,
+2026-12-15, 13:18:12 to 16:21:27 UTC, a machine with nothing built, and a
+slower one: `os-check` 5,871 s where the fiftieth run's took 5,059), with
+`linux-smp` and `chip-padring-check` new in piece 5: **every target passed,
+in seven parts instead of five.** Piece 5 as it stands would have ended
+after 3 h 20 min, so its list was cut in three while it ran, each part in
+its own worktree of the same commit (`GATE_PIECES=5 GATE_FROM5=<target>`
+with a directory of its own): `os-check` 5,871 s, `web-test` 99,
+`linux-boot` 874, `linux-smp` 2,341, `board-demo` 540 (9,725 together);
+`chip` 550, `chip-layout-selftest` 312, `chip-padring-check` 1,388;
+`cc-test` 601, `cc-rtl` 434, `npu-test` 407, `npu-soc-test` 767. Pieces 1
+to 4 took 10,482, 9,898, 10,221 and 9,312 seconds of wall-clock time
+(7,956, 7,617, 7,643 and 7,079 of processor time), with the two extra
+parts beside them from 15:33. **Piece 5 no longer fits beside the others
+in a run of three hours: it wants cutting in two in the script** (the chip
+targets and what follows them as a sixth piece); not done yet.
 
 ## The quick gate's first run (not complete)
 

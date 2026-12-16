@@ -21,6 +21,7 @@ $ mistaek<0x08> <0x08><0x08> <0x08>ke; echo typed
 sh: mistake: not found
 typed
 $ <0x0c>ls /bin
+as
 cat
 cmp
 cp
@@ -42,6 +43,7 @@ ln
 ls
 mkdir
 mv
+pe
 ps
 rm
 rmdir

@@ -383,12 +383,23 @@ module tb_soc (
     genvar  hg;
     generate
         for (hg = 0; hg < `SOC_MP; hg = hg + 1) begin : g_hart_pc
+  `ifdef MP_BIG
+            // Two kinds of core (rtl_mp/mp_cores.v), each in a block of its own.
+            if (hg < `MP_BIG) begin : big
+                assign hart_pc[32*hg +: 32] = soc.cores.hart[hg].big.core.wb_pc;
+            end else begin : little
+                assign hart_pc[32*hg +: 32] = soc.cores.hart[hg].little.core.wb_pc;
+            end
+  `else
             assign hart_pc[32*hg +: 32] = soc.cores.hart[hg].core.wb_pc;
+  `endif
         end
     endgenerate
 `endif
     // (With several cores the profile is hart 0's.)
-`ifdef SOC_MP
+`ifdef MP_BIG
+ `define TB_SOC_CORE soc.cores.hart[0].big.core
+`elsif SOC_MP
  `define TB_SOC_CORE soc.cores.hart[0].core
 `else
  `define TB_SOC_CORE soc.core

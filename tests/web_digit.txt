@@ -1,0 +1,52 @@
+## The drawing box of the web page (ROADMAP W3, part 3; scripts/web_test.py,
+## make web-test). Notation as tests/web_game.txt, and: "@draw x,y x,y ..."
+## is one stroke drawn by the browser test with the mouse in the box (192 x
+## 192, the points counted from its corner); "@types-drawing" is what the
+## button "Read my digit" must type for the strokes drawn since the box was
+## last cleared: scripts/web_digit.py computes it from those strokes, a
+## second time and apart from the page, and it is typed at the reference
+## model on the command line in the click's place.
+## "@disabled ID": that button must be disabled now (nothing is drawn).
+## Here: a stroke that is no part of the digit and a click on Clear (the
+## stroke must be gone: with it the picture would be another); then a four
+## in two strokes, small and in a corner of the box (the page must centre
+## and enlarge it); the engine must read a 4. Then a seven over the whole
+## box without clearing would be read with the four: so Clear again, the
+## seven, and it must read a 7. The "@expect" lines hold the seven's
+## picture as the program prints it and both answers, with nothing between
+## the first answer and the second command.
+@disabled b-read
+@draw 20,170 170,20
+@press b-clear
+@disabled b-read
+@draw 40,20 22,58 62,58
+@draw 50,30 50,80
+@click b-read
+@types-drawing
+@press b-clear
+@draw 30,24 160,24 90,170
+@click b-read
+@types-drawing
+@expect the engine reads: 4 (second guess: 0)
+@expect the engine and the processor agree on all 10 outputs
+@expect $ digits -d 000000000000000000000001h4h4h10000H-----E0000kh4h8Z000000000Pg00000000fS000000002K000000000Lo00000000aU000000002Zw00000000Hw000000003U0000000002000000000000000000000000000
+@expect   |                |
+@expect   |                |
+@expect   |   ..........   |
+@expect   |   ##########   |
+@expect   |   .......+#.   |
+@expect   |          ##    |
+@expect   |         .#+    |
+@expect   |         ##     |
+@expect   |        .#+     |
+@expect   |        ##      |
+@expect   |       .#+      |
+@expect   |       ##       |
+@expect   |       #+       |
+@expect   |       .        |
+@expect   |                |
+@expect   |                |
+@expect the engine reads: 7 (second guess: 2)
+@expect the engine and the processor agree on all 10 outputs
+@expect $ exit
+exit

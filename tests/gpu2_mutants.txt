@@ -1,0 +1,229 @@
+# Deliberate bugs in GPU v2's triangle set-up (gpu_setup and the fetch of
+# TRI_VERTS in gpu/rtl/gpu2.v, ROADMAP G2a step 1), to prove that
+# 'scripts/gpu_test.py --v2' can fail. 'make gpu2-mutants'
+# (scripts/gpu_test.py --v2 --mutants) applies each to a copy of
+# gpu/rtl/gpu2.v, builds the testbench from the copy and
+# requires at least one case to differ from the reference model, in the
+# picture, the depth buffer, the registers or the 26 words of a set-up.
+# A mutant nobody catches is a hole in the tests: fix the tests, never
+# delete the mutant.
+#
+# Format as tests/gpu_mutants.txt.
+
+# ---------------------------------------------------------------- the list
+
+# (Beginning it at word 13, a word early, is no fault and was not caught:
+# the set-up reads nothing but words 1 to 12. PROGRESS.md, sixtieth run.)
+== v2_go_early: the set-up begins before the corners are there
+-.go(v_word && widx == 5'd14),
++.go(v_word && widx == 5'd1),
+
+== v2_tex_word: the texture's address goes to the wrong word
+-cw[24] <= m_rdata;
++cw[23] <= m_rdata;
+
+== v2_op_kept: the command's number stays 5 in word 0
+-cw[0]  <= {m_rdata[31:8], OP_TRI};
++cw[0]  <= m_rdata;
+
+== v2_bus_error_ignored: a word of TRI_VERTS that cannot be read is taken as read
+-if (m_err) begin
++if (1'b0) begin
+
+== v2_empty_drawn: a triangle with nothing to draw is drawn from what words there are
+-state <= su_empty ? S_FETCH : S_SETUP;
++state <= S_SETUP;
+
+== v2_any_word_5: a 5 in any word's low byte begins a TRI_VERTS
+-widx == 5'd0 && new_op == OP_VERTS;
++new_op == OP_VERTS;
+
+== v2_words_to_setup: the last corner's v does not reach the set-up
+-.w_en(v_word && widx <= 5'd12),
++.w_en(v_word && widx <= 5'd11),
+
+# -------------------------------------------------------------- the corners
+
+== v2_shade_bits: the shade is taken from the word's top byte
+-vq[4'd3 + {2'd0, w_c}]  <= {9'd0, w_data[23:16], 16'd0};
++vq[4'd3 + {2'd0, w_c}]  <= {9'd0, w_data[31:24], 16'd0};
+
+== v2_depth_signed: the depth is taken as a signed number
+-vq[{2'd0, w_c}]         <= {1'b0, w_data[15:0], 16'd0};
++vq[{2'd0, w_c}]         <= {w_data[15], w_data[15:0], 16'd0};
+
+== v2_u_unsigned: u is taken as an unsigned number
+-2'd2: vq[4'd6 + {2'd0, w_c}] <= {w_data[31], w_data};
++2'd2: vq[4'd6 + {2'd0, w_c}] <= {1'b0, w_data};
+
+== v2_x_unsigned: a coordinate's difference is taken without its sign
+-sx17 = {a[15], a};
++sx17 = {1'b0, a};
+
+# ------------------------------------------------------ area and orientation
+
+== v2_no_area_drawn: a triangle without area goes on
+-if (acc == 64'd0) begin
++if (1'b0) begin
+
+== v2_area_not_negated: a negative area stays negative
+-area  <= 32'd0 - acc[31:0];
++area  <= acc[31:0];
+
+== v2_no_swap: the corners of a triangle wound the other way are not put in order
+-vx[1] <= vx[2];
++vx[1] <= vx[1];
+
+== v2_no_swap_planes: the corners are put in order and their depths, shades and texels are not
+-vq[3 * i + 1] <= vq[3 * i + 2];
++vq[3 * i + 1] <= vq[3 * i + 1];
+
+== v2_area_operand: the area's second product has the wrong factor
+-T_A2:  begin sel_a = sx64(dy10); sel_b = dx20; mac_sub = 1'b1; end
++T_A2:  begin sel_a = sx64(dy10); sel_b = dx10; mac_sub = 1'b1; end
+
+# ------------------------------------------------------------------ the box
+
+== v2_box_lo: the box's first column is a pixel late where the leftmost corner is on a centre
+-wire [16:0] lo_x = sx17(min2(vx[0], min2(vx[1], vx[2]))) + 17'd7;
++wire [16:0] lo_x = sx17(min2(vx[0], min2(vx[1], vx[2]))) + 17'd8;
+
+== v2_box_hi: the box's last column is a pixel further where the rightmost corner is on a centre (the picture is the same: PROGRESS.md, fifty-ninth run)
+-wire [16:0] hi_x = sx17(max2(vx[0], max2(vx[1], vx[2]))) - 17'd8;
++wire [16:0] hi_x = sx17(max2(vx[0], max2(vx[1], vx[2]))) - 17'd7;
+
+== v2_box_hi_y: the box's last row is a row short
+-wire [16:0] hi_y = sx17(max2(vy[0], max2(vy[1], vy[2]))) - 17'd8;
++wire [16:0] hi_y = sx17(max2(vy[0], max2(vy[1], vy[2]))) - 17'd24;
+
+== v2_box_min_of_two: the box's first row looks at two corners only
+-wire [16:0] lo_y = sx17(min2(vy[0], min2(vy[1], vy[2]))) + 17'd7;
++wire [16:0] lo_y = sx17(min2(vy[0], vy[1])) + 17'd7;
+
+== v2_box_not_clamped_low: a box that begins left of the screen is not clamped
+-wire [12:0] bx0 = lo_x[16] ? 13'd0 : lo_x[16:4];
++wire [12:0] bx0 = lo_x[16:4];
+
+== v2_box_not_clamped_high: a box that ends below the screen is not clamped
+-wire        y1_over = !hi_y[16] && hi_y[16:4] > FB_H - 1;
++wire        y1_over = 1'b0;
+
+== v2_box_empty_x_only: a box above or below the screen is not seen as empty
+-wire        box_none = $signed(bx0) > $signed(bx1) || $signed(by0) > $signed(by1);
++wire        box_none = $signed(bx0) > $signed(bx1);
+
+== v2_box_unsigned: a box that ends left of the screen is not seen as empty
+-wire        box_none = $signed(bx0) > $signed(bx1) || $signed(by0) > $signed(by1);
++wire        box_none = bx0 > bx1 || $signed(by0) > $signed(by1);
+
+== v2_first_centre: the edge functions start at the first pixel's corner, not its centre
+-wire [16:0] cx = {1'b0, fx, 4'd8};
++wire [16:0] cx = {1'b0, fx, 4'd0};
+
+# ---------------------------------------------------------------- the edges
+
+== v2_edge_sign: an edge's step to the right has the wrong sign
+-wire [16:0] ea = ya - yb;
++wire [16:0] ea = yb - ya;
+
+== v2_top_not_inside: a centre on a horizontal top edge is outside
+-wire        top_left = (!ea[16] && ea != 17'd0) || (ea == 17'd0 && !eb[16] && eb != 17'd0);
++wire        top_left = (!ea[16] && ea != 17'd0);
+
+== v2_every_edge_inside: a centre on any edge is inside
+-wire        top_left = (!ea[16] && ea != 17'd0) || (ea == 17'd0 && !eb[16] && eb != 17'd0);
++wire        top_left = 1'b1;
+
+== v2_edge_step_not_16: an edge's step down is for a sixteenth of a pixel
+-c_data <= {{11{eb[16]}}, eb, 4'd0};
++c_data <= {{15{eb[16]}}, eb};
+
+== v2_edge_next: every edge ends at corner 0
+-wire [1:0]  en = ei == 2'd2 ? 2'd0 : ei + 2'd1;
++wire [1:0]  en = 2'd0;
+
+== v2_edge_operand: an edge function's second product uses the wrong distance
+-T_E2:  begin sel_a = sx64(ea);   sel_b = cxd; end
++T_E2:  begin sel_a = sx64(ea);   sel_b = cyd; end
+
+# --------------------------------------------------------------- the planes
+
+== v2_nx_not_subtracted: a plane's second product is added
+-T_NX2: begin sel_a = dq2x;       sel_b = dy10; mac_sub = 1'b1; end
++T_NX2: begin sel_a = dq2x;       sel_b = dy10; end
+
+== v2_ny_operand: a plane's step down is made from the wrong corner's value
+-T_NY1: begin sel_a = dq2x;       sel_b = dx10; mac_clear = 1'b1; end
++T_NY1: begin sel_a = dq1x;       sel_b = dx10; mac_clear = 1'b1; end
+
+== v2_start_distance: a plane's starting value uses the distance right twice
+-T_S2:  begin sel_a = ny;         sel_b = cyd; end
++T_S2:  begin sel_a = ny;         sel_b = cxd; end
+
+== v2_start_not_cleared: a plane's starting value is added to what the multiplier held
+-T_S1:  begin sel_a = nx;         sel_b = cxd;  mac_clear = 1'b1; end
++T_S1:  begin sel_a = nx;         sel_b = cxd; end
+
+== v2_no_half: depth and shade start without their half unit
+-wire [31:0] half = pk[1] ? 32'd0 : 32'h0000_8000;
++wire [31:0] half = 32'd0;
+
+== v2_half_everywhere: the texel coordinates get the half unit too
+-wire [31:0] half = pk[1] ? 32'd0 : 32'h0000_8000;
++wire [31:0] half = 32'h0000_8000;
+
+== v2_start_without_corner: a plane's starting value leaves out the corner's own
+-c_data <= q0[31:0] + quot + half;
++c_data <= quot + half;
+
+== v2_step_not_16: a plane's step to the right is for a sixteenth of a pixel
+-wire [63:0] div_n = st == T_D0 ? acc : st == T_D1 ? {nx[59:0], 4'd0} : {ny[59:0], 4'd0};
++wire [63:0] div_n = st == T_D0 ? acc : st == T_D1 ? nx : {ny[59:0], 4'd0};
+
+== v2_down_is_right: a plane's step down is its step to the right
+-wire [63:0] div_n = st == T_D0 ? acc : st == T_D1 ? {nx[59:0], 4'd0} : {ny[59:0], 4'd0};
++wire [63:0] div_n = st == T_D0 ? acc : st == T_D1 ? {nx[59:0], 4'd0} : {nx[59:0], 4'd0};
+
+== v2_plane_word: a plane's step down is written over its step to the right
+-c_idx  <= 5'd14 + {1'b0, q0i};
++c_idx  <= 5'd13 + {1'b0, q0i};
+
+# ------------------------------------------------ multiplier and divider
+
+== v2_mul_top_bit: the short factor's top bit counts positive
+-wire mac_minus = mac_sub ^ (cnt == 7'd17);
++wire mac_minus = mac_sub;
+
+== v2_mul_short: the multiplier stops a bit early
+-if (cnt == 7'd17) begin
++if (cnt == 7'd16) begin
+
+== v2_mul_narrow: the multiplier loses the product's top four bits
+-ma  <= {ma[62:0], 1'b0};
++ma  <= {4'd0, ma[58:0], 1'b0};
+
+== v2_div_rounds_to_zero: a negative quotient is rounded towards zero
+-dn   <= div_n[63] ? ~div_n : div_n;
++dn   <= div_n[63] ? 64'd0 - div_n : div_n;
+
+== v2_div_not_inverted: a negative dividend's quotient is not inverted back
+-wire [31:0] quot = dneg ? ~dn[31:0] : dn[31:0];
++wire [31:0] quot = dn[31:0];
+
+== v2_div_short: the divider stops a step early
+-end else if (cnt != 7'd65) begin
++end else if (cnt != 7'd64) begin
+
+== v2_div_no_restore: the divider keeps a remainder that went negative
+-rem <= rem_ge ? rem_sub : rem_sh[31:0];
++rem <= rem_sub;
+
+# (With a remainder of 36 bits, four bits fewer was not caught and is no
+# fault: the area is under 2**32. The remainder is 32 bits since.)
+== v2_div_narrow: the divider's remainder is a bit short
+-wire [32:0] rem_sh = {rem, dn[63]};
++wire [32:0] rem_sh = {1'b0, rem[30:0], dn[63]};
+
+== v2_area_narrow: the area is a bit short
+-area <= acc[31:0];
++area <= {1'b0, acc[30:0]};

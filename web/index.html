@@ -35,8 +35,21 @@
   #screen { width: 480px; height: 360px; image-rendering: pixelated; background: #000;
             display: block; max-width: 100%; height: auto; aspect-ratio: 4 / 3; }
   #status { font: 13px ui-monospace, Menlo, Consolas, monospace; color: var(--muted); margin-top: 8px; }
+  #boot { font: 13px ui-monospace, Menlo, Consolas, monospace; color: var(--muted); margin-top: 6px; }
+  #boot progress { width: 220px; vertical-align: middle; }
   .termbox { flex: 1 1 640px; min-width: 0; }
   .termbox pre { max-width: 100%; }
+  .buttons { margin: 0 0 16px; max-width: 75ch; }
+  .buttons button { font: inherit; margin: 0 8px 6px 0; padding: 6px 12px; border-radius: 4px; cursor: pointer;
+                    border: 1px solid var(--accent); background: var(--accent); color: #fff; }
+  .buttons button:disabled { opacity: 0.55; cursor: default; }
+  .buttons p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+  #pad { width: 192px; height: 192px; background: #000; border: 1px solid var(--line); border-radius: 4px;
+         display: block; margin: 0 0 8px; touch-action: none; cursor: crosshair; }
+  #doing { font: 13px ui-monospace, Menlo, Consolas, monospace; color: var(--muted); }
+  #keys { margin: 8px 0 0; font-size: 13px; max-width: 480px; }
+  #keys kbd { font: 12px ui-monospace, Menlo, Consolas, monospace; border: 1px solid var(--line);
+              border-radius: 3px; padding: 0 4px; }
   footer { margin-top: 18px; color: var(--muted); font-size: 13px; max-width: 75ch; }
   code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.92em; }
 </style>
@@ -52,19 +65,25 @@
     design's timing, and the clock here is a count of instructions, not seconds.</p>
     <p>@TRY@</p>
   </div>
+  @BUTTONS@
   <div class="row">
     <div class="box termbox">
       <h2>Console (the UART)</h2>
       <pre id="term" tabindex="0" aria-label="terminal"></pre>
       <div id="status">loading...</div>
+      <div id="boot" hidden><progress id="bootbar" max="1000" value="0"></progress> <span id="boottext"></span></div>
     </div>
     <div class="box">
       <h2>Screen (the framebuffer, 160 x 120)</h2>
       <canvas id="screen" width="160" height="120"></canvas>
+      <div id="keys" hidden><strong>The game's keys</strong> (click the console first):
+        <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> or the arrow keys walk left, down, up, right;
+        <kbd>x</kbd> or the space bar sets down a lamp; <kbd>r</kbd> starts the level again;
+        <kbd>q</kbd> leaves. Light every street before the shades catch you.</div>
     </div>
   </div>
   <footer>Built by <code>make web</code> from commit @COMMIT@. Machine: RV32IMAC with
-  supervisor and user modes and Sv32 paging, <span id="ram"></span> of RAM, the SoC's timer, UART,
+  supervisor and user modes and Sv32 paging, <span id="cores"></span>, <span id="ram"></span> of RAM, the SoC's timer, UART,
   video device, GPU and disk.</footer>
 </main>
 <script>
@@ -78,7 +97,13 @@
 const OS_HEX_GZ = "@OS_HEX_GZ@";
 const DISK_GZ = "@DISK_GZ@";
 const RAM = @RAM@;
+const HARTS = @HARTS@;      // processors (the model's +harts)
+// Instructions from the start to the shell's first prompt, as measured when
+// the page was built into the repository (scripts/web_build.py says by which
+// command); 0: no bar. Only the bar below the console uses it.
+const BOOT = @BOOT@;
 document.getElementById("ram").textContent = `${RAM / 1048576} MiB`;
+document.getElementById("cores").textContent = HARTS === 1 ? "one core" : `${HARTS} cores`;
 
 async function gunzip(b64) {
   const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -102,7 +127,155 @@ window.rv = {
   screen: () => term.grid.map((row) => row.map((cell) => cell[0]).join("").trimEnd()),
   result: () => result,
   type: (s) => { for (const ch of s) mod._web_key(ch.charCodeAt(0)); },
+  busy: () => script !== null,          // a button's commands are still being typed
+  typedMarks: () => typedMarks,         // prompts and pictures shown when a button last typed
+  boot: () => booted,                   // the first prompt: instructions and milliseconds from the start, or null
+  bar: () => barSeen,                   // the bar's values while it was shown: the first, the last, how many differed
 };
+
+// The buttons (ROADMAP W3). A click does nothing a visitor could not do at
+// the keyboard: it types commands at the terminal, where they are seen. A
+// command is typed when the console's last word is the shell's prompt and
+// nothing has come for QUIET_MS (so a click made while the system boots, or
+// while a program has the terminal, waits); a key for a program that waits
+// with a picture on the screen is typed PICTURE_MS after the form feed that
+// says the picture is complete, so that the picture can be looked at.
+const QUIET_MS = 400, PICTURE_MS = 1500;
+const SCRIPTS = {
+  "b-game": { steps: [{ cmd: "lamps -g" }], keys: true },
+  "b-pictures": { steps: [{ cmd: "gputest draw" }, { key: " " }, { cmd: "fbtest paint" }, { key: " " }, { key: " " }] },
+  "b-compile": { steps: [{ cmd: "cd /home" }, { cmd: "cat fib.c" }, { cmd: "rcc -I/include -o fib.s fib.c" },
+                         { cmd: "as -l /lib/libc.elf /lib/libc.sym -o fib fib.s" }, { cmd: "./fib" }] },
+};
+// The drawing box (ROADMAP W3, part 3): a digit drawn with the mouse or a
+// finger is handed to the system's program `digits -d`, which gives it to
+// the neural engine. The strokes are kept as whole-number points. pictureOf
+// makes of them what the network was trained on (scripts/npu_train.py: a
+// digit centred by its bounding box in 64 x 64, reduced to 16 x 16 by
+// averaging 4 x 4): the drawing's bounding box centred and scaled so that
+// its longer side is SPAN of 64, a pen of radius PEN, a pixel ink if its
+// centre is within the pen of a stroke, each 4 x 4 block's count of ink
+// (16 taken as 15) one pixel of four bits. No canvas does this: it is plain
+// arithmetic, which scripts/web_digit.py repeats operation for operation,
+// and the test requires the page to type what that computes.
+const strokes = [];
+const BIG = 64, SIDE = 16, SPAN = 36, PEN = 2.75;
+function pictureOf(strokes) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const s of strokes) for (const [x, y] of s) {
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+  }
+  const scale = SPAN / Math.max(x1 - x0, y1 - y0, 1);
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const segs = [];
+  for (const s of strokes) {
+    const q = s.map(([x, y]) => [BIG / 2 + (x - cx) * scale, BIG / 2 + (y - cy) * scale]);
+    if (q.length === 1) q.push(q[0]);
+    for (let i = 0; i + 1 < q.length; i++) segs.push([q[i], q[i + 1]]);
+  }
+  const count = new Array(SIDE * SIDE).fill(0);
+  for (let j = 0; j < BIG; j++) for (let i = 0; i < BIG; i++) {
+    const px = i + 0.5, py = j + 0.5;
+    for (const [[ax, ay], [bx, by]] of segs) {
+      const dx = bx - ax, dy = by - ay, ll = dx * dx + dy * dy;
+      let t = 0;
+      if (ll > 0) {
+        t = ((px - ax) * dx + (py - ay) * dy) / ll;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+      }
+      const ex = ax + t * dx - px, ey = ay + t * dy - py;
+      if (ex * ex + ey * ey <= PEN * PEN) { count[(j >> 2) * SIDE + (i >> 2)]++; break; }
+    }
+  }
+  return count.map((c) => Math.min(c, 15));
+}
+// The pixels' bits one after another, the highest of each first, six to a
+// character (os/bin/digits.c: the console takes a line of 256 at most).
+const DIGITS64 = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+-";
+function packed(levels) {
+  let out = "";
+  for (let i = 0; i < Math.floor((levels.length * 4 + 5) / 6); i++) {
+    let v = 0;
+    for (let n = 6 * i; n < 6 * i + 6; n++)
+      v = v << 1 | ((n >> 2) < levels.length ? (levels[n >> 2] >> (3 - (n & 3))) & 1 : 0);
+    out += DIGITS64[v];
+  }
+  return out;
+}
+SCRIPTS["b-read"] = { steps: () => [{ cmd: "digits -d " + packed(pictureOf(strokes)) }], needsDrawing: true };
+const pad = document.getElementById("pad");
+if (pad) {
+  const ink = pad.getContext("2d");
+  let drawing = false;
+  const point = (e) => {
+    const r = pad.getBoundingClientRect();
+    return [Math.round(e.clientX - r.left), Math.round(e.clientY - r.top)];
+  };
+  const paint = () => {
+    ink.clearRect(0, 0, pad.width, pad.height);
+    ink.strokeStyle = "#fff"; ink.lineWidth = 12; ink.lineCap = "round"; ink.lineJoin = "round";
+    for (const s of strokes) {
+      ink.beginPath();
+      ink.moveTo(s[0][0], s[0][1]);
+      for (const [x, y] of s) ink.lineTo(x, y);
+      if (s.length === 1) ink.lineTo(s[0][0] + 0.01, s[0][1]);
+      ink.stroke();
+    }
+  };
+  pad.addEventListener("pointerdown", (e) => {
+    drawing = true;
+    if (pad.setPointerCapture) pad.setPointerCapture(e.pointerId);
+    strokes.push([point(e)]);
+    paint(); setButtons();
+    e.preventDefault();
+  });
+  pad.addEventListener("pointermove", (e) => {
+    if (!drawing) return;
+    const p = point(e), s = strokes[strokes.length - 1], last = s[s.length - 1];
+    if (p[0] !== last[0] || p[1] !== last[1]) { s.push(p); paint(); }
+  });
+  for (const ev of ["pointerup", "pointercancel"]) pad.addEventListener(ev, () => { drawing = false; });
+  document.getElementById("b-clear").addEventListener("click", () => { strokes.length = 0; paint(); setButtons(); });
+}
+const doingEl = document.getElementById("doing");
+let script = null, lastByteAt = 0, typedMarks = 0;
+const marks = () => (term.text.match(/[$\f]/g) || []).length;
+function setButtons() {
+  for (const id in SCRIPTS) {
+    const b = document.getElementById(id);
+    if (b) b.disabled = script !== null || result !== null || (SCRIPTS[id].needsDrawing && !strokes.length);
+  }
+}
+function pump() {
+  if (!script || !mod || result) return;
+  const step = script[0], quiet = performance.now() - lastByteAt;
+  const ready = step.cmd !== undefined ? term.text.endsWith("$ ") && quiet >= QUIET_MS
+                                       : term.text.endsWith("\f") && quiet >= PICTURE_MS;
+  if (!ready) {
+    if (doingEl) doingEl.textContent = step.cmd !== undefined ? `waiting for the shell's prompt to type: ${step.cmd}` : "the next picture follows";
+    return;
+  }
+  typedMarks = marks();
+  window.rv.type(step.cmd !== undefined ? step.cmd + "\r" : step.key);
+  lastByteAt = performance.now();
+  script.shift();
+  if (!script.length) { script = null; if (doingEl) doingEl.textContent = ""; setButtons(); }
+}
+for (const id in SCRIPTS) {
+  const b = document.getElementById(id);
+  if (!b) continue;
+  b.addEventListener("click", () => {
+    if (script || result) return;
+    const steps = SCRIPTS[id].steps;
+    script = (typeof steps === "function" ? steps() : steps).slice();
+    if (SCRIPTS[id].keys) document.getElementById("keys").hidden = false;
+    setButtons();
+    termEl.focus();
+    pump();
+  });
+}
+setButtons();
+setInterval(pump, 50);
 
 function drawScreen() {
   const fb = new Uint8Array(mod.HEAPU8.buffer, mod._web_fb(), 160 * 120);
@@ -118,11 +291,39 @@ function drawScreen() {
   screen.putImageData(image, 0, 0);
 }
 
+// The boot's progress (ROADMAP W3, part 5), on a page that is given BOOT:
+// a bar under the console, of the instructions executed against those the
+// boot took when it was measured, until the first process's shell shows its
+// prompt. The time left is this browser's rate so far, not a promise.
+let booted = null;
+const barSeen = { first: null, last: null, changes: 0, boot: BOOT };
+function bootProgress(n, secs) {
+  if (booted) return;
+  const at = term.text.indexOf("Run /init as init process");
+  if (at >= 0 && term.text.indexOf("$ ", at) >= 0) {
+    booted = { n, ms: Math.round(secs * 1000) };
+    mod._web_rest(1);       // an idle system of several harts may rest from now on (web/ref_web.c)
+    document.getElementById("boot").hidden = true;
+    return;
+  }
+  if (!BOOT) return;
+  const v = Math.min(999, Math.floor(1000 * n / BOOT));
+  document.getElementById("boot").hidden = false;
+  document.getElementById("bootbar").value = v;
+  const left = n > 0 && n < BOOT ? `about ${Math.ceil((BOOT - n) * secs / n)} s left at this rate` : "nearly there";
+  document.getElementById("boottext").textContent =
+    `booting: ${Math.floor(v / 10)}% of the ${Math.round(BOOT / 1e6)} million instructions to the shell's prompt, ${left}`;
+  if (barSeen.first === null) barSeen.first = v;
+  if (barSeen.last !== v) barSeen.changes++;
+  barSeen.last = v;
+}
+
 function slice() {
   drawScreen();
   term.render(focused);
   const secs = (performance.now() - started) / 1000;
   const n = mod._web_executed();
+  bootProgress(n, secs);
   statusEl.textContent = `${(n / 1e6).toFixed(1)} million instructions, ` +
     `${(n / 1e6 / Math.max(secs, 1e-3)).toFixed(1)} million a second` + (result ? ` - ${result}` : "");
 }
@@ -152,6 +353,7 @@ termEl.addEventListener("blur", () => { focused = false; term.dirty = true; term
   const [hex, disk] = await Promise.all([gunzip(OS_HEX_GZ), gunzip(DISK_GZ)]);
   mod = await RefModel({
     onUartByte: (b) => {
+      lastByteAt = performance.now();
       term.put(b);
       // A form feed is the system's sign that a picture is complete (the
       // model's +frames takes its picture at the same moment): draw it and
@@ -167,7 +369,7 @@ termEl.addEventListener("blur", () => { focused = false; term.dirty = true; term
     },
     onSlice: slice,
     print: (line) => {
-      if (line.startsWith("RESULT")) { result = line; slice(); }  // the model's last word: shown in the status line
+      if (line.startsWith("RESULT")) { result = line; script = null; setButtons(); slice(); }  // the model's last word: shown in the status line
       else console.log(line);
     },
     printErr: (line) => console.warn(line),
@@ -176,7 +378,7 @@ termEl.addEventListener("blur", () => { focused = false; term.dirty = true; term
   mod.FS.writeFile("/disk.img", disk);
   started = performance.now();
   termEl.focus();
-  mod._web_start(RAM);
+  mod._web_start(RAM, HARTS);
 })().catch((err) => { statusEl.textContent = "could not start: " + err; });
 </script>
 </body>

@@ -267,6 +267,90 @@ unsigned value shifts in the sign) every figure came out the same: these
 benchmarks never shift an unsigned value with its top bit set, which is
 what `make cc-test`'s `arith.c` is for.
 
+## Inside the system: `as` (ROADMAP W3, part 2)
+
+rcc writes assembly and, on the host, the GNU assembler and linker make
+the program. Inside the operating system there was neither, so rcc there
+could compile but nothing it compiled could run. `os/bin/as.c` (611
+lines, in `/bin` of every disk) takes their place **for rcc's output and
+nothing else**:
+
+    rcc -I/include -o fib.s fib.c
+    as -l /lib/libc.elf /lib/libc.sym -o fib fib.s
+    ./fib
+
+- **What it assembles:** the 51 instructions of its table and 16
+  more forms (`li`, `la`, `call`, `j`, `jal`, `jalr`, `jr`, `ret`, `nop`,
+  `mv`, `not`, `neg`, `seqz`, `snez`, `sltz`, `sgtz`), the directives `.text .section .bss .balign .byte .word
+  .zero` (`.globl .type .size .option` are accepted and say nothing it
+  needs), labels alone on a line, the numeric labels `1:` with `1f` and
+  `1b`, operands that are a number, a name, or a name plus or minus a
+  number. RV32IM only: no compressed instructions, no relocation
+  operators (`%hi`), one input file. Two passes; a branch to a place more
+  than 4 KiB away becomes the opposite branch over a jump, and the first
+  pass is repeated until no branch changes.
+- **How it links:** it does not read object files. The C library is one
+  file made on the host beforehand (`scripts/os_cc.py`: crt0, libc and the
+  46 routines of libgcc that rcc's code can call, linked by the GNU linker
+  with `main` defined as the fixed address 0x400000; 66,864 bytes), and
+  its 232 names are a list of "address name". `as -l` copies that file's
+  segments in front of the program's own (code at 0x400000 beginning with
+  a jump to the program's `main`, constants on the next page, data after
+  them), takes the library's entry point, and looks the names the program
+  does not define up in the list. The kernel loads any number of
+  segments, so nothing in it changed.
+- **What is not there:** several source files in one program (no object
+  files), anything the GNU assembler accepts that rcc does not write,
+  and rcc's own limits (above). `/bin/rcc` and the library are not on the
+  standard disk of the tests' sessions: `scripts/os_cc.py` puts them on
+  the disks that need them (the web page's, and this test's).
+
+**Tested** (`scripts/as_test.py`; both gates):
+
+1. **On the host, against the GNU assembler and linker** (`make
+   as-test`, 3 seconds). rcc's assembly for every C file of `cc/`,
+   `tests/cc` and `os/bin` (52 files, the compiler and this assembler
+   among them) and `tests/as/directed.s` go through `as.c` (compiled for
+   the host) and through the GNU assembler and linker placing the
+   sections the same way: the code, the constants and the data must be
+   the same bytes and the zeroed data must end at the same address. **53
+   of 53, 499,069 bytes compared.** `directed.s` is written by hand for
+   what rcc's assembly of this repository does not show (below), and the
+   test refuses it if it does not use every instruction, directive and
+   section name `as.c` knows.
+2. **Inside the system, on the reference model** (`make as-os-test`,
+   five minutes, in `make check-long`'s `cc-test`; 64 MiB of RAM because
+   rcc never frees): `/bin/rcc` and `/bin/as` build a ten-line program,
+   and `libtest`, `wc`, `sort`, `grep`, `echo`, the shell and the
+   assembler from `os/bin`'s sources. The small program must print its
+   ten lines and end with status 0; each of the others must print what
+   the program of that name in `/bin` (gcc's and the GNU linker's) prints
+   on the same input; and the assembler built this way must write the
+   same file as `/bin/as` does. `make check` runs a short form in the 4
+   MiB of the web page's system (the small program, `wc` and `echo`; half
+   a minute, 82,187,054 instructions).
+
+**That it can fail** (`make as-mutants`, `tests/as_mutants.txt`, four
+minutes, not in a gate; the gates check that each still applies): 28
+deliberate bugs in `as.c`, each required to fail the host's half, or, for
+the five in the linking with the library, which that half cannot see, the
+short half inside the system. **28 of 28 caught (2026-12-16).** The
+first run of the list found seven that the test as it then was let
+through, and the test was extended for each:
+
+| survived | why | now caught by |
+|---|---|---|
+| `bgt`, `ble`, `bgtu`, `bleu` with operands not swapped; `blez`, `bgtz` wrong | rcc never writes these six (nor `bltz`, `bgez`, `sltz`, `sgtz`, `jal`, `jr`, `nop`, `mulh`, `mulhsu`) | `directed.s`: every instruction `as.c` knows |
+| the long branch not inverted; a branch 4 to 8 KiB away left short | no function in the 52 files has a branch out of reach | `directed.s`: branches out of reach both ways, and one instruction either side of the edge backwards |
+| `1b` taken as the first `1:` of the file | rcc's files never need the nearest of several | `directed.s`: one number defined several times |
+| the program entered at its own start, not at the library's crt0 | it printed its ten lines and only then died; the status was not looked at | `./fib; echo ENDED $?` must show 0 with nothing between |
+
+Writing `directed.s` also showed where `as.c` and the GNU assembler
+rightly differ, which the file now avoids and says: a forward branch at
+the very edge of its reach, which the GNU assembler leaves in the long
+form (it starts from a guess and does not always come back), and the
+filling of a section's end to its alignment.
+
 ## Left to do
 
 - Structs passed and returned by value; `long double`.
