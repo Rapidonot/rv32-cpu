@@ -5,7 +5,7 @@ next. Blockers go under **Blocked** at the bottom.
 
 ## 2026-12-16 - sixtieth scheduled run: **G2a step 1 done and merged (triangle set-up in the GPU: `TRI_VERTS`, `gpu/rtl/gpu2.v`; the benchmark scene at 132.8 frames a second for 57.5; the set-up's 26 words compared with the model's; 113 injected bugs, 112 caught, the last is no bug there)**; **GPU v2 is a file of its own and not a parameter of `gpu.v`: behind a parameter the second chip came out at 97,464 cells for 97,537**; **the long gate was started, ran 92 minutes beside the work and was stopped unfinished: it does not fit a run that does anything else**; **G2a step 2 begun on `claude/wip-gpu2`: the C model's perspective-correct command, every textured pixel the exact texel within a quarter of one (the model only, not gated)**; gate on arrival taken from `8dcfeec`
 
-**State:** G2a step 1 merged (`5cf34bc`; quick gate on `34c0cf5`). Step 2 begun on `claude/wip-gpu2` (`10169b9`): the C model's `TRI_PERSP` and a test of it, **not gated, not merged, no RTL**. Step 3 not begun; G2a is not ticked. `REQUESTS.md` empty. **The long gate has still not run whole on the tree as it is**, and now there is more in it that has not (GPU v2's tests in `gpu-test` and `gpu-soc-test`). Nothing has been on a board.
+**State:** G2a step 1 merged (`5cf34bc`; quick gate on `34c0cf5`). Step 2 begun on `claude/wip-gpu2` (`bb58741`): the C model's `TRI_PERSP` and a test of it, **not gated, not merged, no RTL**. Step 3 not begun; G2a is not ticked. `REQUESTS.md` empty. **The long gate has still not run whole on the tree as it is**, and now there is more in it that has not (GPU v2's tests in `gpu-test` and `gpu-soc-test`). Nothing has been on a board.
 
 1. **Gate on arrival: taken from `8dcfeec`** (CLAUDE.md's exception; the
    fifty-ninth run's entry, "Next", item 3, names it). `scripts/setup.sh`:
@@ -163,12 +163,15 @@ next. Blockers go under **Blocked** at the bottom.
    `scripts/gpu2_same.py` says if it does not). A step not merged by 2026-12-19T00:00Z is split
    off; G2b may be begun only before 2026-12-18T12:00Z and only with G2a
    ticked.
-3. **On `claude/wip-gpu2`, ahead of `claude/dev`, not gated** (`10169b9`,
+3. **On `claude/wip-gpu2`, ahead of `claude/dev`, not gated** (`bb58741`,
    with `claude/dev` merged; it changes files the gate reads, so it waits
-   for step 2's gate):
+   for step 2's gate). By hand on that commit, 15:43 to 15:47: `make
+   lint` and `make gpu-test`, both whole, both passed; nothing else of
+   the gate was run on it.
    - Small things: `make gpu2-mutants` leaves out `gpu_bad_op_accepted`
      and says why (112 of 112 apply); `docs/STATUS.md`'s GPU row and its
-     item 8 have GPU v2; `docs/GPU.md` says how G1's bugs fared on `gpu2.v`.
+     item 8 have GPU v2; `docs/GPU.md` says how G1's bugs fared on `gpu2.v`
+     and has a section for step 2's command as the model defines it.
    - **Step 2 begun, the C model only** (written in this run's last twenty
      minutes; no RTL, nothing in `scripts/gpu_test.py`): a command 6,
      `TRI_PERSP`, 18 words: `TRI_VERTS` with a fifth word for each corner,
