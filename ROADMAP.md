@@ -1717,3 +1717,18 @@ what it needs changed there goes in `REQUESTS.md`.
   the gate types a short session and compares it with the command line's.
   State the boot time in a common browser. Nothing is published anywhere:
   the page is built by `make web`, as now.
+  *Begun 2026-12-15 (backup run, Opus, nineteenth), not done:*
+  `scripts/web_build.py --linux` writes `build/web/linux.html`, the same
+  page and model (`web/index.html` now has its title, heading and hints as
+  parts) with the L1 image (with Lua and SLIP, 3.7 MB) and 32 MiB of RAM.
+  Tried by hand in headless Chromium (Playwright): Linux reached its
+  prompt after 26 to 32 s of wall-clock time (beside the quick gate, at
+  the lowest priority: not a measurement), and `uname -a` typed into the
+  page answered `Linux rv32 6.12.0 #1 2026-12-09 riscv32`. Then
+  `make web-linux-test` (`scripts/web_linux_test.py`, through
+  `scripts/web_test.js`): the page in headless Chromium, the four lines of
+  `linux/tests/web.txt` typed, powered off, its console from /init equal
+  to the model's on the command line; passed by hand (first prompt 37.9 s
+  after loading, beside the quick gate). Left: the test in the gate and
+  shown to fail on an injected fault, `make web` building the page, the
+  boot time measured on an idle machine, docs (web/README.md).

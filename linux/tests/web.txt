@@ -1,0 +1,8 @@
+## Typed at Linux's shell in the browser page (ROADMAP W2,
+## scripts/web_linux_test.py) and at the reference model on the command
+## line; the two consoles must be the same from /init on. Notation as
+## os/tests/sessions; no ^~ lines.
+uname -a
+echo hello from the browser; echo $((6 * 7))
+lua -e 'local t = {} for w in ("pear apple fig"):gmatch("%a+") do t[#t + 1] = w end table.sort(t) print(table.concat(t, ","))'
+poweroff

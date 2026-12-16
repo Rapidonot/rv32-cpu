@@ -5,7 +5,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>rv32 reference model</title>
+<title>@TITLE@</title>
 <style>
   :root {
     --bg: #f4f3ef; --fg: #1d1d1b; --muted: #5d5d58; --panel: #ffffff; --line: #d6d4cc;
@@ -43,16 +43,14 @@
 </head>
 <body>
 <main>
-  <h1>A RISC-V machine and its operating system, in the browser</h1>
+  <h1>@HEADING@</h1>
   <div class="note" id="what">
     <p><strong>This page runs the reference model, not the Verilog.</strong> It is
     <code>ref/rv32_ref.c</code>, the C model of the processor and of the SoC's devices that
     the Verilog design is checked against instruction by instruction, compiled to
     WebAssembly. What it shows is what the design computes; it says nothing about the
     design's timing, and the clock here is a count of instructions, not seconds.</p>
-    <p>Click the terminal and type. Try <code>ls /bin</code>, <code>cat /home/poem.txt</code>,
-    <code>edit notes.txt</code> (control-S saves, control-Q leaves), or <code>exit</code> to shut down.
-    Nothing typed here leaves the page; the disk lives in memory and is lost on reload.</p>
+    <p>@TRY@</p>
   </div>
   <div class="row">
     <div class="box termbox">
