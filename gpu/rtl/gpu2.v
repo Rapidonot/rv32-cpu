@@ -142,6 +142,13 @@ module gpu #(
                      S_VFETCH  = 4'd11,  // GPU v2: reading the words of TRI_VERTS
                      S_VSETUP  = 4'd12,  // GPU v2: gpu_setup is making TRI's words
                      S_TRI_DIV = 4'd13;  // TRI_PERSP: the texel's column and row are being divided out
+    // GPU_MC: a core is given its triangles set up, and one that was a
+    // TRI_PERSP as command 7: TRI's 26 words and then the three of q's
+    // plane, read in this state.
+`ifdef GPU_MC
+    localparam [3:0] S_QFETCH  = 4'd14;
+    localparam [7:0] OP_TRIQ   = 8'd7;
+`endif
 
     reg [3:0]  state;
     reg        error, stopped;
@@ -182,6 +189,9 @@ module gpu #(
     // vidx is the word's number as TRI_VERTS counts (1 to 12 the corners,
     // 13 and 14 the texture), and 16 to 18 for the three q.
     reg         persp;                  // the command being fetched or drawn is a TRI_PERSP
+`ifdef GPU_MC
+    reg         triq;                   // the TRI being fetched is command 7
+`endif
     reg  [4:0]  p_map;
     always @(*) begin
         case (widx)
@@ -380,9 +390,11 @@ module gpu #(
     wire [31:0] blit_addr = cw[1] + {12'd0, bidx};
     wire [31:0] byte_addr = state == S_BLIT ? blit_addr : persp ? p_tex_addr : tex_addr;    // GPU v2: TRI_PERSP's texel
     wire        blit_go   = state == S_BLIT && dst_on;
-    wire        fetching = state == S_FETCH || v_fetch;     // GPU v2: TRI_VERTS' words too
 `ifdef GPU_MC
+    wire        fetching = state == S_FETCH || v_fetch || state == S_QFETCH;
     assign fetching_o = fetching;
+`else
+    wire        fetching = state == S_FETCH || v_fetch;     // GPU v2: TRI_VERTS' words too
 `endif
     assign m_valid = fetching || blit_go || (state == S_TRI_TEX && !tc_hit);     // texture cache: no request on a hit
     assign m_addr  = fetching ? pc : {byte_addr[31:2], 2'b00};
@@ -616,6 +628,31 @@ module gpu #(
                 end
             end
 
+`ifdef GPU_MC
+            // GPU_MC: command 7. Its first word is taken as TRI's (S_FETCH
+            // above took it for no command), its words 1 to 25 are read as
+            // TRI's, and then three more.
+            if (state == S_FETCH && m_ready && widx == 5'd0) begin
+                triq <= new_op == OP_TRIQ;
+                if (new_op == OP_TRIQ) begin
+                    cw[0]  <= {m_rdata[31:8], OP_TRI};
+                    widx   <= 5'd1;
+                    error  <= 1'b0;
+                    state  <= S_FETCH;
+                    persp  <= 1'b1;
+                end
+            end
+            if (state == S_FETCH && m_ready && widx == 5'd25 && triq) begin
+                widx  <= 5'd0;
+                state <= S_QFETCH;
+            end
+            if (state == S_QFETCH && m_ready) begin
+                cq[widx[1:0]] <= m_rdata;
+                widx          <= widx + 5'd1;
+                if (widx == 5'd2)
+                    state <= S_SETUP;
+            end
+`endif
             // TRI_PERSP: q walks the box as the seven others do.
             if (state == S_SETUP) begin
                 q_acc <= cq[0];

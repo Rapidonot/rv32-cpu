@@ -10,6 +10,14 @@
 // The rule is gpu/model/gpu_model.c's picture, pixel for pixel, with any
 // number of cores. How that is kept:
 //
+//   Set-up once, ahead of the cores. The dispatcher has GPU_CORES set-up
+//   units (gpu_setup, gpu2.v's). A TRI_VERTS or TRI_PERSP is read into a
+//   slot and set up there while the list is read on into the next slot;
+//   the slots are emptied in the list's order, each triangle going, as a
+//   TRI that is set up already, into the queues of the cores that have a
+//   tile its box touches. So a triangle is set up once however many cores
+//   draw it, and as many are being set up at a time as there are units.
+//
 //   Tiles. The screen is tiles of 2**TILE_LOG pixels square, in a
 //   chequerboard: a tile's core is (its column + its row) mod GPU_CORES. A
 //   core draws a triangle's pixels in its own tiles only, and each core
@@ -59,7 +67,7 @@ module gpu #(
 `else
     parameter TILE_LOG  = 4,
 `endif
-    parameter Q_LOG     = 6,        // each core's queue holds 2**Q_LOG words of commands
+    parameter Q_LOG     = 7,        // each core's queue holds 2**Q_LOG words of commands
     parameter FB_W  = 160,
     parameter FB_H  = 120,
     parameter FB_AW = 15            // FB_W * FB_H <= 2**FB_AW
@@ -88,8 +96,12 @@ module gpu #(
     localparam [7:0] OP_END = 8'd0, OP_TRI = 8'd4, OP_VERTS = 8'd5, OP_PERSP = 8'd6;
 
     // ---------------------------------------------------------- dispatcher
+    // Two machines with the slots between them. The front reads the list
+    // into the slot `ap` (a triangle by its corners into that slot's
+    // set-up unit); the back takes the slot `cp` when it is ready, finds
+    // who draws it and puts it into queues.
     localparam [3:0] W_IDLE   = 4'd0,
-                     W_FETCH  = 4'd1,   // reading a command's words into cmd
+                     W_NEXT   = 4'd1,   // waiting for the oldest slot to be ready
                      W_CLASS  = 4'd2,   // the command is here: who draws it
                      W_PROBE0 = 4'd3,   // reading the texture's first word
                      W_PROBE1 = 4'd4,   // and its last
@@ -98,19 +110,34 @@ module gpu #(
                      W_SWAIT  = 4'd6,   // one at a time: waiting for every core to be idle
                      W_SRUN   = 4'd7,   // core 0 is taking it, then drawing it
                      W_DRAIN  = 4'd8,   // the list has ended (or cannot go on): waiting for the cores
-                     W_STOP   = 4'd9;   // the cores are told to stop
+                     W_STOP   = 4'd9,   // the cores are told to stop
+                     W_HALT   = 4'd11;  // a core has ended in an error: the front's last request is let end
+    reg         end_err;                // W_DRAIN ends in an error
+    reg  [31:0] s_pc [0:3];             // pc after each slot's command
     reg  [3:0]  wstate;
     reg         error, stopped;
-    reg         end_err;                // W_DRAIN ends in an error
     reg  [31:0] list, pc, count;
-    reg  [31:0] cmd [0:25];
-    reg  [4:0]  widx;
-    reg  [N-1:0] pend;                  // the cores the command in cmd is for
+    reg  [4:0]  widx;                   // the front: the word being read
+    reg  [4:0]  pidx;                   // the back: the word being put into queues
+    reg  [N-1:0] pend;                  // the cores the command in the oldest slot is for
     reg         serial;                 // core 0 draws alone, on every tile
+    reg         f_run;                  // the front is reading the list
+    reg  [7:0]  f_op;                   // the command it is in
+    reg         f_persp;
+
+    // The slots: N of them, a ring.
+    localparam [1:0] K_CMD = 2'd0, K_END = 2'd1, K_ERR = 2'd2;
+    reg  [1:0]  ap, cp;                 // the slot being filled, the oldest
+    reg  [2:0]  s_n;                    // slots in use
+    reg  [3:0]  s_done, s_empty, s_persp;
+    reg  [1:0]  s_kind [0:3];
+    reg  [7:0]  s_op   [0:3];
+    wire [29*32*N-1:0] s_words;         // each slot's 29 words
+    wire        s_free = s_n < N[2:0];
+    wire [N-1:0] su_done, su_empty;
 
     wire [7:0]  new_op = m_rdata[7:0];
-    wire [7:0]  op     = cmd[0][7:0];
-    function [4:0] last_of;
+    function [4:0] last_of;             // a command's last word, as the list has it
         input [7:0] o;
         begin
             case (o)
@@ -122,12 +149,36 @@ module gpu #(
             endcase
         end
     endfunction
-    wire [4:0]  last_word = last_of(widx == 5'd0 ? new_op : op);
-    wire        is_tri    = op == OP_TRI || op == OP_VERTS || op == OP_PERSP;
-    wire        textured  = cmd[0][9];
-    // The texture's two words, wherever the command has them.
-    wire [31:0] tex_at   = op == OP_TRI ? cmd[24] : op == OP_VERTS ? cmd[13] : cmd[16];
-    wire [31:0] tex_size = op == OP_TRI ? cmd[25] : op == OP_VERTS ? cmd[14] : cmd[17];
+    wire [4:0]  last_word = last_of(widx == 5'd0 ? new_op : f_op);
+    // TRI_PERSP's words as TRI_VERTS counts them, 16 to 18 for the three q
+    // (as in gpu2.v).
+    reg  [4:0]  p_map;
+    always @(*) begin
+        case (widx)
+            5'd5:    p_map = 5'd16;
+            5'd10:   p_map = 5'd17;
+            5'd15:   p_map = 5'd18;
+            default: p_map = widx < 5'd5 ? widx : widx < 5'd10 ? widx - 5'd1 :
+                             widx < 5'd15 ? widx - 5'd2 : widx - 5'd3;
+        endcase
+    end
+    wire        f_corners = f_op == OP_VERTS || f_op == OP_PERSP;
+    wire [4:0]  vidx = f_persp ? p_map : widx;
+
+    // The oldest slot's command, as the back sees it: every triangle is a
+    // TRI by now, its box in words 1 and 2.
+    wire [29*32-1:0] cmd_all = s_words[29 * 32 * cp +: 29 * 32];
+    wire [31:0] cmd0  = cmd_all[31:0];
+    wire [31:0] cmd1  = cmd_all[32 * 1 +: 32];
+    wire [31:0] cmd2  = cmd_all[32 * 2 +: 32];
+    wire [31:0] cmd24 = cmd_all[32 * 24 +: 32];
+    wire [31:0] cmd25 = cmd_all[32 * 25 +: 32];
+    wire [7:0]  op       = s_op[cp];
+    wire        c_persp  = s_persp[cp];
+    wire        is_tri   = op == OP_TRI || op == OP_VERTS || op == OP_PERSP;
+    wire        textured = cmd0[9];
+    wire [31:0] tex_at   = cmd24;
+    wire [31:0] tex_size = cmd25;
     wire [4:0]  tex_log  = {1'b0, tex_size[3:0]} + {1'b0, tex_size[7:4]};      // its bytes are 2**tex_log
     wire [32:0] tex_end  = {1'b0, tex_at} + ((33'd1 << tex_log) - 33'd1);       // the last byte's address
     // The last texture found readable.
@@ -135,38 +186,18 @@ module gpu #(
     reg  [31:0] good_at;
     reg  [7:0]  good_size;
     wire        tex_good = good_v && good_at == tex_at && good_size == tex_size[7:0];
+    // What goes into the queues: a triangle as TRI (4), or as 7 with q's
+    // three words after TRI's 26; anything else as it is.
+    wire [7:0]  push_op   = !is_tri ? op : c_persp ? 8'd7 : OP_TRI;
+    wire [4:0]  cmd_last  = !is_tri ? 5'd3 : c_persp ? 5'd28 : 5'd25;
+    wire [31:0] cmd_word  = cmd_all[32 * pidx +: 32];
 
-    // Which cores a triangle is for: those with a tile its box touches.
-    // The box here may be larger than the one the core will draw in, never
-    // smaller (a core given a triangle it has no pixel of only loses time;
-    // one not given a triangle it has pixels of would lose the pixels).
-    // TRI has its box in words 1 and 2. For the other two it is around the
-    // corners, which are signed sixteenths: the set-up's own box is
-    // floor((min + 7) / 16) to floor((max - 8) / 16), inside this one.
-    wire [31:0] cn0 = cmd[1];
-    wire [31:0] cn1 = op == OP_PERSP ? cmd[6]  : cmd[5];
-    wire [31:0] cn2 = op == OP_PERSP ? cmd[11] : cmd[9];
-    function signed [15:0] min3;
-        input signed [15:0] a, b, c;
-        min3 = (a < b) ? ((a < c) ? a : c) : ((b < c) ? b : c);
-    endfunction
-    function signed [15:0] max3;
-        input signed [15:0] a, b, c;
-        max3 = (a > b) ? ((a > c) ? a : c) : ((b > c) ? b : c);
-    endfunction
-    wire signed [15:0] v_x0 = min3(cn0[15:0], cn1[15:0], cn2[15:0]) >>> 4;
-    wire signed [15:0] v_x1 = max3(cn0[15:0], cn1[15:0], cn2[15:0]) >>> 4;
-    wire signed [15:0] v_y0 = min3(cn0[31:16], cn1[31:16], cn2[31:16]) >>> 4;
-    wire signed [15:0] v_y1 = max3(cn0[31:16], cn1[31:16], cn2[31:16]) >>> 4;
-    // The box on the screen, and whether anything of it is.
-    wire        raw     = op == OP_TRI;
-    wire [15:0] b_x0    = raw ? cmd[1][15:0]  : v_x0[15] ? 16'd0 : v_x0;
-    wire [15:0] b_y0    = raw ? cmd[1][31:16] : v_y0[15] ? 16'd0 : v_y0;
-    wire        x1_off  = raw ? cmd[2][15:0]  > FB_W - 1 : (!v_x1[15] && v_x1 > FB_W - 1);
-    wire        y1_off  = raw ? cmd[2][31:16] > FB_H - 1 : (!v_y1[15] && v_y1 > FB_H - 1);
-    wire [15:0] b_x1    = x1_off ? FB_W - 1 : raw ? cmd[2][15:0]  : v_x1;
-    wire [15:0] b_y1    = y1_off ? FB_H - 1 : raw ? cmd[2][31:16] : v_y1;
-    wire        b_none  = (!raw && (v_x1[15] || v_y1[15])) || b_x0 > b_x1 || b_y0 > b_y1;
+    // Which cores a triangle is for: those with a tile its box touches
+    // (the box as the core will clamp it).
+    wire [15:0] b_x0   = cmd1[15:0], b_y0 = cmd1[31:16];
+    wire [15:0] b_x1   = cmd2[15:0]  > FB_W - 1 ? FB_W - 1 : cmd2[15:0];
+    wire [15:0] b_y1   = cmd2[31:16] > FB_H - 1 ? FB_H - 1 : cmd2[31:16];
+    wire        b_none = b_x0 > b_x1 || b_y0 > b_y1;
     // Its tiles: columns t_x0 to t_x1, rows t_y0 to t_y1. Their cores are
     // the sums from t_x0 + t_y0 to t_x1 + t_y1, every one, modulo N.
     wire [15:0] t_x0 = b_x0 >> TILE_LOG, t_x1 = b_x1 >> TILE_LOG;
@@ -220,9 +251,8 @@ module gpu #(
     wire [N-1:0]    q_empty, q_room;
     wire [33*N-1:0] q_head;
     reg  [N-1:0]    c_mid;              // the core has taken a command's first word and not its last
-    wire [4:0]      cmd_last = last_of(op);
     wire            push     = wstate == W_PUSH;
-    wire [32:0]     push_w   = {widx == cmd_last, cmd[widx]};
+    wire [32:0]     push_w   = {pidx == cmd_last, pidx == 5'd0 ? {cmd_word[31:8], push_op} : cmd_word};
 
     // A core with nothing to do asks for the first word of a command and
     // its queue has none.
@@ -233,9 +263,11 @@ module gpu #(
     // requests for texels (and core 0's for a BLIT's bytes), the lowest
     // number first. A request that has been put on the bus stays until it
     // is answered.
-    wire         w_req  = wstate == W_FETCH || wstate == W_PROBE0 || wstate == W_PROBE1;
-    wire [31:0]  w_addr = wstate == W_FETCH ? pc :
-                          wstate == W_PROBE0 ? {tex_at[31:2], 2'b00} : {tex_end[31:2], 2'b00};
+    // (The dispatcher's two: a probe of a texture goes before the list.)
+    wire         p_req  = wstate == W_PROBE0 || wstate == W_PROBE1;
+    wire         f_req  = f_run && s_free;
+    wire         w_req  = p_req || f_req;
+    wire [31:0]  w_addr = wstate == W_PROBE0 ? {tex_at[31:2], 2'b00} : {tex_end[31:2], 2'b00};
     wire [N-1:0] t_req  = c_valid & ~c_fetching;
     // Core numbers are two bits whatever N is; the vectors they pick from
     // are made four wide for that.
@@ -243,6 +275,7 @@ module gpu #(
     wire [3:0]   fb_we4 = {{(4 - N){1'b0}}, c_fb_we};
     reg          lock;                  // a request is on the bus, unanswered
     reg          lock_w;                // it is the dispatcher's
+    reg          lock_p;                // and of those a probe
     reg  [1:0]   lock_c;                // or this core's
     reg          pick_any;
     reg  [1:0]   pick_c;
@@ -259,15 +292,18 @@ module gpu #(
     wire         sel_w = lock ? lock_w : w_req;
     wire [1:0]   sel_c = lock ? lock_c : pick_c;
     wire         sel_t = lock ? !lock_w : (!w_req && pick_any);     // a core's request is on the bus
-    assign m_valid = sel_w ? w_req : (sel_t && t_req4[sel_c]);
-    assign m_addr  = sel_w ? w_addr : c_addr[32 * sel_c +: 32];
-    wire         w_ready = sel_w && m_ready;
+    assign m_valid = sel_w ? (sel_p ? p_req : f_req) : (sel_t && t_req4[sel_c]);
+    assign m_addr  = sel_w ? (sel_p ? w_addr : pc) : c_addr[32 * sel_c +: 32];
+    wire         sel_p   = lock ? lock_p : p_req;
+    wire         p_ready = sel_w && sel_p && m_ready;       // a probe's answer
+    wire         f_ready = sel_w && !sel_p && m_ready;      // a word of the list
     always @(posedge clk) begin
         if (rst) begin
             lock <= 1'b0;
         end else begin
             lock   <= m_valid && !m_ready;
             lock_w <= sel_w;
+            lock_p <= sel_p;
             lock_c <= sel_c;
         end
     end
@@ -353,7 +389,7 @@ module gpu #(
             assign q_empty[g] = q_n == {(Q_LOG + 1){1'b0}};
             // Room for the whole of the longest command, so that one is
             // never half in a queue.
-            assign q_room[g]  = q_n <= QN - 26;
+            assign q_room[g]  = q_n <= QN - 29;
             assign q_head[33 * g +: 33] = q[q_rd];
             always @(posedge clk) begin
                 if (rst || do_start || do_stop) begin
@@ -424,7 +460,56 @@ module gpu #(
         end
     endgenerate
 
+    // ------------------------------------------------------------ the slots
+    wire        halting = wstate == W_HALT;
+    wire [7:0]  cur_op  = widx == 5'd0 ? new_op : f_op;
+    wire        f_bad   = m_err || (widx == 5'd0 && new_op > OP_PERSP);
+    wire        f_word  = f_ready && !halting && !f_bad;        // a word of the list, to be kept
+    wire        f_last  = f_word && widx == last_word;
+    wire        do_alloc = f_ready && !halting && (f_bad || widx == last_word);
+    wire        do_free  = (wstate == W_NEXT && s_n != 3'd0 && s_done[cp] && s_kind[cp] == K_CMD && s_empty[cp]) ||
+                           (wstate == W_OFFER && pend == {N{1'b0}}) ||
+                           (wstate == W_PUSH && pidx == cmd_last && !serial) ||
+                           (wstate == W_SRUN && c_idle[0]);
+    genvar sg, sk;
+    generate
+        for (sg = 0; sg < N; sg = sg + 1) begin : slot
+            reg  [31:0] w [0:28];
+            wire        mine = f_word && ap == sg;
+            wire        corn = mine && widx != 5'd0 && f_corners;   // a word of a triangle given by its corners
+            wire        u_we;
+            wire [4:0]  u_idx;
+            wire [31:0] u_data;
+            gpu_setup #(.FB_W(FB_W), .FB_H(FB_H)) unit (
+                .clk(clk),
+                .persp(s_persp[sg]),
+                .w_en(corn && vidx <= 5'd12), .w_idx(vidx[3:0]), .w_data(m_rdata),
+                .q_en(corn && vidx[4]), .q_c(vidx[1:0]),
+                .go(corn && vidx == 5'd14),
+                .c_we(u_we), .c_idx(u_idx), .c_data(u_data),
+                .done(su_done[sg]), .empty(su_empty[sg])
+            );
+            always @(posedge clk) begin
+                // The list's words: a command's own, or of a triangle by
+                // its corners the first and the texture's two.
+                if (mine && !corn)
+                    w[widx] <= m_rdata;
+                if (corn && vidx == 5'd13)
+                    w[24] <= m_rdata;
+                if (corn && vidx == 5'd14)
+                    w[25] <= m_rdata;
+                // The set-up's: 1 to 23, and 26 to 28 for q's plane.
+                if (u_we)
+                    w[u_idx] <= u_data;
+            end
+            for (sk = 0; sk < 29; sk = sk + 1) begin : word
+                assign s_words[(29 * sg + sk) * 32 +: 32] = w[sk];
+            end
+        end
+    endgenerate
+
     // ------------------------------------------------------ state machine
+    integer k;
     always @(posedge clk) begin
         if (rst) begin
             wstate  <= W_IDLE;
@@ -434,10 +519,15 @@ module gpu #(
             pc      <= 32'd0;
             count   <= 32'd0;
             widx    <= 5'd0;
+            pidx    <= 5'd0;
             pend    <= {N{1'b0}};
             serial  <= 1'b0;
             good_v  <= 1'b0;
             fb_last <= 2'd0;
+            f_run   <= 1'b0;
+            ap      <= 2'd0;
+            cp      <= 2'd0;
+            s_n     <= 3'd0;
         end else begin
             if (reg_sel && reg_addr == 2'd1) begin
                 if (reg_wstrb[0]) list[7:0]   <= {reg_wdata[7:2], 2'b00};
@@ -450,35 +540,68 @@ module gpu #(
                 fb_last <= fb_c;
             end
 
+            // ---- the front: the list into the slots
+            if (f_ready && halting) begin
+                f_run <= 1'b0;                  // the word is dropped
+            end else if (f_ready && f_bad) begin
+                // Nothing there, or not a command: an error, once what
+                // came before is drawn. pc stays at a word that could not
+                // be read and is past one that was not a command, as in G1.
+                s_kind[ap]  <= K_ERR;
+                s_done[ap]  <= 1'b1;
+                s_empty[ap] <= 1'b0;
+                f_run       <= 1'b0;
+                widx        <= 5'd0;
+                if (!m_err)
+                    pc <= pc + 32'd4;
+            end else if (f_ready) begin
+                pc <= pc + 32'd4;
+                if (widx == 5'd0) begin
+                    f_op        <= new_op;
+                    f_persp     <= new_op == OP_PERSP;
+                    s_op[ap]    <= new_op;
+                    s_persp[ap] <= new_op == OP_PERSP;
+                    s_kind[ap]  <= new_op == OP_END ? K_END : K_CMD;
+                end
+                if (f_last) begin
+                    widx        <= 5'd0;
+                    s_pc[ap]    <= pc + 32'd4;
+                    s_empty[ap] <= 1'b0;
+                    // A triangle by its corners is ready when its unit says so.
+                    s_done[ap]  <= !(cur_op == OP_VERTS || cur_op == OP_PERSP);
+                    if (cur_op == OP_END)
+                        f_run <= 1'b0;
+                end else begin
+                    widx <= widx + 5'd1;
+                end
+            end
+            if (halting && !f_req)
+                f_run <= 1'b0;
+            for (k = 0; k < N; k = k + 1)
+                if (su_done[k]) begin
+                    s_done[k]  <= 1'b1;
+                    s_empty[k] <= su_empty[k];
+                end
+            if (do_alloc)
+                ap <= (ap + 2'd1) & CMASK;
+            if (do_free)
+                cp <= (cp + 2'd1) & CMASK;
+            s_n <= s_n + {2'd0, do_alloc} - {2'd0, do_free};
+
+            // ---- the back: the oldest slot into the queues
             case (wstate)
-                W_FETCH: if (w_ready) begin
-                    if (m_err || (widx == 5'd0 && new_op > OP_PERSP)) begin
-                        // Nothing there, or not a command: an error, once
-                        // what came before is drawn. pc stays at a word
-                        // that could not be read and is past one that was
-                        // not a command, as in G1.
-                        end_err <= 1'b1;
+                W_NEXT: if (s_n != 3'd0 && s_done[cp]) begin
+                    if (s_kind[cp] != K_CMD) begin
+                        end_err <= s_kind[cp] == K_ERR;
                         wstate  <= W_DRAIN;
-                        if (!m_err)
-                            pc <= pc + 32'd4;
-                    end else begin
-                        cmd[widx] <= m_rdata;
-                        pc        <= pc + 32'd4;
-                        if (widx != last_word) begin
-                            widx <= widx + 5'd1;
-                        end else begin
-                            widx <= 5'd0;
-                            if (widx == 5'd0) begin         // END
-                                end_err <= 1'b0;
-                                wstate  <= W_DRAIN;
-                            end else begin
-                                wstate <= W_CLASS;
-                            end
-                        end
+                    end else if (!s_empty[cp]) begin
+                        wstate <= W_CLASS;
                     end
+                    // (A triangle with nothing to draw: the slot is freed.)
                 end
 
                 W_CLASS: begin
+                    pidx <= 5'd0;
                     if (!is_tri)
                         wstate <= W_SWAIT;
                     else if (!textured || tex_good) begin
@@ -490,9 +613,9 @@ module gpu #(
                         wstate <= W_PROBE0;
                 end
 
-                W_PROBE0: if (w_ready)
+                W_PROBE0: if (p_ready)
                     wstate <= m_err ? W_SWAIT : W_PROBE1;
-                W_PROBE1: if (w_ready) begin
+                W_PROBE1: if (p_ready) begin
                     if (m_err) begin
                         wstate <= W_SWAIT;
                     end else begin
@@ -506,16 +629,15 @@ module gpu #(
 
                 // (No core: a triangle with nothing on the screen.)
                 W_OFFER: if (pend == {N{1'b0}})
-                    wstate <= W_FETCH;
+                    wstate <= W_NEXT;
                 else if ((pend & ~q_room) == {N{1'b0}})
                     wstate <= W_PUSH;
-                W_PUSH: if (widx == cmd_last) begin
-                    widx   <= 5'd0;
+                W_PUSH: if (pidx == cmd_last) begin
                     // One at a time: core 0 has it in its queue, so it is
                     // not idle again before the command is drawn.
-                    wstate <= serial ? W_SRUN : W_FETCH;
+                    wstate <= serial ? W_SRUN : W_NEXT;
                 end else begin
-                    widx <= widx + 5'd1;
+                    pidx <= pidx + 5'd1;
                 end
 
                 W_SWAIT: if (all_idle) begin
@@ -525,7 +647,7 @@ module gpu #(
                 end
                 W_SRUN: if (c_idle[0]) begin
                     serial <= 1'b0;
-                    wstate <= W_FETCH;
+                    wstate <= W_NEXT;
                 end
 
                 W_DRAIN: if (all_idle) begin
@@ -533,20 +655,24 @@ module gpu #(
                     wstate <= W_STOP;
                 end
 
+                W_HALT: if (!f_run)
+                    wstate <= W_STOP;
                 W_STOP: wstate <= W_IDLE;
                 default: ;
             endcase
 
             // A core that has stopped with an error: a texel or a BLIT's
-            // byte that is not in memory. The list ends there.
-            if (busy && wstate != W_STOP && (|(c_error & ~c_busy))) begin
+            // byte that is not in memory. The list ends there, pc after
+            // the command that was being drawn (the front is further on).
+            if (busy && wstate != W_STOP && wstate != W_HALT && (|(c_error & ~c_busy))) begin
                 error  <= 1'b1;
                 serial <= 1'b0;
-                wstate <= W_STOP;
+                pc     <= s_pc[cp];
+                wstate <= W_HALT;
             end
 
             if (do_start) begin
-                wstate  <= W_FETCH;
+                wstate  <= W_NEXT;
                 pc      <= list;
                 widx    <= 5'd0;
                 count   <= 32'd0;
@@ -555,17 +681,22 @@ module gpu #(
                 pend    <= {N{1'b0}};
                 serial  <= 1'b0;
                 good_v  <= 1'b0;        // a texture's place may hold another by now, or nothing
+                f_run   <= 1'b1;
+                ap      <= 2'd0;
+                cp      <= 2'd0;
+                s_n     <= 3'd0;
             end
             if (do_stop) begin
                 wstate  <= W_IDLE;
                 stopped <= 1'b1;
                 serial  <= 1'b0;
                 pend    <= {N{1'b0}};
+                f_run   <= 1'b0;
             end
         end
     end
 
     /* verilator lint_off UNUSEDSIGNAL */
-    wire _unused = &{1'b0, c_status, tex_end[1:0], tex_size[31:8], 1'b0};
+    wire _unused = &{1'b0, c_status, tex_end[1:0], tex_size[31:8], cmd0[31:10], cmd0[8:0], 1'b0};
     /* verilator lint_on UNUSEDSIGNAL */
 endmodule
