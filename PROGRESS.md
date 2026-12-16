@@ -3,6 +3,125 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-16 - fifty-sixth scheduled run: **the injected bugs about several cores all judged and caught** (X9's seventeen and the six of X5 never tried); one had got past its check since the kernel grew, **the speed-up's bounds raised until it fails again**; the runner taught two result lines it called "broken"; the long gate **not** run whole
+
+**State:** nothing unfinished on the main builder's track; `REQUESTS.md` empty. The long gate has not run whole on the tree as it is (item 6). Nothing has been on a board.
+
+1. **Gate on arrival: taken from `0218cd1`** (CLAUDE.md's exception; the
+   fifty-fifth run's entry names it as the commit on which the whole of
+   `make check` passed). `scripts/setup.sh`: a new machine, "all tools
+   present". `git diff --stat 0218cd1 HEAD` on arrival:
+
+   ```
+    PROGRESS.md | 140 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+    README.md   |   8 ++--
+    ROADMAP.md  |  18 ++++++++
+    RUNLOCK     |   2 +-
+    4 files changed, 163 insertions(+), 5 deletions(-)
+   ```
+2. **X9's seventeen injected bugs, first go** (`scripts/run_mutants.py
+   --ooo --first --beside -j 2 --match '^(xmp_|l2_other_core_)'`, alone
+   on the machine, 01:16 to 02:06 UTC): "16 of 17 caught, 1 survived".
+   Two things wrong with it, both mine:
+   - **The baseline was the wrong one.** With `xmp_` and `l2_` bugs in
+     one list the runner's baseline is the single core's checks, not
+     `mp-verilator`, `ooo-mp-lat` and `ooo-mp-par`. The command was the
+     fifty-fifth run's, written into its "Next" without looking at which
+     baseline it gets. The four `l2_other_core_...` (caught by `make
+     ooo-l2`) stand as the runner's verdict with that reservation: no go
+     of the runner puts the unchanged RTL through `ooo-l2` (the gates
+     do).
+   - **The survivor, `xmp_cache_place_emptied`, was a real hole.** Only
+     the bounds on the parallel workload's memory part can catch it
+     (`make ooo-mp-par`), and they were measured with the kernel before
+     X11's last step. With `cpu()` in the kernel the cores as they are
+     give 1.88 on two cores and 2.27 on four (75, 40 and 33 ticks; `make
+     OOO=1 BUILD=build/ooo ooo-mp-par`, by hand, then the same figures
+     from the runner's baseline and from `make ooo-mp`), the bug 1.60
+     and 1.47 (75, 47, 51), and the bounds were 1.45 and 1.3. **So since
+     `0218cd1` both gates passed with a check that could not fail for
+     the bug it is there for.** Bounds now 1.74 and 1.85, halfway
+     (`906af11`; the Makefile's comment says to run the bug after any
+     change to the kernel). The bound is worth what `docs/OOO.md`,
+     "Several of this core", "Fifty-sixth run" says: it holds for one
+     kernel.
+3. **Second go, `--match '^xmp_'`, the right baseline, the new bounds**
+   (02:28 to 03:33, at the lowest priority beside the quick gate until
+   03:07): the unchanged RTL passes `mp-verilator`, `ooo-mp-lat` and
+   `ooo-mp-par`; "12 of 13 caught, 0 survived, 1 broken": ten by
+   `mp-verilator`, `xmp_stale_answer_cached` and `xmp_refill_keeps_word`
+   by `ooo-mp-lat` only, and `xmp_cache_place_emptied` "broken": it
+   failed `ooo-mp-par` on both bounds, and the runner did not know that
+   target's lines as a sign that the check ran. Taught it ("speed-up
+   with "), and that bug again with its baseline (03:34 to 03:51): the
+   unchanged RTL passes the three, "CAUGHT xmp_cache_place_emptied by
+   par", "1 of 1 caught". **Seventeen of seventeen.**
+   `docs/OOO.md`, "Several of this core", "Injected bugs", "Third pass".
+4. **The six bugs of X5 that no check had ever been asked about**
+   (`docs/MP.md`, "Not done", since the forty-first run filled the disk
+   on them; `MP_FIRST` has been there since): `--first --beside -j 2
+   --match '^(mp_bus_wdata_core0|mp_soc_)'`, the unchanged RTL passing
+   `mp-verilator` and `mp-soc`. `mp_bus_wdata_core0` caught by
+   `mp-verilator`; the five `mp_soc_...` "BROKEN: 'mp-soc' did not run",
+   though each had failed it (`sw/mpsoc` at its cycle limit on two and
+   four harts): the same gap in the runner, for `make mp-soc`'s line.
+   Taught it (`b00fa1f`), the five again: "5 of 5 caught, 0 survived, 0
+   broken". **All 24 bugs about several pipelines are judged and
+   caught**, over three runs and three states of the RTL; not run again
+   together.
+5. **Gates on the changes**, each `scripts/gate.sh <commit>`, "GATE
+   PASSED (quick: 4 pieces)":
+   - `b00fa1f` (the runner's first line): started 02:02:29, pieces ended
+     02:32:42, 02:28:35, 02:33:22, 02:24:47, each 0. Beside it at the
+     lowest priority: the last bug of item 2 and the measurement of the
+     unchanged cores.
+   - `906af11` (the bounds): started 02:33:44, pieces ended 03:06:30,
+     03:01:16, 03:07:13, 02:57:36, each 0 (its `q-ooo-mp` ran `os_par.py
+     ... --min-memory 1.74`: 1.88). Beside it at the lowest priority:
+     item 3's runner. **This is the commit on which the whole of `make
+     check` last passed.**
+   - Of the long gate on `906af11`: `make OOO=1 BUILD=build/ooo ooo-mp`
+     (the one target the bounds are in), 03:07:39 to 03:30:45, exit 0
+     (four cores 2.27 against 1.85).
+   - **The runner's second line ("speed-up with ") is not gated and not
+     on `claude/dev`:** it is `2e8bc3f` on `claude/wip-runner-par`, one
+     commit ahead of `906af11` (one string in `scripts/run_mutants.py`
+     and its comment; `make mutants-apply` passes with it). There were
+     25 minutes left and the last verdict needed the machine.
+6. **Not done: the long gate whole.** The fifty-fifth run's second
+   "Next". The bugs came first because a verdict could (and did) change
+   a file the gate reads; what was left of the run did not hold two
+   hours of the machine alone.
+
+**Mistakes of mine this run:** the baseline of the first go (item 2);
+`docs/MP.md` and the README were edited before the last verdict was in
+(nothing wrong was pushed: they went in one commit at the end).
+
+### Next
+
+1. **Gate on arrival:** the whole of `make check` passed on `906af11`
+   (item 5). If `git diff --stat 906af11 HEAD` shows only the five
+   files of CLAUDE.md's exception, it may be skipped. **Then
+   `claude/wip-runner-par` first:** `scripts/gate.sh 2e8bc3f`, and merge
+   it when the quick gate has passed (half an hour); the long gate of 2
+   is then started on the merge.
+2. **The long gate once on the tree as it is**, started at once and
+   with nothing beside it: `scripts/gate.sh --long`, piece 5 cut in
+   three from the start (`GATE_PIECES=5 GATE_FROM5=`, the fifty-fourth
+   run's entry). It is the last state the owner's rule 7 asks for, and
+   it has not run whole since X11's last step.
+3. **The out-of-order core's 285 bugs have never been through the
+   runner together on the core as it is** (`docs/OOO.md`, "Injected
+   bugs": judged group by group as each was written, 89 of the older
+   ones last on an earlier core). From 2026-12-19 the owner's rule 5
+   wants every one judged: `make ooo-mutants` is many hours; do it in
+   lists by prefix (`--match`), each with its baseline, never two kinds
+   of bug in one list unless the baseline is the single core's for both
+   (item 2), and write the counts into `docs/OOO.md` and the README.
+   After the long gate, not beside it.
+4. After any change to the kernel: `scripts/run_mutants.py --ooo
+   --first --match '^xmp_cache_place_emptied'` (item 2).
+
 ## 2026-12-15/16 - fifty-fifth scheduled run: **X11 ticked** (the long gate's last three targets passed on arrival); **X11's last step done and merged: the command `pe`**, the mixed workload with the scheduler blind to fast and small cores and then aware, and what is on each core while it runs: on the RTL of 2 + 2 **blind 57 ticks, aware 40** (the blind time is not steady: 52 in another build); the session's worker was restarted once mid-run and took the background jobs with it
 
 **State:** X11 ticked; its last step merged (`0218cd1`). The main builder's track has no item left. `REQUESTS.md` empty. Nothing has been on a board.

@@ -259,6 +259,11 @@ result and will not be merged. None was through a gate; `rtl_ooo/` on
 | `claude/wip-ooo-hold` | 2 (tip `40a7351`, 2026-12-13) | nine other forms of the rule that holds the second store a cycle back (`OOO_ST2_HOLD` and two more switches) | none is better than the rule at every memory latency (`rsort` and `memcpy` at five memories; some cells "not run" in that table are of forms already worse elsewhere); the rule stays | [OOO.md](OOO.md), "A second store a cycle", "Thirty-third run: such a rule looked for, and not found" |
 | `claude/wip-ooo-fill8` | 1 (`76114d9`, 2026-12-13) | up to eight fill buffers in the data cache (`OOO_DC_FILLS`, default still 4) | measured at four memories: 3 to 4% of `memcpy` and 2 to 3% of `vvadd` on a slow memory, `vvadd` 1.4% worse on a fast one, Dhrystone and CoreMark the same: a trade, the default stays 4. Lints at 1, 4 and 8; never through `make ooo` | [OOO.md](OOO.md), "Eight buffers, tried and not kept as the default" |
 
+`claude/wip-runner-par` (1 commit, `2e8bc3f`, 2026-12-16) is not an
+experiment: one line of `scripts/run_mutants.py`, waiting for the quick
+gate, to be merged by the main builder's next run (PROGRESS.md,
+fifty-sixth run).
+
 `claude/wip-opus` is the backup builder's working branch: what is ahead
 on it is that builder's work in progress (L2 on 2026-12-15), which it
 merges itself when its gate has passed.

@@ -550,26 +550,31 @@ bus as it was before the fault above was mended; and five in what the SoC
 adds (`mp_soc_...`, judged by `make mp-soc`). In the thirty-ninth run the
 runner (`scripts/run_mutants.py --first --match ...`, after its baseline)
 judged four and caught four: `mp_bus_answer_misrouted`, `mp_bus_lock_kept`,
-`mp_bus_lock_two` and `mp_bus_locked_takes_turn`. **Not judged yet:
-`mp_bus_wdata_core0` and the five `mp_soc_...`**, which have never been
-tried at all.
+`mp_bus_lock_two` and `mp_bus_locked_takes_turn`.
+
+**The last six, in the fifty-sixth run (2026-12-16), on `a88f4b4`:**
+`scripts/run_mutants.py --first --beside -j 2 --match
+'^(mp_bus_wdata_core0|mp_soc_)'`, the unchanged RTL passing `make
+mp-verilator` and `make mp-soc` in the same machinery.
+`mp_bus_wdata_core0` (every write carries core 0's data): caught by
+`mp-verilator`. The five `mp_soc_...` (`msip_hart0`, `msip_write_all`,
+`timer_one_cmp`, `hartid_zero`, `fetch_hart0`): each fails `make mp-soc`
+(`sw/mpsoc` runs to its limit of cycles on two and four harts, or prints
+something else), but the runner called all five "BROKEN: 'mp-soc' did
+not run", because it did not know that target's result line; it was
+taught the line (`b00fa1f`) and the five were run again: "5 of 5 caught,
+0 survived, 0 broken". **So all 24 bugs about several pipelines have
+been judged by the runner, and all 24 were caught**, in three runs on
+three states of the RTL (the thirty-eighth, the thirty-ninth and this
+one); they have not been run again together on the RTL as it is.
 
 ## Not done
 
-- The six injected bugs above that no check has been asked about. The
-  forty-first run started the runner on them; with the first,
-  `mp_bus_wdata_core0`, the programs on 2 and 4 cores ran to their cycle
-  limits and wrote 33 GB of traces (some 340 MB a program, 220 programs)
-  before the check ended, the disk filled and the runner was stopped. It
-  would surely have been called caught, and was not judged. Before the
-  next attempt `make mp-verilator` wants a way to stop at the first
-  program that fails (for the runner's `--first`) or to delete a trace
-  once compared.
-- The out-of-order core in a system of several: begun (`docs/OOO.md`,
-  "Several of this core").
+- (Done since: the out-of-order core in a system of several, X9:
+  `docs/OOO.md`, "Several of this core".)
 - An FPGA build with several cores (the memory, above).
 - The kernel's graphics, filesystem and Lua tests on several processors
   (the kernel tests and the seven sessions were run; nothing suggests they
   would differ, and nothing shows they do not).
-- Linux on several cores.
+- (Done since: Linux on several cores, X10: `docs/LINUX.md`.)
 - Finer locks in the kernel, and any workload that would need them.
