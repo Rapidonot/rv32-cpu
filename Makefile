@@ -631,8 +631,8 @@ gpu-verts-test:
 	$(BUILD)/gpu/gpu_verts_test 20000 1
 	$(BUILD)/gpu/gpu_verts_test 20000 2
 
-# GPU v2, step 2, the model only so far (TRI_PERSP, there with
-# gpu_model.v2 = 2; gpu/rtl/gpu2.v does not have it): with q = 1 it must
+# GPU v2, step 2, the model alone (TRI_PERSP, there with
+# gpu_model.v2 = 2, as gpu/rtl/gpu2.v has it): with q = 1 it must
 # draw what TRI_VERTS draws, and with a w at each corner every textured
 # pixel must show the exact perspective-correct texel, which the affine
 # TRI_VERTS must miss often (gpu/model/gpu_persp_test.c).

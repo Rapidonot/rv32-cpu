@@ -17,14 +17,14 @@ It has not been placed and routed.** What is here:
 | | |
 |---|---|
 | `gpu/rtl/gpu.v` | the GPU, 365 lines of Verilog |
-| `gpu/rtl/gpu2.v` | GPU v2 (the last section but one): the same with the triangle's set-up in hardware, 777 lines; `scripts/gpu2_same.py` keeps the two in step |
+| `gpu/rtl/gpu2.v` | GPU v2 (the last two sections): the same with the triangle's set-up and perspective-correct textures in hardware; `scripts/gpu2_same.py` keeps the two in step |
 | `gpu/model/gpu_model.c` | the reference model: the definition of what every command draws |
 | `gpu/model/gpu_main.c` | runs the model on a memory image, as the testbench runs the RTL |
 | `gpu/driver/gpu_cmd.h` | for C programs: builds command lists, including triangle setup |
 | `tb/tb_gpu.v` | the testbench for the GPU alone: a memory, a framebuffer, and something that starts lists |
 | `scripts/gpu_test.py` | the cases for the GPU alone, the comparison, the pictures, the mutants (`make gpu-test`) |
 | `tests/gpu_mutants.txt` | deliberate bugs that those cases must catch (`make gpu-mutants`) |
-| `tests/gpu2_mutants.txt`, `sw/gpubench2`, `gpu/model/gpu_verts_test.c` | GPU v2 (the last section but one): the set-up's injected bugs, the benchmark with `TRI_VERTS`, the model's set-up against the driver's |
+| `tests/gpu2_mutants.txt`, `sw/gpubench2`, `sw/gpubench3`, `gpu/model/gpu_verts_test.c`, `gpu/model/gpu_persp_test.c` | GPU v2 (the last two sections): its injected bugs, the benchmark with `TRI_VERTS` and with `TRI_PERSP`, the model's set-up against the driver's, the model's perspective against the exact texel |
 | `sw/gputest` | a program that draws with it on the whole SoC |
 | `scripts/gpu_soc_test.py` | runs that on the RTL and on the reference model and compares (`make gpu-soc-test`) |
 | `sw/gpubench`, `scripts/gpu_bench.py` | one scene by the GPU and by the processor alone, compared and timed (`make gpu-bench`) |
@@ -563,12 +563,20 @@ The set-up doubles the logic: 1,139 flip-flops (the corners, 12 values of
 multiplexers that choose among them. No multiplier cells: the products
 are shift-and-add.
 
-## GPU v2, step 2: perspective-correct textures (the model only so far)
+## GPU v2, step 2: perspective-correct textures
 
-**Not in the hardware yet.** What follows is defined in the reference
-model (`gpu/model/gpu_model.c`, there with `gpu_model.v2 = 2`) and tested
-there; `gpu/rtl/gpu2.v` does not have the command, and with `v2 = 1`,
-which is what `gpu2.v` is compared with, 6 is still an error.
+The command `TRI_PERSP` (6), in the reference model
+(`gpu/model/gpu_model.c`, with `gpu_model.v2 = 2`) and in `gpu/rtl/gpu2.v`
+(2026-12-16). `gpu.v`, G1's file, does not have it and is unchanged.
+
+![The benchmark's third frame twice, from the RTL's video output: left the floor as 72 small affine triangles (`sw/gpubench2`), right as 12 large ones with `TRI_PERSP` (`sw/gpubench3`)](gpu-persp.png)
+
+Left, the floor as G1 and step 1 must draw it: cut into 72 small
+triangles, because an affine texture bends along every diagonal, and it
+still bends. Right, twelve large triangles given as `TRI_PERSP`: the
+lines of the pattern are straight. Both halves are the RTL's video output
+(`scripts/gpu_bench.py --persp --docs` writes the picture; `make
+gpu-bench` requires it to be current).
 
 G1's textures (and `TRI_VERTS`') are affine: u and v are stepped evenly
 across the screen, which is right only for a surface that faces the
@@ -616,12 +624,116 @@ and taken as 1/65536 if it is less; its row likewise. Everything else
   the exact texel in 72% of the pixels, and the test requires at least a
   quarter.
 
-Eight bugs put into the model by hand, seven caught (`PROGRESS.md`,
-sixtieth run, has the list). Not caught: a q of zero raised to 1/65536
-but a negative one not. A q under 1/65536 at a pixel happens only where q
-is zero along an edge, where the exact value is 0 / 0 and there is
-nothing to compare with; it wants a directed case, model against RTL,
-when the RTL is there.
+Eight bugs put into the model by hand, seven caught by that test
+(`PROGRESS.md`, sixtieth run, has the list). The eighth, a q of zero
+raised to 1/65536 but a negative one not, is caught since the hardware is
+there: the scene `persp` below has pixels where q is under zero, and a
+check in Python of what the model draws at them.
+
+### The hardware (`gpu/rtl/gpu2.v`)
+
+- **The fetch.** 18 words. The corners' first four words go to
+  `gpu_setup` as `TRI_VERTS`' do, the fifth (q, its low 17 bits) by a port
+  of its own; the last two are the texture's. A flag, `persp`, is set by
+  the command's first word and cleared by any other command's.
+- **The set-up.** `gpu_setup` makes a fifth plane when `persp` is set: 6
+  products and 3 divisions more, 330 cycles (about 1,700 a triangle for
+  1,367). Its three words go to registers of their own beside the
+  command's 26.
+- **An eighth accumulator,** q's, stepped with the seven others.
+- **Two dividers side by side** for a textured pixel that is to be drawn
+  (after the depth test, before the texel is fetched): u/w and v/w, each a
+  magnitude of 32 bits, by q (23 bits, at least 1), two bits of the
+  quotient a cycle: the remainder with the dividend's next two bits is
+  compared with q, 2 q and 3 q. **17 cycles more for a textured pixel**
+  (16 steps and one to go on). The first version took one bit a cycle, 33
+  cycles; the benchmark below went from 65.6 to 94.7 frames a second with
+  the change. A pixel without a texture, or of any other command, costs
+  what it did.
+
+### How the hardware is tested (`scripts/gpu_test.py --v2`, in `make gpu-test`)
+
+GPU v2's cases (above) with the model at `v2 = 2`, on Verilator and
+Icarus, with and without wait states; the command that is none is now 7.
+New for this step:
+
+- **`persp`** (8 lists): `TRI_PERSP` with a w of 1 at every corner must
+  draw what `TRI_VERTS` draws, and so it must with bits set above q's 17;
+  a floor at a slant, a true projection, by `TRI_VERTS` and by
+  `TRI_PERSP`: **every judged pixel of the second (1,500 at least; those
+  within 0.3 of a texel of a cell's border are not judged) must be the
+  exact texel, computed in Python from the geometry**, and the two floors
+  must differ; q of zero at two corners and at all three, and of all 17
+  bits; **q under zero at pixels that are drawn** (q zero at two corners,
+  the edge between them a left edge with pixels' centres exactly on it:
+  the stepped q is a little under its exact 0 there), where the divisor
+  must be taken as 1; a textured `TRI_PERSP` wholly behind the depth
+  buffer's values (nothing drawn) and one through them.
+- **`persp_errors`** (20 lists): 7 after a `TRI_PERSP`; the command cut
+  off by the end of memory; texels that are not there; a `TRI_VERTS` and
+  a `TRI` after a `TRI_PERSP` are affine again; the GPU stopped in the
+  fetch, in the set-up and four times among the pixels (most cycles there
+  are a division's), each followed by a list that must draw as if nothing
+  had been.
+- The random lists have triangles as `TRI_PERSP` too (w from 1 to 40 at
+  each corner) and eighteen words of noise as one; a third of the 800
+  set-ups of the two cases `setups` are `TRI_PERSP` with any q.
+- **The set-up's words** are 29 for a `TRI_PERSP`, q's plane with them
+  (1,958 set-ups on Verilator, 1,784 on Icarus, both commands).
+- `make gpu-bench`: `sw/gpubench3` on the SoC (below).
+
+**Injected bugs** (`tests/gpu2_mutants.txt`, the section `TRI_PERSP`; `make
+gpu2-mutants`): 37 bugs in the fetch
+of the 18 words, q's plane, the eighth accumulator and the dividers, **37
+caught** (2026-12-16, with step 1's 50 and G1's 62 again: 149 of 149).
+Two were not caught at first and each showed a hole that is closed: a
+negative q not raised to 1 (no scene had a pixel with q under zero: the
+case in `persp` is there since) and a pixel behind the depth buffer's
+value divided and drawn all the same (no scene and, it turned out, none
+of the six random lists had a textured `TRI_PERSP` fail the depth test
+with a texture that is there; `persp` has one since). A third was no
+fault and is a comment in the file: a fifth plane made for `TRI_VERTS`
+too, which nothing reads; it costs a `TRI_VERTS` 330 cycles and draws the
+same.
+
+### How fast (`make gpu-bench`, `scripts/gpu_bench.py --persp`)
+
+`sw/gpubench3` is `sw/gpubench2` with the floor as twelve large triangles
+given as `TRI_PERSP` (one strip from the nearest edge to the farthest) in
+place of 72 small affine ones; the cube's twelve stay `TRI_VERTS`. Its
+floor is another picture, so its pictures are compared between the RTL's
+video output, the machine's reference model and the program's own run of
+the GPU's model on the processor (0 pixels differ), not with
+`sw/gpubench`'s. The script measures `sw/gpubench2` again on the same RTL.
+
+| Clock cycles per frame, mean of four | G1: `TRI` | step 1: `TRI_VERTS`, 84 triangles | step 2: floor as 12 `TRI_PERSP`, 24 triangles |
+|---|---:|---:|---:|
+| the processor builds the list | 376,361 | 18,451 | 10,872 |
+| the GPU: fetch, set-up, drawing | 93,392 | 184,883 | 274,381 |
+| a frame | 469,753 | 203,334 | 285,253 |
+| frames per second at 27 MHz | **57.5** | **132.8** | **94.7** |
+
+Perspective-correct is slower than affine here, and this is where the
+cycles go: 7,904 textured pixels a frame are divided, 17 cycles each,
+134,000 cycles; against that the set-up has 24 triangles for 84 (about
+39,000 cycles for 115,000 with the triangles off the screen), and drawing
+is as before. With one bit a cycle the GPU took 400,845 cycles a frame
+(65.6 frames a second). What the step buys is the picture: the left half
+above cannot be had from affine triangles of this size at any speed. As
+before: one scene, from simulation, 27 MHz an assumption.
+
+### How big (`make gpu-synth-stat`)
+
+| | LUT cells | wide-mux cells | carry cells | flip-flops | block RAMs |
+|---|---:|---:|---:|---:|---:|
+| G1 (`gpu.v`) | 3,310 | 875 | 992 | 1,385 | 19 |
+| GPU v2, step 1 (`gpu2.v` at `5cf34bc`) | 6,745 | 1,758 | 1,722 | 2,524 | 19 |
+| GPU v2, steps 1 and 2 (`gpu2.v`) | 9,273 | 3,413 | 2,168 | 2,813 | 19 |
+
+The two dividers with their three comparisons each, the eighth
+accumulator and the fifth plane's three corners are 289 flip-flops and
+2,528 LUT cells. `gpu2.v` has no switch for step 2 alone: "off" is step
+1's row, measured on the commit before.
 
 ## What G1 leaves undone
 

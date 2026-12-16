@@ -228,7 +228,7 @@ static inline unsigned gpu_tri_verts(gpu_list *l, unsigned flags, const gpu_vert
     return GPU_TRI_VERTS_WORDS;
 }
 
-/* GPU v2, step 2 (in the reference model only so far): the same with a
+/* GPU v2, step 2 (TRI_PERSP; gpu/rtl/gpu2.v and the model with v2 = 2): the same with a
  * perspective-correct texture. q[i] is 65536 / w at corner i (0x10000 for
  * a w of 1; at most 0x1ffff); the corners' u and v are texels as before,
  * and are multiplied by q here. */
