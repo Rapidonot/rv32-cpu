@@ -37,6 +37,10 @@
 
 #define GPU_TRI_WORDS 26
 
+/* GPU v2 (ROADMAP G2a): a triangle by its corners, set up by the GPU. */
+#define GPU_CMD_TRI_VERTS 5u
+#define GPU_TRI_VERTS_WORDS 15
+
 typedef struct gpu_list {
     uint32_t *words;
     unsigned  n;        /* words used */
@@ -198,6 +202,30 @@ static inline unsigned gpu_tri(gpu_list *l, unsigned flags, const gpu_vertex *va
     p[24] = tex;
     p[25] = (lw & 15u) | (lh & 15u) << 4;
     return GPU_TRI_WORDS;
+}
+
+/* The same triangle for a GPU with triangle setup (GPU v2): the corners
+ * as they are, 15 words, and no arithmetic here. The GPU draws what
+ * gpu_tri's command draws, and nothing where gpu_tri returns 0; this
+ * always writes the command. Arguments as gpu_tri's. */
+static inline unsigned gpu_tri_verts(gpu_list *l, unsigned flags, const gpu_vertex *va, const gpu_vertex *vb,
+                                     const gpu_vertex *vc, unsigned colour, unsigned key,
+                                     uint32_t tex, unsigned lw, unsigned lh)
+{
+    const gpu_vertex *v[3] = {va, vb, vc};
+    uint32_t *p = gpu_room(l, GPU_TRI_VERTS_WORDS);
+    if (!p)
+        return 0;
+    p[0] = GPU_CMD_TRI_VERTS | flags | (uint32_t)(colour & 15u) << 16 | (uint32_t)(key & 15u) << 20;
+    for (int i = 0; i < 3; i++) {
+        p[1 + 4 * i] = gpu_xy((unsigned)v[i]->x, (unsigned)v[i]->y);
+        p[2 + 4 * i] = (v[i]->z & 0xffffu) | (v[i]->shade & 0xffu) << 16;
+        p[3 + 4 * i] = (uint32_t)v[i]->u;
+        p[4 + 4 * i] = (uint32_t)v[i]->v;
+    }
+    p[13] = tex;
+    p[14] = (lw & 15u) | (lh & 15u) << 4;
+    return GPU_TRI_VERTS_WORDS;
 }
 
 #endif
