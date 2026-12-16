@@ -78,7 +78,10 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
      waited for; the picture step needs regions.txt, which a flat run
      does not write.) Its timing after routing at 50 ns: typical +22.481
      ns (36.3 MHz at most), slow +1.076 ns (20.4 MHz), fast +25.040 ns;
-     hold met at all three: **20 MHz met at every corner**, flat. A
+     hold met at all three: **20 MHz met at every corner**, flat. Its
+     routed netlist (`chip_layout.v`, cell models checked against the
+     PDK's) passes the engine's **21 of 21 cases** (`npu_test.py
+     --netlist`), so the test of the routed netlist works. A
      possible fallback picture if regions fail: this flat layout with each
      group's cells coloured (the groups are known from
      `npu_regions.py`), showing where the placer put the units.
