@@ -24,6 +24,12 @@
                             with the regions named
     --chip chip3            the second chip in a ring of pad cells (roadmap
                             X7, scripts/chip_padring.py): build/chip3_layout
+    --chip npu              the neural engine alone (roadmap N2, make
+                            npu-chip-layout): build/npu_layout, the netlist
+                            of asic/synth_npu.ys, its 64 units and three
+                            memories in regions of their own
+                            (scripts/npu_regions.py, asic/regions_npu.tcl),
+                            and docs/npu-layout.png with the regions named
 
 Everything is under build/chip_layout (build/chip2_layout). `run` fails if a step fails to run,
 if the routed design is not complete (unrouted nets, cells not placed) or if
@@ -47,6 +53,7 @@ PDK = BUILD / "pdk/gf180mcuC"
 OPENROAD = BUILD / "eda/env/bin/openroad"
 PERIOD = 40.0       # ns: the clock the layout is built for (25 MHz)
 CHIP2_PERIOD = 50.0 # ns: the same for the second chip (20 MHz)
+NPU_PERIOD = 50.0   # ns: the neural engine (20 MHz, as the second chip)
 CHIP3_PERIOD = 72.0 # ns: the second chip in a pad ring (13.89 MHz, where chip2 met timing)
 CHIP3_DIE = 4130    # um: chip2's core (3,288 um at UTIL) and 420 um each side for the pads
 CHIP3_MARGIN = 420  # um from the die's edge to the core: pads 350 deep, then room to route
@@ -72,6 +79,14 @@ def chip_env():
                     PADRING=str(pads / "padring.tcl"), IO_LEF=str(pads / "io_lef"),
                     DIE=str(CHIP3_DIE), CORE_MARGIN=str(CHIP3_MARGIN), PL_DENSITY="0.5",
                     ANT_DIODES="1", ANT_LIST=str(OUT / "antenna_list.txt"))
+    if CHIP == "npu":
+        # The neural engine (roadmap N2): its regions' cells from
+        # scripts/npu_regions.py, run on the netlist here.
+        subprocess.run([sys.executable, str(ROOT / "scripts/npu_regions.py"),
+                        "--netlist", str(BUILD / "npu_chip/npu_synth.v"), "--out", str(OUT)], check=True)
+        return dict(NETLIST=str(BUILD / "npu_chip/npu_synth.v"), TOP="npu_chip",
+                    REGIONS=str(ROOT / "asic/regions_npu.tcl"),
+                    REGION_DATA=str(OUT / "regions_npu_data.tcl"), PL_DENSITY="0.5")
     if CHIP == "chip2":
         # Global placement with regions needs a higher target density than
         # the first chip's (its suggestion at 0.32: 0.47).
@@ -85,7 +100,7 @@ def run(a):
     for f in OUT.glob("*"):
         # --keep-list: the gates the last run's antenna check listed get
         # their diodes from the first pass of this one.
-        if f.is_file() and not (KEEP_LIST and f.name == "antenna_list.txt"):
+        if f.is_file() and not (KEEP_LIST and f.name == "antenna_list.txt") and f.name != "regions_npu_data.tcl":
             f.unlink()
     env = dict(os.environ, PDK=str(PDK), OUT=str(OUT), UTIL=str(UTIL), PERIOD=str(PERIOD), DRT_ITERS=str(DRT_ITERS),
                GRT_ADJ_M2=str(GRT_ADJ_M2), GRT_ADJ=str(GRT_ADJ),
@@ -98,10 +113,10 @@ def run(a):
     # now, with the regions' script beside it.
     flow = OUT / "flow"
     flow.mkdir(exist_ok=True)
-    for f in ("layout.tcl", "regions2.tcl"):
+    for f in ("layout.tcl", "regions2.tcl", "regions_npu.tcl"):
         (flow / f).write_bytes((ROOT / "asic" / f).read_bytes())
     if "REGIONS" in env:
-        env["REGIONS"] = str(flow / "regions2.tcl")
+        env["REGIONS"] = str(flow / Path(env["REGIONS"]).name)
     print(f"chip_layout: OpenROAD, asic/layout.tcl (a copy in {flow}; log {log})", flush=True)
     with open(log, "w") as lf:
         r = subprocess.run([str(OPENROAD), "-exit", "-no_init", str(flow / "layout.tcl")],
@@ -205,7 +220,7 @@ def check(a):
     print("chip_layout: design-rule check (KLayout, GF180MCU deck)", flush=True)
     subprocess.run([sys.executable, str(ROOT / "scripts/chip_drc.py"), "--pdk", str(PDK),
                     "--gds", str(OUT / "chip.gds"), "--out", str(OUT / "drc"),
-                    "--top", {"chip2": "chip2_top", "chip3": "chip_pads"}.get(CHIP, "chip_top"),
+                    "--top", {"chip2": "chip2_top", "chip3": "chip_pads", "npu": "npu_chip"}.get(CHIP, "chip_top"),
                     "--threads", str(a.threads), "--no-connectivity"], check=True)
     print("chip_layout: layout versus schematic (KLayout, GF180MCU deck)", flush=True)
     subprocess.run([sys.executable, str(ROOT / "scripts/chip_lvs.py"), "--pdk", str(PDK),
@@ -215,7 +230,7 @@ def check(a):
                    # KLayout's comparer did not finish the second chip's top
                    # level in 2 h 20 min; Netgen compares the same netlists
                    # (scripts/chip_lvs.py, docs/CHIP.md).
-                   + (["--comparer", "netgen"] if CHIP in ("chip2", "chip3") else [])
+                   + (["--comparer", "netgen"] if CHIP in ("chip2", "chip3", "npu") else [])
                    + (["--io"] if CHIP == "chip3" else []), check=True)
 
 
@@ -226,8 +241,8 @@ def pictures(out):
     chip2-closeup.png, and the die picture gets the regions' names."""
     subprocess.run(["klayout", "-b", "-r", str(ROOT / "asic/chip_pictures.py"),
                     "-rd", f"gds={OUT / 'chip.gds'}", "-rd", f"out={out}", "-rd", f"prefix={CHIP}"], check=True)
-    if CHIP == "chip2":
-        label(Path(out) / "chip2-layout.png")
+    if CHIP in ("chip2", "npu"):
+        label(Path(out) / f"{CHIP}-layout.png")
 
 
 def label(png):
@@ -353,7 +368,7 @@ def main():
     ap.add_argument("what", choices=["run", "check", "pictures", "report", "sta"])
     ap.add_argument("--period", type=float, help="sta: the clock period in ns")
     ap.add_argument("--threads", type=int, default=4)
-    ap.add_argument("--chip", choices=["chip", "chip2", "chip3"], default="chip")
+    ap.add_argument("--chip", choices=["chip", "chip2", "chip3", "npu"], default="chip")
     ap.add_argument("--rounds", type=int, default=3,
                     help="chip3: antenna rounds at most (0: one pass of the flow; its check still lists the gates)")
     ap.add_argument("--no-diodes", action="store_true", help="the same as --rounds 0")
@@ -373,6 +388,9 @@ def main():
         # missed the slow corner (21.6 MHz at most, ninth backup run,
         # PROGRESS.md); the clock is the layout's constraint, not the design's.
         PERIOD = CHIP2_PERIOD
+    if CHIP == "npu":
+        OUT = BUILD / "npu_layout"
+        PERIOD = NPU_PERIOD
     if CHIP == "chip3":
         OUT = BUILD / "chip3_layout"
         PERIOD = CHIP3_PERIOD
