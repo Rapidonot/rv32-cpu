@@ -18,9 +18,8 @@
 # to; with the cells first scattered in their regions, the same after 500
 # iterations (twentieth backup run). So the placer places the whole
 # engine as one (as the first chip's), and then after_global_placement
-# moves each group's cells into its region, keeping their arrangement:
-# the box around the group's cells is mapped onto the region's box,
-# scaled in x and y. Only then are the regions and groups made, inclusive
+# moves each group's cells into its region, keeping their order (below).
+# Only then are the regions and groups made, inclusive
 # as the second chip's are, for the detailed placer and the repairs; the
 # procs after them are asic/regions2.tcl's, which the layout calls by
 # these names.
@@ -94,27 +93,38 @@ foreach {name fx0 fy0 fx1 fy1} $regions {
 close $rf
 
 # After global placement (asic/layout.tcl): each group's cells into its
-# region, the box around them scaled onto the region's; then the regions.
+# region, by rank: the cells sorted by x take the region's width in that
+# order, evenly spaced, and the same in y. So each group keeps the order
+# the placer gave its cells in both directions, and fills its region
+# evenly. (Scaling the box around the group's cells onto the region's
+# instead left the cells as unevenly spread as the placer had them, and a
+# few far-off cells squeezed the rest into part of the region: the global
+# route was still maze routing after 45 minutes; twentieth backup run.)
+proc spread {insts lo hi axis} {
+    set keyed {}
+    foreach inst $insts {
+        lappend keyed [list [lindex [$inst getLocation] $axis] $inst]
+    }
+    set n [llength $keyed]
+    set out [dict create]
+    set k 0
+    foreach e [lsort -integer -index 0 $keyed] {
+        dict set out [lindex $e 1] [expr {int($lo + ($hi - $lo) * ($k + 0.5) / $n)}]
+        incr k
+    }
+    return $out
+}
 proc after_global_placement {} {
     set block [ord::get_db_block]
     dict for {name insts} $::npu_cells {
         lassign [dict get $::npu_box $name] x0 y0 x1 y1
-        set ax0 1e18; set ay0 1e18; set ax1 -1e18; set ay1 -1e18
-        foreach inst $insts {
-            lassign [$inst getLocation] x y
-            set ax0 [expr {min($ax0, $x)}]; set ax1 [expr {max($ax1, $x)}]
-            set ay0 [expr {min($ay0, $y)}]; set ay1 [expr {max($ay1, $y)}]
-        }
-        set sx [expr {double($x1 - $x0) / max(1.0, $ax1 - $ax0)}]
-        set sy [expr {double($y1 - $y0) / max(1.0, $ay1 - $ay0)}]
+        set nx [spread $insts $x0 $x1 0]
+        set ny [spread $insts $y0 $y1 1]
         foreach inst $insts {
             set m [$inst getMaster]
-            lassign [$inst getLocation] x y
-            set nx [expr {int($x0 + ($x - $ax0) * $sx)}]
-            set ny [expr {int($y0 + ($y - $ay0) * $sy)}]
-            set nx [expr {min($nx, $x1 - [$m getWidth])}]
-            set ny [expr {min($ny, $y1 - [$m getHeight])}]
-            $inst setLocation $nx $ny
+            set x [expr {min([dict get $nx $inst], $x1 - [$m getWidth])}]
+            set y [expr {min([dict get $ny $inst], $y1 - [$m getHeight])}]
+            $inst setLocation $x $y
         }
         if {$name eq $::npu_free} continue
         set r [odb::dbRegion_create $block $name]
