@@ -843,7 +843,9 @@ unchanged.
   `gpu.v` is unchanged to the byte and `make chip2` gives 97,537); and its
   injected bugs are in `tests/gpu2_mutants.txt`, since `tests/gpu_mutants.txt`
   is applied to `gpu.v` (and, by `make gpu2-mutants`, to `gpu2.v` too).
-  `docs/GPU.md`, "GPU v2, step 1". Steps 2 and 3 are not begun.
+  `docs/GPU.md`, "GPU v2, step 1". Step 2 is begun on `claude/wip-gpu2`
+  (the C model's `TRI_PERSP` and `make gpu-persp-test`; not gated, no
+  RTL); step 3 is not begun.
   *Dates:* begun only when W2 and W3 are merged and closed, and not after
   2026-12-18T00:00Z; otherwise to "Set aside". A step not merged by
   2026-12-19T00:00Z is split off by rule 4.
