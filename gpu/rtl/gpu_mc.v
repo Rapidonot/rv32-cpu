@@ -694,7 +694,7 @@ module gpu #(
                 ap      <= 2'd0;
                 cp      <= 2'd0;
                 s_n     <= 3'd0;
-                s_live  <= 4'd0;
+                s_live  <= 4'd0;        // what a unit is still doing is the last list's
             end
             if (do_stop) begin
                 wstate  <= W_IDLE;

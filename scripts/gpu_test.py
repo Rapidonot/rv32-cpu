@@ -926,6 +926,16 @@ def scene_queues(checks):
     for stop in stops:                  # the slots filling, full, the first set-ups ending, the queues being filled
         c.step(slow, stop=stop)
         c.step(after)
+    # The same with triangles that have nothing to draw (no area, or off
+    # the screen): a unit left running then says "nothing to draw", and
+    # the next list's command in its slot must not be dropped for it.
+    off = [(200, 30, 100, 3, 0, 0), (260, 40, 100, 9, 0, 0), (230, 100, 100, 14, 0, 0)]
+    gone = [w for i in range(16) for w in tri_verts(off if i % 2 else [small[0], small[1], small[0]], zt, colour=i + 1)]
+    stops2 = (45, 60, 75, 90, 100, 115, 130, 160, 200, 250, 300)
+    for stop in stops2:
+        c.step(gone, stop=stop)
+        c.step(after)
+    stops = stops + stops2
     first = len(c.steps)
     # An error in a triangle core 0 draws alone (no texel there) while the
     # front reads on and the set-up units have begun; then a word that is
@@ -940,6 +950,16 @@ def scene_queues(checks):
     words = tri_verts(big(1), 0, 9) * 3 + tri_verts(big(2), 0, 10)[:9]
     c.put(words, at=MEM_WORDS - len(words))
     c.steps.append((last - 4 * len(words), 0))
+    c.step(after)
+    # The same error with the front in the middle of a long command (a
+    # TRI's 26 words), whatever the number of slots: its request must be
+    # answered before the GPU says it has ended (tb/tb_gpu.v: no request
+    # from a GPU that is not busy).
+    c.step(tri(tiny, T_TEX, tex=0x7fff_fff0, lw=3, lh=3) + tri(big(3), zt, colour=5) * 4)
+    c.step(after)
+    # (A BLIT's error comes a few cycles after its four words: sooner than
+    # two slots are filled.)
+    c.step(blit(0x7fff_fff0, 20, 20, 8, 8) + tri(big(3), zt, colour=5) * 4)
     c.step(after)
 
     def ends(reps):

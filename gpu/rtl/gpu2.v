@@ -211,6 +211,20 @@ module gpu #(
     wire [4:0]  su_idx;
     wire [31:0] su_data;
     wire        v_word = v_fetch && m_ready && !m_err;
+`ifdef GPU_MC
+    // GPU_MC: a core has no set-up unit. The dispatcher's slots have them
+    // (gpu_mc.v), which hand a core every triangle set up, as a TRI or as
+    // command 7: no triangle reaches a core by its corners (one that did
+    // would wait for a set-up that is not there).
+    assign su_we    = 1'b0;
+    assign su_done  = 1'b0;
+    assign su_empty = 1'b0;
+    assign su_idx   = 5'd0;
+    assign su_data  = 32'd0;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire _unused_mc = &{1'b0, v_word, vidx, 1'b0};
+    /* verilator lint_on UNUSEDSIGNAL */
+`else
     gpu_setup #(.FB_W(FB_W), .FB_H(FB_H)) setup (
         .clk(clk),
         .persp(persp),
@@ -220,6 +234,7 @@ module gpu #(
         .c_we(su_we), .c_idx(su_idx), .c_data(su_data),
         .done(su_done), .empty(su_empty)
     );
+`endif
 
     // ------------------------------------------------------------ counters
     // FILL and TRI walk a box of the screen: (px, py) from (x0, y0) to

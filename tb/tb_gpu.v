@@ -111,6 +111,13 @@ module tb_gpu (
             $display("tb_gpu: a request on the memory bus (%08x) was taken back or moved before its answer", was_addr);
             $finish;
         end
+        // And a GPU that says it is not busy asks for nothing: a request
+        // left on the bus when a list has ended (in an error, say) would
+        // be answered into the next list, or move when that list starts.
+        if (!rst && !busy && m_valid) begin
+            $display("tb_gpu: a request on the memory bus (%08x) with the GPU not busy", m_addr);
+            $finish;
+        end
     end
 
     // -------------------------------------------------------- framebuffer

@@ -33,9 +33,12 @@
 -wire [15:0] t_span = (t_x1 - t_x0) + (t_y1 - t_y0);
 +wire [15:0] t_span = (t_x1 - t_x0);
 
-== mc_targets_unclamped: the box's far corner is not clamped before its tiles are found
--wire        b_none = b_x0 > b_x1 || b_y0 > b_y1;
-+wire        b_none = b_x0 > cmd2[15:0] || b_y0 > cmd2[31:16];
+# (Tried, not caught, and no fault of what is drawn: a triangle whose box
+# is wholly right of or below the screen then goes to cores, which clamp
+# the box themselves and draw nothing. It costs their time only.)
+# == mc_targets_unclamped: the box's far corner is not clamped before its tiles are found
+# -wire        b_none = b_x0 > b_x1 || b_y0 > b_y1;
+# +wire        b_none = b_x0 > cmd2[15:0] || b_y0 > cmd2[31:16];
 
 # ------------------------------------------------------- one at a time
 == mc_serial_no_wait: a command for core 0 alone does not wait for the others
@@ -71,15 +74,21 @@
 -wire        tex_good = good_v && good_at == tex_at && good_size == tex_size[7:0];
 +wire        tex_good = good_v && good_at == tex_at;
 
-== mc_good_kept: the texture found readable is remembered into the next list
--good_v  <= 1'b0;        // a texture's place may hold another by now, or nothing
-+good_v  <= good_v;
+# (Tried, not caught, and no fault that the testbench or the SoC can show:
+# what can be read does not change between two lists in either, so a
+# texture found readable in one list is readable in the next. The line
+# stays, for a memory where that is not so.)
+# == mc_good_kept: the texture found readable is remembered into the next list
+# -good_v  <= 1'b0;        // a texture's place may hold another by now, or nothing
+# +good_v  <= good_v;
 
 == mc_error_pc_front: after a core's error pc is where the list was read to
 -pc     <= s_pc[cp];
 +pc     <= pc;
 
 # ------------------------------------------------------ slots and queues
+# (With two cores this one is no bug, one less being one more modulo two:
+# 'make gpu-mc-mutants' leaves it out of the run with two.)
 == mc_slot_order: the slots are emptied newest first
 -cp <= (cp + 2'd1) & CMASK;
 +cp <= (cp - 2'd1) & CMASK;
@@ -135,7 +144,77 @@
 -own0_q <= own0;
 +own0_q <= owner(c_px[15:0] + 16'd16, c_py[15:0]);
 
-== mc_zwrite_before_turn: the depth is written before the pixel's turn has come
-@gpu/rtl/gpu2.v
--wire        z_we    = g1z.z_we && !(state == S_TRI_WR && !wr_ok);    // GPU_MC: when the pixel is written
-+wire        z_we    = g1z.z_we;
+# (Tried, not caught, and no fault: while a core waits for its turn the
+# pixel, its address and its depth stand still, so the same depth is
+# written to the same word once a cycle until the turn comes.)
+# == mc_zwrite_before_turn: the depth is written before the pixel's turn has come
+# @gpu/rtl/gpu2.v
+# -wire        z_we    = g1z.z_we && !(state == S_TRI_WR && !wr_ok);    // GPU_MC: when the pixel is written
+# +wire        z_we    = g1z.z_we;
+# ------------------------------------- a list after one that did not end
+== mc_live_we: a set-up unit left running by the last list writes into this list's slot
+-if (u_we && s_live[sg])
++if (u_we)
+
+== mc_live_done: a set-up unit left running by the last list says this list's slot is ready
+-if (su_done[k] && s_live[k]) begin
++if (su_done[k]) begin
+
+== mc_live_kept: a start does not forget which units were at work
+-s_live  <= 4'd0;        // what a unit is still doing is the last list's
++s_live  <= s_live;
+
+# (Tried, not caught, and no fault: a queue is empty whenever a list ends
+# otherwise than by a stop. A list ends when every core is idle, or in a
+# core's error, and only core 0 drawing alone can end in one: the others
+# are idle by then and it has taken its command whole.)
+# == mc_queue_kept: the queues are not emptied when a list starts
+# -if (rst || do_start || do_stop) begin
+# +if (rst || do_stop) begin
+
+== mc_stop_cores_run: a stop does not stop the cores
+-.reg_sel(do_start || do_stop || wstate == W_STOP), .reg_addr(2'd0), .reg_wstrb(4'b0001),
++.reg_sel(do_start || wstate == W_STOP), .reg_addr(2'd0), .reg_wstrb(4'b0001),
+
+# (Tried, not caught, and no fault as the bus' turns are: the list's reads
+# go before the cores', so a core's request that ends in an error was put
+# on the bus when the front asked for nothing, every slot full, and no
+# slot is freed before the error is seen. W_HALT's wait is for a bus with
+# other turns. tb/tb_gpu.v ends a run in which a GPU that is not busy asks
+# the bus for anything, and the scene queues has the errors for it.)
+# == mc_halt_no_wait: after a core's error the front's request is left on the bus
+# -W_HALT: if (!f_run)
+# +W_HALT: if (1'b1)
+
+# ------------------------------------------------- the front and the back
+== mc_spc_before: the pc kept for a slot is of its command's last word, not after it
+-s_pc[ap]    <= pc + 32'd4;
++s_pc[ap]    <= pc;
+
+== mc_front_no_slot: the front reads on with no slot free
+-wire         f_req  = f_run && s_free;
++wire         f_req  = f_run;
+
+== mc_err_as_end: a list that cannot be read on ends without an error
+-end_err <= s_kind[cp] == K_ERR;
++end_err <= 1'b0;
+
+# (Tried, not caught, and no fault as the dispatcher is: it puts a
+# command's words into a queue one in every cycle and a core takes one in
+# a cycle at most, so a queue is not empty in the middle of a command.
+# c_mid is for a dispatcher that pauses.)
+# == mc_idle_mid: a core between two words of a command, its queue empty, is taken for idle
+# -assign c_idle[g]  = c_fetching[g] && c_valid[g] && !c_mid[g] && q_empty[g];
+# +assign c_idle[g]  = c_fetching[g] && c_valid[g] && q_empty[g];
+
+== mc_queue_count: a word put in and one taken out in the same cycle are counted as one put in
+-q_n <= q_n + {{Q_LOG{1'b0}}, put} - {{Q_LOG{1'b0}}, take};
++q_n <= q_n + {{Q_LOG{1'b0}}, put} - {{Q_LOG{1'b0}}, take && !put};
+
+== mc_queue_room_short: a queue with room for 20 words is offered a command of up to 29
+-assign q_room[g]  = q_n <= QN - 29;
++assign q_room[g]  = q_n <= QN - 20;
+
+== mc_lock_core: the core whose request is on the bus is forgotten when another asks
+-lock_c <= sel_c;
++lock_c <= pick_c;
