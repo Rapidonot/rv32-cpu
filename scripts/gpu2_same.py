@@ -19,6 +19,8 @@ REPLACED = [
     "    assign m_valid = state == S_FETCH || blit_go || state == S_TRI_TEX;",      # TRI_VERTS' words are fetched too
     "    assign m_addr  = state == S_FETCH ? pc : {byte_addr[31:2], 2'b00};",
     "    wire [31:0] byte_addr = state == S_BLIT ? blit_addr : tex_addr;",      # TRI_PERSP's texel is at another address
+    "    wire [3:0]  m_nib  = m_rdata[{byte_addr[1:0], 3'b000} +: 4];   // a pixel is a byte's low half",     # the texture cache's word
+    "    wire        m_ok   = m_valid && m_ready && !m_err;",           # a hit in the texture cache is a word read
 ]
 
 

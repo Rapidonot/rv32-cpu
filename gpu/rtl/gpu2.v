@@ -47,11 +47,34 @@
 // eighth accumulator here), and a textured pixel's texel is u/w and v/w
 // each divided by q: two dividers side by side, two bits of the quotient
 // a cycle, 17 cycles a textured pixel (S_TRI_DIV). What is new for it is marked "TRI_PERSP".
+//
+// GPU v2, step 3: a texture cache. The words a textured pixel's texel is
+// read from are kept, 2**TC_LOG of them, direct-mapped by the word's
+// address; a texel whose word is there costs no request on the memory bus
+// and one cycle in S_TRI_TEX. The cache is emptied at every start, so a
+// texture written between two lists is never seen stale; one written while
+// a list runs may be (as it may be half drawn without a cache). The
+// picture does not change: the model knows nothing of it. Marked "texture
+// cache".
 `default_nettype none
 
 // The module keeps G1's name in a file of another: see above.
 /* verilator lint_off DECLFILENAME */
 module gpu #(
+    // GPU v2, step 3: the texture cache. TEX_CACHE = 0 leaves it out;
+    // 2**TC_LOG words, TC_LOG at least 1. The two macros are for builds
+    // that measure the GPU without it or with another size
+    // (scripts/gpu_test.py --texcache, scripts/gpu_bench.py).
+`ifdef GPU2_NO_TEX_CACHE
+    parameter TEX_CACHE = 0,
+`else
+    parameter TEX_CACHE = 1,
+`endif
+`ifdef GPU2_TC_LOG
+    parameter TC_LOG = `GPU2_TC_LOG,
+`else
+    parameter TC_LOG = 3,
+`endif
     parameter FB_W  = 160,
     parameter FB_H  = 120,
     parameter FB_AW = 15            // FB_W * FB_H <= 2**FB_AW
@@ -305,11 +328,37 @@ module gpu #(
     wire [31:0] byte_addr = state == S_BLIT ? blit_addr : persp ? p_tex_addr : tex_addr;    // GPU v2: TRI_PERSP's texel
     wire        blit_go   = state == S_BLIT && dst_on;
     wire        fetching = state == S_FETCH || v_fetch;     // GPU v2: TRI_VERTS' words too
-    assign m_valid = fetching || blit_go || state == S_TRI_TEX;
+    assign m_valid = fetching || blit_go || (state == S_TRI_TEX && !tc_hit);     // texture cache: no request on a hit
     assign m_addr  = fetching ? pc : {byte_addr[31:2], 2'b00};
-    wire [3:0]  m_nib  = m_rdata[{byte_addr[1:0], 3'b000} +: 4];   // a pixel is a byte's low half
-    wire        m_ok   = m_valid && m_ready && !m_err;
+    wire [31:0] m_word = tc_hit ? tc_word : m_rdata;                // texture cache: the word kept
+    wire [3:0]  m_nib  = m_word[{byte_addr[1:0], 3'b000} +: 4];    // a pixel is a byte's low half
+    wire        m_ok   = (m_valid && m_ready && !m_err) || tc_hit;  // texture cache: a hit is a word read
     wire        m_bad  = m_valid && m_ready && m_err;
+
+    // ------------------------------------------- GPU v2: the texture cache
+    // Direct-mapped: a word's place is its address' low TC_LOG bits, the
+    // rest of the address is kept beside it. Only S_TRI_TEX looks in it and
+    // fills it (a BLIT's bytes are each read once: nothing to gain). A
+    // word that could not be read (m_err) is not kept, so a hit is always
+    // a word this list has read.
+    localparam TC_N  = 1 << TC_LOG;
+    localparam TC_TW = 30 - TC_LOG;
+    reg  [TC_N-1:0]   tc_valid;
+    reg  [TC_TW-1:0]  tc_tag  [0:TC_N-1];
+    reg  [31:0]       tc_data [0:TC_N-1];
+    wire [TC_LOG-1:0] tc_idx  = byte_addr[2 +: TC_LOG];
+    wire [31:0]       tc_word = tc_data[tc_idx];
+    wire              tc_hit  = TEX_CACHE != 0 && state == S_TRI_TEX && tc_valid[tc_idx] &&
+                                tc_tag[tc_idx] == byte_addr[31:2 + TC_LOG];
+    always @(posedge clk) begin
+        if (rst || do_start) begin
+            tc_valid <= {TC_N{1'b0}};       // a texture may have been written since the last list
+        end else if (TEX_CACHE != 0 && state == S_TRI_TEX && m_valid && m_ready && !m_err) begin
+            tc_valid[tc_idx] <= 1'b1;
+            tc_tag[tc_idx]   <= byte_addr[31:2 + TC_LOG];
+            tc_data[tc_idx]  <= m_rdata;
+        end
+    end
 
     // -------------------------------------------------------- framebuffer
     wire blit_wr = blit_go && m_ok && !(f8 && m_nib == colour);
