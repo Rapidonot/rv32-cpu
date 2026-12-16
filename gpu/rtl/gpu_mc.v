@@ -46,6 +46,8 @@
 // pixel every cycle, which is why it gains nothing from more cores.
 `default_nettype none
 
+// The module has G1's name in a file of another, as gpu2.v's has.
+/* verilator lint_off DECLFILENAME */
 module gpu #(
 `ifdef GPU_CORES
     parameter GPU_CORES = `GPU_CORES,   // 1, 2 or 4
@@ -81,6 +83,8 @@ module gpu #(
     output wire             busy
 );
     localparam N = GPU_CORES;
+    localparam [N-1:0] ONLY0 = 1;       // core 0 and no other
+    localparam [1:0] CMASK = N == 4 ? 2'd3 : N == 2 ? 2'd1 : 2'd0;    // a core's number is a sum's low bits
     localparam [7:0] OP_END = 8'd0, OP_TRI = 8'd4, OP_VERTS = 8'd5, OP_PERSP = 8'd6;
 
     // ---------------------------------------------------------- dispatcher
@@ -168,20 +172,23 @@ module gpu #(
     wire [15:0] t_x0 = b_x0 >> TILE_LOG, t_x1 = b_x1 >> TILE_LOG;
     wire [15:0] t_y0 = b_y0 >> TILE_LOG, t_y1 = b_y1 >> TILE_LOG;
     wire [15:0] t_span = (t_x1 - t_x0) + (t_y1 - t_y0);
-    wire [15:0] t_sum  = t_x0 + t_y0;
-    reg  [N-1:0] targets;
+    wire [1:0]  t_sum  = t_x0[1:0] + t_y0[1:0];
+    /* verilator lint_off UNUSEDSIGNAL */
+    reg  [3:0]   targets4;              // four wide whatever N is: a core's number is two bits
+    /* verilator lint_on UNUSEDSIGNAL */
     integer      ti;
-    reg  [15:0]  t_at;
+    reg  [1:0]   t_at;
     always @(*) begin
-        targets = {N{1'b0}};
+        targets4 = 4'd0;
         for (ti = 0; ti < N; ti = ti + 1) begin
-            t_at = (t_sum + ti[15:0]) & (N - 1);
+            t_at = (t_sum + ti[1:0]) & CMASK;
             if (ti[15:0] <= t_span)
-                targets[t_at[1:0]] = 1'b1;
+                targets4[t_at] = 1'b1;
         end
         if (b_none)
-            targets = {N{1'b0}};
+            targets4 = 4'd0;
     end
+    wire [N-1:0] targets = targets4[N-1:0];
 
     wire reg_wr   = reg_sel && reg_wstrb[0];
     assign busy   = wstate != W_IDLE;
@@ -230,6 +237,10 @@ module gpu #(
     wire [31:0]  w_addr = wstate == W_FETCH ? pc :
                           wstate == W_PROBE0 ? {tex_at[31:2], 2'b00} : {tex_end[31:2], 2'b00};
     wire [N-1:0] t_req  = c_valid & ~c_fetching;
+    // Core numbers are two bits whatever N is; the vectors they pick from
+    // are made four wide for that.
+    wire [3:0]   t_req4 = {{(4 - N){1'b0}}, t_req};
+    wire [3:0]   fb_we4 = {{(4 - N){1'b0}}, c_fb_we};
     reg          lock;                  // a request is on the bus, unanswered
     reg          lock_w;                // it is the dispatcher's
     reg  [1:0]   lock_c;                // or this core's
@@ -240,7 +251,7 @@ module gpu #(
         pick_any = 1'b0;
         pick_c   = 2'd0;
         for (pi = N - 1; pi >= 0; pi = pi - 1)
-            if (t_req[pi]) begin
+            if (t_req4[pi]) begin
                 pick_any = 1'b1;
                 pick_c   = pi[1:0];
             end
@@ -248,7 +259,7 @@ module gpu #(
     wire         sel_w = lock ? lock_w : w_req;
     wire [1:0]   sel_c = lock ? lock_c : pick_c;
     wire         sel_t = lock ? !lock_w : (!w_req && pick_any);     // a core's request is on the bus
-    assign m_valid = sel_w ? w_req : (sel_t && t_req[sel_c]);
+    assign m_valid = sel_w ? w_req : (sel_t && t_req4[sel_c]);
     assign m_addr  = sel_w ? w_addr : c_addr[32 * sel_c +: 32];
     wire         w_ready = sel_w && m_ready;
     always @(posedge clk) begin
@@ -269,15 +280,15 @@ module gpu #(
     reg          fb_any;
     reg  [1:0]   fb_c;
     integer      fi;
-    reg  [2:0]   fb_try;
+    reg  [1:0]   fb_try;
     always @(*) begin
         fb_any = 1'b0;
         fb_c   = 2'd0;
         for (fi = N; fi >= 1; fi = fi - 1) begin
-            fb_try = ({1'b0, fb_last} + fi[2:0]) & (N - 1);
-            if (c_fb_we[fb_try[1:0]]) begin
+            fb_try = (fb_last + fi[1:0]) & CMASK;
+            if (fb_we4[fb_try]) begin
                 fb_any = 1'b1;
-                fb_c   = fb_try[1:0];
+                fb_c   = fb_try;
             end
         end
     end
@@ -291,6 +302,7 @@ module gpu #(
     localparam TILES_X = (FB_W + (1 << TILE_LOG) - 1) >> TILE_LOG;
     localparam BANK_W  = ((TILES_X + N - 1) / N) << TILE_LOG;       // pixels in a bank's row
     localparam BANK_N  = BANK_W * FB_H;
+    localparam BANK_AW = $clog2(BANK_N);
     function [15:0] bank_addr;          // where in its bank the pixel's depth is
         input [15:0] x;
         input [15:0] y;
@@ -301,15 +313,19 @@ module gpu #(
             bank_addr = y * BANK_W[15:0] + in_row;
         end
     endfunction
+    /* verilator lint_off UNUSEDSIGNAL */
+    // (Two bits of a tile's column and of its row are all the sum needs.)
     function [1:0] owner;               // the core whose tile the pixel is in
         input [15:0] x;
         input [15:0] y;
-        reg   [15:0] sum;
+        reg   [1:0] tx, ty;
         begin
-            sum   = ((x >> TILE_LOG) + (y >> TILE_LOG)) & (N - 1);
-            owner = sum[1:0];
+            tx    = x[TILE_LOG +: 2];
+            ty    = y[TILE_LOG +: 2];
+            owner = (tx + ty) & CMASK;
         end
     endfunction
+    /* verilator lint_on UNUSEDSIGNAL */
     wire [1:0]  own0 = owner(c_px[15:0], c_py[15:0]);       // core 0's pixel is this core's
     reg  [1:0]  own0_q;
     wire [16*N-1:0] bank_q;
@@ -391,8 +407,12 @@ module gpu #(
             // Its bank. Core 0 alone has every bank, the pixel's own.
             reg  [15:0] zmem [0:BANK_N-1];
             reg  [15:0] zq;
-            wire [15:0] at  = serial ? bank_addr(c_px[15:0], c_py[15:0])
-                                     : bank_addr(c_px[16 * g +: 16], c_py[16 * g +: 16]);
+            /* verilator lint_off UNUSEDSIGNAL */
+            // (The bank is smaller than sixteen bits of address.)
+            wire [15:0] at16 = serial ? bank_addr(c_px[15:0], c_py[15:0])
+                                      : bank_addr(c_px[16 * g +: 16], c_py[16 * g +: 16]);
+            /* verilator lint_on UNUSEDSIGNAL */
+            wire [BANK_AW-1:0] at = at16[BANK_AW-1:0];
             wire        we  = serial ? (c_z_we[0] && own0 == g) : c_z_we[g];
             wire [15:0] wd  = serial ? c_z_wdata[15:0] : c_z_wdata[16 * g +: 16];
             always @(posedge clk) begin
@@ -500,7 +520,7 @@ module gpu #(
 
                 W_SWAIT: if (all_idle) begin
                     serial <= 1'b1;
-                    pend   <= {{(N - 1){1'b0}}, 1'b1};
+                    pend   <= ONLY0;
                     wstate <= W_PUSH;
                 end
                 W_SRUN: if (c_idle[0]) begin
