@@ -1,0 +1,5 @@
+src sw/gpubench/gpubench.c      # the same program, its triangles as TRI_VERTS (GPU v2)
+cflags -O2 -Wall -Wextra -Werror -DGPU_V2
+include gpu/driver
+include gpu/model
+src gpu/model/gpu_model.c
