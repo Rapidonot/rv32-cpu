@@ -340,7 +340,7 @@ inside the page; it now reads the page's own figure (and its words).
 
 | fault | the test said |
 |---|---|
-| `web_start` does not hand `+harts=4` to the model (four-hart Linux on one hart) | @F1@ |
+| `web_start` does not hand `+harts=4` to the model (four-hart Linux on one hart) | "timed out before step 0" after the 30 minutes allowed (OpenSBI's `sbi_trap_error: hart0` on the console; the kernel never came to `/init`); "nproc did not answer 4 on the page" |
 | the bar is never moved (`bootProgress` not called) | "the page did not see the first prompt"; "the page did not show the boot's progress from start to end: its bar went {'hidden': True, 'first': None, 'last': None, 'changes': 0}" |
 | the page built with a stale figure for its bar (half) | first: passed. Now: "the page's bar counts against 69400000, not web_build.LINUX4_BOOT"; "the page's words do not give web_build.LINUX4_BOOT in millions" |
 | the link's address wrong (`linux4.htm`) | "the link #b-linux4 did not lead to linux4.html" |
