@@ -384,3 +384,101 @@
 == p_div_no_ztest: without the depth test a TRI_PERSP's texel is not divided
 -wire        to_tex = (state == S_TRI_PIX && covered && !t_ztest && f9) ||
 +wire        to_tex = (state == S_TRI_PIX && covered && !t_ztest && f9 && 1'b0) ||
+
+# ------------------------------------------- the texture cache (G2a step 3)
+# Besides the pictures, the scene texcache asks for the number of requests
+# for texture words on the bus (Case.texreq in scripts/gpu_test.py), so a
+# cache that is right and does no work is caught too.
+
+== tc_no_flush: the cache is not emptied at a start
+-if (rst || do_start) begin
++if (rst) begin
+
+== tc_never_hits: nothing is ever found in the cache
+-wire              tc_hit  = TEX_CACHE != 0 && state == S_TRI_TEX && tc_valid[tc_idx] &&
++wire              tc_hit  = 1'b0 && state == S_TRI_TEX && tc_valid[tc_idx] &&
+
+== tc_valid_ignored: a place nothing was put in is taken for a word
+-wire              tc_hit  = TEX_CACHE != 0 && state == S_TRI_TEX && tc_valid[tc_idx] &&
++wire              tc_hit  = TEX_CACHE != 0 && state == S_TRI_TEX &&
+
+== tc_tag_ignored: the rest of the address is not compared
+-tc_tag[tc_idx] == byte_addr[31:2 + TC_LOG];
++1'b1;
+
+== tc_tag_low_bit: the address' bit 5 is not compared
+-tc_tag[tc_idx] == byte_addr[31:2 + TC_LOG];
++tc_tag[tc_idx][TC_TW-1:1] == byte_addr[31:3 + TC_LOG];
+
+== tc_tag_bit_17: the address' bit 17 is not compared
+-tc_tag[tc_idx] == byte_addr[31:2 + TC_LOG];
++{tc_tag[tc_idx][TC_TW-1:13], tc_tag[tc_idx][11:0]} == {byte_addr[31:18], byte_addr[16:5]};
+
+== tc_tag_bit_24: the address' bit 24 is not compared
+-tc_tag[tc_idx] == byte_addr[31:2 + TC_LOG];
++{tc_tag[tc_idx][TC_TW-1:20], tc_tag[tc_idx][18:0]} == {byte_addr[31:25], byte_addr[23:5]};
+
+== tc_tag_top_bit: the address' bit 31 is not compared
+-tc_tag[tc_idx] == byte_addr[31:2 + TC_LOG];
++tc_tag[tc_idx][TC_TW-2:0] == byte_addr[30:2 + TC_LOG];
+
+== tc_tag_stale: a word put in keeps the address of the one before it
+-tc_tag[tc_idx]   <= byte_addr[31:2 + TC_LOG];
++tc_tag[tc_idx]   <= tc_valid[tc_idx] ? tc_tag[tc_idx] : byte_addr[31:2 + TC_LOG];
+
+== tc_data_stale: a word put in over another keeps the other's data
+-tc_data[tc_idx]  <= m_rdata;
++tc_data[tc_idx]  <= tc_valid[tc_idx] ? tc_data[tc_idx] : m_rdata;
+
+== tc_index_bytes: the place is taken from the byte's address, not the word's
+-wire [TC_LOG-1:0] tc_idx  = byte_addr[2 +: TC_LOG];
++wire [TC_LOG-1:0] tc_idx  = byte_addr[0 +: TC_LOG];
+
+== tc_index_high: the place is taken from three bits further up
+-wire [TC_LOG-1:0] tc_idx  = byte_addr[2 +: TC_LOG];
++wire [TC_LOG-1:0] tc_idx  = byte_addr[5 +: TC_LOG];
+
+== tc_one_place: every word goes to the first place
+-wire [TC_LOG-1:0] tc_idx  = byte_addr[2 +: TC_LOG];
++wire [TC_LOG-1:0] tc_idx  = byte_addr[2 +: TC_LOG] & 3'd0;
+
+== tc_hit_asks: a word found in the cache is asked for on the bus all the same
+-assign m_valid = fetching || blit_go || (state == S_TRI_TEX && !tc_hit);     // texture cache: no request on a hit
++assign m_valid = fetching || blit_go || state == S_TRI_TEX;
+
+== tc_hit_bus_word: on a hit the texel is taken from the bus' last word
+-wire [31:0] m_word = tc_hit ? tc_word : m_rdata;                // texture cache: the word kept
++wire [31:0] m_word = m_rdata;
+
+== tc_hit_not_ok: a hit is not taken for a word read
+-wire        m_ok   = (m_valid && m_ready && !m_err) || tc_hit;  // texture cache: a hit is a word read
++wire        m_ok   = (m_valid && m_ready && !m_err);
+
+== tc_fill_blit: a BLIT's words are put in the cache too
+-end else if (TEX_CACHE != 0 && state == S_TRI_TEX && m_valid && m_ready && !m_err) begin
++end else if (TEX_CACHE != 0 && (state == S_TRI_TEX || state == S_BLIT) && m_valid && m_ready && !m_err) begin
+
+# (Putting a word that could not be read into the cache, "&& !m_err" left
+# out of that line, was tried and not caught, and is no fault that can be
+# seen: the list ends with that error, and the next start empties the
+# cache. The condition stays in gpu2.v all the same. PROGRESS.md,
+# sixty-second run.)
+
+== tc_fill_early: the cache takes the bus' word before the answer
+-end else if (TEX_CACHE != 0 && state == S_TRI_TEX && m_valid && m_ready && !m_err) begin
++end else if (TEX_CACHE != 0 && state == S_TRI_TEX && m_valid) begin
+
+== tc_valid_all: putting one word in makes every place valid
+-tc_valid[tc_idx] <= 1'b1;
++tc_valid         <= {TC_N{1'b1}};
+
+# Two of G1's bugs (tests/gpu_mutants.txt, gpu_blit_word_aligned and
+# gpu_byte_lane) name a line the texture cache changed; here they are on
+# the line as it is in gpu2.v.
+== v2_blit_word_aligned: a blit's picture starts at a word
+-wire [3:0]  m_nib  = m_word[{byte_addr[1:0], 3'b000} +: 4];    // a pixel is a byte's low half
++wire [3:0]  m_nib  = m_word[{state == S_BLIT ? bidx[1:0] : byte_addr[1:0], 3'b000} +: 4];
+
+== v2_byte_lane: the byte of a texel is taken from the wrong half of the word
+-wire [3:0]  m_nib  = m_word[{byte_addr[1:0], 3'b000} +: 4];    // a pixel is a byte's low half
++wire [3:0]  m_nib  = m_word[{~byte_addr[1], byte_addr[0], 3'b000} +: 4];

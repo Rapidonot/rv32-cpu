@@ -169,9 +169,35 @@ module tb_soc (
         if (!$value$plusargs("disk_cut_block=%d", disk_cut_block)) disk_cut_block = -1;
     end
 
+`ifdef SOC_GPU
+    // +gpu_bus=1: the GPU's reads of texture words, counted over the run
+    // and printed in a line after RESULT (scripts/gpu_bench.py; GPU v2's
+    // texture cache is judged by them). texels: textured pixels whose
+    // texel was got; requests: those answered by the memory; waited: the
+    // cycles such a request stood before its answer. S_TRI_TEX is state 9
+    // in gpu.v and in gpu2.v.
+    integer    gpu_bus;
+    reg [63:0] gb_texels, gb_req, gb_wait;
+    initial begin
+        gb_texels = 64'd0; gb_req = 64'd0; gb_wait = 64'd0;
+        if (!$value$plusargs("gpu_bus=%d", gpu_bus)) gpu_bus = 0;
+    end
+    always @(posedge clk) begin
+        if (!rst && soc.gpu.state == 4'd9) begin
+            if (soc.gpu.m_ok)                  gb_texels <= gb_texels + 64'd1;
+            if (soc.g_valid && soc.g_ready)    gb_req    <= gb_req + 64'd1;
+            if (soc.g_valid && !soc.g_ready)   gb_wait   <= gb_wait + 64'd1;
+        end
+    end
+`endif
+
     // End the run: the disk is written out first.
     task finish_run;
         begin
+`ifdef SOC_GPU
+            if (gpu_bus != 0)
+                $display("GPU BUS texels=%0d requests=%0d waited=%0d", gb_texels, gb_req, gb_wait);
+`endif
             if (disk_there && disk_out_there) $writememh(disk_out_file, disk);
             $finish;
         end

@@ -187,6 +187,8 @@ class Case:
         self.next = 0x100           # word index of the next free word
         self.steps = []             # (address, stop)
         self.pictures = []          # names of the steps worth a picture
+        self.pokes = []             # (step, address, word): written before that step's list (GPU v2's cases only)
+        self.texreq = {}            # step: the requests for texture words the RTL must make with the texture cache
 
     def put(self, words, at=None):
         at = self.next if at is None else at
@@ -210,8 +212,13 @@ class Case:
             self.pictures.append((len(self.steps) - 1, picture))
         return addr
 
+    def poke(self, word_index, value, step=None):
+        """A word written between two lists: before the next step, or the given one."""
+        self.pokes.append((len(self.steps) if step is None else step, BASE + 4 * word_index, value & M32))
+
     def write(self, d):
         d.mkdir(parents=True, exist_ok=True)
+        (d / "pokes.txt").write_text("".join(f"{n} {a:08x} {w:08x}\n" for n, a, w in sorted(self.pokes)))
         (d / "mem.hex").write_text("".join(f"{w:08x}\n" for w in self.mem))
         (d / "steps.txt").write_text("".join(f"{a:08x} {s}\n" for a, s in self.steps))
 
@@ -771,6 +778,82 @@ def scene_persp(checks):
     return c
 
 
+def scene_texcache(checks):
+    """GPU v2's texture cache (step 3). The pictures are the model's, which
+    has no cache; what is asked of the RTL besides is the number of
+    requests for texture words on the bus (Case.texreq).
+    A texture written between two lists must not be seen stale; words whose
+    addresses differ in one bit only must not be taken for each other,
+    whichever bit; and a texture that is not in memory is an error though
+    a word with an address one bit away is in the cache."""
+    c = Case("texcache")
+    tex = checker_texture(c, 2, 2, 9, 2, cell=0)        # four words
+    c.put([0x0e0d0b0a] * 12)                            # and a picture for a BLIT, two words on: the same places in the cache
+    quad = [(10, 10, 0, 0, 0, 0), (80, 10, 0, 0, 48, 0), (80, 110, 0, 0, 48, 40), (10, 110, 0, 0, 0, 40)]
+    far = [(90, 15, 0, 0, 0, 0), (155, 60, 0, 0, 30, 3), (100, 112, 0, 0, 4, 33)]
+    words = clear(1) + tri_verts(quad[:3], T_TEX, tex=tex, lw=2, lh=2) + \
+        tri_verts([quad[0], quad[2], quad[3]], T_TEX, tex=tex, lw=2, lh=2) + \
+        tri_persp(far, [1, 2.5, 4], T_TEX, tex=tex, lw=2, lh=2)
+    addr = c.step(words, picture="before")
+    # The same list again, the texture written in between: other colours, in stripes.
+    for i in range(4):
+        c.poke((tex - BASE) // 4 + i, 0x0c0c0505 if i & 1 else 0x05050c0c)
+    c.steps.append((addr, 0))
+    c.pictures.append((1, "after"))
+    # And written back before the last step, which wants the first colours.
+    for i in range(4):
+        c.poke((tex - BASE) // 4 + i, c.mem[(tex - BASE) // 4 + i], step=16)
+    c.texreq[0] = c.texreq[1] = 4       # each of its four words once in each list
+
+    def colours(rep, want):
+        seen = {p for row in rep[1] for p in row}
+        return seen == want
+    checks.append(("texcache", 0, lambda rep: colours(rep, {1, 9, 2}), "the first texture's two colours are not what is drawn"))
+    checks.append(("texcache", 1, lambda rep: colours(rep, {1, 12, 5}),
+                   "after the texture was written, its new colours are not what is drawn"))
+
+    # One texel each, at addresses that differ from a0 in one bit above the
+    # cache's index (bits 5 and up, with its eight words). Up to bit 17 it
+    # is another word of the memory, with another colour; bit 31 is the
+    # same word (the memory is at 0 as well). a0 and the other in turn:
+    # every one is a word the cache does not hold.
+    a0w = 0x9000
+    a0 = BASE + 4 * a0w
+    c.put([3], at=a0w)
+    words, spots = clear(1), []
+    for n, k in enumerate(list(range(5, 18)) + [31]):
+        other = a0 ^ 1 << k
+        colour = 4 + n % 12
+        if k != 31:
+            c.put([colour], at=(other - BASE) // 4)
+        for j, (t, col) in enumerate(((a0, 3), (other, colour if k != 31 else 3))):
+            x, y = 4 + 11 * n, 10 + 12 * j
+            words += tri_verts([(x, y, 0, 0, 0, 0), (x + 7, y, 0, 0, 0, 0), (x, y + 7, 0, 0, 0, 0)], T_TEX, tex=t)
+            spots.append((x + 1, y + 1, col))
+    c.step(words, picture="bits")
+    c.texreq[2] = 28
+    checks.append(("texcache", 2, lambda rep: all(rep[1][y][x] == col for x, y, col in spots),
+                   "a texel of one word, at an address one bit from another's, is not that word's"))
+    # Bits 18 to 30: nothing is there, and the list must end in an error
+    # with a0's word in the cache.
+    for k in range(18, 31):
+        c.step(tri_verts([(4, 4, 0, 0, 0, 0), (11, 4, 0, 0, 0, 0), (4, 11, 0, 0, 0, 0)], T_TEX, tex=a0) +
+               tri_verts([(4, 4, 0, 0, 0, 0), (11, 4, 0, 0, 0, 0), (4, 11, 0, 0, 0, 0)], T_TEX, tex=a0 ^ 1 << k))
+        c.texreq[len(c.steps) - 1] = 2
+    checks.append(("texcache", None, lambda reps: all("ctrl=2 " in r[0] for r in reps[3:16]),
+                   "a texture that is not in memory is no error"))
+    # A BLIT between two textured triangles, its bytes from words that
+    # would have the texture's places: the cache is for textures, and the
+    # second triangle asks for nothing.
+    c.step(clear(1) + tri_verts(quad[:3], T_TEX, tex=tex, lw=2, lh=2) + blit(tex + 32, 100, 100, 16, 1) +
+           tri_verts([quad[0], quad[2], quad[3]], T_TEX, tex=tex, lw=2, lh=2), picture="blit")
+    c.texreq[len(c.steps) - 1] = 4
+    checks.append(("texcache", 16, lambda rep: rep[1][100][100:116] == [10, 11, 13, 14] * 4 and
+                   {p for row in rep[1][:100] for p in row} == {1, 9, 2},
+                   "the BLIT's bytes or the texture around it are not what is drawn"))
+    return c
+
+
 def scene_persp_errors(checks):
     """TRI_PERSP where lists go wrong, and stopped in its set-up and in a pixel's division."""
     c = Case("persp_errors")
@@ -816,7 +899,7 @@ def scene_persp_errors(checks):
     return c
 
 
-V2_SCENES = [scene_verts, scene_verts_errors, scene_persp, scene_persp_errors]
+V2_SCENES = [scene_verts, scene_verts_errors, scene_persp, scene_persp_errors, scene_texcache]
 
 SCENES = [scene_fills, scene_tris, scene_depth, scene_shade, scene_texture, scene_copy, scene_blit, scene_errors,
           scene_stop, scene_cube]
@@ -829,6 +912,7 @@ def random_case(seed, v2=False):
     texel coordinates anywhere in 32, or near the screen so that pixels are
     drawn from them."""
     rnd = random.Random(seed + (1000 if v2 else 0))
+    prnd = random.Random(seed + 5000)       # GPU v2: textures written between the lists (its own, so the lists stay as they were)
     c = Case(f"v2random{seed}" if v2 else f"random{seed}", noise=rnd)
     for b in range(4):      # bytes that pictures and textures come from
         c.mem[0x8000 + b * 0x100:0x8000 + (b + 1) * 0x100] = [rnd.getrandbits(32) & 0x0f0f0f0f for _ in range(0x100)]
@@ -892,6 +976,9 @@ def random_case(seed, v2=False):
             else:
                 words += [BLIT | rnd.getrandbits(24) << 8, tex, xy(rnd.randrange(-8, 170), rnd.randrange(-8, 130)),
                           rnd.randrange(0, 60) | rnd.randrange(0, 40) << 16 | rnd.getrandbits(6) << 26]
+        if v2 and c.steps and prnd.random() < 0.6:
+            for _ in range(prnd.randrange(1, 60)):
+                c.poke(0x8000 + prnd.randrange(0x400), prnd.getrandbits(32) & 0x0f0f0f0f)
         how = rnd.random()
         if how < 0.8:
             c.step(words)
@@ -969,17 +1056,17 @@ def build_model(build):
     return exe
 
 
-def build_sim(sim, rtl, build, v2=False):
+def build_sim(sim, rtl, build, v2=False, defines=()):
     """The command that runs the testbench. None, with the reason, if the RTL does not build."""
     build.mkdir(parents=True, exist_ok=True)
     srcs = [str(Path(rtl) / ("gpu2.v" if v2 else "gpu.v"))]
     if sim == "iverilog":
-        r = sh(["iverilog", "-g2005", "-s", "tb_gpu_iverilog"] + (["-DGPU_V2"] if v2 else []) +
+        r = sh(["iverilog", "-g2005", "-s", "tb_gpu_iverilog"] + (["-DGPU_V2"] if v2 else []) + [f"-D{x}" for x in defines] +
                ["-o", str(build / "tb.vvp"), "tb/tb_gpu_iverilog.v", "tb/tb_gpu.v"] + srcs)
         return (["vvp", "-n", str(build / "tb.vvp")], None) if r.returncode == 0 else (None, r.stdout)
     d = build / "obj"
     r = sh(["verilator", "--cc", "--exe", "-O2", "-Wall", "-Wno-fatal", "--top-module", "tb_gpu"] +
-           (["-DGPU_V2"] if v2 else []) + ["-Mdir", str(d),
+           (["-DGPU_V2"] if v2 else []) + [f"-D{x}" for x in defines] + ["-Mdir", str(d),
             "-o", "Vtb_gpu", "tb/tb_gpu.v"] + srcs + [str(ROOT / "tb/sim_gpu.cpp")])
     if r.returncode == 0:
         r = sh(["make", "-s", "-C", str(d), "-f", "Vtb_gpu.mk", "-j", "4"])
@@ -1013,8 +1100,9 @@ def run_cases(cases, sim_cmd, model, build, stalls, label, quiet=False, v2=False
     for c in cases:
         d = build / "cases" / c.name
         c.write(d)
+        assert v2 or not c.pokes, "pokes are for GPU v2's cases"
         r = sh([str(model), str(d / "mem.hex"), str(d / "steps.txt"), str(d / "model.txt")] +
-               (["v2", str(d / "model.words")] if v2 else []))
+               (["v2", str(d / "model.words"), str(d / "pokes.txt")] if v2 else []))
         if r.returncode:
             print(f"GPU {c.name}: the model failed: {r.stdout}")
             bad += 1
@@ -1024,12 +1112,15 @@ def run_cases(cases, sim_cmd, model, build, stalls, label, quiet=False, v2=False
             out.unlink(missing_ok=True)
             try:
                 r = sh(sim_cmd + [f"+mem={d / 'mem.hex'}", f"+steps={d / 'steps.txt'}", f"+out={out}", f"+stall={stall}"] +
-                       ([f"+words={out}.words"] if v2 else []), timeout=1800)
+                       ([f"+words={out}.words", f"+pokes={d / 'pokes.txt'}"] if v2 else []), timeout=1800)
             except subprocess.TimeoutExpired:
                 print(f"GPU {c.name} ({label}, stall {stall}): the simulation did not end")
                 bad += 1
                 continue
-            m = re.search(r"RESULT gpu steps=(\d+) cycles=(\d+)", r.stdout)
+            m = re.search(r"RESULT gpu steps=(\d+) cycles=(\d+) texels=(\d+) texreq=(\d+) texwait=(\d+)", r.stdout)
+            req = {int(a): int(b) for a, b in re.findall(r"STEP (\d+) cycles=\d+ count=\d+ texels=\d+ texreq=(\d+)", r.stdout)}
+            wrong = [(n, want, req.get(n)) for n, want in sorted(c.texreq.items()) if req.get(n) != want] \
+                if run_cases.texcache else []
             if not m or int(m[1]) != len(c.steps) or not out.exists():
                 if not quiet:
                     print(f"GPU {c.name} ({label}, stall {stall}): no result: {r.stdout[-300:]}")
@@ -1048,13 +1139,26 @@ def run_cases(cases, sim_cmd, model, build, stalls, label, quiet=False, v2=False
                     print(f"GPU {c.name} ({label}, stall {stall}): the words of the set-up differ at TRI_VERTS {n} of "
                           f"{len(a)} (the RTL made {len(b)}), word {k}")
                 bad += 1
+            elif wrong:
+                # The pictures are equal and the texture cache is not doing its work.
+                if not quiet:
+                    n, want, got = wrong[0]
+                    print(f"GPU {c.name} ({label}, stall {stall}): step {n} asked the bus for {got} texture words; "
+                          f"with the texture cache it is {want}")
+                bad += 1
             else:
                 cycles += int(m[2])
+                for i, k in enumerate(("texels", "texreq", "texwait")):
+                    run_cases.tex[k] += int(m[3 + i])
                 run_cases.setups = getattr(run_cases, "setups", 0) + \
                     (len((d / "model.words").read_text().splitlines()) if v2 else 0)
             if bad and quiet:
                 return bad, cycles
     return bad, cycles
+
+
+run_cases.texcache = True       # False: the RTL is built without the cache, and Case.texreq is not asked
+run_cases.tex = {"texels": 0, "texreq": 0, "texwait": 0}
 
 
 def check_model(cases, checks, build):
@@ -1193,11 +1297,21 @@ def main():
                     help="write docs/gpu-cube.png from the model's picture; with --check, require it to be current")
     ap.add_argument("--v2", action="store_true", help="GPU v2: gpu/rtl/gpu2.v, the model with v2, TRI_VERTS")
     ap.add_argument("--build", default=None)
+    ap.add_argument("--no-texcache", action="store_true",
+                    help="with --v2: gpu2.v built without its texture cache (GPU2_NO_TEX_CACHE); the pictures must be "
+                         "the same, the counts of requests are not asked")
+    ap.add_argument("--tc-log", type=int, help="with --v2: a texture cache of 2**n words (GPU2_TC_LOG), for measuring")
     args = ap.parse_args()
     v2 = args.v2
     if args.docs and v2:
         sys.exit("--docs is G1's picture; not with --v2")
-    build = Path(args.build or ROOT / ("build/gpu2" if v2 else "build/gpu"))
+    defines = []
+    if args.no_texcache or args.tc_log is not None:
+        if not v2 or args.mutants:
+            sys.exit("--no-texcache and --tc-log are for --v2, and not with --mutants")
+        run_cases.texcache = False
+        defines = ["GPU2_NO_TEX_CACHE"] if args.no_texcache else [f"GPU2_TC_LOG={args.tc_log}"]
+    build = Path(args.build or ROOT / ("build/gpu2" + ("-notc" if defines else "") if v2 else "build/gpu"))
     build.mkdir(parents=True, exist_ok=True)
     stalls = {"0": [0], "1": [1], "both": [0, 3]}[args.stall]
 
@@ -1219,9 +1333,11 @@ def main():
             # G1's bugs on gpu2.v, but for the one that is no bug there:
             # "5 is taken for a command", which in GPU v2 it is (it
             # survived the sixtieth run's judging, as it must).
+            # And two name a line the texture cache changed: they are in
+            # tests/gpu2_mutants.txt on the line as it is there.
             muts = parse_mutants(ROOT / "tests/gpu2_mutants.txt", "gpu/rtl/gpu2.v") + \
                 [m for m in parse_mutants(ROOT / "tests/gpu_mutants.txt", "gpu/rtl/gpu2.v")
-                 if m["name"] != "gpu_bad_op_accepted"]
+                 if m["name"] not in ("gpu_bad_op_accepted", "gpu_blit_word_aligned", "gpu_byte_lane")]
         muts = [m for m in muts if re.search(args.match, m["name"])]
         bad = 0
         if args.check:
@@ -1261,7 +1377,7 @@ def main():
               (f"; survived: {', '.join(survivors)}" if survivors else ""))
         sys.exit(1 if survivors or bad else 0)
 
-    sim_cmd, err = build_sim(args.sim, GPU_RTL, build / args.sim, v2)
+    sim_cmd, err = build_sim(args.sim, GPU_RTL, build / args.sim, v2, defines)
     if not sim_cmd:
         sys.exit("the GPU testbench does not build:\n" + err)
     bad, cycles = run_cases(cases, sim_cmd, model, build, stalls, args.sim, v2=v2)
@@ -1292,7 +1408,8 @@ def main():
     steps = sum(len(c.steps) for c in cases)
     how = {"0": "without", "1": "with", "both": "with and without"}[args.stall]
     if v2:
-        args.sim += ", gpu2.v"
+        args.sim += ", gpu2.v" + (" without its texture cache" if args.no_texcache else
+                                  f" with a texture cache of {1 << args.tc_log} words" if defines else "")
     if bad:
         print(f"GPU ({args.sim}): FAILED, {bad} problems")
         sys.exit(1)
@@ -1300,6 +1417,12 @@ def main():
           f"{steps} command lists, every framebuffer and depth buffer equal; {cycles} clock cycles; "
           f"{len(checks)} checks of the model against Python" +
           (f"; the words of {run_cases.setups} set-ups of TRI_VERTS and TRI_PERSP equal the model's" if v2 else ""))
+    t = run_cases.tex
+    if v2:
+        print(f"GPU ({args.sim}): {t['texels']} texels from {t['texreq']} requests for a texture's word on the memory bus, "
+              f"which waited {t['texwait']} cycles" +
+              ("" if defines else f"; the requests of {sum(len(c.texreq) for c in cases)} lists are the number the cache must give"))
+
 
 
 if __name__ == "__main__":

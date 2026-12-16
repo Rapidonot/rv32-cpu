@@ -16,6 +16,10 @@
 //                   that is not stopped, the 26 words it was set up as
 //                   (29 for TRI_PERSP, with q's plane; "T ...") or
 //                   "E" for nothing to draw, as gpu/model/gpu_main.c writes
+//   +pokes=<file>   words written into the memory between lists: a line
+//                   "<step> <address in hex> <word in hex>" is written
+//                   before the list of that step starts (lines in the
+//                   order of their steps). For textures that change.
 //   +stall=<n>      0: the memory answers in the cycle after a request;
 //                   otherwise it waits a pseudo-random 0 to 3 cycles more,
 //                   n being the seed
@@ -24,6 +28,11 @@
 // LIST pointing somewhere else, which a busy GPU has to ignore; and twenty
 // cycles after it, "stop" into the three high bytes of CTRL, which is not a
 // stop.
+//
+// Counted for each list and in all (GPU v2's texture cache is judged by
+// them): texels, the textured pixels whose texel was got; texreq, the
+// requests for a texel's word on the memory bus that were answered; and
+// texwait, the cycles such a request waited for its answer.
 `default_nettype none
 
 module tb_gpu (
@@ -88,6 +97,22 @@ module tb_gpu (
         end
     end
 
+    // The bus' rule (gpu.v's header): a request is held, its address the
+    // same, until it is answered. Only a stop may end one early. Nothing
+    // else here would notice a request taken back: this memory answers it
+    // all the same, into the air.
+    reg        was_valid, was_ready;
+    reg [31:0] was_addr;
+    always @(posedge clk) begin
+        was_valid <= !rst && m_valid;
+        was_ready <= m_ready;
+        was_addr  <= m_addr;
+        if (!rst && was_valid && !was_ready && busy && (!m_valid || m_addr != was_addr)) begin
+            $display("tb_gpu: a request on the memory bus (%08x) was taken back or moved before its answer", was_addr);
+            $finish;
+        end
+    end
+
     // -------------------------------------------------------- framebuffer
     reg [3:0] fbm [0:FB_W*FB_H-1];
     always @(posedge clk) begin
@@ -107,6 +132,41 @@ module tb_gpu (
     localparam [2:0] P_NEXT = 3'd0, P_LIST = 3'd1, P_START = 3'd2, P_RUN = 3'd3, P_PC = 3'd4,
                      P_COUNT = 3'd5;
     reg [31:0] r_ctrl, r_pc;
+
+    reg [8191:0] pokes_file;
+    integer      pokes_fd, poke_got, poke_step;
+    reg [31:0]   poke_addr, poke_data;
+    initial begin
+        pokes_fd = 0;
+        poke_got = 0;
+        if ($value$plusargs("pokes=%s", pokes_file)) begin
+            pokes_fd = $fopen(pokes_file, "r");
+            if (pokes_fd != 0)
+                poke_got = $fscanf(pokes_fd, "%d %h %h", poke_step, poke_addr, poke_data);
+        end
+    end
+
+    // S_TRI_TEX is state 9 in gpu.v and in gpu2.v.
+    wire in_tex = dut.state == 4'd9;
+    reg [31:0] texels, texreq, texwait, all_texels, all_texreq, all_texwait;
+    initial begin
+        all_texels = 32'd0; all_texreq = 32'd0; all_texwait = 32'd0;
+    end
+    always @(posedge clk) begin
+        if (phase == P_START) begin
+            texels <= 32'd0; texreq <= 32'd0; texwait <= 32'd0;
+        end else if (!rst && in_tex) begin
+            if (dut.m_ok) begin
+                texels <= texels + 32'd1;  all_texels <= all_texels + 32'd1;
+            end
+            if (m_valid && m_ready) begin
+                texreq <= texreq + 32'd1;  all_texreq <= all_texreq + 32'd1;
+            end
+            if (m_valid && !m_ready) begin
+                texwait <= texwait + 32'd1;  all_texwait <= all_texwait + 32'd1;
+            end
+        end
+    end
 
 `ifdef GPU_V2
     // The set-up's words, the cycle after gpu_setup says it has finished.
@@ -180,12 +240,17 @@ module tb_gpu (
             total    <= total + 32'd1;
             case (phase)
                 P_NEXT: begin
+                    while (poke_got == 3 && poke_step == step) begin
+                        mem[poke_addr[17:2]] = poke_data;
+                        poke_got = $fscanf(pokes_fd, "%d %h %h", poke_step, poke_addr, poke_data);
+                    end
                     got = $fscanf(steps_fd, "%h %d", list_addr, stop_at);
                     if (got != 2) begin
                         $fclose(out_fd);
                         if (words_fd != 0)
                             $fclose(words_fd);
-                        $display("RESULT gpu steps=%0d cycles=%0d", step, total);
+                        $display("RESULT gpu steps=%0d cycles=%0d texels=%0d texreq=%0d texwait=%0d", step, total,
+                                 all_texels, all_texreq, all_texwait);
                         $finish;
                     end else begin
                         reg_sel <= 1'b1; reg_we <= 1'b1; reg_addr <= 2'd1; reg_wdata <= list_addr;
@@ -254,7 +319,8 @@ module tb_gpu (
                             $fwrite(out_fd, "\n");
                         end
                     end
-                    $display("STEP %0d cycles=%0d count=%0d", step, cycles, reg_rdata);
+                    $display("STEP %0d cycles=%0d count=%0d texels=%0d texreq=%0d texwait=%0d", step, cycles, reg_rdata,
+                             texels, texreq, texwait);
                     step     = step + 1;
                     reg_addr <= 2'd0;
                     phase    <= P_NEXT;

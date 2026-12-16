@@ -437,6 +437,7 @@ lint: $(OOO_CSR) $(PE_GEN)/rv32_ecore.v
 	verilator --lint-only -Wall --top-module gpu $(GPU_RTL)
 	@# GPU v2 (ROADMAP G2a): a second file, which must stay gpu.v with things added.
 	verilator --lint-only -Wall --top-module gpu gpu/rtl/gpu2.v
+	verilator --lint-only -Wall -DGPU2_NO_TEX_CACHE --top-module gpu gpu/rtl/gpu2.v
 	python3 scripts/gpu2_same.py
 	verilator --lint-only -Wall -DSOC_GPU -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 --top-module rv32_soc $(RTL) $(SOC) $(GPU_RTL)
 	verilator --lint-only -Wall -DSOC_GPU -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(RTL) $(SOC) $(GPU_RTL)
@@ -611,14 +612,18 @@ gfx-test: ref
 # GPU v2 (ROADMAP G2a, step 1), the same with --v2: gpu/rtl/gpu2.v and
 # the model with v2, G1's scenes on that file, scenes and random lists
 # with TRI_VERTS, and the 26 words of every set-up equal to the model's.
-# gpu2-mutants (not in the gate, about half an hour):
+# gpu2-mutants (not in the gate, about a quarter of an hour):
 # tests/gpu2_mutants.txt and tests/gpu_mutants.txt on gpu2.v.
+# Step 3, the texture cache: the testbench counts the requests for texture
+# words and writes memory between lists (the scene texcache); the same
+# cases once more on gpu2.v built without the cache.
 gpu-test: gpu-verts-test gpu-persp-test
 	python3 scripts/gpu_test.py --docs --check
 	python3 scripts/gpu_test.py --sim iverilog --random 4
 	python3 scripts/gpu_test.py --mutants --check
 	python3 scripts/gpu_test.py --v2 --random 12
 	python3 scripts/gpu_test.py --v2 --sim iverilog --random 2
+	python3 scripts/gpu_test.py --v2 --no-texcache --random 4
 	python3 scripts/gpu_test.py --v2 --mutants --check
 
 # GPU v2 (ROADMAP G2a, step 1): the model's triangle setup (the command
@@ -705,6 +710,8 @@ gpu-soc-test: ref sim-soc
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA)" GPU_RTL=gpu/rtl/gpu2.v sim-soc
 	python3 scripts/gpu_bench.py --v2
 	python3 scripts/gpu_bench.py --persp --docs --check
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2n VEXTRA="$(OS_VEXTRA) -DGPU2_NO_TEX_CACHE" GPU_RTL=gpu/rtl/gpu2.v sim-soc
+	python3 scripts/gpu_bench.py --texcache
 
 # Not a check: yosys synth_gowin cell counts for the GPU alone, without
 # place and route (so no clock frequency, and the counts are before packing).
@@ -716,6 +723,9 @@ gpu-synth-stat:
 	yosys -q -p "read_verilog gpu/rtl/gpu2.v; synth_gowin -top gpu; tee -o $(BUILD)/synth/gpu2_stat.txt stat" \
 		> $(BUILD)/synth/gpu2_yosys.log 2>&1 || (tail -20 $(BUILD)/synth/gpu2_yosys.log; exit 1)
 	@python3 scripts/synth_summary.py $(BUILD)/synth/gpu2_stat.txt "GPU v2, with the triangle's set-up (gpu/rtl/gpu2.v)"
+	yosys -q -p "read_verilog -DGPU2_NO_TEX_CACHE gpu/rtl/gpu2.v; synth_gowin -top gpu; tee -o $(BUILD)/synth/gpu2n_stat.txt stat" \
+		> $(BUILD)/synth/gpu2n_yosys.log 2>&1 || (tail -20 $(BUILD)/synth/gpu2n_yosys.log; exit 1)
+	@python3 scripts/synth_summary.py $(BUILD)/synth/gpu2n_stat.txt "GPU v2 without its texture cache (GPU2_NO_TEX_CACHE)"
 
 # The same scene by the GPU and by the processor alone, and the cycles each
 # takes (scripts/gpu_bench.py, sw/gpubench); also the last step of
@@ -726,6 +736,8 @@ gpu-bench: ref
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA)" GPU_RTL=gpu/rtl/gpu2.v sim-soc
 	python3 scripts/gpu_bench.py --v2
 	python3 scripts/gpu_bench.py --persp --docs --check
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2n VEXTRA="$(OS_VEXTRA) -DGPU2_NO_TEX_CACHE" GPU_RTL=gpu/rtl/gpu2.v sim-soc
+	python3 scripts/gpu_bench.py --texcache
 
 # The demo's cube (sw/demo) by the GPU, by the processor from the same
 # command list, and by the demo's own code (scripts/gpu_demo.py,

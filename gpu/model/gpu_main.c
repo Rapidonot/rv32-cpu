@@ -1,13 +1,17 @@
 /* gpu_main.c - runs the GPU's reference model as the testbench runs the RTL
  * (tb/tb_gpu.v), and writes the same report.
  *
- *   gpu_model <mem.hex> <steps.txt> <out.txt> [v2 [words.txt]]
+ *   gpu_model <mem.hex> <steps.txt> <out.txt> [v2 [words.txt [pokes.txt]]]
  *
  * v2: with the commands of GPU v2 (TRI_VERTS, TRI_PERSP), as gpu/rtl/gpu2.v.
  * words.txt: for every TRI_VERTS or TRI_PERSP of a list that is not stopped,
  * a line "T" and the 26 words of the TRI it is set up as (TRI_PERSP: 29,
  * with q's plane), or "E" where there is
  * nothing to draw; the testbench writes the same from the RTL's set-up.
+ *
+ * pokes.txt: words written into the memory between lists, as the
+ * testbench's +pokes: "<step> <address in hex> <word in hex>", written
+ * before that step's list runs.
  *
  * mem.hex: the memory at MEM_BASE, one hex word a line. steps.txt: one line
  * a list, "<address in hex> <stop>"; a nonzero stop means the testbench
@@ -52,7 +56,7 @@ static void on_setup(void *ctx, const uint32_t *t, int n)
 int main(int argc, char **argv)
 {
     static gpu_model g;
-    if (argc < 4 || argc > 6) {
+    if (argc < 4 || argc > 7) {
         fprintf(stderr, "usage: gpu_model mem.hex steps.txt out.txt\n");
         return 2;
     }
@@ -65,13 +69,22 @@ int main(int argc, char **argv)
     if (!steps || !out) { perror("steps or out"); return 2; }
     g.read = rd;
     g.v2 = argc >= 5 ? 2 : 0;
-    if (argc == 6) {
+    FILE *pokes = argc == 7 ? fopen(argv[6], "r") : NULL;
+    unsigned pstep = 0, paddr = 0, pdata = 0;
+    int pgot = pokes ? fscanf(pokes, "%u %x %x", &pstep, &paddr, &pdata) : 0;
+    if (argc >= 6) {
         words = fopen(argv[5], "w");
         if (!words) { perror(argv[5]); return 2; }
         g.on_setup = on_setup;
     }
     unsigned addr, stop;
-    for (int n = 0; fscanf(steps, "%x %u", &addr, &stop) == 2; n++) {
+    for (int n = 0; ; n++) {
+        while (pgot == 3 && pstep == (unsigned)n) {
+            mem[(paddr & (4 * MEM_WORDS - 1)) / 4] = pdata;
+            pgot = fscanf(pokes, "%u %x %x", &pstep, &paddr, &pdata);
+        }
+        if (fscanf(steps, "%x %u", &addr, &stop) != 2)
+            break;
         if (stop) {
             fprintf(out, "S %d stopped\n", n);
             continue;

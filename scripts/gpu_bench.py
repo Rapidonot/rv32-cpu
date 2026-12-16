@@ -39,6 +39,14 @@ beside it: this run's own measurement of sw/gpubench2 on the same RTL.
 With --docs it writes docs/gpu-persp.png: the third frame by sw/gpubench2
 (left) and by sw/gpubench3 (right), both from the RTL's video output.
 
+--texcache (G2a step 3): sw/gpubench2 and sw/gpubench3 on the SoC with
+gpu/rtl/gpu2.v as it is (build/os2) and built without its texture cache
+(build/os2n, GPU2_NO_TEX_CACHE), the testbench counting the GPU's reads of
+texture words (+gpu_bus=1). Required: each program's output as expected on
+both (so the screen equal to the program's own run of the GPU's model in
+every frame, cache or none), the same number of texels both ways, fewer
+requests with the cache, and no frame slower with it. Prints the table.
+
 --docs writes docs/gpu-bench.png (the third frame, from the reference
 model); with --check it must be current. --sim-dir: another build of the
 RTL (for mutants).
@@ -83,6 +91,56 @@ def check_output(who, result, output, prog="gpubench"):
     return problems
 
 
+def texcache():
+    problems, rows = [], []
+    for prog in ("gpubench2", "gpubench3"):
+        hexf, _ = run_soc.build(isa.find_prefix(), prog, ram_bytes=RAM)
+        got = {}
+        for how, d in (("without", "os2n"), ("with", "os2")):
+            r = subprocess.run([str(isa.BUILD / d / "sim_soc/Vtb_soc"), f"+hex={hexf}", f"+max_cycles={MAX_CYCLES}",
+                                "+gpu_bus=1"], capture_output=True, timeout=1800)
+            text = r.stdout.decode("latin-1")
+            lines = text.splitlines(keepends=True)
+            cut = next((i for i, l in enumerate(lines) if l.startswith("RESULT ")), len(lines))
+            who = f"sw/{prog}, the RTL {how} the texture cache"
+            problems += check_output(who, lines[cut].strip() if cut < len(lines) else "RESULT NONE", "".join(lines[:cut]), prog)
+            bus = re.search(r"GPU BUS texels=(\d+) requests=(\d+) waited=(\d+)", text)
+            times = [tuple(map(int, m)) for m in re.findall(r"frame \d+ cycles: setup (\d+), gpu (\d+),", text)]
+            if not bus or len(times) != FRAMES:
+                problems.append(f"{who}: no count of the bus or not four frames")
+                continue
+            got[how] = (tuple(map(int, bus.groups())), times)
+        if len(got) != 2:
+            continue
+        (b0, t0), (b1, t1) = got["without"], got["with"]
+        if b0[0] != b1[0] or b0[0] == 0:
+            problems.append(f"sw/{prog}: {b0[0]} texels without the cache and {b1[0]} with it")
+        if b0[1] != b0[0]:
+            problems.append(f"sw/{prog}: without the cache {b0[1]} requests for {b0[0]} texels")
+        if not b1[1] < b0[1] or not b1[2] < b0[2]:
+            problems.append(f"sw/{prog}: the cache did not save requests or waiting ({b0[1:]} without, {b1[1:]} with)")
+        if any(a[0] + a[1] > b[0] + b[1] for a, b in zip(t1, t0)):
+            problems.append(f"sw/{prog}: a frame is slower with the cache")
+        rows.append((prog, b0, t0, b1, t1))
+    if problems:
+        print("GPU texture cache on the SoC: FAILED")
+        for p in problems:
+            print("  " + p)
+        sys.exit(1)
+    print("GPU v2's texture cache on the SoC (RTL in Verilator; four frames; each program's output as expected with "
+          "and without it):")
+    for prog, b0, t0, b1, t1 in rows:
+        f0 = sum(s + g for s, g in t0) / FRAMES
+        f1 = sum(s + g for s, g in t1) / FRAMES
+        g0 = sum(g for _, g in t0) / FRAMES
+        g1 = sum(g for _, g in t1) / FRAMES
+        print(f"  sw/{prog}: {b0[0]} texels in the four frames")
+        print(f"    without the cache: {b0[1]} requests on the memory bus, {b0[2]} cycles waited; the GPU {g0:.0f} cycles "
+              f"a frame; {CLOCK_HZ / f0:.1f} frames a second at 27 MHz")
+        print(f"    with it:           {b1[1]} requests ({100 * (1 - b1[1] / b0[1]):.1f}% fewer), {b1[2]} cycles waited; "
+              f"the GPU {g1:.0f} cycles a frame; {CLOCK_HZ / f1:.1f} frames a second")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--docs", action="store_true")
@@ -90,7 +148,10 @@ def main():
     ap.add_argument("--v2", action="store_true")
     ap.add_argument("--persp", action="store_true")
     ap.add_argument("--sim-dir")
+    ap.add_argument("--texcache", action="store_true")
     args = ap.parse_args()
+    if args.texcache:
+        return texcache()
     global OUT
     prog = "gpubench3" if args.persp else "gpubench2" if args.v2 else "gpubench"
     if args.v2 and args.persp:
