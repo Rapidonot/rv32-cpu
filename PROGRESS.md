@@ -3,6 +3,172 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-16 - fifty-seventh scheduled run: **W2 done and merged (Linux in the browser; the legacy ptys off: to the first prompt 62.8 -> 32.8 million instructions, 16 -> 8 s in the browser)**; **W3 part 1 done and merged (the page's two buttons)**; **part 2 begun: an assembler and linker for rcc's output, byte for byte the GNU assembler's on 52 files, and in a trial rcc and it build and run programs inside the OS**; the gate on arrival passed with the runner's line merged
+
+**State:** W2 ticked. W3: part 1 of 5 merged; part 2 (rcc) begun on `claude/wip-playground` (`os/bin/as.c`; item 6), not gated, not merged. `REQUESTS.md` empty. The long gate has not run whole on the tree as it is, and not with `web-linux-test` in it. Nothing has been on a board.
+
+1. **Gate on arrival: run, passed,** as the fifty-sixth run's "Next" 1
+   and the owner's order of 2026-12-16 say: `claude/wip-runner-par`
+   (`2e8bc3f`) merged locally as `b7485a4`, `scripts/gate.sh` on it,
+   started 04:15:49, pieces ended 04:48:42, 04:44:07, 04:49:15, 04:39:44,
+   each 0, "GATE PASSED (quick: 4 pieces)"; pushed (with the owner's
+   ROADMAP commit `1e361ac`, which arrived meanwhile, merged on top:
+   `593a34d`; `git diff --stat b7485a4 593a34d` is `ROADMAP.md` only).
+   `scripts/setup.sh`: a new machine, "all tools present". Beside the
+   gate, at the lowest priority: the Linux build and the browser's tests
+   of items 2 and 4.
+2. **W2, Linux in the browser: finished** from the second builder's
+   branch (`claude/wip-opus` merged into `claude/wip-playground`, as the
+   owner said; nothing committed to `claude/wip-opus`).
+   - `make web` now writes `build/web/linux.html` too; `make
+     web-linux-test` is in `make check-long` (piece 5 of `scripts/gate.sh
+     --long`, after `linux-boot`). **The long gate has not run with it;**
+     the target passed by hand, five times.
+   - **Shown to fail:** a key lost after every space in `web/ref_web.c`
+     ("the consoles differ at line 11 from /init: page '$ uname a',
+     command line '$ uname -a'"); the page built with 16 MiB of RAM
+     ("timed out before step 0", the time allowed cut to four minutes
+     for the trial). A change that is no fault passed: keys 100
+     instructions apart.
+   - **Boot time, idle machine, headless Chromium 158, two loads each:**
+     7.6 and 8.1 s from loading the page to the first prompt (15.3 and
+     16.5 s with the image of the day before).
+3. **The owner's quick win, `CONFIG_LEGACY_PTYS=n`: in, and every Linux
+   test passes with it, no expected output changed.**
+   - `make linux-boottime`, the two images from the same tree but for
+     that line: **62,774,667 -> 32,753,109 instructions to the first
+     prompt** (the kernel's phase 57.3 -> 27.2 million).
+   - `make linux-boot`: model 71,261,567 instructions (101,230,131
+     before), RTL 227,496,555 cycles (267,094,191), no typed byte lost.
+   - `make linux-smp` (in a worktree of its own, at the lowest priority
+     beside W2's gate from 05:33): model 580,151,929 instructions
+     (736,839,665); four pipelines 206,064,600 cycles (278,411,732),
+     four jobs 1.88 s one after another and 0.54 s at once: 3.48 (3.33).
+   - **Not run again:** Linux on one and on four out-of-order cores (by
+     hand, 56 minutes for the four). `docs/LINUX.md`, the README and the
+     Makefile say that those figures are the earlier image's.
+   - **Gate:** `scripts/gate.sh dbc12bc`, started 05:33:24, pieces ended
+     06:01:37, 05:59:00, 05:59:33, 05:49:54, each 0, "GATE PASSED".
+     Merged (`git diff --stat dbc12bc` against the merge: nothing), W2
+     ticked: `87e409a`.
+4. **W3 part 1, the buttons: done.** On the operating system's page: "Play
+   the game, drawn by the GPU" (types `lamps -g`; the game's keys appear
+   under the picture) and "Show the GPU's and the framebuffer's pictures"
+   (types `gputest draw`, `fbtest paint` and the key each picture waits
+   for, 1.5 s after the picture). A click types at the terminal, only
+   when the console's last word is the shell's prompt and nothing has
+   come for 0.4 s. `make web-test` (both gates) now loads the page three
+   times: the typed session as before; `tests/web_game.txt` (click at
+   once, fifteen keys of level 1, the other button clicked while the
+   game has the terminal, two keys, `q`, the button's commands at the
+   shell, `exit`: 21 pictures); `tests/web_pictures.txt` (one click,
+   `exit`: 3 pictures). Console and every picture equal to the model's
+   on the command line, which is typed what the buttons must type; the
+   test fails if the page has a button that no session clicks.
+   - **Six injected faults** (`web/README.md` has the test's words for
+     each): `lamps` without `-g`; a key typed without waiting for its
+     picture; the keys never shown; a third button without a session;
+     the last key forgotten: caught at once. **The sixth, a command typed
+     without waiting for the prompt, passed** (a click during the boot
+     is typed ahead and echoed when the shell reads, so nothing
+     differs); the game's session got its click while the game runs, and
+     then it is caught ("gputest draw" typed at the game, 31 pictures
+     for 21).
+   - **Gate:** `scripts/gate.sh b858d4b` (the branch's head, with the
+     four-hart figures in `docs/LINUX.md`), started 06:01:58, pieces ended
+     06:25:59, 06:25:18, 06:24:58, 06:14:54, each 0, "GATE PASSED". Merged as
+     `3270e79`, named as done in ROADMAP.md (`058877a`). **This is the
+     commit (`b858d4b`) on which the whole of `make check` last passed.**
+5. **A mistake of mine, a quarter of an hour lost:** after the wrong-RAM trial
+   I measured the boot time with `--page` on the page that trial had
+   left (16 MiB: it never boots), let the command run into its ten
+   minutes, killed it, and started the measurement again while the first
+   command's second loop was still alive: two builds of Linux in one
+   directory at once, which broke BusyBox's and then the kernel's build.
+   Nothing wrong was committed; the builds were done again alone. The
+   boot times above are from after that, on an idle machine.
+6. **W3 part 2 (compile C with rcc) begun, after part 1 was merged.**
+   `/bin/rcc` (162 KiB, built as `scripts/cc_self_test.py` builds it)
+   compiles a ten-line program in the page's 4 MiB, but it writes
+   assembly, and the system had neither assembler nor linker. On
+   `claude/wip-playground` (`8d71e68` and what follows), **not gated**:
+   - **`os/bin/as.c`** (about 470 lines): an assembler for what rcc
+     writes and nothing else (some 60 mnemonics with the pseudo-
+     instructions, ten directives, `1:` with `1f`/`1b`, no relocation
+     operators), two passes, a branch out of reach made the opposite
+     branch over a jump as the GNU assembler does; it writes an ELF file
+     the kernel runs. With `-l` it links: the C library is one file made
+     beforehand (crt0, libc, the 46 routines of libgcc that rcc's code
+     can call, `main` defined as the program's fixed address 0x400000),
+     whose segments are copied in front of the program's
+     (`os/kernel/exec.c` loads any number of segments: no kernel change)
+     and whose names come from a list of "address name".
+   - **`make as-test`** (`scripts/as_test.py`), on the host: rcc's
+     assembly for every file of `cc/`, `tests/cc` and `os/bin` (52, the
+     assembler among them) through `as.c` and through the GNU assembler
+     and linker placed the same way: **52 of 52 give the same bytes**
+     (471,244 compared: code, constants, data, and where the zeroed data
+     ends). **Shown to fail:** `srai` encoded as `srli`: 16 files differ
+     ("os/bin/sh.c: .text: 34724 bytes for the GNU assembler's 34724,
+     the first difference at 0x2e3f").
+   - **`make as-os-test`** (`scripts/as_test.py --os`), inside the OS on
+     the model with 64 MiB, about five minutes: the disk has `/bin/rcc`,
+     the headers, sources, and the library and its names in `/lib`; at
+     the shell `/bin/rcc` and `/bin/as` build a ten-line program and
+     `libtest`, `wc`, `sort`, `grep`, `echo`, `sh` and `as` from
+     `os/bin`'s sources; the program prints its ten lines, each of the
+     others prints what the program of that name in `/bin` (gcc's and
+     the GNU linker's) prints on the same input (`cmp`; outputs of 489,
+     34, 1,074, 14 and 39 bytes), and **the assembler built inside the
+     system writes the same 73,742-byte file as `/bin/as`**. Passed by
+     hand: 2,968,625,836 instructions. **Shown to fail** on a fault the
+     host's half cannot see (the library's addresses 4 too high; `make
+     as-test` still says 52 of 52): every program built there ends in
+     "Segmentation fault", "0 of 6 print what the programs in /bin
+     print". The small program also ran in the page's 4 MiB (12.4
+     million instructions with the boot). **Neither half is in a gate.**
+   - **What this branch breaks:** every program of `os/bin` goes to
+     `/bin` of every disk, so the sessions that list `/bin`
+     (`os/tests/sessions/script.txt`, `shell.txt`,
+     `os/tests/gfx/console.txt` and its pictures) do not pass there
+     until their expected text has the new name, as when `pe` was added.
+
+### Next
+
+1. **W3 part 2, from `claude/wip-playground`** (merge `claude/dev`
+   first), in this order:
+   - `make as-test` into `q-cc` and `cc-test`, `make as-os-test` into
+     `cc-test` (five minutes; a short form for `q-cc`: the small program
+     and `wc` only), with injected faults in `as.c` judged by a runner
+     (a list as `tests/cc_mutants.txt`, or in it): encodings, the long
+     branch, `1f`/`1b`, alignment, the library's names, the segments;
+   - the library's file moved from `scripts/as_test.py` (`library()`)
+     to where the page's disk can use it too;
+   - the expected text and pictures of the three sessions that list
+     `/bin` (one line each, the pictures made again as for `pe`:
+     fifty-fifth run, `57c7dbb`);
+   - the page: `/bin/rcc`, the library, the headers and `/home/fib.c` on
+     its disk (2 MiB now: rcc 162 KiB, the library 67 KiB, headers; check
+     the room, the RTL's run of `make web-test` boots the same disk), a
+     button that types `cat fib.c`, the `rcc` line, the `as` line (a
+     short script `/bin/cc` would hide what is run: do not), `./fib`;
+     its session in `tests/`, faults, `web/README.md`, `docs/CC.md`.
+     `web/README.md` still says "about 480 KiB" for the page: it is 541
+     KiB (`make web`), more with rcc on the disk; put the figure right.
+   - If part 2 is not whole in two more runs, split it by rule 4 and go
+     on: G2a may be begun only with W3 closed, and not after
+     2026-12-18T00:00Z.
+2. Then parts 3, 4 (a link between the two pages is enough), 5 (X10's
+   image in the page with `+harts=4`: 580 million instructions for the
+   session on the model; measure the wait).
+3. The long gate once, between two parts (`scripts/gate.sh --long`,
+   piece 5 cut in three from the start; `web-linux-test` is new in it).
+4. Gate on arrival next run: the whole of `make check` passed on
+   `b858d4b` (item 4). If `git diff --stat b858d4b HEAD` shows only the
+   five files of CLAUDE.md's exception, it may be skipped (at the end of
+   this run it showed `README.md` and `ROADMAP.md`, then `PROGRESS.md`
+   and `RUNLOCK`).
+
 ## 2026-12-16 - fifty-sixth scheduled run: **the injected bugs about several cores all judged and caught** (X9's seventeen and the six of X5 never tried); one had got past its check since the kernel grew, **the speed-up's bounds raised until it fails again**; the runner taught two result lines it called "broken"; the long gate **not** run whole
 
 **State:** nothing unfinished on the main builder's track; `REQUESTS.md` empty. The long gate has not run whole on the tree as it is (item 6). Nothing has been on a board.
