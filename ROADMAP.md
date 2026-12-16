@@ -687,9 +687,10 @@ threads were slower.
   its memories made small by its parameters (`AW_A`, `AW_W`, `AW_O`; about
   1 KiB in all, say which sizes: they become flip-flops here), so that the
   64 multiply-accumulate units are seen as the grid they are.
-  **Begun only if W3 is closed (each part done or set aside) by
-  2026-12-19T06:30Z.** If it is not, N2 is not begun: move it to "Set
-  aside" with that reason.
+  *Condition dropped (owner, 2026-12-16):* it was to wait for W3, which is
+  now the main builder's. The second builder begins N2 with its first run
+  after 2026-12-18T09:00Z; not begun by 2026-12-19T06:30Z, it goes to "Set
+  aside" with the reason.
   1. **Size first:** synthesize for the PDK's cells as `asic/synth2.ys`
      does. Over 120,000 cells (the second chip was 97,537): smaller
      memories, then `N=4`; say which was laid out and why.
