@@ -750,6 +750,12 @@ def setups_case(seed, n=400):
                     q = [rnd.choice([0, M32, 0x8000_0000, 0x7fff_ffff]) for _ in range(3)]
                 return [xy(x, y), q[0] & 0xff_ffff, q[1], q[2]]
             vs = [corner() for _ in range(3)]
+            if 0.4 <= kind < 0.43:
+                # As large as corners allow, the screen inside: an area of nearly 2**32.
+                j = [rnd.randrange(40) for _ in range(5)]
+                big = [xy(-32768 + j[0], 32767 - j[1]), xy(32767 - j[2], 32767 - j[3]), xy(rnd.randrange(-3000, 5000), -32768 + j[4])]
+                rnd.shuffle(big)
+                vs = [[b] + v[1:] for b, v in zip(big, vs)]
             if 0.3 <= kind < 0.36:
                 vs[2] = vs[rnd.randrange(2)][:1] + vs[2][1:]        # no area
             if 0.36 <= kind < 0.4:
@@ -1006,8 +1012,10 @@ def main():
 
     checks = []
     if v2:
-        cases = [s(checks) for s in SCENES if s is not scene_errors] + [s(checks) for s in V2_SCENES] + \
-            [random_case(seed, v2=True) for seed in range(args.random)] + [setups_case(seed) for seed in range(2)]
+        # What is new first: a bug in the set-up is then caught soonest.
+        cases = [s(checks) for s in V2_SCENES] + [setups_case(seed) for seed in range(2)] + \
+            [random_case(seed, v2=True) for seed in range(args.random)] + \
+            [s(checks) for s in SCENES if s is not scene_errors]
     else:
         cases = [s(checks) for s in SCENES] + [random_case(seed) for seed in range(args.random)]
     if args.only:

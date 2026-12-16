@@ -29,11 +29,19 @@
 // nothing of it is built and command 5 is an error, as in G1.
 `default_nettype none
 
+// SETUP's value where an instance does not give one. The SoC's file
+// (soc/rv32_soc.v) is one of the January kit's sources and is not changed
+// for GPU v2, so a simulation of the SoC with the set-up is built by
+// defining this to 1.
+`ifndef GPU_SETUP
+`define GPU_SETUP 0
+`endif
+
 module gpu #(
     parameter FB_W  = 160,
     parameter FB_H  = 120,
     parameter FB_AW = 15,           // FB_W * FB_H <= 2**FB_AW
-    parameter SETUP = 0             // 1: TRI_VERTS, the triangle's set-up in hardware
+    parameter SETUP = `GPU_SETUP    // 1: TRI_VERTS, the triangle's set-up in hardware (0 unless asked for)
 ) (
     input  wire             clk,
     input  wire             rst,
@@ -597,14 +605,17 @@ module gpu_setup #(
     wire mac_minus = mac_sub ^ (cnt == 7'd17);
 
     // ------------------------------------------------------------ division
-    reg  [35:0] area;               // positive
+    // The area (twice the triangle's) is under 2**32: the corners lie in a
+    // square of 65535 sixteenths, and a triangle fills at most half of one.
+    reg  [31:0] area;               // positive
     reg  [63:0] dn;                 // the dividend's magnitude, then the quotient
-    reg  [35:0] rem;
+    reg  [31:0] rem;
     reg         dneg;
     wire        is_div = st == T_D0 || st == T_D1 || st == T_D2;
     wire [63:0] div_n = st == T_D0 ? acc : st == T_D1 ? {nx[59:0], 4'd0} : {ny[59:0], 4'd0};
-    wire [36:0] rem_sh = {rem, dn[63]};
-    wire [36:0] rem_sub = rem_sh - {1'b0, area};
+    wire [32:0] rem_sh = {rem, dn[63]};
+    wire        rem_ge = rem_sh >= {1'b0, area};
+    wire [31:0] rem_sub = rem_sh[31:0] - area;      // right where rem_ge: then it is under the area
     wire [31:0] quot = dneg ? ~dn[31:0] : dn[31:0];
     wire [31:0] half = pk[1] ? 32'd0 : 32'h0000_8000;       // depth and shade: half a unit
 
@@ -654,11 +665,11 @@ module gpu_setup #(
             if (cnt == 7'd0) begin
                 dneg <= div_n[63];
                 dn   <= div_n[63] ? ~div_n : div_n;
-                rem  <= 36'd0;
+                rem  <= 32'd0;
                 cnt  <= 7'd1;
             end else if (cnt != 7'd65) begin
-                rem <= rem_sub[36] ? rem_sh[35:0] : rem_sub[35:0];
-                dn  <= {dn[62:0], !rem_sub[36]};
+                rem <= rem_ge ? rem_sub : rem_sh[31:0];
+                dn  <= {dn[62:0], rem_ge};
                 cnt <= cnt + 7'd1;
             end else begin
                 cnt  <= 7'd0;
@@ -696,7 +707,7 @@ module gpu_setup #(
                     end else begin
                         st <= T_BOX;
                         if (acc[63]) begin
-                            area  <= 36'd0 - acc[35:0];
+                            area  <= 32'd0 - acc[31:0];
                             vx[1] <= vx[2];
                             vx[2] <= vx[1];
                             vy[1] <= vy[2];
@@ -706,7 +717,7 @@ module gpu_setup #(
                                 vq[3 * i + 2] <= vq[3 * i + 1];
                             end
                         end else begin
-                            area <= acc[35:0];
+                            area <= acc[31:0];
                         end
                     end
                 end

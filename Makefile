@@ -170,7 +170,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: gpu-verts-test npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants as-test as-os-test as-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test web-linux-test linux linux-boot linux-smp linux-smp-ooo ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-par ooo-mp-table ooo-l2s q-ooo-l2s ooo-mp-table-l2s ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp q-pe pe-soc pe pe-synth-stat sim-pe-soc sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean chip-padring-check
+.PHONY: gpu-verts-test npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants as-test as-os-test as-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test web-linux-test linux linux-boot linux-smp linux-smp-ooo ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-par ooo-mp-table ooo-l2s q-ooo-l2s ooo-mp-table-l2s ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu2-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp q-pe pe-soc pe pe-synth-stat sim-pe-soc sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean chip-padring-check
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -435,6 +435,7 @@ lint: $(OOO_CSR) $(PE_GEN)/rv32_ecore.v
 	@# The GPU (roadmap G1) alone, and the SoC with it; and that nothing of
 	@# it is left in the SoC's sources when SOC_GPU is not defined.
 	verilator --lint-only -Wall --top-module gpu $(GPU_RTL)
+	verilator --lint-only -Wall -GSETUP=1 --top-module gpu $(GPU_RTL)
 	verilator --lint-only -Wall -DSOC_GPU -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 --top-module rv32_soc $(RTL) $(SOC) $(GPU_RTL)
 	verilator --lint-only -Wall -DSOC_GPU -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(RTL) $(SOC) $(GPU_RTL)
 	python3 scripts/soc_gpu_inert.py
@@ -604,10 +605,18 @@ gfx-test: ref
 # and the model against expectations computed in Python. gpu-mutants (not
 # in the gate, about ten minutes): every bug in tests/gpu_mutants.txt must
 # make a case differ.
+#
+# GPU v2 (ROADMAP G2a, step 1), the same with --v2: the RTL built with
+# SETUP = 1 and the model with v2, G1's scenes on that build, scenes and
+# random lists with TRI_VERTS, and the 26 words of every set-up equal to
+# the model's. gpu2-mutants (not in the gate): tests/gpu2_mutants.txt.
 gpu-test: gpu-verts-test
 	python3 scripts/gpu_test.py --docs --check
 	python3 scripts/gpu_test.py --sim iverilog --random 4
 	python3 scripts/gpu_test.py --mutants --check
+	python3 scripts/gpu_test.py --v2 --random 12
+	python3 scripts/gpu_test.py --v2 --sim iverilog --random 2
+	python3 scripts/gpu_test.py --v2 --mutants --check
 
 # GPU v2 (ROADMAP G2a, step 1): the model's triangle setup (the command
 # TRI_VERTS, there only with gpu_model.v2) against the driver's gpu_tri on
@@ -621,6 +630,9 @@ gpu-verts-test:
 
 gpu-mutants:
 	python3 scripts/gpu_test.py --mutants
+
+gpu2-mutants:
+	python3 scripts/gpu_test.py --v2 --mutants --random 6
 
 # The neural engine (npu/, docs/NPU.md). Its unit tests on both simulators
 # against the reference model in scripts/npu_test.py (and numpy), every
@@ -676,6 +688,8 @@ gpu-soc-test: ref sim-soc
 	python3 scripts/gpu_soc_test.py
 	python3 scripts/gpu_bench.py --docs --check
 	python3 scripts/gpu_demo.py --docs --check
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA) -DGPU_SETUP=1" sim-soc
+	python3 scripts/gpu_bench.py --v2
 
 # Not a check: yosys synth_gowin cell counts for the GPU alone, without
 # place and route (so no clock frequency, and the counts are before packing).
@@ -684,6 +698,9 @@ gpu-synth-stat:
 	yosys -q -p "read_verilog $(GPU_RTL); synth_gowin -top gpu; tee -o $(BUILD)/synth/gpu_stat.txt stat" \
 		> $(BUILD)/synth/gpu_yosys.log 2>&1 || (tail -20 $(BUILD)/synth/gpu_yosys.log; exit 1)
 	@python3 scripts/synth_summary.py $(BUILD)/synth/gpu_stat.txt "the GPU alone (gpu/rtl/gpu.v)"
+	yosys -q -p "read_verilog $(GPU_RTL); chparam -set SETUP 1 gpu; synth_gowin -top gpu; tee -o $(BUILD)/synth/gpu2_stat.txt stat" \
+		> $(BUILD)/synth/gpu2_yosys.log 2>&1 || (tail -20 $(BUILD)/synth/gpu2_yosys.log; exit 1)
+	@python3 scripts/synth_summary.py $(BUILD)/synth/gpu2_stat.txt "the GPU with triangle set-up (SETUP = 1)"
 
 # The same scene by the GPU and by the processor alone, and the cycles each
 # takes (scripts/gpu_bench.py, sw/gpubench); also the last step of
@@ -691,6 +708,8 @@ gpu-synth-stat:
 gpu-bench: ref
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
 	python3 scripts/gpu_bench.py --docs --check
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA) -DGPU_SETUP=1" sim-soc
+	python3 scripts/gpu_bench.py --v2
 
 # The demo's cube (sw/demo) by the GPU, by the processor from the same
 # command list, and by the demo's own code (scripts/gpu_demo.py,
