@@ -35,7 +35,7 @@ EMCC_FLAGS = [
     "-sASYNCIFY", "-sALLOW_MEMORY_GROWTH", "-sMODULARIZE", "-sEXPORT_NAME=RefModel",
     "-sSINGLE_FILE", "-sINVOKE_RUN=0", "-sENVIRONMENT=web",
     "-sEXPORTED_RUNTIME_METHODS=[\"FS\"]",
-    "-sEXPORTED_FUNCTIONS=[\"_web_start\",\"_web_key\",\"_web_fb\",\"_web_palette\",\"_web_executed\",\"_web_mtime\"]",
+    "-sEXPORTED_FUNCTIONS=[\"_web_start\",\"_web_key\",\"_web_fb\",\"_web_palette\",\"_web_executed\",\"_web_mtime\",\"_web_rest\"]",
 ]
 # ROADMAP W3, part 5: Linux on four cores. The instructions (steps of all
 # four harts together) from the start to the shell's first prompt, for the
@@ -46,7 +46,7 @@ EMCC_FLAGS = [
 # (PROGRESS.md, fifty-ninth run): the page quotes it as that and no more.
 LINUX4_HARTS = 4
 LINUX4_BOOT = 138_800_000
-LINUX4_SECONDS = 38
+LINUX4_SECONDS = 37
 OS_TRY = """Click the terminal and type. Try <code>ls /bin</code>, <code>cat /home/poem.txt</code>,
     <code>edit notes.txt</code> (control-S saves, control-Q leaves), or <code>exit</code> to shut down.
     Nothing typed here leaves the page; the disk lives in memory and is lost on reload."""
