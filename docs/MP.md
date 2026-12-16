@@ -377,23 +377,29 @@ the model): **8 of 8 caught**.
   and a timer for each, whatever the kinds). Both also on the model with
   `+big=2`, in turns and under ten random orders.
 - *The operating system on it* (`make pe`, in `make check-long`): the
-  kernel's 22 tests on two fast cores and two small in 21,447,260 clock
+  kernel's 22 tests on two fast cores and two small in 21,089,226 clock
   cycles, the short session, and the mixed workload on three machines of
   four cores.
 
   | machine | the workload, ticks of 100,000 cycles | busy turns on fast cores | waiters' turns on small cores |
   |---|---|---|---|
-  | four pipelines (`4`) | 60 | | |
-  | two out-of-order cores and two pipelines (`4b2`) | 40 | 72 of 77 (94%) | 64 of 64 |
-  | four out-of-order cores (`4b4`) | 38 | | |
+  | four pipelines (`4`) | 61 | | |
+  | two out-of-order cores and two pipelines (`4b2`) | 40 | 71 of 78 (91%) | 63 of 64 |
+  | four out-of-order cores (`4b4`) | 39 | | |
 
-  **Two fast cores and two small do the mixed workload in 0.67 of the
-  time of four small ones, and take 1.05 times as long as four fast
-  ones** (the check allows 1.2). What that says and does not: the
+  (The kernel of the fifty-fifth run, which has one system call more.
+  With the kernel as X11 was merged the same table read 60, 40 and 38,
+  72 of 77 and 64 of 64: a few hundred bytes of kernel move where the
+  ticks fall, and that is the size of what these figures cannot tell
+  apart.)
+
+  **Two fast cores and two small do the mixed workload in 0.66 of the
+  time of four small ones, and take 1.03 times as long as four fast
+  ones** (0.67 and 1.05 with the earlier kernel; the check allows 1.2). What that says and does not: the
   workload has exactly two processes that compute, so two fast cores are
   all it can use, and the two cores that cost the most are the two that
-  were left out. The time is counted in whole ticks, so 40 against 38 is
-  two ticks and no finer. With three busy processes the mixed machine
+  were left out. The time is counted in whole ticks, so 40 against 39 is
+  one tick and no finer. With three busy processes the mixed machine
   would fall behind four fast cores by more; that was not measured.
 - *Its cost.* `make pe-synth-stat` (`scripts/synth_mem.py`; not in a
   gate): each core by itself through yosys as six-input LUTs, flip-flops
@@ -474,7 +480,7 @@ the same cores takes 1.43 times as long when the scheduler does not know
 which cores are fast.** What that figure is and is not. It is one run of
 one workload, the one above, not tuned for it. The aware time is steady
 (40 here; 40 for the same workload as the first process, in the table
-above; 41 in another build). **The blind time is not**: where a blind
+above; 41 in another build of the command). **The blind time is not**: where a blind
 scheduler leaves the two busy processes is chance, and a build of the
 same program that differed in one line of its last `printf` took 52
 ticks blind and 41 aware (1.27). So: somewhere between a quarter and a
