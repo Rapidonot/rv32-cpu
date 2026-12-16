@@ -29,6 +29,16 @@ besides: its pictures are those of sw/gpubench on the reference model, and
 a frame takes the GPU's way fewer cycles than G1's way took on this run's
 own measurement of sw/gpubench (build/os), which is printed beside it.
 
+--persp (G2a step 2): sw/gpubench3, the same with the floor as twelve
+large triangles given as TRI_PERSP (perspective-correct textures), on the
+same two. Its floor is another picture than the other two programs' (the
+pattern where the plane has it, not where 72 affine triangles put it), so
+its pictures are compared between the RTL, the reference model and the
+program's own run of the GPU's model, not with sw/gpubench's. Printed
+beside it: this run's own measurement of sw/gpubench2 on the same RTL.
+With --docs it writes docs/gpu-persp.png: the third frame by sw/gpubench2
+(left) and by sw/gpubench3 (right), both from the RTL's video output.
+
 --docs writes docs/gpu-bench.png (the third frame, from the reference
 model); with --check it must be current. --sim-dir: another build of the
 RTL (for mutants).
@@ -78,22 +88,27 @@ def main():
     ap.add_argument("--docs", action="store_true")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--v2", action="store_true")
+    ap.add_argument("--persp", action="store_true")
     ap.add_argument("--sim-dir")
     args = ap.parse_args()
     global OUT
-    prog = "gpubench2" if args.v2 else "gpubench"
+    prog = "gpubench3" if args.persp else "gpubench2" if args.v2 else "gpubench"
+    if args.v2 and args.persp:
+        sys.exit("--v2 or --persp")
     if args.v2:
         if args.docs:
             sys.exit("--docs is G1's picture; not with --v2")
         OUT = isa.BUILD / "gpu_bench2"
-    sim_dir = Path(args.sim_dir or isa.BUILD / ("os2/sim_soc" if args.v2 else "os/sim_soc"))
+    if args.persp:
+        OUT = isa.BUILD / "gpu_bench3"
+    sim_dir = Path(args.sim_dir or isa.BUILD / ("os2/sim_soc" if args.v2 or args.persp else "os/sim_soc"))
     OUT.mkdir(parents=True, exist_ok=True)
     hexf, size = run_soc.build(isa.find_prefix(), prog, ram_bytes=RAM)
     for old in list(OUT.glob("ref_*")) + list(OUT.glob("rtl_*")) + list(OUT.glob("g1_*")):
         old.unlink()
 
     result, out_ref = run([str(isa.BUILD / "ref/rv32_ref"), "+soc=1", f"+ram={RAM}", f"+hex={hexf}",
-                           f"+frames={OUT / 'ref_'}", f"+max_cycles={MAX_CYCLES}"] + (["+gpu2=1"] if args.v2 else []))
+                           f"+frames={OUT / 'ref_'}", f"+max_cycles={MAX_CYCLES}"] + (["+gpu2=1"] if args.v2 or args.persp else []))
     problems = check_output("reference model", result, out_ref, prog)
     ref = [os_gfx.read_fb(f) for f in sorted(OUT.glob("ref_[0-9][0-9][0-9][0-9].fb"))]
 
@@ -121,6 +136,21 @@ def main():
         result, out0 = run([str(isa.BUILD / "os/sim_soc/Vtb_soc"), f"+hex={hexf}", f"+max_cycles={MAX_CYCLES}"])
         if "gpu ctrl 2," not in out0 or "gpu ctrl 0," in out0:
             problems.append("an RTL built without the set-up did not answer TRI_VERTS with its error bit")
+    s1_times, s1_rtl = [], []
+    if args.persp:
+        # Step 1's way, for the comparison: sw/gpubench2 on the same RTL.
+        hex2, _ = run_soc.build(isa.find_prefix(), "gpubench2", ram_bytes=RAM)
+        for old in OUT.glob("s1_*"):
+            old.unlink()
+        result, out2 = run([str(sim_dir / "Vtb_soc"), f"+hex={hex2}", f"+frames={OUT / 's1_'}", f"+max_cycles={MAX_CYCLES}"])
+        problems += check_output("RTL, sw/gpubench2", result, out2, "gpubench2")
+        s1_times = [tuple(map(int, m)) for m in
+                    re.findall(r"frame \d+ cycles: setup (\d+), gpu (\d+), cpu (\d+), cpu copy (\d+)", out2)]
+        s1_rtl = [video.Frame(f).framebuffer("cea480p")[0] for f in video.frames(OUT / "s1_")]
+        if len(s1_times) != FRAMES or len(s1_rtl) != 2 * FRAMES:
+            problems.append("sw/gpubench2 on the same RTL did not give its four lines of cycle counts and eight pictures")
+        elif s1_rtl[4] == ref[4]:
+            problems.append("the floor by TRI_PERSP is the picture of the 72 affine triangles: nothing was compared")
     rtl = []
     for f in video.frames(OUT / "rtl_"):
         fr = video.Frame(f)
@@ -159,9 +189,14 @@ def main():
         tmp = OUT / "gpu-bench.png"
         video.write_png(tmp, ref[4], 3)
         doc = isa.ROOT / "docs/gpu-bench.png"
+        if args.persp:
+            # The two side by side, from the RTL's video output; a column of white between.
+            tmp = OUT / "gpu-persp.png"
+            video.write_png(tmp, [list(a) + [(255, 255, 255)] * 4 + list(b) for a, b in zip(s1_rtl[4], rtl[4])], 3)
+            doc = isa.ROOT / "docs/gpu-persp.png"
         if args.check:
             if not doc.exists() or doc.read_bytes() != tmp.read_bytes():
-                problems.append("docs/gpu-bench.png is not the picture the reference model draws "
+                problems.append(f"docs/{doc.name} is not the picture this run draws "
                                 "(scripts/gpu_bench.py --docs writes it)")
         else:
             doc.write_bytes(tmp.read_bytes())
@@ -174,14 +209,15 @@ def main():
     n = len(times)
     setup, gpu, cpu, copy = (sum(t[i] for t in times) / n for i in range(4))
     words = re.search(r"frame 0: (\d+) words", out_rtl)[1]
-    tris = f"{(int(words) - 5) // 15} triangles given to the GPU" if args.v2 else \
+    tris = f"{(int(words) - 5 - 12 * 18) // 15} triangles given to the GPU as TRI_VERTS and 12 as TRI_PERSP" if args.persp else \
+        f"{(int(words) - 5) // 15} triangles given to the GPU" if args.v2 else \
         f"{(int(words) - 4) // 26} triangles reach the screen"
     print(f"GPU benchmark (sw/{prog}, {size} bytes, RTL in Verilator; {tris}): the program's output as expected on the RTL and on the reference model; 8 pictures from "
           f"the RTL's video output equal to the model's framebuffer, and each frame's picture by the GPU equal to "
           f"the processor's")
     print(f"  clock cycles per frame, mean of {n} frames (each frame: " +
           "; ".join(f"{s}+{g} / {s}+{c}+{k}" for s, g, c, k in times) + ")")
-    if args.v2:
+    if args.v2 or args.persp:
         print(f"    building the list (the scene's arithmetic; the corners as they are): {setup:.0f}")
         print(f"    the GPU, set-up and drawing:                                 {gpu:.0f}")
     else:
@@ -192,7 +228,11 @@ def main():
     print(f"  at 27 MHz that is {fg:.1f} frames per second with the GPU and {fc:.1f} without "
           f"({(setup + cpu + copy) / (setup + gpu):.1f} times; drawing alone {(cpu + copy) / gpu:.1f} times). "
           f"With the GPU, {100 * setup / (setup + gpu):.0f}% of a frame is the processor " +
-          ("building the list." if args.v2 else "setting up triangles."))
+          ("building the list." if args.v2 or args.persp else "setting up triangles."))
+    if args.persp:
+        s1, g1c = (sum(t[i] for t in s1_times) / n for i in range(2))
+        print(f"  Step 1's way (sw/gpubench2, the floor as 72 affine triangles; this run, the same RTL): {s1:.0f} + {g1c:.0f} "
+              f"cycles a frame, {CLOCK_HZ / (s1 + g1c):.1f} frames per second. The floors are not the same picture.")
     if args.v2:
         s1, g1c = (sum(t[i] for t in g1_times) / n for i in range(2))
         print(f"  G1's way (sw/gpubench, the processor sets the triangles up; this run, build/os): {s1:.0f} + {g1c:.0f} "

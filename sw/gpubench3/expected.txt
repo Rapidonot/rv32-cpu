@@ -1,0 +1,9 @@
+frame 0: 401 words, gpu ctrl 0, 30423 pixels drawn (model 30423), 0 pixels differ
+frame 0 cycles: setup <n>, gpu <n>, cpu <n>, cpu copy <n>
+frame 1: 401 words, gpu ctrl 0, 30976 pixels drawn (model 30976), 0 pixels differ
+frame 1 cycles: setup <n>, gpu <n>, cpu <n>, cpu copy <n>
+frame 2: 401 words, gpu ctrl 0, 30836 pixels drawn (model 30836), 0 pixels differ
+frame 2 cycles: setup <n>, gpu <n>, cpu <n>, cpu copy <n>
+frame 3: 401 words, gpu ctrl 0, 30516 pixels drawn (model 30516), 0 pixels differ
+frame 3 cycles: setup <n>, gpu <n>, cpu <n>, cpu copy <n>
+[exit 0]

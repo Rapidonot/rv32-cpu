@@ -1,0 +1,5 @@
+src sw/gpubench/gpubench.c      # the same program, its floor as TRI_PERSP (GPU v2, step 2)
+cflags -O2 -Wall -Wextra -Werror -DGPU_V2=2
+include gpu/driver
+include gpu/model
+src gpu/model/gpu_model.c

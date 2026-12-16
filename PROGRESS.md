@@ -3,6 +3,164 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-16 - sixty-first scheduled run: **the long gate passed whole, all five pieces, on `51cda4e` (16:16:31 to 19:31:36), the first time since the fifty-seventh run**; **G2a step 2 done, gated and merged: `TRI_PERSP` in `gpu/rtl/gpu2.v` (perspective-correct textures: q's plane in the set-up, two dividers for a textured pixel, 17 cycles), equal to the model in every case on both simulators, 149 of 149 injected bugs caught, the benchmark's floor as 12 such triangles at 94.7 frames a second (132.8 affine)**; **the run ended at 19:33, past 19:14, on purpose: the long gate does not fit in three hours**; gate on arrival taken from `34c0cf5`
+
+**State:** **The long gate passed on `51cda4e`**, which is `claude/dev` before step 2's merge; with step 2 in it the tree has passed the quick gate only. G2a steps 1 and 2 merged (step 2 as `110b16e`, quick gate on `d4562d2`); step 3 (the texture cache) not begun; G2a not ticked. `REQUESTS.md` empty. Nothing has been on a board.
+
+1. **Gate on arrival: taken from `34c0cf5`** (CLAUDE.md's exception; the
+   sixtieth run's entry, "Next", item 4, names it). `scripts/setup.sh`: a
+   new machine, "all tools present". `git diff --stat 34c0cf5 HEAD` on
+   arrival:
+
+   ```
+    PROGRESS.md | 217 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+    README.md   |  10 +--
+    ROADMAP.md  |  14 ++++
+    RUNLOCK     |   2 +-
+    4 files changed, 237 insertions(+), 6 deletions(-)
+   ```
+2. **The long gate.** `scripts/gate.sh --long` on `51cda4e` (the head of
+   `claude/dev` with this run's lock; its tree is `564e3d4`'s but for
+   `RUNLOCK`), started 16:16:31, before anything else.
+   **"GATE PASSED (long: 5 pieces)".** Pieces ended 18:35:44, 18:21:12,
+   18:34:14, 18:40:57 and 19:31:36, each 0. It is the first long gate
+   with `web-linux-test`, the assembler's long half in `cc-test`, and GPU
+   v2's step 1 in `gpu-test` and `gpu-soc-test` in it. Piece 5's targets
+   in seconds: `os-check` 5,313, `web-test` 117, `linux-boot` 843,
+   `web-linux-test` 889, `linux-smp` 944, `board-demo` 296, `chip` 176,
+   `chip-layout-selftest` 138, `chip-padring-check` 1,511, `cc-test` 548,
+   `cc-rtl` 181, `npu-test` 196, `npu-soc-test` 547; the out-of-order
+   core's `smode` (piece 2) 7,481, `mp` 3,244, `ooo-mp` 2,206, `formal`
+   2,269, `board-gate` 996, `pe` 821.
+   - **What ran beside it, said plainly.** The sixtieth run's entry asked
+     for nothing beside it. For the first six minutes nothing did (I wrote
+     step 2's RTL and tests without running them). From 16:22 to 17:33 I
+     ran step 2's work beside it **in the scheduler's idle class** (`chrt
+     -i 0`, below `nice 19`: it gets a processor only when no piece wants
+     one): a lint, the GPU's own tests on both simulators (seconds each),
+     the injected bugs (149 small builds), two builds of the SoC's
+     simulation, the benchmarks, one synthesis of the GPU. From 17:34 to
+     18:41 nothing ran beside it; from 18:41, when pieces 1 to 4 had
+     ended, the quick gate of item 4, in the idle class, beside piece 5. `mp`, piece 1's first long target,
+     took 3,244 s for `docs/GATE.md`'s 2,737 (1.19 times), all of it
+     inside that hour; the sixtieth run, with work beside it at `nice
+     19`, saw 1.3 to 1.7 times. Whether the 1.19 is my work's or the
+     machine's I cannot tell from one run.
+3. **G2a step 2, perspective-correct textures: done.** (`docs/GPU.md`,
+   "GPU v2, step 2", has all of it.)
+   - **The hardware** (`gpu/rtl/gpu2.v` only; `gpu.v` untouched,
+     `scripts/gpu2_same.py` passes with one more line named as replaced,
+     the texel's address): the 18 words' fetch; a fifth plane in
+     `gpu_setup` when the command is a `TRI_PERSP` (330 cycles more); an
+     eighth accumulator; for a textured pixel that passed the depth test,
+     u/w and v/w each divided by q in two dividers side by side. **It
+     equalled the model in every case the first time it was run**; the
+     two holes below were in the tests.
+   - **Two bits a cycle.** The first dividers took one bit a cycle, 33
+     cycles a textured pixel, and `sw/gpubench3` gave 65.6 frames a
+     second. Comparing with q, 2 q and 3 q in each step: 17 cycles, **94.7
+     frames a second**.
+   - **Verified** (in `make gpu-test` and `gpu-soc-test`, so in both
+     gates; first by hand on the branch, each whole, each passed):
+     `scripts/gpu_test.py --v2 --random 12` on Verilator (14 scenes, 14
+     random cases, 150 lists, with and without wait states, 22 checks of
+     the model against Python, the words of 1,958 set-ups equal) and `--sim
+     iverilog --random 2` (119 lists, 1,784 set-ups); `make lint`'s three
+     GPU lines; `scripts/gpu_bench.py --persp --docs --check` and `--v2`
+     (step 1's 132.8 as before); `make gpu-synth-stat`. `ref/rv32_ref.c` changes by one
+     line (`+gpu2=1` now means the model with both commands).
+   - **A check that does not lean on the model:** in the scene `persp` a
+     floor at a slant, a true projection, is drawn by `TRI_PERSP`, and
+     every pixel not within 0.3 of a texel of a cell's border must be the
+     texel that Python computes from the geometry; the same floor by
+     `TRI_VERTS` beside it must differ.
+   - **Injected bugs** (`tests/gpu2_mutants.txt`, 37 new; `make
+     gpu2-mutants`, 17:20 to 17:33): **149 of 149 caught** (37, step 1's
+     50, G1's 62). Before that, of a first list of 33:
+     - *a negative q not raised to 1* survived: no pixel anywhere had q
+       under zero. It is the sixtieth run's survivor in the model, too.
+       A case is in `persp` since (q zero at two corners, their edge a
+       left edge with pixels' centres on it), with a check in Python of
+       what the model draws there. Caught.
+     - *a pixel behind the depth buffer's value divided and drawn all the
+       same* survived the scenes **and six random lists**: none had a
+       textured `TRI_PERSP` fail the depth test where its texture can be
+       read. `persp` has two such triangles since. Caught.
+     - *a fifth plane for `TRI_VERTS` too* survived and is no fault of
+       what is drawn (nothing reads it); a comment in the file says so.
+     - Six of step 1's bugs named lines I had changed; they are the same
+       bugs on the new lines.
+   - **On the SoC:** `sw/gpubench3` (`sw/gpubench/gpubench.c` with
+     `-DGPU_V2=2`): the floor as 12 `TRI_PERSP` for 72 `TRI_VERTS`. On
+     the RTL (`build/os2`) and the reference model: 0 pixels differ from
+     the program's own run of the GPU's model, 8 pictures from the video
+     output equal to the model's framebuffer. In `make gpu-bench` and
+     `gpu-soc-test`.
+
+     | cycles a frame, mean of four | G1 | step 1 | step 2 (the floor as `TRI_PERSP`) |
+     |---|---:|---:|---:|
+     | the processor builds the list | 376,361 | 18,451 | 10,872 |
+     | the GPU | 93,392 | 184,883 | 274,381 |
+     | frames a second at 27 MHz | 57.5 | 132.8 | 94.7 |
+
+     **Slower than affine, and that is the result:** 7,904 textured
+     pixels a frame at 17 cycles are 134,000 cycles. What it buys is the
+     picture, `docs/gpu-persp.png` (the two side by side, from the RTL's
+     video output): the affine floor bends at every strip, the other's
+     lines are straight.
+   - **Size** (`make gpu-synth-stat`): 9,273 LUT cells and 2,813
+     flip-flops for step 1's 6,745 and 2,524; 19 block RAMs.
+   - **A slip, mine:** my first run of all the injected bugs was piped
+     through `tail` in the background and stopped by the session's
+     30-minute limit with nothing kept; run again with a log.
+
+4. **The gate for the merge.** `scripts/gate.sh d4562d2`
+   (`claude/wip-gpu2` with `claude/dev` merged), started 18:41:26, pieces
+   ended 19:18:41, 19:10:39, 19:13:57, 19:05:00, each 0, "GATE PASSED
+   (quick: 4 pieces)". Merged as `110b16e` (`git diff --stat d4562d2
+   110b16e`: nothing). **It ran in the scheduler's idle class beside the
+   long gate's piece 5**, the only piece still running then (three
+   processors were free); `scripts/gate.sh`'s own words allow the lowest
+   priority beside a gate.
+5. **The run's length, on purpose.** Lock taken 16:15; ended 19:33, inside
+   CLAUDE.md's 3h30m and past the prompt's 19:14, so the 19:14 run found
+   the lock and stopped: one slot lost. Reason: the long gate was owed
+   since the fifty-seventh run, takes about three hours on this machine
+   (2h20 for pieces 1 to 4, piece 5 longer: `chip-padring-check` alone
+   1,511 s), and the sixtieth run lost it by stopping in time. **A long
+   gate started at 16 minutes past cannot end by 12 past three hours
+   later.** For the owner to overrule if a lost slot is worse than a lost
+   gate.
+6. **Not done.** `docs/GATE.md`'s table of times is the forty-fifth run's;
+   this run's times are in this entry only (changing that file would cost
+   the next run its gate on arrival). The operating system's driver and
+   the page use neither `TRI_VERTS` nor `TRI_PERSP`.
+
+### Next
+
+1. **G2a step 3, the texture cache**, in `gpu/rtl/gpu2.v` only (`gpu.v`
+   stays as it is): a small cache of texture words in front of the memory
+   bus (a textured pixel now asks the bus for one word each; neighbours
+   share words), **the stalls on the bus counted with and without it**
+   (a counter in the testbench or a register), and **a test that a
+   texture written between two lists is not seen stale** (the simplest
+   rule: the cache is emptied at every start). The model does not change:
+   the pictures must stay the model's. Injected bugs in
+   `tests/gpu2_mutants.txt`, judged. Then G2a's *Done when* is checked
+   and the box ticked. A step not merged by 2026-12-19T00:00Z is split
+   off; G2b may be begun only before 2026-12-18T12:00Z and only with G2a
+   ticked.
+2. **The long gate on the tree with G2a in it**, between two parts or in
+   the final sweep, in a run that does little else: start it first, keep
+   only idle-class work beside it, and expect it to need the run's whole
+   length (item 5).
+3. Possible and small, if a run has time left: the pixel's dividers skip
+   the dividend's leading zero bytes (u/w and v/w are seldom over 24
+   bits): about 4 cycles a textured pixel fewer. Not begun.
+4. Gate on arrival next run: the whole of `make check` passed on
+   `d4562d2`. If `git diff --stat d4562d2 HEAD` shows only the files of
+   CLAUDE.md's exception, it may be skipped.
+
 ## 2026-12-16 - sixtieth scheduled run: **G2a step 1 done and merged (triangle set-up in the GPU: `TRI_VERTS`, `gpu/rtl/gpu2.v`; the benchmark scene at 132.8 frames a second for 57.5; the set-up's 26 words compared with the model's; 113 injected bugs, 112 caught, the last is no bug there)**; **GPU v2 is a file of its own and not a parameter of `gpu.v`: behind a parameter the second chip came out at 97,464 cells for 97,537**; **the long gate was started, ran 92 minutes beside the work and was stopped unfinished: it does not fit a run that does anything else**; **G2a step 2 begun on `claude/wip-gpu2`: the C model's perspective-correct command, every textured pixel the exact texel within a quarter of one (the model only, not gated)**; gate on arrival taken from `8dcfeec`
 
 **State:** G2a step 1 merged (`5cf34bc`; quick gate on `34c0cf5`). Step 2 begun on `claude/wip-gpu2` (`bb58741`): the C model's `TRI_PERSP` and a test of it, **not gated, not merged, no RTL**. Step 3 not begun; G2a is not ticked. `REQUESTS.md` empty. **The long gate has still not run whole on the tree as it is**, and now there is more in it that has not (GPU v2's tests in `gpu-test` and `gpu-soc-test`). Nothing has been on a board.

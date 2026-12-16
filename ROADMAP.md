@@ -843,9 +843,21 @@ unchanged.
   `gpu.v` is unchanged to the byte and `make chip2` gives 97,537); and its
   injected bugs are in `tests/gpu2_mutants.txt`, since `tests/gpu_mutants.txt`
   is applied to `gpu.v` (and, by `make gpu2-mutants`, to `gpu2.v` too).
-  `docs/GPU.md`, "GPU v2, step 1". Step 2 is begun on `claude/wip-gpu2`
-  (the C model's `TRI_PERSP` and `make gpu-persp-test`; not gated, no
-  RTL); step 3 is not begun.
+  `docs/GPU.md`, "GPU v2, step 1".
+  **Step 2 done and merged, 2026-12-16** (sixty-first run; quick gate on
+  `d4562d2`, merged as `110b16e`): `TRI_PERSP` in the model
+  (`gpu_model.v2 = 2`), in `gpu/rtl/gpu2.v` (a fifth plane, q's, in the
+  set-up; two dividers for a textured pixel, two bits a cycle, 17 cycles),
+  in the reference model (`+gpu2=1`) and the driver (`gpu_tri_persp`);
+  scenes, random lists and the set-up's 29 words on Verilator and Icarus
+  in `make gpu-test`, `sw/gpubench3` in `make gpu-bench` and
+  `gpu-soc-test`; the benchmark's floor as 12 `TRI_PERSP` at 94.7 frames
+  a second (132.8 as 72 affine triangles: the divisions cost more than the
+  set-ups saved); `docs/gpu-persp.png`, the two side by side from the
+  RTL's video output; 9,273 LUT cells for step 1's 6,745; 149 of 149
+  injected bugs caught. `docs/GPU.md`, "GPU v2, step 2". Not done in it:
+  the operating system's driver and the page do not use either command.
+  Step 3 (the texture cache) is not begun.
   *Dates:* begun only when W2 and W3 are merged and closed, and not after
   2026-12-18T00:00Z; otherwise to "Set aside". A step not merged by
   2026-12-19T00:00Z is split off by rule 4.
