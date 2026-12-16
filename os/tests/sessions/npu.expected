@@ -7,5 +7,30 @@ right: 58 of 64
 the engine and the processor agree on all 640 outputs
 $ digits -c | tail -1
 right: 58 of 64
+$ digits -d 000000000000000000000001h4h4h10000H-----E0000kh4h8Z000000000Pg00000000fS000000002K000000000Lo00000000aU000000002Zw00000000Hw000000003U0000000002000000000000000000000000000
+  |                |
+  |                |
+  |   ..........   |
+  |   ##########   |
+  |   .......+#.   |
+  |          ##    |
+  |         .#+    |
+  |         ##     |
+  |        .#+     |
+  |        ##      |
+  |       .#+      |
+  |       ##       |
+  |       #+       |
+  |       .        |
+  |                |
+  |                |
+the engine reads: 7 (second guess: 2)
+the engine and the processor agree on all 10 outputs
+$ digits -d 000
+digits: -d needs 171 characters (3 given)
+$ digits -d 000000000000000000000001h4h4h10000H-----E0000kh4h8.000000000Pg00000000fS000000002K000000000Lo00000000aU000000002Zw00000000Hw000000003U0000000002000000000000000000000000000
+digits: -d: '.' is not one of 0-9 a-z A-Z + -
+$ digits -d
+usage: digits [-c | -d PICTURE]
 $ exit
-init exited, status 0: stopping
+init exited, status 512: stopping

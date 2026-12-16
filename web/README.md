@@ -1,6 +1,6 @@
 # The system in a web page (ROADMAP S6, W2, W3)
 
-`make web` writes `build/web/index.html`: one file, 718 KiB (with the C compiler on its disk; 541 KiB before), that
+`make web` writes `build/web/index.html`: one file, 724 KiB (with the C compiler on its disk; 541 KiB before), that
 boots this project's operating system in a browser, with a terminal on the
 UART and the framebuffer drawn on a canvas. It needs no other file and no
 network, so it can be opened from disk or put on any static host. It is not
@@ -31,6 +31,7 @@ writes only the first page. "Linux in the page" below.
 | `scripts/web_test.js`, `scripts/web_test.py`, `tests/web_session.txt` | `make web-test`, in `make check` |
 | `tests/web_game.txt`, `tests/web_pictures.txt` | the buttons' sessions for the same test (W3) |
 | `tests/web_compile.txt`, `web/fib.c` | the third button's session, and the C program it compiles (W3, part 2) |
+| `tests/web_digit.txt`, `scripts/web_digit.py` | the drawing box's session, and its scaling done a second time for the test (W3, part 3) |
 | `scripts/os_cc.py` | what compiling inside the system needs on a disk: `/bin/rcc`, the library for `as` to link with, the headers |
 
 ## How it is tested (`make web-test`)
@@ -158,6 +159,81 @@ Deliberate faults, each tried by hand and put back (2026-12-16):
 
 The assembler itself has its own test and 28 injected bugs (`make
 as-test`, `make as-mutants`; `docs/CC.md`).
+
+## The drawing box: a digit read by the neural engine (ROADMAP W3, part 3)
+
+Under the buttons is a black box of 192 x 192 in which the visitor draws
+a digit with the mouse or a finger. **Read my digit with the neural
+engine** types one command at the console, `digits -d` and the picture,
+and the program (`os/bin/digits.c`) prints the picture as it got it, what
+the engine reads in it, its second guess, and whether the processor's own
+arithmetic gives the same ten outputs. **Clear** empties the box; the
+first button is disabled while the box is empty.
+
+- **From strokes to the network's input** (`pictureOf` in
+  `web/index.html`). The training pictures (`scripts/npu_train.py`) are a
+  digit centred by its bounding box in 64 x 64, 29 to 42 pixels high,
+  reduced to 16 x 16 by averaging 4 x 4. So the drawing's bounding box is
+  centred in 64 x 64 and scaled until its longer side is 36; the strokes
+  are a pen of radius 2.75; a pixel is ink if its centre is within the
+  pen of a stroke; each 4 x 4 block's count of ink pixels (16 taken as
+  15) is one pixel of four bits. Where and how large the digit was drawn
+  does not matter. This is plain arithmetic on whole-number points, not
+  the browser's canvas, so it is the same in every browser and can be
+  done a second time by the test.
+- **The command.** 256 pixels of four bits, six bits to a character of
+  `0-9 a-z A-Z + -`: 171 characters. One hexadecimal digit a pixel would
+  be easier to read but is a line of 266 characters, and the kernel's
+  console holds 256 (found by the first trial, which hung; the kernel is
+  not changed for this). `digits -d` shows the picture anyway.
+- **In the system.** `digits -d PICTURE` gives the picture to the engine
+  as the first of eight through the system call `npu`, with the same list
+  of commands as the demo's 64 digits (docs/NPU.md), and runs the network
+  on the processor too.
+
+**What the page says and does not say.** The network learned from digits
+printed in fonts (94.95% of held-out drawings in its training fonts,
+91.10% in fonts never seen: docs/NPU.md), not from handwriting, and
+nothing was measured for digits drawn with a mouse: the page says that it
+can be wrong and shows the second guess. By hand, eleven digits made of
+straight strokes and arcs (0 to 9, the 1 twice) were all read right
+(2026-12-16), which is an anecdote and not a rate. The engine's speed-up
+(46.5 times the processor alone) is quoted as measured on the Verilog in
+simulation, not on the page, which counts instructions.
+
+**Tested in `make web-test`** (both gates): the page is loaded a fifth
+time (`tests/web_digit.txt`). Headless Chromium draws with the mouse: a
+stroke that is no digit, **Clear**, a four in two strokes, small in a
+corner of the box, a click on the button; **Clear**, a seven over the
+whole box, the button again; `exit`. The button must be disabled before
+anything is drawn and after **Clear**. The model on the command line is
+typed, in the clicks' places, the command that `scripts/web_digit.py`
+computes from the same strokes (the scaling written a second time, in
+Python), and the page's console must equal the model's: so the page typed
+that command to the character. The session also names the lines the
+console must hold: "the engine reads: 4 (second guess: 0)", and the
+seven's command, its picture row by row, "the engine reads: 7 (second
+guess: 2)", each followed by the agreement of engine and processor.
+`digits -d` with the seven, and used wrongly three ways, is also in the
+operating system's session `npu` (`make os-check`: on the model and on
+the RTL, where the engine is `npu/npu.v`).
+
+Deliberate faults, each tried and put back (2026-12-16); "session" is
+that `npu` session on the model:
+
+| fault | the test said |
+|---|---|
+| **Clear** does not forget the strokes | "it has no line 'the engine reads: 4 (second guess: 0)'" (and the console differs from the model's) |
+| the drawing not centred | the same |
+| the drawing not enlarged | the same |
+| the page packs a pixel's bits in the other order | the seven's command and picture are others |
+| a thinner pen (radius 2) | the seven's command and picture are others |
+| a new stroke joined to the one before | "line 3: got '$ digits -d ...', expected '$ digits -d ...'" |
+| the button enabled on an empty box | first **passed** (nothing clicked it then); the session now requires it disabled: "the button #b-read can be clicked at step 0, where it must not" |
+| `digits`: ink at half strength | the picture's rows differ; session: "line 13: got '  \|    ........    \|'" |
+| `digits`: the second guess is the first | no line "reads: 4 (second guess: 0)"; session: "got 'the engine reads: 7 (second guess: 7)'" |
+| `digits`: a character's bits in the other order | the picture's rows differ; session the same |
+| `digits`: the picture given to the engine as the second of eight | no line "reads: 4 ..."; session: "got 'the engine reads: 7 (second guess: 1)'" |
 
 ## Linux in the page (`make web-linux-test`, in `make check-long`)
 

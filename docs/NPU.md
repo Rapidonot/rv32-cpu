@@ -250,6 +250,15 @@ check` for both):
   and back, and fifty-odd lists the kernel must refuse, among them the ones that would take the engine too long) and the session
   `npu` (`os/bin/digits.c`: the 64 digits through the system call), with
   the operating system's other tests.
+- `digits -d PICTURE` (ROADMAP W3, part 3; 2026-12-16) reads one digit
+  given on the command line: 256 pixels of four bits packed into 171
+  characters, as the web page's drawing box types them. It prints the
+  picture, the digit the engine reads, its second guess, and whether the
+  processor's arithmetic agrees in all ten outputs. In the session `npu`
+  on the model and the RTL, and drawn with the mouse in `make web-test`
+  (`web/README.md`, "The drawing box", with eleven injected faults).
+  Nothing is claimed about how well the network reads digits drawn by
+  hand: it learned from fonts.
 - Injected bugs (run 2026-12-14, forty-seventh run): 16 in how the
   engine sits in the SoC (`socnpu_` in `tests/mutants.txt`, judged by
   `make q-npu-soc`; `scripts/run_mutants.py --match ^socnpu_`, and with

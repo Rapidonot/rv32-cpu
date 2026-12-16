@@ -2,7 +2,7 @@
 """The web page's test (`make web-test`): the page boots the system and works,
 and what it shows is what the reference model and the RTL show.
 
-Usage: scripts/web_test.py [--page FILE] [--no-rtl] [--only session|game|pictures|compile] [-v]
+Usage: scripts/web_test.py [--page FILE] [--no-rtl] [--only session|game|pictures|compile|digit] [-v]
 
 1. Builds the page (scripts/web_build.py) unless --page names one.
 2. Loads it in headless Chromium (scripts/web_test.js) and types
@@ -29,7 +29,12 @@ Usage: scripts/web_test.py [--page FILE] [--no-rtl] [--only session|game|picture
    clicked by one of the sessions. tests/web_compile.txt (part 2) is the
    button that compiles a C program inside the system and runs it; its
    "@expect" lines must be in the console one after another: what the
-   compiled program must print.
+   compiled program must print. tests/web_digit.txt (part 3) draws
+   strokes with the mouse in the page's drawing box ("@draw"), clears it,
+   draws a digit and clicks the button that has the neural engine read
+   it; the model on the command line is typed the command that
+   scripts/web_digit.py computes from the same strokes
+   ("@types-drawing").
 """
 import argparse
 import json
@@ -40,6 +45,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import web_build  # noqa: E402
+import web_digit  # noqa: E402
 
 ROOT = web_build.ROOT
 OUT = web_build.BUILD / "web"
@@ -49,7 +55,8 @@ OUT = web_build.BUILD / "web"
 RUNS = [("session", "tests/web_session.txt", True, False),
         ("game", "tests/web_game.txt", False, True),
         ("pictures", "tests/web_pictures.txt", False, False),
-        ("compile", "tests/web_compile.txt", False, False)]
+        ("compile", "tests/web_compile.txt", False, False),
+        ("digit", "tests/web_digit.txt", False, False)]
 IDLE = 200_000              # as scripts/os_session.py
 MAX_CYCLES = 400_000_000
 
@@ -63,7 +70,13 @@ def steps_of(session):
     button types) are left out."""
     steps = []
     for line in session.splitlines():
-        if line.startswith(("##", "@types ", "@expect ")):
+        if line.startswith(("##", "@types ", "@expect ")) or line in ("@types-drawing", "@then"):
+            continue
+        if line.startswith("@draw "):
+            steps.append({"draw": stroke_of(line)})
+            continue
+        if line.startswith("@disabled "):
+            steps.append({"disabled": "#" + line.split()[1]})
             continue
         if line.startswith("@click "):
             steps.append({"click": "#" + line.split()[1]})
@@ -93,11 +106,29 @@ def steps_of(session):
     return steps
 
 
+def stroke_of(line):
+    """The points of an "@draw x,y x,y ..." line."""
+    return [[int(v) for v in p.split(",")] for p in line.split()[1:]]
+
+
 def command_line(session):
     """The same session for the model on the command line: the clicks left
-    out, what the buttons type put in their place."""
-    lines = [l[len("@types "):] if l.startswith("@types ") else l
-             for l in session.splitlines() if not l.startswith(("@click ", "@press ", "@expect ")) and l != "@wait"]
+    out, what the buttons type put in their place. "@types-drawing" is
+    what the drawing box's button must type for the strokes drawn
+    ("@draw") since the box was last cleared (a click on b-clear), computed
+    by scripts/web_digit.py."""
+    lines, strokes = [], []
+    for l in session.splitlines():
+        if l.startswith("@draw "):
+            strokes.append(stroke_of(l))
+        elif l.split() == ["@press", "b-clear"] or l.split() == ["@click", "b-clear"]:
+            strokes = []
+        elif l == "@types-drawing":
+            lines.append(web_digit.command(strokes))
+        elif l.startswith("@types "):
+            lines.append(l[len("@types "):])
+        elif not l.startswith(("@click ", "@press ", "@expect ", "@disabled ")) and l not in ("@wait", "@then"):
+            lines.append(l)
     return "\n".join(lines) + "\n"
 
 
@@ -147,17 +178,28 @@ def one(name, page, session, hexf, disk, rtl, keys, verbose):
             failed.append("the game's keys are " + ("not shown beside the picture after the click on its button"
                                                     if keys else "shown though the game's button was not clicked"))
         # What the session says the console must hold ("@expect"): those
-        # lines, one after another.
-        expect = [l[len("@expect "):] for l in session.splitlines() if l.startswith("@expect ")]
+        # lines, one after another; "@then" between two groups: the second
+        # somewhere after the first.
         have = shown.replace("\f", "").replace("\r", "").split("\n")
-        if expect and not any(have[i:i + len(expect)] == expect for i in range(len(have))):
-            at = have.index(expect[0]) if expect[0] in have else None
-            failed.append(f"the console does not hold the session's {len(expect)} expected lines one after another; "
-                          + (f"after {expect[0]!r} it has {have[at + 1:at + len(expect)]}" if at is not None
-                             else f"it has no line {expect[0]!r}"))
+        groups, at = [[]], 0
+        for l in session.splitlines():
+            if l.startswith("@expect "):
+                groups[-1].append(l[len("@expect "):])
+            elif l == "@then":
+                groups.append([])
+        for expect in [g for g in groups if g]:
+            found = next((i for i in range(at, len(have)) if have[i:i + len(expect)] == expect), None)
+            if found is None:
+                first = have.index(expect[0], at) if expect[0] in have[at:] else None
+                failed.append(f"the console does not hold the session's {len(expect)} expected lines one after another; "
+                              + (f"after {expect[0]!r} it has {have[first + 1:first + len(expect)]}" if first is not None
+                                 else f"it has no line {expect[0]!r}" + (f" after line {at}" if at else "")))
+                break
+            at = found + len(expect)
         # The terminal: with no escape sequences in the session, its rows at
         # the end are the last lines of the text (the form feeds draw nothing).
-        lines = shown.replace("\f", "").split("\n")
+        # A line longer than the terminal's 80 columns goes on in the next row.
+        lines = [l[i:i + 80] for l in shown.replace("\f", "").split("\n") for i in range(0, max(len(l), 1), 80)]
         want_screen = (lines[-24:] + [""] * 24)[:24]
         if [l.rstrip() for l in want_screen] != got.get("screen"):
             failed.append(f"the page's terminal shows {got.get('screen')}, expected {want_screen}")

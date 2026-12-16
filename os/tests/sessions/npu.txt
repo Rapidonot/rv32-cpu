@@ -1,4 +1,11 @@
 ## The neural engine from a program (roadmap X14): os/bin/digits.c.
 digits
 digits -c | tail -1
+## One digit given on the command line (ROADMAP W3, part 3: what the web
+## page's drawing box types; this one is the seven of tests/web_digit.txt),
+## and the option used wrongly.
+digits -d 000000000000000000000001h4h4h10000H-----E0000kh4h8Z000000000Pg00000000fS000000002K000000000Lo00000000aU000000002Zw00000000Hw000000003U0000000002000000000000000000000000000
+digits -d 000
+digits -d 000000000000000000000001h4h4h10000H-----E0000kh4h8.000000000Pg00000000fS000000002K000000000Lo00000000aU000000002Zw00000000Hw000000003U0000000002000000000000000000000000000
+digits -d
 exit

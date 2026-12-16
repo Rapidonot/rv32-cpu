@@ -42,6 +42,8 @@
                     border: 1px solid var(--accent); background: var(--accent); color: #fff; }
   .buttons button:disabled { opacity: 0.55; cursor: default; }
   .buttons p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+  #pad { width: 192px; height: 192px; background: #000; border: 1px solid var(--line); border-radius: 4px;
+         display: block; margin: 0 0 8px; touch-action: none; cursor: crosshair; }
   #doing { font: 13px ui-monospace, Menlo, Consolas, monospace; color: var(--muted); }
   #keys { margin: 8px 0 0; font-size: 13px; max-width: 480px; }
   #keys kbd { font: 12px ui-monospace, Menlo, Consolas, monospace; border: 1px solid var(--line);
@@ -134,11 +136,104 @@ const SCRIPTS = {
   "b-compile": { steps: [{ cmd: "cd /home" }, { cmd: "cat fib.c" }, { cmd: "rcc -I/include -o fib.s fib.c" },
                          { cmd: "as -l /lib/libc.elf /lib/libc.sym -o fib fib.s" }, { cmd: "./fib" }] },
 };
+// The drawing box (ROADMAP W3, part 3): a digit drawn with the mouse or a
+// finger is handed to the system's program `digits -d`, which gives it to
+// the neural engine. The strokes are kept as whole-number points. pictureOf
+// makes of them what the network was trained on (scripts/npu_train.py: a
+// digit centred by its bounding box in 64 x 64, reduced to 16 x 16 by
+// averaging 4 x 4): the drawing's bounding box centred and scaled so that
+// its longer side is SPAN of 64, a pen of radius PEN, a pixel ink if its
+// centre is within the pen of a stroke, each 4 x 4 block's count of ink
+// (16 taken as 15) one pixel of four bits. No canvas does this: it is plain
+// arithmetic, which scripts/web_digit.py repeats operation for operation,
+// and the test requires the page to type what that computes.
+const strokes = [];
+const BIG = 64, SIDE = 16, SPAN = 36, PEN = 2.75;
+function pictureOf(strokes) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const s of strokes) for (const [x, y] of s) {
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+  }
+  const scale = SPAN / Math.max(x1 - x0, y1 - y0, 1);
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const segs = [];
+  for (const s of strokes) {
+    const q = s.map(([x, y]) => [BIG / 2 + (x - cx) * scale, BIG / 2 + (y - cy) * scale]);
+    if (q.length === 1) q.push(q[0]);
+    for (let i = 0; i + 1 < q.length; i++) segs.push([q[i], q[i + 1]]);
+  }
+  const count = new Array(SIDE * SIDE).fill(0);
+  for (let j = 0; j < BIG; j++) for (let i = 0; i < BIG; i++) {
+    const px = i + 0.5, py = j + 0.5;
+    for (const [[ax, ay], [bx, by]] of segs) {
+      const dx = bx - ax, dy = by - ay, ll = dx * dx + dy * dy;
+      let t = 0;
+      if (ll > 0) {
+        t = ((px - ax) * dx + (py - ay) * dy) / ll;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+      }
+      const ex = ax + t * dx - px, ey = ay + t * dy - py;
+      if (ex * ex + ey * ey <= PEN * PEN) { count[(j >> 2) * SIDE + (i >> 2)]++; break; }
+    }
+  }
+  return count.map((c) => Math.min(c, 15));
+}
+// The pixels' bits one after another, the highest of each first, six to a
+// character (os/bin/digits.c: the console takes a line of 256 at most).
+const DIGITS64 = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+-";
+function packed(levels) {
+  let out = "";
+  for (let i = 0; i < Math.floor((levels.length * 4 + 5) / 6); i++) {
+    let v = 0;
+    for (let n = 6 * i; n < 6 * i + 6; n++)
+      v = v << 1 | ((n >> 2) < levels.length ? (levels[n >> 2] >> (3 - (n & 3))) & 1 : 0);
+    out += DIGITS64[v];
+  }
+  return out;
+}
+SCRIPTS["b-read"] = { steps: () => [{ cmd: "digits -d " + packed(pictureOf(strokes)) }], needsDrawing: true };
+const pad = document.getElementById("pad");
+if (pad) {
+  const ink = pad.getContext("2d");
+  let drawing = false;
+  const point = (e) => {
+    const r = pad.getBoundingClientRect();
+    return [Math.round(e.clientX - r.left), Math.round(e.clientY - r.top)];
+  };
+  const paint = () => {
+    ink.clearRect(0, 0, pad.width, pad.height);
+    ink.strokeStyle = "#fff"; ink.lineWidth = 12; ink.lineCap = "round"; ink.lineJoin = "round";
+    for (const s of strokes) {
+      ink.beginPath();
+      ink.moveTo(s[0][0], s[0][1]);
+      for (const [x, y] of s) ink.lineTo(x, y);
+      if (s.length === 1) ink.lineTo(s[0][0] + 0.01, s[0][1]);
+      ink.stroke();
+    }
+  };
+  pad.addEventListener("pointerdown", (e) => {
+    drawing = true;
+    if (pad.setPointerCapture) pad.setPointerCapture(e.pointerId);
+    strokes.push([point(e)]);
+    paint(); setButtons();
+    e.preventDefault();
+  });
+  pad.addEventListener("pointermove", (e) => {
+    if (!drawing) return;
+    const p = point(e), s = strokes[strokes.length - 1], last = s[s.length - 1];
+    if (p[0] !== last[0] || p[1] !== last[1]) { s.push(p); paint(); }
+  });
+  for (const ev of ["pointerup", "pointercancel"]) pad.addEventListener(ev, () => { drawing = false; });
+  document.getElementById("b-clear").addEventListener("click", () => { strokes.length = 0; paint(); setButtons(); });
+}
 const doingEl = document.getElementById("doing");
 let script = null, lastByteAt = 0, typedMarks = 0;
 const marks = () => (term.text.match(/[$\f]/g) || []).length;
 function setButtons() {
-  for (const id in SCRIPTS) { const b = document.getElementById(id); if (b) b.disabled = script !== null || result !== null; }
+  for (const id in SCRIPTS) {
+    const b = document.getElementById(id);
+    if (b) b.disabled = script !== null || result !== null || (SCRIPTS[id].needsDrawing && !strokes.length);
+  }
 }
 function pump() {
   if (!script || !mod || result) return;
@@ -160,13 +255,15 @@ for (const id in SCRIPTS) {
   if (!b) continue;
   b.addEventListener("click", () => {
     if (script || result) return;
-    script = SCRIPTS[id].steps.slice();
+    const steps = SCRIPTS[id].steps;
+    script = (typeof steps === "function" ? steps() : steps).slice();
     if (SCRIPTS[id].keys) document.getElementById("keys").hidden = false;
     setButtons();
     termEl.focus();
     pump();
   });
 }
+setButtons();
 setInterval(pump, 50);
 
 function drawScreen() {
