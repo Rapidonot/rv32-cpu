@@ -856,6 +856,39 @@ def scene_texcache(checks):
     return c
 
 
+def scene_alone(checks):
+    """For several rasterisers (gpu/rtl/gpu_mc.v), and a scene like any
+    other for one: a textured triangle whose texture's last word is not in
+    memory, which core 0 draws alone, on every core's tiles and with every
+    core's bank of the depth buffer. First with texels that are all there
+    and the depth test against what triangles drawn side by side left;
+    then with texels that are not, where the list must end as the model's
+    does, part of the triangle drawn."""
+    c = Case("alone")
+    at = MEM_WORDS - 16                 # 64 bytes of a texture of 256: four rows of sixteen
+    tex = c.put_bytes([9 if (x ^ y) & 1 else 2 for y in range(4) for x in range(16)], at=at)
+    zt = T_ZTEST | T_ZWRITE
+    back = [(0, 0, 1000, 3, 0, 0), (159.9, 0, 60000, 3, 0, 0), (0, 119.9, 30000, 3, 0, 0), (159.9, 119.9, 20000, 3, 0, 0)]
+    front = [(2, 2, 40000, 0, 0.5, 0.5), (158, 4, 10000, 0, 15.5, 0.5), (80, 118, 30000, 0, 8, 3.5)]
+    ground = clear(1) + tri_verts(back[:3], zt, colour=4) + tri_verts([back[1], back[3], back[2]], zt, colour=4)
+    c.step(ground + tri_verts(front, T_TEX | zt, tex=tex, lw=4, lh=4), picture="behind")
+    c.step(ground + tri(front, T_TEX | zt, tex=tex, lw=4, lh=4))
+    deep = [(2, 2, 40000, 0, 0.5, 0.5), (158, 4, 10000, 0, 15.5, 0.5), (80, 118, 30000, 0, 8, 12.5)]
+    c.step(ground + tri_verts(deep, T_TEX | zt, tex=tex, lw=4, lh=4) + fill(0, 0, 159, 119, 7), picture="cut")
+
+    def some_of_each(rep):
+        seen = [p for row in rep[1] for p in row]
+        # The triangle has about 9,000 pixels; some must be hidden and some seen.
+        return "ctrl=0 " in rep[0] and min(seen.count(4), seen.count(9), seen.count(2)) > 300 and \
+            seen.count(9) + seen.count(2) < 8000
+    checks.append(("alone", 0, some_of_each, "the textured triangle is not partly before and partly behind the others"))
+    checks.append(("alone", 1, some_of_each, "the same as a TRI is not partly before and partly behind the others"))
+    checks.append(("alone", 2, lambda rep: "ctrl=2 " in rep[0] and 9 in [p for row in rep[1] for p in row] and
+                   7 not in [p for row in rep[1] for p in row],
+                   "a texel that is not in memory did not end the list part of the way through the triangle"))
+    return c
+
+
 def scene_persp_errors(checks):
     """TRI_PERSP where lists go wrong, and stopped in its set-up and in a pixel's division."""
     c = Case("persp_errors")
@@ -901,7 +934,7 @@ def scene_persp_errors(checks):
     return c
 
 
-V2_SCENES = [scene_verts, scene_verts_errors, scene_persp, scene_persp_errors, scene_texcache]
+V2_SCENES = [scene_verts, scene_verts_errors, scene_persp, scene_persp_errors, scene_texcache, scene_alone]
 
 SCENES = [scene_fills, scene_tris, scene_depth, scene_shade, scene_texture, scene_copy, scene_blit, scene_errors,
           scene_stop, scene_cube]
