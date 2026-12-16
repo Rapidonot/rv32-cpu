@@ -3,9 +3,9 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
-## 2026-12-16 - sixtieth scheduled run: **G2a step 1 done and merged (triangle set-up in the GPU: `TRI_VERTS`, `gpu/rtl/gpu2.v`; the benchmark scene at 132.8 frames a second for 57.5; the set-up's 26 words compared with the model's; 113 injected bugs, 112 caught, the last is no bug there)**; **GPU v2 is a file of its own and not a parameter of `gpu.v`: behind a parameter the second chip came out at 97,464 cells for 97,537**; **the long gate was started, ran 92 minutes beside the work and was stopped unfinished: it does not fit a run that does anything else**; gate on arrival taken from `8dcfeec`
+## 2026-12-16 - sixtieth scheduled run: **G2a step 1 done and merged (triangle set-up in the GPU: `TRI_VERTS`, `gpu/rtl/gpu2.v`; the benchmark scene at 132.8 frames a second for 57.5; the set-up's 26 words compared with the model's; 113 injected bugs, 112 caught, the last is no bug there)**; **GPU v2 is a file of its own and not a parameter of `gpu.v`: behind a parameter the second chip came out at 97,464 cells for 97,537**; **the long gate was started, ran 92 minutes beside the work and was stopped unfinished: it does not fit a run that does anything else**; **G2a step 2 begun on `claude/wip-gpu2`: the C model's perspective-correct command, every textured pixel the exact texel within a quarter of one (the model only, not gated)**; gate on arrival taken from `8dcfeec`
 
-**State:** G2a step 1 merged (`5cf34bc`; quick gate on `34c0cf5`). Steps 2 and 3 not begun; G2a is not ticked. `REQUESTS.md` empty. **The long gate has still not run whole on the tree as it is**, and now there is more in it that has not (GPU v2's tests in `gpu-test` and `gpu-soc-test`). Nothing has been on a board.
+**State:** G2a step 1 merged (`5cf34bc`; quick gate on `34c0cf5`). Step 2 begun on `claude/wip-gpu2` (`10169b9`): the C model's `TRI_PERSP` and a test of it, **not gated, not merged, no RTL**. Step 3 not begun; G2a is not ticked. `REQUESTS.md` empty. **The long gate has still not run whole on the tree as it is**, and now there is more in it that has not (GPU v2's tests in `gpu-test` and `gpu-soc-test`). Nothing has been on a board.
 
 1. **Gate on arrival: taken from `8dcfeec`** (CLAUDE.md's exception; the
    fifty-ninth run's entry, "Next", item 3, names it). `scripts/setup.sh`:
@@ -158,29 +158,61 @@ next. Blockers go under **Blocked** at the bottom.
    since the fifty-seventh run's `b858d4b`. Read or write documents
    meanwhile, nothing that computes. Whatever is red comes first.
 2. **G2a step 2, perspective-correct textures** (1/w interpolated, a
-   divide for each pixel): the C model first, in `gpu/model/` behind `v2`,
-   then `gpu/rtl/gpu2.v` only (`gpu.v` stays as it is; `scripts/gpu2_same.py`
-   says if it does not). A step not merged by 2026-12-19T00:00Z is split
+   divide for each pixel): the C model is on `claude/wip-gpu2` (item 3
+   below); then `gpu/rtl/gpu2.v` only (`gpu.v` stays as it is;
+   `scripts/gpu2_same.py` says if it does not). A step not merged by 2026-12-19T00:00Z is split
    off; G2b may be begun only before 2026-12-18T12:00Z and only with G2a
    ticked.
-3. **On `claude/wip-gpu2`, ahead of `claude/dev`, not gated** (`60f7bca`;
-   they change files the gate reads, so they wait for step 2's gate):
-   `make gpu2-mutants` leaves out `gpu_bad_op_accepted` and says why (112
-   of 112 apply); `docs/STATUS.md`'s GPU row and its item 8 have GPU v2;
-   `docs/GPU.md` says how G1's bugs fared on `gpu2.v`.
-   **A design for step 2, thought through and not built** (change it if
-   it proves wrong): a command 6, `TRI_PERSP`, 18 words: `TRI_VERTS` with
-   a fifth word for each corner, q = 65536 / w (1.0 is 0x10000), and with
-   u and v given already multiplied by q (the driver does that: one
-   multiplication each). The set-up makes a fifth plane, q's, as it makes
-   u's and v's (words 26 to 28 of the internal triangle; `TRI` itself
-   stays 26 words and its bit 14 stays ignored, since the random lists
-   set it). For each textured pixel the texel column is floor(u's value /
-   q's value), the row likewise: two divisions of 32 bits by 17, a
-   divisor under 1 taken as 1. With q = 0x10000 at every corner that is
-   `TRI_VERTS` exactly, which is the first test; the second is the exact
-   perspective-correct texel from the corners (within one texel) on a
-   ramp texture, which an affine picture fails.
+3. **On `claude/wip-gpu2`, ahead of `claude/dev`, not gated** (`10169b9`,
+   with `claude/dev` merged; it changes files the gate reads, so it waits
+   for step 2's gate):
+   - Small things: `make gpu2-mutants` leaves out `gpu_bad_op_accepted`
+     and says why (112 of 112 apply); `docs/STATUS.md`'s GPU row and its
+     item 8 have GPU v2; `docs/GPU.md` says how G1's bugs fared on `gpu2.v`.
+   - **Step 2 begun, the C model only** (written in this run's last twenty
+     minutes; no RTL, nothing in `scripts/gpu_test.py`): a command 6,
+     `TRI_PERSP`, 18 words: `TRI_VERTS` with a fifth word for each corner,
+     q = 65536 / w (1.0 is 0x10000, 17 bits), and u and v given already
+     multiplied by q (the driver's `gpu_tri_persp` does that). The set-up
+     makes a fifth plane, q's, in words 26 to 28 of the internal triangle
+     (`TRI` itself stays 26 words and its bit 14 stays ignored: the random
+     lists set it). For each textured pixel the texel's column is
+     floor(u's value / q's value), its row likewise; a q under 1/65536 is
+     taken as that. It is there only with `gpu_model.v2 = 2`; with 1, which
+     is what `gpu2.v`'s tests and the machine's `+gpu2=1` give, 6 is still
+     an error, so those tests are as they were (a slice of them run again
+     by hand: equal).
+   - `make gpu-persp-test` (`gpu/model/gpu_persp_test.c`, hung on
+     `gpu-test`), 2 x 2,000 random triangles: with q = 1 at every corner
+     `TRI_PERSP` draws exactly what `TRI_VERTS` draws; with a w of 1 to 8
+     at each corner, on a texture whose texel is its column (then its
+     row), **all 10,557,170 textured pixels show the exact
+     perspective-correct texel within a quarter of one**, the exact value
+     computed in floating point from the corners; and the affine
+     `TRI_VERTS` misses it in 72% of them, so the check can fail.
+   - **It did fail, on my first version:** 62,938 of 10,557,170 pixels
+     were more than a quarter of a texel out. q changes little from pixel
+     to pixel and its steps, rounded to 1/65536, were 2% out after 160 of
+     them. q's plane has 8 bits more of fraction now; the pixel divides by
+     q without them, so the division stays 32 bits by 17.
+   - **Eight injected bugs in the model, seven caught:** u not divided; v
+     divided by half of q; q's plane without its 8 bits; its low 8 bits
+     not dropped; its step down taken from its step right; q of 16 bits;
+     the texture's words read from `TRI_VERTS`' places. **Not caught:** a
+     q of zero raised to 1 but a negative one not. Nothing in the test has
+     a q under 1 at a pixel: it happens only where q is zero along an edge
+     (0 / 0, for which there is no exact value to compare with). To be
+     closed with the RTL: a directed case with q = 0 at two corners, model
+     against RTL.
+   - **Next for step 2:** `TRI_PERSP` in `gpu/rtl/gpu2.v` only (the fifth
+     plane in `gpu_setup`: 6 more products and 3 more divisions; an eighth
+     accumulator; for a textured pixel two divisions, which can share
+     `gpu_setup`'s divider or have one of their own); `scripts/gpu_test.py
+     --v2` with the model at `v2 = 2` (its "no command" becomes 7); the
+     directed scenes, random lists, the words compared (29 for
+     `TRI_PERSP`), injected bugs in `tests/gpu2_mutants.txt`; the picture
+     of the two side by side for `docs/`; the cycles a textured pixel
+     costs, measured.
 4. Gate on arrival next run: the whole of `make check` passed on
    `34c0cf5`. If `git diff --stat 34c0cf5 HEAD` shows only the files
    of CLAUDE.md's exception, it may be skipped.
