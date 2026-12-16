@@ -53,6 +53,7 @@ module gpu #(
     parameter GPU_CORES = 2,
 `endif
     parameter TILE_LOG  = 4,
+    parameter Q_LOG     = 6,        // each core's queue holds 2**Q_LOG words of commands
     parameter FB_W  = 160,
     parameter FB_H  = 120,
     parameter FB_AW = 15            // FB_W * FB_H <= 2**FB_AW
@@ -84,7 +85,8 @@ module gpu #(
                      W_CLASS  = 4'd2,   // the command is here: who draws it
                      W_PROBE0 = 4'd3,   // reading the texture's first word
                      W_PROBE1 = 4'd4,   // and its last
-                     W_OFFER  = 4'd5,   // the cores named in pend are taking it
+                     W_OFFER  = 4'd5,   // waiting for room in the queues of the cores named in pend
+                     W_PUSH   = 4'd10,  // its words go into those queues, one a cycle
                      W_SWAIT  = 4'd6,   // one at a time: waiting for every core to be idle
                      W_SRUN   = 4'd7,   // core 0 is taking it, then drawing it
                      W_DRAIN  = 4'd8,   // the list has ended (or cannot go on): waiting for the cores
@@ -95,9 +97,8 @@ module gpu #(
     reg  [31:0] list, pc, count;
     reg  [31:0] cmd [0:25];
     reg  [4:0]  widx;
-    reg  [N-1:0] pend;                  // cores that have not taken the command in cmd
+    reg  [N-1:0] pend;                  // the cores the command in cmd is for
     reg         serial;                 // core 0 draws alone, on every tile
-    reg         s_took;                 // W_SRUN: core 0 has taken the command
 
     wire [7:0]  new_op = m_rdata[7:0];
     wire [7:0]  op     = cmd[0][7:0];
@@ -201,9 +202,19 @@ module gpu #(
     reg  [16*N-1:0] c_zq;
     wire [N-1:0]    c_ready;            // the answer to each core's request
     wire [N-1:0]    fb_gnt;
-    reg  [4:0]      c_cnt [0:N-1];      // words of the command each core has taken
+    // Each core's queue of commands, word by word, the last word of a
+    // command marked: the dispatcher goes on reading the list while the
+    // cores set up and draw.
+    localparam QN = 1 << Q_LOG;
+    wire [N-1:0]    q_empty, q_room;
+    wire [33*N-1:0] q_head;
+    reg  [N-1:0]    c_mid;              // the core has taken a command's first word and not its last
+    wire [4:0]      cmd_last = last_of(op);
+    wire            push     = wstate == W_PUSH;
+    wire [32:0]     push_w   = {widx == cmd_last, cmd[widx]};
 
-    // A core with nothing to do asks for the first word of a command.
+    // A core with nothing to do asks for the first word of a command and
+    // its queue has none.
     wire [N-1:0] c_idle;
     wire         all_idle = &c_idle;
 
@@ -313,11 +324,39 @@ module gpu #(
         for (g = 0; g < N; g = g + 1) begin : core
             wire [31:0] status;
             wire        fetching;
-            // A word of the command for a core that is to take it; else
-            // the bus' answer, if the request on the bus is this core's.
-            wire        give = c_fetching[g] && pend[g];
-            assign c_ready[g] = c_fetching[g] ? give : (sel_t && sel_c == g && m_ready);
-            assign c_idle[g]  = c_fetching[g] && c_valid[g] && c_cnt[g] == 5'd0 && !pend[g];
+            // Its queue.
+            reg  [32:0]      q [0:QN-1];
+            reg  [Q_LOG-1:0] q_wr, q_rd;
+            reg  [Q_LOG:0]   q_n;
+            wire             take = c_fetching[g] && !q_empty[g];
+            wire             put  = push && pend[g];
+            assign q_empty[g] = q_n == {(Q_LOG + 1){1'b0}};
+            // Room for the whole of the longest command, so that one is
+            // never half in a queue.
+            assign q_room[g]  = q_n <= QN - 26;
+            assign q_head[33 * g +: 33] = q[q_rd];
+            always @(posedge clk) begin
+                if (rst || do_start || do_stop) begin
+                    q_wr     <= {Q_LOG{1'b0}};
+                    q_rd     <= {Q_LOG{1'b0}};
+                    q_n      <= {(Q_LOG + 1){1'b0}};
+                    c_mid[g] <= 1'b0;
+                end else begin
+                    if (put) begin
+                        q[q_wr] <= push_w;
+                        q_wr    <= q_wr + 1'b1;
+                    end
+                    if (take) begin
+                        q_rd     <= q_rd + 1'b1;
+                        c_mid[g] <= !q_head[33 * g + 32];
+                    end
+                    q_n <= q_n + {{Q_LOG{1'b0}}, put} - {{Q_LOG{1'b0}}, take};
+                end
+            end
+            // A word of a command from the queue; else the bus' answer,
+            // if the request on the bus is this core's.
+            assign c_ready[g] = c_fetching[g] ? !q_empty[g] : (sel_t && sel_c == g && m_ready);
+            assign c_idle[g]  = c_fetching[g] && c_valid[g] && !c_mid[g] && q_empty[g];
             assign fb_gnt[g]  = fb_any && fb_c == g;
             assign c_error[g] = status[1];
             assign c_busy[g]  = status[0];
@@ -337,7 +376,7 @@ module gpu #(
                 .reg_wdata(do_start ? 32'd1 : 32'd2), .reg_rdata(status),
                 .m_valid(c_valid[g]), .m_addr(c_addr[32 * g +: 32]),
                 .m_ready(c_ready[g]), .m_err(fetching ? 1'b0 : m_err),
-                .m_rdata(fetching ? cmd[c_cnt[g]] : m_rdata),
+                .m_rdata(fetching ? q_head[33 * g +: 32] : m_rdata),
                 .fb_addr(c_fb_addr[FB_AW * g +: FB_AW]), .fb_we(c_fb_we[g]),
                 .fb_wdata(c_fb_wdata[4 * g +: 4]), .fb_rdata(fb_rdata),
                 /* verilator lint_off PINCONNECTEMPTY */
@@ -362,7 +401,6 @@ module gpu #(
     endgenerate
 
     // ------------------------------------------------------ state machine
-    integer k;
     always @(posedge clk) begin
         if (rst) begin
             wstate  <= W_IDLE;
@@ -376,8 +414,6 @@ module gpu #(
             serial  <= 1'b0;
             good_v  <= 1'b0;
             fb_last <= 2'd0;
-            for (k = 0; k < N; k = k + 1)
-                c_cnt[k] <= 5'd0;
         end else begin
             if (reg_sel && reg_addr == 2'd1) begin
                 if (reg_wstrb[0]) list[7:0]   <= {reg_wdata[7:2], 2'b00};
@@ -389,17 +425,6 @@ module gpu #(
                 count   <= count + 32'd1;
                 fb_last <= fb_c;
             end
-
-            // The cores take the command's words, one a cycle each.
-            for (k = 0; k < N; k = k + 1)
-                if (c_fetching[k] && pend[k]) begin
-                    if (c_cnt[k] == last_of(op)) begin
-                        c_cnt[k] <= 5'd0;
-                        pend[k]  <= 1'b0;
-                    end else begin
-                        c_cnt[k] <= c_cnt[k] + 5'd1;
-                    end
-                end
 
             case (wstate)
                 W_FETCH: if (w_ready) begin
@@ -455,22 +480,28 @@ module gpu #(
                     end
                 end
 
+                // (No core: a triangle with nothing on the screen.)
                 W_OFFER: if (pend == {N{1'b0}})
                     wstate <= W_FETCH;
+                else if ((pend & ~q_room) == {N{1'b0}})
+                    wstate <= W_PUSH;
+                W_PUSH: if (widx == cmd_last) begin
+                    widx   <= 5'd0;
+                    // One at a time: core 0 has it in its queue, so it is
+                    // not idle again before the command is drawn.
+                    wstate <= serial ? W_SRUN : W_FETCH;
+                end else begin
+                    widx <= widx + 5'd1;
+                end
 
                 W_SWAIT: if (all_idle) begin
-                    serial  <= 1'b1;
-                    pend[0] <= 1'b1;
-                    s_took  <= 1'b0;
-                    wstate  <= W_SRUN;
+                    serial <= 1'b1;
+                    pend   <= {{(N - 1){1'b0}}, 1'b1};
+                    wstate <= W_PUSH;
                 end
-                W_SRUN: begin
-                    if (!pend[0])
-                        s_took <= 1'b1;
-                    if (s_took && c_idle[0]) begin
-                        serial <= 1'b0;
-                        wstate <= W_FETCH;
-                    end
+                W_SRUN: if (c_idle[0]) begin
+                    serial <= 1'b0;
+                    wstate <= W_FETCH;
                 end
 
                 W_DRAIN: if (all_idle) begin
@@ -500,8 +531,6 @@ module gpu #(
                 pend    <= {N{1'b0}};
                 serial  <= 1'b0;
                 good_v  <= 1'b0;        // a texture's place may hold another by now, or nothing
-                for (k = 0; k < N; k = k + 1)
-                    c_cnt[k] <= 5'd0;
             end
             if (do_stop) begin
                 wstate  <= W_IDLE;
