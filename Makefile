@@ -500,6 +500,12 @@ OS_FS_RTL_CUTS ?= 12
 linux-boottime:
 	python3 scripts/linux_boottime.py --check
 
+# Linux in the browser (ROADMAP W2, begun; scripts/web_linux_test.py):
+# build/web/linux.html booted in headless Chromium, linux/tests/web.txt typed,
+# its console equal to the model's on the command line. Not in a gate yet.
+web-linux-test: ref
+	python3 scripts/web_linux_test.py
+
 # Linux (ROADMAP L1, linux/, docs/LINUX.md): OpenSBI 1.5.1, Linux 6.12,
 # musl 1.2.5 and BusyBox 1.36.1 fetched at fixed commits into
 # build/linux/src (the first run needs the network) and built with LLVM

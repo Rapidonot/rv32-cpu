@@ -8,14 +8,15 @@
 // has turned the session's notation into bytes). Each is typed the way
 // tb/tb_soc.v types under +uart_idle: once the console has shown a prompt
 // ('$') or a form feed since the last thing typed, and then nothing for
-// QUIET_MS. Fails (exit 1) if the page reports an error, or a step or the
+// QUIET_MS (the whole run within WEB_TIMEOUT_MS, 180 s if not set; the
+// report's "times" says when each step was typed). Fails (exit 1) if the page reports an error, or a step or the
 // end of the run (RESULT ...) does not come within TIMEOUT_MS.
 "use strict";
 const { chromium } = require("playwright");
 const fs = require("fs");
 const path = require("path");
 
-const TIMEOUT_MS = 180000;
+const TIMEOUT_MS = Number(process.env.WEB_TIMEOUT_MS) || 180000;
 const QUIET_MS = 400;
 const POLL_MS = 50;
 
@@ -28,13 +29,16 @@ async function main() {
   const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
+  const start = Date.now();
   await page.goto("file://" + path.resolve(pagePath));
   const banner = await page.textContent("#what");
   const shown = () => page.evaluate(() => (window.rv ? window.rv.shown() : ""));
   const result = () => page.evaluate(() => (window.rv ? window.rv.result() : null));
 
+  const times = [];   // ms from loading the page to each step's typing, and to the end
   const report = async (ok, error) => {
-    const out = { ok, error, errors, banner,
+    times.push(Date.now() - start);
+    const out = { ok, error, errors, banner, times,
                   shown: await shown().catch(() => null), result: await result().catch(() => null),
                   pictures: await page.evaluate(() => window.rv.pictures()).catch(() => []),
                   screen: await page.evaluate(() => window.rv.screen()).catch(() => []),
@@ -46,7 +50,6 @@ async function main() {
   };
 
   let seen = 0;     // marks when the last step was typed
-  const start = Date.now();
   for (let i = 0; i <= steps.length; i++) {
     // Wait for a new prompt and then silence (or the end of the run).
     let last = null, quietSince = Date.now();
@@ -63,6 +66,7 @@ async function main() {
       await new Promise((r) => setTimeout(r, POLL_MS));
     }
     seen = marks(last);
+    times.push(Date.now() - start);
     // Printable text and Enter are typed as key presses on the terminal, so
     // that the page's keyboard handling is tested too (Enter sends a carriage
     // return, which the system's console takes as the newline the testbench
