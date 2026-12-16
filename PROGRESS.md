@@ -163,10 +163,24 @@ next. Blockers go under **Blocked** at the bottom.
    says if it does not). A step not merged by 2026-12-19T00:00Z is split
    off; G2b may be begun only before 2026-12-18T12:00Z and only with G2a
    ticked.
-3. Small, with step 2's branch (they change files the gate reads):
-   `make gpu2-mutants` should not end red on `gpu_bad_op_accepted` (name
-   it in the script as the one that is no bug there); `docs/STATUS.md`'s
-   GPU row and its item 8 brought in step with README (item 6).
+3. **On `claude/wip-gpu2`, ahead of `claude/dev`, not gated** (`60f7bca`;
+   they change files the gate reads, so they wait for step 2's gate):
+   `make gpu2-mutants` leaves out `gpu_bad_op_accepted` and says why (112
+   of 112 apply); `docs/STATUS.md`'s GPU row and its item 8 have GPU v2;
+   `docs/GPU.md` says how G1's bugs fared on `gpu2.v`.
+   **A design for step 2, thought through and not built** (change it if
+   it proves wrong): a command 6, `TRI_PERSP`, 18 words: `TRI_VERTS` with
+   a fifth word for each corner, q = 65536 / w (1.0 is 0x10000), and with
+   u and v given already multiplied by q (the driver does that: one
+   multiplication each). The set-up makes a fifth plane, q's, as it makes
+   u's and v's (words 26 to 28 of the internal triangle; `TRI` itself
+   stays 26 words and its bit 14 stays ignored, since the random lists
+   set it). For each textured pixel the texel column is floor(u's value /
+   q's value), the row likewise: two divisions of 32 bits by 17, a
+   divisor under 1 taken as 1. With q = 0x10000 at every corner that is
+   `TRI_VERTS` exactly, which is the first test; the second is the exact
+   perspective-correct texel from the corners (within one texel) on a
+   ramp texture, which an affine picture fails.
 4. Gate on arrival next run: the whole of `make check` passed on
    `34c0cf5`. If `git diff --stat 34c0cf5 HEAD` shows only the files
    of CLAUDE.md's exception, it may be skipped.
