@@ -3,6 +3,174 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-16 - sixtieth scheduled run: **G2a step 1 done and merged (triangle set-up in the GPU: `TRI_VERTS`, `gpu/rtl/gpu2.v`; the benchmark scene at 132.8 frames a second for 57.5; the set-up's 26 words compared with the model's; 113 injected bugs, 112 caught, the last is no bug there)**; **GPU v2 is a file of its own and not a parameter of `gpu.v`: behind a parameter the second chip came out at 97,464 cells for 97,537**; **the long gate was started, ran 92 minutes beside the work and was stopped unfinished: it does not fit a run that does anything else**; gate on arrival taken from `8dcfeec`
+
+**State:** G2a step 1 merged (`5cf34bc`; quick gate on `34c0cf5`). Steps 2 and 3 not begun; G2a is not ticked. `REQUESTS.md` empty. **The long gate has still not run whole on the tree as it is**, and now there is more in it that has not (GPU v2's tests in `gpu-test` and `gpu-soc-test`). Nothing has been on a board.
+
+1. **Gate on arrival: taken from `8dcfeec`** (CLAUDE.md's exception; the
+   fifty-ninth run's entry, "Next", item 3, names it). `scripts/setup.sh`:
+   a new machine, "all tools present". `git diff --stat 8dcfeec HEAD` on
+   arrival:
+
+   ```
+    PROGRESS.md | 179 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+    README.md   |   6 +-
+    ROADMAP.md  |  13 ++++-
+    RUNLOCK     |   2 +-
+    4 files changed, 193 insertions(+), 7 deletions(-)
+   ```
+2. **The long gate: started first, not finished, stopped by me.**
+   `scripts/gate.sh --long` on `fccbdbc`, started 13:17:20, the work
+   beside it at the lowest priority. At 14:49 (92 minutes) no piece had
+   ended: piece 1 had done `lint`, `mutants-apply`, `mp` (4,640 s; 2,737 in
+   `docs/GATE.md`) and three of the out-of-order core's nine targets;
+   piece 2 (`smode` on the out-of-order core) was in its first target;
+   piece 3 had done 11 of 15; piece 4 14 of 21 (`smode` 3,842 s); piece 5
+   was still in `os-check`, its first of 13. Every target that ended had
+   passed; nothing was red. By `docs/GATE.md`'s times piece 1 alone needed
+   81 minutes more on an idle machine, which is past this run's end, and
+   it was running 1.3 to 1.7 times slower than those times. So it could
+   not end in this run, and a gate nobody reads the end of is worth
+   nothing: I stopped it at 14:49 and gave the machine to the quick gate
+   on the GPU's branch. **What this shows:** the long gate takes a run to
+   itself. Whether my work beside it (at `nice 19`: two syntheses of the
+   second chip, the GPU's injected bugs, small simulations) is what
+   slowed it, I did not measure.
+3. **G2a step 1, triangle set-up in the GPU: done.** (`docs/GPU.md`,
+   "GPU v2, step 1", has all of it.)
+   - **The command:** `TRI_VERTS` (5), 15 words: `TRI`'s word 0, the three
+     corners (x and y in sixteenths, depth, shade, u, v), the texture.
+     `tri_setup` in `gpu/model/gpu_model.c` (the fifty-ninth run's)
+     defines it; its one sum that can pass 64 bits now wraps, as the
+     hardware's does (it could be undefined in C before, with corners far
+     outside what the driver allows).
+   - **The hardware:** `gpu_setup` in `gpu/rtl/gpu2.v`: one sequential
+     multiplier (every product has a factor of 17 bits: 18 cycles, 32
+     products a triangle) and one sequential divider (by the area, rounding
+     down: 66 cycles, 12 a triangle). **1,367 cycles more than a `TRI`**
+     for a triangle that is drawn; the processor takes about 4,500. It
+     writes `TRI`'s words 1 to 23 into the GPU's command words and the
+     command goes on as a `TRI`. It matched the model in every case of its
+     first run; nothing in it was changed for correctness after that.
+   - **Verified** (`make gpu-test`, in both gates): `scripts/gpu_test.py
+     --v2`, `gpu2.v` against the model with `v2`: G1's ten scenes on that
+     file (`errors` with 6 as the command that is none), `verts` (33
+     triangles by `TRI` and by `TRI_VERTS`, the pictures of each pair
+     equal), `verts_errors` (a bad command after one, the command cut off
+     by the end of memory, texels that are not there, the GPU stopped
+     during the fetch, during the set-up and just after), 12 random lists
+     on Verilator and 2 on Icarus with `TRI_VERTS`, `TRI` and words of
+     noise, and two cases of 400 `TRI_VERTS` with few pixels each, with
+     and without wait states. **And the 26 words of every set-up are
+     compared with the model's** (the testbench writes them, the model's
+     program writes them: 1,844 set-ups on Verilator, 1,704 on Icarus).
+   - **Injected bugs** (`tests/gpu2_mutants.txt`, 50, and G1's 63 applied
+     to `gpu2.v`; `make gpu2-mutants`, by hand, 14:35 to 15:04): **112 of
+     113 caught.**
+     - Of the set-up's 50: 50 caught. Before that, in a first list of 49,
+       two were not caught and were no faults, and I replaced both and
+       say so in the file: the set-up begun a word before the command's
+       last (it reads nothing but words 1 to 12; now "begun before the
+       corners are there", caught), and the divider's remainder four bits
+       short of 36 (the area is under 2^32: the corners lie in a square of
+       65,535 sixteenths and a triangle fills at most half of one; I made
+       the area and the remainder 32 bits and the bug "a bit short of
+       that", caught, with triangles as large as corners allow added to
+       the lists).
+     - **The fifty-ninth run's survivor is caught:** the box a column too
+       wide where the rightmost corner is on a centre (`v2_box_hi`). The
+       picture is the same; the words are not.
+     - Of G1's 63 on `gpu2.v`: 58 caught in the first run; four of the
+       five others because v2's cases left out G1's scene `errors` (a list
+       word that cannot be read taken as read; LIST keeping its low bits;
+       a start not clearing the error bit; a texel fetched before the
+       depth test). **That was a hole in the new tests, not in G1's:** the
+       scene is in v2's cases now and the four are caught (15:04). The
+       fifth, `gpu_bad_op_accepted` ("5 is taken for a command"), is no
+       bug in GPU v2, where 5 is one; `make gpu2-mutants` ends with it as
+       a survivor and exit status 1, which is untidy and is left so.
+   - **In the SoC:** `build/os2` is the operating system's SoC with
+     `GPU_RTL=gpu/rtl/gpu2.v`; the reference model has the command with
+     `+gpu2=1`; `sw/gpubench2` is `sw/gpubench` with every triangle as
+     `TRI_VERTS`. `make gpu-bench` (in `gpu-soc-test`, both gates): its
+     pictures are `sw/gpubench`'s, the RTL's video output is the model's
+     framebuffer, and an RTL with G1's file answers the lists with the
+     error bit.
+
+     | cycles a frame, mean of four | G1 | G2a step 1 |
+     |---|---:|---:|
+     | the processor builds the list | 376,361 | 18,451 |
+     | the GPU | 93,392 | 184,883 |
+     | frames a second at 27 MHz | 57.5 | 132.8 |
+
+     2.31 times. About 90,000 of the GPU's cycles are now the set-up.
+   - **Size** (`make gpu-synth-stat`): 6,745 LUT cells and 2,524
+     flip-flops for G1's 3,310 and 1,385; 19 block RAMs both.
+   - **Not done in this step:** the operating system's driver and the
+     page do not use the command. The multiplier and divider take a bit a
+     cycle; two bits would about halve the set-up.
+4. **GPU v2 is a second file, `gpu/rtl/gpu2.v`, and `gpu.v` is unchanged
+   to the byte. The roadmap asked for parameters; this is why not.** I
+   wrote it first as a parameter of `gpu.v`, off by default, and then
+   again with everything new inside constant tests of that parameter.
+   - `make chip2` on that: **97,464 cells** (the GPU block 35,986).
+     `make chip2` on `claude/dev`, same machine, same hour: **97,537**
+     (36,059), the roadmap's figure.
+   - The logic was the same and yosys' result was not: G1's `gpu.v` with
+     nothing but the unused module `gpu_setup` added at its end gives
+     26,712 generic cells for 26,710 (`synth` at the chip's 32 x 16), and
+     `synth_gowin` 3,080 LUT cells for 3,310.
+   - The second chip's layout, design-rule check and LVS belong to the
+     netlist of 97,537 cells. So `gpu.v` may not change at all, and "a
+     parameter" and "the same cells" cannot both be kept. I kept the
+     chip.
+   - **The price:** G1's 365 lines are in the repository twice.
+     `scripts/gpu2_same.py` (in `make lint`) requires every line of
+     `gpu.v` to be in `gpu2.v` in order, but for three it names; G1's 63
+     injected bugs apply to `gpu2.v` too and are judged there (item 3).
+   - **For the owner to overrule if wanted:** the other way is a
+     parameter in `gpu.v` and the second chip synthesized and laid out
+     again (hours, and its figures in README and `docs/CHIP.md` redone).
+   - **A slip, mine:** I compared sizes with `synth -flatten` on the full
+     screen first, which turns the depth buffer into 307,200 flip-flops
+     and did not end in ten minutes. Ten minutes lost.
+5. **The gate.** `scripts/gate.sh 34c0cf5` (`claude/wip-gpu2` with
+   `claude/dev` merged), started 14:58:50, pieces ended 15:36:11,
+   15:31:38, 15:32:32, 15:20:30, each 0, "GATE PASSED (quick: 4 pieces)";
+   the five re-judged injected bugs ran beside it at the lowest priority
+   until 15:04. Merged as `5cf34bc` (`git diff --stat 34c0cf5 5cf34bc`:
+   nothing). A first quick gate, on `48b1b48`, started 14:50:39, I stopped
+   at 14:58 when the hole of item 3 showed, so that the gate would be on
+   the commit that closes it. `gpu.v` on `claude/dev` is the file it was
+   (`git diff fccbdbc 5cf34bc -- gpu/rtl/gpu.v`: nothing), so `make chip2`
+   gives what it gave on `fccbdbc` in this run: 97,537.
+6. **Not done, and why.** `docs/STATUS.md` (the GPU's row, and item 8 of
+   "Needs owner, in full") does not have GPU v2 yet: README's item 8 is
+   ahead of it. I left every file but README, ROADMAP and PROGRESS as the
+   gate saw it, so that the next run may skip the gate on arrival and
+   give its whole time to the long gate.
+
+### Next
+
+1. **The long gate, alone, first.** Start `scripts/gate.sh --long` on the
+   head of `claude/dev` as soon as the lock is taken and **run nothing
+   beside it**; it takes about two hours and has not passed on this tree
+   since the fifty-seventh run's `b858d4b`. Read or write documents
+   meanwhile, nothing that computes. Whatever is red comes first.
+2. **G2a step 2, perspective-correct textures** (1/w interpolated, a
+   divide for each pixel): the C model first, in `gpu/model/` behind `v2`,
+   then `gpu/rtl/gpu2.v` only (`gpu.v` stays as it is; `scripts/gpu2_same.py`
+   says if it does not). A step not merged by 2026-12-19T00:00Z is split
+   off; G2b may be begun only before 2026-12-18T12:00Z and only with G2a
+   ticked.
+3. Small, with step 2's branch (they change files the gate reads):
+   `make gpu2-mutants` should not end red on `gpu_bad_op_accepted` (name
+   it in the script as the one that is no bug there); `docs/STATUS.md`'s
+   GPU row and its item 8 brought in step with README (item 6).
+4. Gate on arrival next run: the whole of `make check` passed on
+   `34c0cf5`. If `git diff --stat 34c0cf5 HEAD` shows only the files
+   of CLAUDE.md's exception, it may be skipped.
+
 ## 2026-12-16 - fifty-ninth scheduled run: **W3 part 4 gated and merged (the link to Linux and back)**; **W3 part 5 done and merged (Linux on four cores in the page: 138,800,000 instructions and 37.0 s to the prompt in headless Chromium, a bar for the boot's progress, `nproc` says 4; four injected faults, all caught after one survived the first test)**; **a fault of mine in it, merged and then put right: the page as first merged took 64 s while its words said 38**; **W3 ticked: five parts of five**; **G2a begun on `claude/wip-gpu2` (the model's `TRI_VERTS`, not gated)**; gate on arrival taken from `337b12b`
 
 **State:** W3 done and ticked. `REQUESTS.md` empty. G2a, step 1: the C model's command and its test on `claude/wip-gpu2` (`0ee30b3`), **not gated, not merged, no RTL yet**. **The long gate has not run whole on the tree as it is** (not with `web-linux-test` in it, nor with the assembler's long half in `cc-test`): it is the first thing owed. Nothing has been on a board.

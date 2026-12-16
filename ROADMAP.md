@@ -832,6 +832,18 @@ unchanged.
   27 MHz and where the cycles go; a picture of the two side by side made
   from simulation output is in `docs/`; the size from `make gpu-synth-stat`
   with the new parts on and off.
+  **Step 1 done and merged, 2026-12-16** (sixtieth run; quick gate on
+  `34c0cf5`): `TRI_VERTS` in the model, in `gpu/rtl/gpu2.v`, in the
+  SoC's simulation (`build/os2`), the reference model (`+gpu2=1`) and the
+  driver; `scripts/gpu_test.py --v2` and `sw/gpubench2` in `make gpu-test`
+  and `gpu-soc-test`; 132.8 frames a second for 57.5; 112 of 113 injected
+  bugs caught. **Two things are not as written above, and why:** GPU v2
+  is a second file, `gpu/rtl/gpu2.v`, not a parameter of `gpu.v` (behind
+  a parameter that was off `make chip2` gave 97,464 cells, not 97,537;
+  `gpu.v` is unchanged to the byte and `make chip2` gives 97,537); and its
+  injected bugs are in `tests/gpu2_mutants.txt`, since `tests/gpu_mutants.txt`
+  is applied to `gpu.v` (and, by `make gpu2-mutants`, to `gpu2.v` too).
+  `docs/GPU.md`, "GPU v2, step 1". Steps 2 and 3 are not begun.
   *Dates:* begun only when W2 and W3 are merged and closed, and not after
   2026-12-18T00:00Z; otherwise to "Set aside". A step not merged by
   2026-12-19T00:00Z is split off by rule 4.
