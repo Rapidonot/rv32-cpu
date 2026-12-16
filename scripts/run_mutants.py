@@ -263,8 +263,11 @@ def main():
                 # ooo-l2`, ran and found a fault; without it every l2_
                 # mutant that test catches was called BROKEN. "mpsoc (":
                 # `make mp-soc`'s own count of runs and failures; without it
-                # the five mp_soc_ mutants were BROKEN, fifty-sixth run.)
-                if not any(sign in r.stdout for sign in ("passed", "seeds match", "MEMLAT", "SoC program", "Dhrystone", "Board, ", "Video test", "OS ktest", "Lua s", "GPU in the SoC", "Tests of several harts", "L2 FAIL", "pe-soc (", "mpsoc (")):
+                # the five mp_soc_ mutants were BROKEN, fifty-sixth run.
+                # "speed-up with ": scripts/os_par.py's figures, `make
+                # ooo-mp-par`; without it xmp_cache_place_emptied, which
+                # only that target's bounds catch, was BROKEN.)
+                if not any(sign in r.stdout for sign in ("passed", "seeds match", "MEMLAT", "SoC program", "Dhrystone", "Board, ", "Video test", "OS ktest", "Lua s", "GPU in the SoC", "Tests of several harts", "L2 FAIL", "pe-soc (", "mpsoc (", "speed-up with ")):
                     return "BROKEN", f"'{goal}' did not run (see {work}/{label}.log)"
                 caught.append(label)
                 if a.first:
