@@ -756,11 +756,19 @@ threads were slower.
     and the RTL. Eleven injected faults, all caught (one only after the
     session was made to require the button disabled on an empty box).
     `web/README.md`, "The drawing box".
-  - **Part 4 (Linux from the page): begun 2026-12-16, not merged**
-    (`claude/wip-playground`, `189c572`). A link on each page to the
-    other; `make web-linux-test` reaches Linux by clicking it and tries
-    the link back; passed by hand, three injected faults caught; the
-    quick gate has not run on it. PROGRESS.md, fifty-eighth run, item 5.
+  - **Part 4, Linux from the same page: done 2026-12-16** (main builder,
+    fifty-eighth and fifty-ninth runs; merged as `3bf4568`, quick gate
+    passed on its second parent `cdc0c5e`, 10:16:55 to 10:56:14 UTC). A
+    link on the operating system's page to Linux's page (W2's, one core)
+    and one back, each there only when both pages are built. Its test is
+    `make web-linux-test`, in the long gate (`make check-long`), because
+    it needs Linux built: headless Chromium clicks the link, must arrive
+    at `linux.html`, and the Linux session runs there against the model
+    on the command line; then the link back is clicked and the page
+    arrived at must boot the operating system and obey `exit`. Passed by
+    hand in the fifty-eighth run; **the long gate has not run whole with
+    it yet.** Three injected faults, all caught. `web/README.md`, "The
+    link to Linux and back".
 
 ### G2a and G2b, added by the owner (2026-12-16): Fable track, after W3
 
