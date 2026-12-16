@@ -11,6 +11,9 @@
 //                   nonzero stop the GPU is stopped that many cycles after
 //                   the start and only that is reported
 //   +out=<file>     the report
+//   +words=<file>   with SETUP: for every TRI_VERTS of a list that is not
+//                   stopped, the 26 words it was set up as ("T ...") or
+//                   "E" for nothing to draw, as gpu/model/gpu_main.c writes
 //   +stall=<n>      0: the memory answers in the cycle after a request;
 //                   otherwise it waits a pseudo-random 0 to 3 cycles more,
 //                   n being the seed
@@ -21,7 +24,9 @@
 // stop.
 `default_nettype none
 
-module tb_gpu (
+module tb_gpu #(
+    parameter SETUP = 0             // 1: the GPU with TRI_VERTS (GPU v2)
+) (
     input wire clk,
     input wire rst
 );
@@ -45,7 +50,7 @@ module tb_gpu (
     reg  [3:0]  fb_rdata;
     wire        busy;
 
-    gpu dut (
+    gpu #(.SETUP(SETUP)) dut (
         .clk(clk), .rst(rst),
         .reg_sel(reg_sel), .reg_addr(reg_addr), .reg_wstrb(reg_high ? 4'b1110 : {4{reg_we}}),
         .reg_wdata(reg_wdata), .reg_rdata(reg_rdata),
@@ -103,6 +108,30 @@ module tb_gpu (
                      P_COUNT = 3'd5;
     reg [31:0] r_ctrl, r_pc;
 
+    // The set-up's words, the cycle after gpu_setup says it has finished.
+    reg [8191:0] words_file;
+    integer      words_fd, wi;
+    reg          setup_made;
+    initial begin
+        words_fd = 0;
+        setup_made = 1'b0;
+        if ($value$plusargs("words=%s", words_file))
+            words_fd = $fopen(words_file, "w");
+    end
+    always @(posedge clk) begin
+        if (!rst && words_fd != 0) begin
+            setup_made <= dut.v_setup && dut.su_done && !dut.su_empty && stop_at == 0;
+            if (dut.v_setup && dut.su_done && dut.su_empty && stop_at == 0)
+                $fdisplay(words_fd, "E");
+            if (setup_made) begin
+                $fwrite(words_fd, "T");
+                for (wi = 0; wi < 26; wi = wi + 1)
+                    $fwrite(words_fd, " %08x", dut.cw[wi]);
+                $fwrite(words_fd, "\n");
+            end
+        end
+    end
+
     initial begin
         if (!$value$plusargs("mem=%s", mem_file) || !$value$plusargs("steps=%s", steps_file) ||
             !$value$plusargs("out=%s", out_file)) begin
@@ -145,6 +174,8 @@ module tb_gpu (
                     got = $fscanf(steps_fd, "%h %d", list_addr, stop_at);
                     if (got != 2) begin
                         $fclose(out_fd);
+                        if (words_fd != 0)
+                            $fclose(words_fd);
                         $display("RESULT gpu steps=%0d cycles=%0d", step, total);
                         $finish;
                     end else begin

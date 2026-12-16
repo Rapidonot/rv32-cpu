@@ -49,6 +49,9 @@ typedef struct gpu_model {
     int (*read)(void *ctx, uint32_t addr, uint32_t *data);
     void *ctx;
     int v2;                         /* nonzero: the commands of GPU v2 are there (off in G1's machine) */
+    /* For tests, or null: called for every TRI_VERTS with the 26 words of
+     * the TRI it is drawn as, or with null where there is nothing to draw. */
+    void (*on_setup)(void *ctx, const uint32_t *tri);
 } gpu_model;
 
 /* What writing 1 to CTRL does, run to the end: the list at LIST is executed. */

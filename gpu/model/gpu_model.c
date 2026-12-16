@@ -176,7 +176,7 @@ static int64_t floordiv(int64_t a, int64_t b)
  *   3 + 4i  its u; 4 + 4i its v (texel column and row, 16.16)
  *   13, 14  as TRI's words 24 and 25 (the texture's address and size)
  *
- * It draws exactly what TRI draws with the 26 words below, and nothing if
+ * The arithmetic is in 64 bits. It draws exactly what TRI draws with the 26 words below, and nothing if
  * the corners have no area or no pixel's centre can be inside: t is those
  * words, and the result is zero when there is nothing to draw. */
 static int tri_setup(const uint32_t *w, uint32_t *t)
@@ -237,7 +237,11 @@ static int tri_setup(const uint32_t *w, uint32_t *t)
     for (int k = 0; k < 4; k++) {
         int64_t nx = (q[k][b] - q[k][a]) * (y[c] - y[a]) - (q[k][c] - q[k][a]) * (y[b] - y[a]);
         int64_t ny = (q[k][c] - q[k][a]) * (x[b] - x[a]) - (q[k][b] - q[k][a]) * (x[c] - x[a]);
-        int64_t start = q[k][a] + floordiv(nx * (cx - x[a]) + ny * (cy - y[a]), area);
+        /* 64 bits, wrapping: with corners or texels far outside what the
+         * driver allows (gpu_cmd.h) this sum can pass 64 bits, and the RTL
+         * keeps the low 64 as this does. Nothing else here can. */
+        int64_t num = (int64_t)((uint64_t)nx * (uint64_t)(cx - x[a]) + (uint64_t)ny * (uint64_t)(cy - y[a]));
+        int64_t start = q[k][a] + floordiv(num, area);
         if (k < 2)
             start += 0x8000;    /* half a unit: docs/GPU.md */
         t[12 + 3 * k] = (uint32_t)start;
@@ -271,7 +275,13 @@ void gpu_model_run(gpu_model *g)
             case GPU_COPY: copy(g, w); break;
             case GPU_BLIT: err = blit(g, w); break;
             case GPU_TRI:  err = tri(g, w); break;
-            case GPU_TRI_VERTS: err = tri_setup(w, t) ? tri(g, t) : 0; break;
+            case GPU_TRI_VERTS: {
+                int draws = tri_setup(w, t);
+                if (g->on_setup)
+                    g->on_setup(g->ctx, draws ? t : 0);
+                err = draws ? tri(g, t) : 0;
+                break;
+            }
             }
         if (err) {
             g->ctrl = GPU_ERROR;

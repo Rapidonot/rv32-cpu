@@ -1,7 +1,12 @@
 /* gpu_main.c - runs the GPU's reference model as the testbench runs the RTL
  * (tb/tb_gpu.v), and writes the same report.
  *
- *   gpu_model <mem.hex> <steps.txt> <out.txt>
+ *   gpu_model <mem.hex> <steps.txt> <out.txt> [v2 [words.txt]]
+ *
+ * v2: with the commands of GPU v2 (TRI_VERTS), as the RTL built with SETUP = 1.
+ * words.txt: for every TRI_VERTS of a list that is not stopped, a line "T"
+ * and the 26 words of the TRI it is set up as, or "E" where there is
+ * nothing to draw; the testbench writes the same from the RTL's set-up.
  *
  * mem.hex: the memory at MEM_BASE, one hex word a line. steps.txt: one line
  * a list, "<address in hex> <stop>"; a nonzero stop means the testbench
@@ -29,10 +34,24 @@ static int rd(void *ctx, uint32_t addr, uint32_t *data)
     return 0;
 }
 
+static FILE *words;
+static void on_setup(void *ctx, const uint32_t *t)
+{
+    (void)ctx;
+    if (!t) {
+        fprintf(words, "E\n");
+        return;
+    }
+    fprintf(words, "T");
+    for (int i = 0; i < 26; i++)
+        fprintf(words, " %08x", t[i]);
+    fprintf(words, "\n");
+}
+
 int main(int argc, char **argv)
 {
     static gpu_model g;
-    if (argc != 4) {
+    if (argc < 4 || argc > 6) {
         fprintf(stderr, "usage: gpu_model mem.hex steps.txt out.txt\n");
         return 2;
     }
@@ -44,6 +63,12 @@ int main(int argc, char **argv)
     FILE *steps = fopen(argv[2], "r"), *out = fopen(argv[3], "w");
     if (!steps || !out) { perror("steps or out"); return 2; }
     g.read = rd;
+    g.v2 = argc >= 5;
+    if (argc == 6) {
+        words = fopen(argv[5], "w");
+        if (!words) { perror(argv[5]); return 2; }
+        g.on_setup = on_setup;
+    }
     unsigned addr, stop;
     for (int n = 0; fscanf(steps, "%x %u", &addr, &stop) == 2; n++) {
         if (stop) {
@@ -65,5 +90,7 @@ int main(int argc, char **argv)
         }
     }
     fclose(out);
+    if (words)
+        fclose(words);
     return 0;
 }
