@@ -1,4 +1,4 @@
-# The system in a web page (ROADMAP S6)
+# The system in a web page (ROADMAP S6, W2)
 
 `make web` writes `build/web/index.html`: one file, about 480 KiB, that
 boots this project's operating system in a browser, with a terminal on the
@@ -13,6 +13,12 @@ SoC's devices (timer, UART, video device and palette, GPU, disk). The model
 is not copied or changed: `web/ref_web.c` includes it as it is and adds only
 the host's side (bytes out to the page, keys in through the UART's receiver,
 a turn for the browser every 200,000 instructions; the file says how).
+
+`make web` also writes `build/web/linux.html` (ROADMAP W2): the same page
+and model booting Linux (OpenSBI, Linux 6.12, BusyBox; the one-hart image
+of `make linux`, 32 MiB of RAM), 3.6 MiB. That needs Linux built, which
+fetches its sources the first time; `python3 scripts/web_build.py` alone
+writes only the first page. "Linux in the page" below.
 
 ## Files
 
@@ -48,6 +54,18 @@ Deliberate bugs, each tried by hand and each made the test fail (2026-12-09):
 a key lost after every space (`ref_web.c`), red drawn from the blue bits
 (the canvas), a terminal that does not scroll (`term.js`), the statement
 removed from the page, the '/' key ignored (the keyboard handler).
+
+## Linux in the page (`make web-linux-test`, in `make check-long`)
+
+`scripts/web_linux_test.py` loads `build/web/linux.html` in headless
+Chromium and types `linux/tests/web.txt` at BusyBox's shell (four lines,
+the last `poweroff`); the console from "Run /init" on must equal the
+model's on the command line with the same lines typed (the kernel's
+stamps hidden: the page's typing comes at other instruction counts).
+From loading the page to the first prompt: 7.6 and 8.1 s in headless
+Chromium 158 on an idle cloud machine (2026-12-16). Shown to fail on a
+lost key and on a page with the wrong amount of RAM; docs/LINUX.md, "In
+the browser", has both and the figures.
 
 ## What it does not cover
 
