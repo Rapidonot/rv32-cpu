@@ -35,7 +35,8 @@ linux/tests/web4.txt, and is compared with the command line's model with
 must have shown the boot's progress (its bar, from under a tenth to over
 nine tenths, in at least twenty different values); the instructions the
 page counted to the first prompt must be within a tenth of
-web_build.LINUX4_BOOT, the figure its bar and its words use; and the wait
+web_build.LINUX4_BOOT, and that must be the figure inside the page (its
+bar's) and in its words; and the wait
 from arriving to the first prompt must be under three minutes (the
 roadmap's limit for having the page at all; printed, with the count).
 """
@@ -139,6 +140,13 @@ def main():
         elif abs(n - web_build.LINUX4_BOOT) * 10 > web_build.LINUX4_BOOT:
             failed.append(f"the page counted {n:,.0f} instructions to the first prompt: more than a tenth from "
                           f"web_build.LINUX4_BOOT ({web_build.LINUX4_BOOT:,}), which its bar and words use")
+        # The figure inside the page, which its bar divides by, and the
+        # one in its words (a page built with another figure passed the
+        # line above: PROGRESS.md, fifty-ninth run).
+        if bar.get("boot") != web_build.LINUX4_BOOT:
+            failed.append(f"the page's bar counts against {bar.get('boot')}, not web_build.LINUX4_BOOT")
+        if f"{round(web_build.LINUX4_BOOT / 1e6)} million instructions" not in banner:
+            failed.append("the page's words do not give web_build.LINUX4_BOOT in millions")
         if secs > LIMIT_S:
             failed.append(f"the wait to the first prompt was {secs:.1f} s: over {LIMIT_S} s (ROADMAP W3, part 5)")
         if bar.get("first") is None or bar["first"] > 100 or bar["last"] < 900 or bar["changes"] < 20:

@@ -296,7 +296,7 @@ function drawScreen() {
 // boot took when it was measured, until the first process's shell shows its
 // prompt. The time left is this browser's rate so far, not a promise.
 let booted = null;
-const barSeen = { first: null, last: null, changes: 0 };
+const barSeen = { first: null, last: null, changes: 0, boot: BOOT };
 function bootProgress(n, secs) {
   if (booted) return;
   const at = term.text.indexOf("Run /init as init process");
