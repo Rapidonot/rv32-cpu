@@ -3,7 +3,7 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
-## 2026-12-16 - sixty-first scheduled run: **the long gate passed whole, all five pieces, on `51cda4e` (16:16:31 to 19:31:36), the first time since the fifty-seventh run**; **G2a step 2 done, gated and merged: `TRI_PERSP` in `gpu/rtl/gpu2.v` (perspective-correct textures: q's plane in the set-up, two dividers for a textured pixel, 17 cycles), equal to the model in every case on both simulators, 149 of 149 injected bugs caught, the benchmark's floor as 12 such triangles at 94.7 frames a second (132.8 affine)**; **the run ended at 19:38, past 19:14, on purpose: the long gate does not fit in three hours**; gate on arrival taken from `34c0cf5`
+## 2026-12-16 - sixty-first scheduled run: **the long gate passed whole, all five pieces, on `51cda4e` (16:16:31 to 19:31:36), the first time since the fifty-seventh run**; **G2a step 2 done, gated and merged: `TRI_PERSP` in `gpu/rtl/gpu2.v` (perspective-correct textures: q's plane in the set-up, two dividers for a textured pixel, 17 cycles), equal to the model in every case on both simulators, 149 of 149 injected bugs caught, the benchmark's floor as 12 such triangles at 94.7 frames a second (132.8 affine)**; **the run ended at 19:33, past 19:14, on purpose: the long gate does not fit in three hours**; gate on arrival taken from `34c0cf5`
 
 **State:** **The long gate passed on `51cda4e`**, which is `claude/dev` before step 2's merge; with step 2 in it the tree has passed the quick gate only. G2a steps 1 and 2 merged (step 2 as `110b16e`, quick gate on `d4562d2`); step 3 (the texture cache) not begun; G2a not ticked. `REQUESTS.md` empty. Nothing has been on a board.
 
@@ -122,7 +122,7 @@ next. Blockers go under **Blocked** at the bottom.
    long gate's piece 5**, the only piece still running then (three
    processors were free); `scripts/gate.sh`'s own words allow the lowest
    priority beside a gate.
-5. **The run's length, on purpose.** Lock taken 16:15; ended 19:38, inside
+5. **The run's length, on purpose.** Lock taken 16:15; ended 19:33, inside
    CLAUDE.md's 3h30m and past the prompt's 19:14, so the 19:14 run found
    the lock and stopped: one slot lost. Reason: the long gate was owed
    since the fifty-seventh run, takes about three hours on this machine
