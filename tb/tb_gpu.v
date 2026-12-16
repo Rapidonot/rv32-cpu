@@ -147,7 +147,11 @@ module tb_gpu (
     end
 
     // S_TRI_TEX is state 9 in gpu.v and in gpu2.v.
+`ifdef GPU_MC
+    wire in_tex = 1'b0;
+`else
     wire in_tex = dut.state == 4'd9;
+`endif
     reg [31:0] texels, texreq, texwait, all_texels, all_texreq, all_texwait;
     initial begin
         all_texels = 32'd0; all_texreq = 32'd0; all_texwait = 32'd0;
@@ -156,9 +160,11 @@ module tb_gpu (
         if (phase == P_START) begin
             texels <= 32'd0; texreq <= 32'd0; texwait <= 32'd0;
         end else if (!rst && in_tex) begin
+`ifndef GPU_MC
             if (dut.m_ok) begin
                 texels <= texels + 32'd1;  all_texels <= all_texels + 32'd1;
             end
+`endif
             if (m_valid && m_ready) begin
                 texreq <= texreq + 32'd1;  all_texreq <= all_texreq + 32'd1;
             end
@@ -168,7 +174,47 @@ module tb_gpu (
         end
     end
 
-`ifdef GPU_V2
+`ifdef GPU_MC
+    // Several cores (gpu/rtl/gpu_mc.v, compiled with GPU_MC and GPU_CORES;
+    // GPU_C2 with two cores or four, GPU_C4 with four): the depth buffer is
+    // in the cores' banks, and the pixel's depth is asked of the bank that
+    // has it. The set-up's words and the counts of texels are not looked
+    // at here: they are the one core's business (the same file).
+    function [15:0] zword;
+        input integer zx, zy;
+        reg [1:0]  o;
+        reg [15:0] a;
+        begin
+            o = dut.owner(zx[15:0], zy[15:0]);
+            a = dut.bank_addr(zx[15:0], zy[15:0]);
+            case (o)
+                2'd0:    zword = dut.core[0].zmem[a];
+`ifdef GPU_C2
+                2'd1:    zword = dut.core[1].zmem[a];
+`endif
+`ifdef GPU_C4
+                2'd2:    zword = dut.core[2].zmem[a];
+                2'd3:    zword = dut.core[3].zmem[a];
+`endif
+                default: zword = 16'hxxxx;
+            endcase
+        end
+    endfunction
+    integer words_fd, zc;
+    initial begin
+        words_fd = 0;
+        for (zc = 0; zc < dut.BANK_N; zc = zc + 1) begin
+            dut.core[0].zmem[zc] = 16'd0;
+`ifdef GPU_C2
+            dut.core[1].zmem[zc] = 16'd0;
+`endif
+`ifdef GPU_C4
+            dut.core[2].zmem[zc] = 16'd0;
+            dut.core[3].zmem[zc] = 16'd0;
+`endif
+        end
+    end
+`elsif GPU_V2
     // The set-up's words, the cycle after gpu_setup says it has finished.
     reg [8191:0] words_file;
     integer      words_fd, wi;
@@ -216,7 +262,9 @@ module tb_gpu (
         // here both start as the model's do.
         for (i = 0; i < FB_W * FB_H; i = i + 1) begin
             fbm[i] = 4'd0;
+`ifndef GPU_MC
             dut.zmem[i] = 16'd0;
+`endif
         end
         steps_fd = $fopen(steps_file, "r");
         out_fd   = $fopen(out_file, "w");
@@ -315,7 +363,11 @@ module tb_gpu (
                         end
                         for (y = 0; y < FB_H; y = y + 1) begin
                             for (x = 0; x < FB_W; x = x + 1)
+`ifdef GPU_MC
+                                $fwrite(out_fd, "%04x", zword(x, y));
+`else
                                 $fwrite(out_fd, "%04x", dut.zmem[y * FB_W + x]);
+`endif
                             $fwrite(out_fd, "\n");
                         end
                     end

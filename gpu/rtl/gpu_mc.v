@@ -1,0 +1,467 @@
+// gpu_mc.v - GPU v2 with several rasterisers (ROADMAP G2b).
+//
+// The module gpu of this file has gpu.v's ports and stands where it
+// stands; inside are GPU_CORES rasterisers (gpu_core: gpu2.v compiled with
+// GPU_MC defined), a dispatcher that reads the command list and hands the
+// commands out, the depth buffer in one bank for each core, and the turns
+// on the two things there are only one of: the memory bus and the
+// framebuffer's port. Build: -DGPU_MC, gpu2.v and this file.
+//
+// The rule is gpu/model/gpu_model.c's picture, pixel for pixel, with any
+// number of cores. How that is kept:
+//
+//   Tiles. The screen is tiles of 2**TILE_LOG pixels square, in a
+//   chequerboard: a tile's core is (its column + its row) mod GPU_CORES. A
+//   core draws a triangle's pixels in its own tiles only, and each core
+//   gets the commands in the list's order, so at every pixel the commands
+//   arrive in the list's order whatever the cores' speeds.
+//
+//   One at a time where order is not a pixel's own. FILL, COPY and BLIT
+//   are drawn by core 0 alone, on every tile, with the others idle before
+//   it begins and until it ends: a COPY reads pixels that other cores'
+//   commands write, and a BLIT can end in an error half way.
+//
+//   Errors. A list that ends in an error must leave the picture the model
+//   leaves: everything before the error drawn and nothing after it. A
+//   triangle with a texture can end so (a texel that is not in memory),
+//   and with cores side by side pixels after it would be there already. So
+//   a textured triangle goes to the cores side by side only if its texture
+//   has been found readable: the dispatcher reads the texture's first and
+//   last word, and takes it from the two that every word between can be
+//   read too. THAT IS AN ASSUMPTION ABOUT THE MEMORY (true of the SoC's
+//   RAM and of the testbench's): what can be read between two addresses
+//   that can be read has no hole. A textured triangle whose texture is
+//   not found readable is drawn as a BLIT is, by core 0 alone, and its
+//   error is then the model's. The last texture found readable is
+//   remembered, so a run of triangles with one texture is probed once.
+//
+// The depth buffer: bank k holds the depths of core k's tiles and nothing
+// else (a row of a bank is the core's tiles of that row, side by side),
+// so the cores never want the same word. When core 0 draws alone it is
+// given every bank, the pixel's own.
+//
+// The framebuffer has one port, as in G1 (soc/soc_video.v is not
+// changed): one pixel is written in a cycle, the cores take turns, and a
+// core whose turn it is not waits in its write state. A FILL writes a
+// pixel every cycle, which is why it gains nothing from more cores.
+`default_nettype none
+
+module gpu #(
+`ifdef GPU_CORES
+    parameter GPU_CORES = `GPU_CORES,   // 1, 2 or 4
+`else
+    parameter GPU_CORES = 2,
+`endif
+    parameter TILE_LOG  = 4,
+    parameter FB_W  = 160,
+    parameter FB_H  = 120,
+    parameter FB_AW = 15            // FB_W * FB_H <= 2**FB_AW
+) (
+    input  wire             clk,
+    input  wire             rst,
+    input  wire             reg_sel,
+    input  wire [1:0]       reg_addr,
+    input  wire [3:0]       reg_wstrb,
+    input  wire [31:0]      reg_wdata,
+    output reg  [31:0]      reg_rdata,
+    output wire             m_valid,
+    output wire [31:0]      m_addr,
+    input  wire             m_ready,
+    input  wire             m_err,
+    input  wire [31:0]      m_rdata,
+    output wire [FB_AW-1:0] fb_addr,
+    output wire             fb_we,
+    output wire [3:0]       fb_wdata,
+    input  wire [3:0]       fb_rdata,
+    output wire             busy
+);
+    localparam N = GPU_CORES;
+    localparam [7:0] OP_END = 8'd0, OP_TRI = 8'd4, OP_VERTS = 8'd5, OP_PERSP = 8'd6;
+
+    // ---------------------------------------------------------- dispatcher
+    localparam [3:0] W_IDLE   = 4'd0,
+                     W_FETCH  = 4'd1,   // reading a command's words into cmd
+                     W_CLASS  = 4'd2,   // the command is here: who draws it
+                     W_PROBE0 = 4'd3,   // reading the texture's first word
+                     W_PROBE1 = 4'd4,   // and its last
+                     W_OFFER  = 4'd5,   // the cores named in pend are taking it
+                     W_SWAIT  = 4'd6,   // one at a time: waiting for every core to be idle
+                     W_SRUN   = 4'd7,   // core 0 is taking it, then drawing it
+                     W_DRAIN  = 4'd8,   // the list has ended (or cannot go on): waiting for the cores
+                     W_STOP   = 4'd9;   // the cores are told to stop
+    reg  [3:0]  wstate;
+    reg         error, stopped;
+    reg         end_err;                // W_DRAIN ends in an error
+    reg  [31:0] list, pc, count;
+    reg  [31:0] cmd [0:25];
+    reg  [4:0]  widx;
+    reg  [N-1:0] pend;                  // cores that have not taken the command in cmd
+    reg         serial;                 // core 0 draws alone, on every tile
+    reg         s_took;                 // W_SRUN: core 0 has taken the command
+
+    wire [7:0]  new_op = m_rdata[7:0];
+    wire [7:0]  op     = cmd[0][7:0];
+    function [4:0] last_of;
+        input [7:0] o;
+        begin
+            case (o)
+                OP_END:   last_of = 5'd0;
+                OP_TRI:   last_of = 5'd25;
+                OP_VERTS: last_of = 5'd14;
+                OP_PERSP: last_of = 5'd17;
+                default:  last_of = 5'd3;
+            endcase
+        end
+    endfunction
+    wire [4:0]  last_word = last_of(widx == 5'd0 ? new_op : op);
+    wire        is_tri    = op == OP_TRI || op == OP_VERTS || op == OP_PERSP;
+    wire        textured  = cmd[0][9];
+    // The texture's two words, wherever the command has them.
+    wire [31:0] tex_at   = op == OP_TRI ? cmd[24] : op == OP_VERTS ? cmd[13] : cmd[16];
+    wire [31:0] tex_size = op == OP_TRI ? cmd[25] : op == OP_VERTS ? cmd[14] : cmd[17];
+    wire [4:0]  tex_log  = {1'b0, tex_size[3:0]} + {1'b0, tex_size[7:4]};      // its bytes are 2**tex_log
+    wire [32:0] tex_end  = {1'b0, tex_at} + ((33'd1 << tex_log) - 33'd1);       // the last byte's address
+    // The last texture found readable.
+    reg         good_v;
+    reg  [31:0] good_at;
+    reg  [7:0]  good_size;
+    wire        tex_good = good_v && good_at == tex_at && good_size == tex_size[7:0];
+
+    wire reg_wr   = reg_sel && reg_wstrb[0];
+    assign busy   = wstate != W_IDLE;
+    wire do_start = reg_wr && reg_addr == 2'd0 && reg_wdata[0] && !busy && !reg_wdata[1];
+    wire do_stop  = reg_wr && reg_addr == 2'd0 && reg_wdata[1] && busy;
+
+    always @(*) begin
+        case (reg_addr)
+            2'd0:    reg_rdata = {29'd0, stopped, error, busy};
+            2'd1:    reg_rdata = list;
+            2'd2:    reg_rdata = pc;
+            default: reg_rdata = count;
+        endcase
+    end
+
+    // ------------------------------------------------------------ the cores
+    wire [N-1:0]    c_valid, c_fetching, c_fb_we, c_z_we, c_error, c_busy;
+    wire [32*N-1:0] c_addr, c_status;
+    wire [FB_AW*N-1:0] c_fb_addr;
+    wire [4*N-1:0]  c_fb_wdata;
+    wire [16*N-1:0] c_px, c_py, c_z_wdata;
+    reg  [16*N-1:0] c_zq;
+    wire [N-1:0]    c_ready;            // the answer to each core's request
+    wire [N-1:0]    fb_gnt;
+    reg  [4:0]      c_cnt [0:N-1];      // words of the command each core has taken
+
+    // A core with nothing to do asks for the first word of a command.
+    wire [N-1:0] c_idle;
+    wire         all_idle = &c_idle;
+
+    // The memory bus: the dispatcher's own reads first, then the cores'
+    // requests for texels (and core 0's for a BLIT's bytes), the lowest
+    // number first. A request that has been put on the bus stays until it
+    // is answered.
+    wire         w_req  = wstate == W_FETCH || wstate == W_PROBE0 || wstate == W_PROBE1;
+    wire [31:0]  w_addr = wstate == W_FETCH ? pc :
+                          wstate == W_PROBE0 ? {tex_at[31:2], 2'b00} : {tex_end[31:2], 2'b00};
+    wire [N-1:0] t_req  = c_valid & ~c_fetching;
+    reg          lock;                  // a request is on the bus, unanswered
+    reg          lock_w;                // it is the dispatcher's
+    reg  [1:0]   lock_c;                // or this core's
+    reg          pick_any;
+    reg  [1:0]   pick_c;
+    integer      pi;
+    always @(*) begin
+        pick_any = 1'b0;
+        pick_c   = 2'd0;
+        for (pi = N - 1; pi >= 0; pi = pi - 1)
+            if (t_req[pi]) begin
+                pick_any = 1'b1;
+                pick_c   = pi[1:0];
+            end
+    end
+    wire         sel_w = lock ? lock_w : w_req;
+    wire [1:0]   sel_c = lock ? lock_c : pick_c;
+    wire         sel_t = lock ? !lock_w : (!w_req && pick_any);     // a core's request is on the bus
+    assign m_valid = sel_w ? w_req : (sel_t && t_req[sel_c]);
+    assign m_addr  = sel_w ? w_addr : c_addr[32 * sel_c +: 32];
+    wire         w_ready = sel_w && m_ready;
+    always @(posedge clk) begin
+        if (rst) begin
+            lock <= 1'b0;
+        end else begin
+            lock   <= m_valid && !m_ready;
+            lock_w <= sel_w;
+            lock_c <= sel_c;
+        end
+    end
+
+    // The framebuffer: one write a cycle, the cores in turn (the one after
+    // the last that wrote goes first). When core 0 draws alone it is the
+    // only one that asks, and its address is the port's also when it reads
+    // (COPY).
+    reg  [1:0]   fb_last;
+    reg          fb_any;
+    reg  [1:0]   fb_c;
+    integer      fi;
+    reg  [2:0]   fb_try;
+    always @(*) begin
+        fb_any = 1'b0;
+        fb_c   = 2'd0;
+        for (fi = N; fi >= 1; fi = fi - 1) begin
+            fb_try = ({1'b0, fb_last} + fi[2:0]) & (N - 1);
+            if (c_fb_we[fb_try[1:0]]) begin
+                fb_any = 1'b1;
+                fb_c   = fb_try[1:0];
+            end
+        end
+    end
+    assign fb_we    = fb_any;
+    assign fb_addr  = c_fb_addr[FB_AW * fb_c +: FB_AW];
+    assign fb_wdata = c_fb_wdata[4 * fb_c +: 4];
+
+    // ------------------------------------------------------- depth buffer
+    // Bank k: the depths of core k's tiles. In a row of tiles a core has
+    // every N-th tile; they lie side by side in its bank's row.
+    localparam TILES_X = (FB_W + (1 << TILE_LOG) - 1) >> TILE_LOG;
+    localparam BANK_W  = ((TILES_X + N - 1) / N) << TILE_LOG;       // pixels in a bank's row
+    localparam BANK_N  = BANK_W * FB_H;
+    function [15:0] bank_addr;          // where in its bank the pixel's depth is
+        input [15:0] x;
+        input [15:0] y;
+        reg   [15:0] tile, in_row;
+        begin
+            tile      = (x >> TILE_LOG) / N;
+            in_row    = (tile << TILE_LOG) | (x & ((16'd1 << TILE_LOG) - 16'd1));
+            bank_addr = y * BANK_W[15:0] + in_row;
+        end
+    endfunction
+    function [1:0] owner;               // the core whose tile the pixel is in
+        input [15:0] x;
+        input [15:0] y;
+        reg   [15:0] sum;
+        begin
+            sum   = ((x >> TILE_LOG) + (y >> TILE_LOG)) & (N - 1);
+            owner = sum[1:0];
+        end
+    endfunction
+    wire [1:0]  own0 = owner(c_px[15:0], c_py[15:0]);       // core 0's pixel is this core's
+    reg  [1:0]  own0_q;
+    wire [16*N-1:0] bank_q;
+    always @(posedge clk)
+        own0_q <= own0;
+    integer zi;
+    always @(*) begin
+        for (zi = 0; zi < N; zi = zi + 1)
+            c_zq[16 * zi +: 16] = bank_q[16 * zi +: 16];
+        if (serial)
+            c_zq[15:0] = bank_q[16 * own0_q +: 16];
+    end
+
+    genvar g;
+    generate
+        for (g = 0; g < N; g = g + 1) begin : core
+            wire [31:0] status;
+            wire        fetching;
+            // A word of the command for a core that is to take it; else
+            // the bus' answer, if the request on the bus is this core's.
+            wire        give = c_fetching[g] && pend[g];
+            assign c_ready[g] = c_fetching[g] ? give : (sel_t && sel_c == g && m_ready);
+            assign c_idle[g]  = c_fetching[g] && c_valid[g] && c_cnt[g] == 5'd0 && !pend[g];
+            assign fb_gnt[g]  = fb_any && fb_c == g;
+            assign c_error[g] = status[1];
+            assign c_busy[g]  = status[0];
+            assign c_status[32 * g +: 32] = status;
+            assign c_fetching[g] = fetching;
+            gpu_core #(.CORES(N), .CORE_ID(g), .TILE_LOG(TILE_LOG),
+                       .FB_W(FB_W), .FB_H(FB_H), .FB_AW(FB_AW)) u (
+                .clk(clk), .rst(rst),
+                .all_tiles(serial && g == 0),
+                .fb_gnt(fb_gnt[g]),
+                .fetching_o(fetching),
+                .px_o(c_px[16 * g +: 16]), .py_o(c_py[16 * g +: 16]),
+                .z_we_o(c_z_we[g]), .z_wdata_o(c_z_wdata[16 * g +: 16]),
+                .zq_i(c_zq[16 * g +: 16]),
+                // Started with the list and stopped at its end, by CTRL.
+                .reg_sel(do_start || do_stop || wstate == W_STOP), .reg_addr(2'd0), .reg_wstrb(4'b0001),
+                .reg_wdata(do_start ? 32'd1 : 32'd2), .reg_rdata(status),
+                .m_valid(c_valid[g]), .m_addr(c_addr[32 * g +: 32]),
+                .m_ready(c_ready[g]), .m_err(fetching ? 1'b0 : m_err),
+                .m_rdata(fetching ? cmd[c_cnt[g]] : m_rdata),
+                .fb_addr(c_fb_addr[FB_AW * g +: FB_AW]), .fb_we(c_fb_we[g]),
+                .fb_wdata(c_fb_wdata[4 * g +: 4]), .fb_rdata(fb_rdata),
+                /* verilator lint_off PINCONNECTEMPTY */
+                .busy()
+                /* verilator lint_on PINCONNECTEMPTY */
+            );
+
+            // Its bank. Core 0 alone has every bank, the pixel's own.
+            reg  [15:0] zmem [0:BANK_N-1];
+            reg  [15:0] zq;
+            wire [15:0] at  = serial ? bank_addr(c_px[15:0], c_py[15:0])
+                                     : bank_addr(c_px[16 * g +: 16], c_py[16 * g +: 16]);
+            wire        we  = serial ? (c_z_we[0] && own0 == g) : c_z_we[g];
+            wire [15:0] wd  = serial ? c_z_wdata[15:0] : c_z_wdata[16 * g +: 16];
+            always @(posedge clk) begin
+                if (we)
+                    zmem[at] <= wd;
+                zq <= zmem[at];
+            end
+            assign bank_q[16 * g +: 16] = zq;
+        end
+    endgenerate
+
+    // ------------------------------------------------------ state machine
+    integer k;
+    always @(posedge clk) begin
+        if (rst) begin
+            wstate  <= W_IDLE;
+            error   <= 1'b0;
+            stopped <= 1'b0;
+            list    <= 32'd0;
+            pc      <= 32'd0;
+            count   <= 32'd0;
+            widx    <= 5'd0;
+            pend    <= {N{1'b0}};
+            serial  <= 1'b0;
+            good_v  <= 1'b0;
+            fb_last <= 2'd0;
+            for (k = 0; k < N; k = k + 1)
+                c_cnt[k] <= 5'd0;
+        end else begin
+            if (reg_sel && reg_addr == 2'd1) begin
+                if (reg_wstrb[0]) list[7:0]   <= {reg_wdata[7:2], 2'b00};
+                if (reg_wstrb[1]) list[15:8]  <= reg_wdata[15:8];
+                if (reg_wstrb[2]) list[23:16] <= reg_wdata[23:16];
+                if (reg_wstrb[3]) list[31:24] <= reg_wdata[31:24];
+            end
+            if (fb_we) begin
+                count   <= count + 32'd1;
+                fb_last <= fb_c;
+            end
+
+            // The cores take the command's words, one a cycle each.
+            for (k = 0; k < N; k = k + 1)
+                if (c_fetching[k] && pend[k]) begin
+                    if (c_cnt[k] == last_of(op)) begin
+                        c_cnt[k] <= 5'd0;
+                        pend[k]  <= 1'b0;
+                    end else begin
+                        c_cnt[k] <= c_cnt[k] + 5'd1;
+                    end
+                end
+
+            case (wstate)
+                W_FETCH: if (w_ready) begin
+                    if (m_err || (widx == 5'd0 && new_op > OP_PERSP)) begin
+                        // Nothing there, or not a command: an error, once
+                        // what came before is drawn. pc stays at a word
+                        // that could not be read and is past one that was
+                        // not a command, as in G1.
+                        end_err <= 1'b1;
+                        wstate  <= W_DRAIN;
+                        if (!m_err)
+                            pc <= pc + 32'd4;
+                    end else begin
+                        cmd[widx] <= m_rdata;
+                        pc        <= pc + 32'd4;
+                        if (widx != last_word) begin
+                            widx <= widx + 5'd1;
+                        end else begin
+                            widx <= 5'd0;
+                            if (widx == 5'd0) begin         // END
+                                end_err <= 1'b0;
+                                wstate  <= W_DRAIN;
+                            end else begin
+                                wstate <= W_CLASS;
+                            end
+                        end
+                    end
+                end
+
+                W_CLASS: begin
+                    if (!is_tri)
+                        wstate <= W_SWAIT;
+                    else if (!textured || tex_good) begin
+                        pend   <= {N{1'b1}};
+                        wstate <= W_OFFER;
+                    end else if (tex_end[32])
+                        wstate <= W_SWAIT;      // it runs past the last address there is
+                    else
+                        wstate <= W_PROBE0;
+                end
+
+                W_PROBE0: if (w_ready)
+                    wstate <= m_err ? W_SWAIT : W_PROBE1;
+                W_PROBE1: if (w_ready) begin
+                    if (m_err) begin
+                        wstate <= W_SWAIT;
+                    end else begin
+                        good_v    <= 1'b1;
+                        good_at   <= tex_at;
+                        good_size <= tex_size[7:0];
+                        pend      <= {N{1'b1}};
+                        wstate    <= W_OFFER;
+                    end
+                end
+
+                W_OFFER: if (pend == {N{1'b0}})
+                    wstate <= W_FETCH;
+
+                W_SWAIT: if (all_idle) begin
+                    serial  <= 1'b1;
+                    pend[0] <= 1'b1;
+                    s_took  <= 1'b0;
+                    wstate  <= W_SRUN;
+                end
+                W_SRUN: begin
+                    if (!pend[0])
+                        s_took <= 1'b1;
+                    if (s_took && c_idle[0]) begin
+                        serial <= 1'b0;
+                        wstate <= W_FETCH;
+                    end
+                end
+
+                W_DRAIN: if (all_idle) begin
+                    error  <= end_err;
+                    wstate <= W_STOP;
+                end
+
+                W_STOP: wstate <= W_IDLE;
+                default: ;
+            endcase
+
+            // A core that has stopped with an error: a texel or a BLIT's
+            // byte that is not in memory. The list ends there.
+            if (busy && wstate != W_STOP && (|(c_error & ~c_busy))) begin
+                error  <= 1'b1;
+                serial <= 1'b0;
+                wstate <= W_STOP;
+            end
+
+            if (do_start) begin
+                wstate  <= W_FETCH;
+                pc      <= list;
+                widx    <= 5'd0;
+                count   <= 32'd0;
+                error   <= 1'b0;
+                stopped <= 1'b0;
+                pend    <= {N{1'b0}};
+                serial  <= 1'b0;
+                good_v  <= 1'b0;        // a texture's place may hold another by now, or nothing
+                for (k = 0; k < N; k = k + 1)
+                    c_cnt[k] <= 5'd0;
+            end
+            if (do_stop) begin
+                wstate  <= W_IDLE;
+                stopped <= 1'b1;
+                serial  <= 1'b0;
+                pend    <= {N{1'b0}};
+            end
+        end
+    end
+
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire _unused = &{1'b0, c_status, tex_end[1:0], tex_size[31:8], 1'b0};
+    /* verilator lint_on UNUSEDSIGNAL */
+endmodule

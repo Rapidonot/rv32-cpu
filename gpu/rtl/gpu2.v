@@ -60,7 +60,19 @@
 
 // The module keeps G1's name in a file of another: see above.
 /* verilator lint_off DECLFILENAME */
+// GPU v2, several cores (ROADMAP G2b): with GPU_MC defined this machine is
+// one rasteriser of several, gpu_core, under gpu/rtl/gpu_mc.v, which has
+// the module gpu. What changes for it is marked "GPU_MC": it draws only
+// the pixels of its own tiles, waits for its turn to write a pixel, and
+// its depth buffer is a bank outside.
+`ifdef GPU_MC
+module gpu_core #(
+    parameter CORES    = 1,         // 1, 2 or 4
+    parameter CORE_ID  = 0,
+    parameter TILE_LOG = 4,         // a tile is 2**TILE_LOG pixels square
+`else
 module gpu #(
+`endif
     // GPU v2, step 3: the texture cache. TEX_CACHE = 0 leaves it out;
     // 2**TC_LOG words, TC_LOG at least 1. The two macros are for builds
     // that measure the GPU without it or with another size
@@ -81,6 +93,16 @@ module gpu #(
 ) (
     input  wire             clk,
     input  wire             rst,
+`ifdef GPU_MC
+    input  wire             all_tiles,  // this core draws every pixel (the others are idle)
+    input  wire             fb_gnt,     // a triangle's pixel is written in this cycle
+    output wire             fetching_o, // the request on m_* is for a word of a command
+    output wire [15:0]      px_o,       // the pixel the depth buffer is asked for
+    output wire [15:0]      py_o,
+    output wire             z_we_o,
+    output wire [15:0]      z_wdata_o,
+    input  wire [15:0]      zq_i,       // its depth, a cycle later
+`endif
     // Registers (word index): 0 CTRL, 1 LIST, 2 PC, 3 COUNT. A write takes
     // effect at the clock edge; reads are combinational. CTRL is written by
     // its low byte; LIST byte by byte.
@@ -238,7 +260,26 @@ module gpu #(
     // value at the start of the row and at the pixel.
     reg [31:0] acc_row [0:6];
     reg [31:0] acc     [0:6];
+    // GPU_MC: tiles in a chequerboard, a tile's core the sum of its column
+    // and row modulo the number of cores. A pixel of another core's tile is
+    // not covered, whatever the edges say.
+`ifdef GPU_MC
+    wire [15:0] tile_sum = (px >> TILE_LOG) + (py >> TILE_LOG);
+    wire [15:0] tile_own = tile_sum & (CORES - 1);
+    wire        in_tile  = all_tiles || tile_own == CORE_ID;
+    wire        wr_ok    = fb_gnt;
+    assign px_o = px;
+    assign py_o = py;
+`else
+    wire        in_tile  = 1'b1;
+    wire        wr_ok    = 1'b1;
+`endif
+    // (G1's line stays as it is, in a scope of its own: scripts/gpu2_same.py
+    // and G1's injected bugs name it. The same is done twice below.)
+    generate if (1) begin : g1c
     wire covered = !(acc[0][31] || acc[1][31] || acc[2][31]);
+    end endgenerate
+    wire covered = g1c.covered && in_tile;
     wire [15:0] z = acc[3][31:16];
 
     // Shade: a colour number with four bits of fraction, which the dither
@@ -313,21 +354,36 @@ module gpu #(
                          (state == S_TRI_Z && f9 && !(t_ztest && !(z < zq)));
 
     // ------------------------------------------------------- depth buffer
+`ifdef GPU_MC
+    wire [15:0] zq = zq_i;              // GPU_MC: the depth buffer is outside, in banks
+`else
     reg  [15:0] zmem [0:FB_W*FB_H-1];
     reg  [15:0] zq;
+`endif
+    generate if (1) begin : g1z
     wire        z_we    = (state == S_FILL && f9) || (state == S_TRI_WR && t_zwrite);
+    end endgenerate
+    wire        z_we    = g1z.z_we && !(state == S_TRI_WR && !wr_ok);    // GPU_MC: when the pixel is written
     wire [15:0] z_wdata = state == S_FILL ? cw[3][31:16] : z;
+`ifdef GPU_MC
+    assign z_we_o    = z_we;
+    assign z_wdata_o = z_wdata;
+`else
     always @(posedge clk) begin
         if (z_we)
             zmem[box_pix] <= z_wdata;
         zq <= zmem[box_pix];
     end
+`endif
 
     // ---------------------------------------------------------------- bus
     wire [31:0] blit_addr = cw[1] + {12'd0, bidx};
     wire [31:0] byte_addr = state == S_BLIT ? blit_addr : persp ? p_tex_addr : tex_addr;    // GPU v2: TRI_PERSP's texel
     wire        blit_go   = state == S_BLIT && dst_on;
     wire        fetching = state == S_FETCH || v_fetch;     // GPU v2: TRI_VERTS' words too
+`ifdef GPU_MC
+    assign fetching_o = fetching;
+`endif
     assign m_valid = fetching || blit_go || (state == S_TRI_TEX && !tc_hit);     // texture cache: no request on a hit
     assign m_addr  = fetching ? pc : {byte_addr[31:2], 2'b00};
     wire [31:0] m_word = tc_hit ? tc_word : m_rdata;                // texture cache: the word kept
@@ -390,11 +446,14 @@ module gpu #(
     // ------------------------------------------------------ state machine
     // "Next pixel" for each kind of walk; the walk's last pixel goes back
     // to fetching.
+    generate if (1) begin : g1b
     wire box_step  = state == S_FILL ||
                      (state == S_TRI_PIX && !covered) ||
                      (state == S_TRI_Z && t_ztest && !(z < zq)) ||
                      (state == S_TRI_TEX && m_ok && t_key && m_nib == tex_key) ||
                      state == S_TRI_WR;
+    end endgenerate
+    wire box_step  = g1b.box_step && !(state == S_TRI_WR && !wr_ok);     // GPU_MC: the pixel's turn to be written
     wire rect_step = (state == S_COPY_RD && !(src_on && dst_on)) ||
                      state == S_COPY_WR ||
                      (state == S_BLIT && (!dst_on || m_ok));

@@ -543,7 +543,9 @@ def scene_errors(checks, none=TRI + 1):
 def scene_stop(checks):
     c = Case("stop")
     q = [(0, 0, 0, 7, 0, 0), (159, 0, 0, 15, 0, 0), (0, 119, 0, 11, 0, 0)]
-    slow = clear(4) + tri(q, T_GOURAUD | T_ZTEST | T_ZWRITE) * 3 + copy(0, 0, 1, 1, 159, 119)
+    # Two copies: with several rasterisers (gpu/rtl/gpu_mc.v) the triangles
+    # are done sooner, and one copy had ended before the last stop.
+    slow = clear(4) + tri(q, T_GOURAUD | T_ZTEST | T_ZWRITE) * 3 + copy(0, 0, 1, 1, 159, 119) * 2
     c.step(slow, stop=7)                # during the first command's fetch
     c.step(clear(1) + fill(3, 3, 9, 9, 2))
     c.step(slow, stop=3000)             # during the fill
@@ -1060,6 +1062,11 @@ def build_sim(sim, rtl, build, v2=False, defines=()):
     """The command that runs the testbench. None, with the reason, if the RTL does not build."""
     build.mkdir(parents=True, exist_ok=True)
     srcs = [str(Path(rtl) / ("gpu2.v" if v2 else "gpu.v"))]
+    cores = next((int(x.split("=")[1]) for x in defines if x.startswith("GPU_CORES=")), 0)
+    if cores:
+        # Several rasterisers: gpu_mc.v has the module gpu, gpu2.v the core.
+        srcs.append(str(ROOT / "gpu/rtl/gpu_mc.v"))
+        defines = list(defines) + ["GPU_MC"] + (["GPU_C2"] if cores >= 2 else []) + (["GPU_C4"] if cores >= 4 else [])
     if sim == "iverilog":
         r = sh(["iverilog", "-g2005", "-s", "tb_gpu_iverilog"] + (["-DGPU_V2"] if v2 else []) + [f"-D{x}" for x in defines] +
                ["-o", str(build / "tb.vvp"), "tb/tb_gpu_iverilog.v", "tb/tb_gpu.v"] + srcs)
@@ -1112,7 +1119,8 @@ def run_cases(cases, sim_cmd, model, build, stalls, label, quiet=False, v2=False
             out.unlink(missing_ok=True)
             try:
                 r = sh(sim_cmd + [f"+mem={d / 'mem.hex'}", f"+steps={d / 'steps.txt'}", f"+out={out}", f"+stall={stall}"] +
-                       ([f"+words={out}.words", f"+pokes={d / 'pokes.txt'}"] if v2 else []), timeout=1800)
+                       ([f"+pokes={d / 'pokes.txt'}"] + ([f"+words={out}.words"] if run_cases.words else []) if v2 else []),
+                       timeout=1800)
             except subprocess.TimeoutExpired:
                 print(f"GPU {c.name} ({label}, stall {stall}): the simulation did not end")
                 bad += 1
@@ -1129,7 +1137,7 @@ def run_cases(cases, sim_cmd, model, build, stalls, label, quiet=False, v2=False
                 if not quiet:
                     print(f"GPU {c.name} ({label}, stall {stall}): {first_difference(d / 'model.txt', out)}")
                 bad += 1
-            elif v2 and Path(f"{out}.words").read_bytes() != (d / "model.words").read_bytes():
+            elif v2 and run_cases.words and Path(f"{out}.words").read_bytes() != (d / "model.words").read_bytes():
                 # The pictures are equal and the set-up's words are not.
                 if not quiet:
                     a, b = (d / "model.words").read_text().splitlines(), Path(f"{out}.words").read_text().splitlines()
@@ -1151,12 +1159,13 @@ def run_cases(cases, sim_cmd, model, build, stalls, label, quiet=False, v2=False
                 for i, k in enumerate(("texels", "texreq", "texwait")):
                     run_cases.tex[k] += int(m[3 + i])
                 run_cases.setups = getattr(run_cases, "setups", 0) + \
-                    (len((d / "model.words").read_text().splitlines()) if v2 else 0)
+                    (len((d / "model.words").read_text().splitlines()) if v2 and run_cases.words else 0)
             if bad and quiet:
                 return bad, cycles
     return bad, cycles
 
 
+run_cases.words = True          # False: several cores, whose set-ups' words the testbench does not write
 run_cases.texcache = True       # False: the RTL is built without the cache, and Case.texreq is not asked
 run_cases.tex = {"texels": 0, "texreq": 0, "texwait": 0}
 
@@ -1300,18 +1309,26 @@ def main():
     ap.add_argument("--no-texcache", action="store_true",
                     help="with --v2: gpu2.v built without its texture cache (GPU2_NO_TEX_CACHE); the pictures must be "
                          "the same, the counts of requests are not asked")
+    ap.add_argument("--cores", type=int, choices=[1, 2, 4],
+                    help="with --v2: gpu/rtl/gpu_mc.v with that many rasterisers (ROADMAP G2b); pictures only")
     ap.add_argument("--tc-log", type=int, help="with --v2: a texture cache of 2**n words (GPU2_TC_LOG), for measuring")
     args = ap.parse_args()
     v2 = args.v2
     if args.docs and v2:
         sys.exit("--docs is G1's picture; not with --v2")
     defines = []
-    if args.no_texcache or args.tc_log is not None:
+    if args.cores:
+        if not v2 or args.mutants or args.no_texcache or args.tc_log is not None:
+            sys.exit("--cores is for --v2 alone")
+        run_cases.texcache = run_cases.words = False
+        defines = [f"GPU_CORES={args.cores}"]
+    elif args.no_texcache or args.tc_log is not None:
         if not v2 or args.mutants:
             sys.exit("--no-texcache and --tc-log are for --v2, and not with --mutants")
         run_cases.texcache = False
         defines = ["GPU2_NO_TEX_CACHE"] if args.no_texcache else [f"GPU2_TC_LOG={args.tc_log}"]
-    build = Path(args.build or ROOT / ("build/gpu2" + ("-notc" if defines else "") if v2 else "build/gpu"))
+    build = Path(args.build or ROOT / ("build/gpu2" + (f"-mc{args.cores}" if args.cores else "-notc" if defines else "")
+                                       if v2 else "build/gpu"))
     build.mkdir(parents=True, exist_ok=True)
     stalls = {"0": [0], "1": [1], "both": [0, 3]}[args.stall]
 
@@ -1408,7 +1425,8 @@ def main():
     steps = sum(len(c.steps) for c in cases)
     how = {"0": "without", "1": "with", "both": "with and without"}[args.stall]
     if v2:
-        args.sim += ", gpu2.v" + (" without its texture cache" if args.no_texcache else
+        args.sim += ", gpu2.v" + (f" as {args.cores} of gpu_mc.v's cores" if args.cores else
+                                  " without its texture cache" if args.no_texcache else
                                   f" with a texture cache of {1 << args.tc_log} words" if defines else "")
     if bad:
         print(f"GPU ({args.sim}): FAILED, {bad} problems")
@@ -1418,7 +1436,7 @@ def main():
           f"{len(checks)} checks of the model against Python" +
           (f"; the words of {run_cases.setups} set-ups of TRI_VERTS and TRI_PERSP equal the model's" if v2 else ""))
     t = run_cases.tex
-    if v2:
+    if v2 and not args.cores:
         print(f"GPU ({args.sim}): {t['texels']} texels from {t['texreq']} requests for a texture's word on the memory bus, "
               f"which waited {t['texwait']} cycles" +
               ("" if defines else f"; the requests of {sum(len(c.texreq) for c in cases)} lists are the number the cache must give"))
