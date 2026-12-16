@@ -74,6 +74,12 @@ EMSCRIPTEN_KEEPALIVE uint8_t *web_fb(void) { return fb_pix; }
 EMSCRIPTEN_KEEPALIVE uint32_t *web_palette(void) { return fb_palette; }
 EMSCRIPTEN_KEEPALIVE double web_executed(void) { return (double)executed; }
 EMSCRIPTEN_KEEPALIVE double web_mtime(void) { return (double)mtime64(); }
+/* The page says when the system has booted (its shell's first prompt):
+ * only from then on may a machine of several harts be taken to be idle.
+ * The boot too is all in the kernel and has silent stretches; resting in
+ * those made it 64 s where it is 38 (PROGRESS.md, fifty-ninth run). */
+static int may_rest;
+EMSCRIPTEN_KEEPALIVE void web_rest(int on) { may_rest = on; }
 
 static void uart_tick_(void) {
     executed++;
@@ -92,10 +98,11 @@ static void uart_tick_(void) {
         /* Several harts: the model's time does not jump. The system is
          * taken to be idle when no step of this slice was in user mode
          * (all harts in the kernel: its idle loops, when nothing else is
-         * to do), nothing is typed and nothing was printed for a while
-         * (the boot is in the kernel too, and prints). */
+         * to do), nothing is typed and nothing was printed for a while,
+         * once the page has said that the system has booted. */
         if (nharts > 1)
-            idle = user_steps == 0 && key_head == key_tail && emscripten_get_now() - last_out > QUIET_MS;
+            idle = may_rest && user_steps == 0 && key_head == key_tail &&
+                   emscripten_get_now() - last_out > QUIET_MS;
         user_steps = 0;
         /* One hart: a frame's time. Several: the idle loops go on executing,
          * so a longer rest, or the page would keep a processor busy for

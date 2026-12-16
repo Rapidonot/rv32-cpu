@@ -774,9 +774,12 @@ threads were slower.
     parent `109a4f2`, 11:43:36 to 12:09:46 UTC). A third page,
     `linux4.html`: the model with `+harts=4` booting X10's image, linked
     from the two other pages. **The wait, measured: 138,800,000
-    instructions and 37.7 s** from the page's start to the shell's prompt
-    in headless Chromium on an idle machine (67 to 88 s with other work
-    beside it): under three minutes, so the page is there. A bar under
+    instructions and 37.0 s** from the page's start to the shell's prompt
+    in headless Chromium on an idle machine (70 and 88 s beside the quick
+    gate): under three minutes, so the page is there. (As first merged
+    the page rested during the boot and took 64 to 69 s while its words
+    said 38; put right the same day, merged as `dc47774`, quick gate passed
+    on `8dcfeec`. PROGRESS.md, fifty-ninth run, item 4.) A bar under
     the console shows the boot's progress, and the page's words give the
     wait as measured there. `nproc` says 4. `make web-linux-test` (long
     gate) runs it second: the link clicked, `linux/tests/web4.txt`
@@ -790,6 +793,10 @@ threads were slower.
   **W3 ticked 2026-12-16: five parts of five,** each gated (the quick
   gate) and merged before the next was begun. What is owed is the long
   gate whole on the tree with parts 4 and 5, whose own test is in it.
+
+  **G2a begun 2026-12-16** (fifty-ninth run, after W3 was ticked):
+  `claude/wip-gpu2`, the C model's command `TRI_VERTS` and its test; not
+  gated, not merged, no RTL yet. PROGRESS.md, fifty-ninth run, item 5.
 
 ### G2a and G2b, added by the owner (2026-12-16): Fable track, after W3
 

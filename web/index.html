@@ -302,6 +302,7 @@ function bootProgress(n, secs) {
   const at = term.text.indexOf("Run /init as init process");
   if (at >= 0 && term.text.indexOf("$ ", at) >= 0) {
     booted = { n, ms: Math.round(secs * 1000) };
+    mod._web_rest(1);       // an idle system of several harts may rest from now on (web/ref_web.c)
     document.getElementById("boot").hidden = true;
     return;
   }
