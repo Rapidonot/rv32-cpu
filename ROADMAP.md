@@ -702,6 +702,26 @@ threads were slower.
   *Dates:* no part begun after 2026-12-19T12:00Z; the last merge by
   2026-12-20T00:00Z. At that time the parts that are done are ticked as
   W3, named one by one, and the others go to "Set aside" with the reason.
+  *Parts done:*
+  - **Part 1, the buttons: done 2026-12-16** (main builder, fifty-seventh
+    run; merged as `3270e79`, quick gate passed on it, 06:01:58 to 06:25:59 UTC).
+    Two buttons on the operating system's page: the game drawn by the
+    GPU, its keys shown under the picture; the GPU's and the
+    framebuffer's pictures, the button typing the key each waits for. A
+    click types at the terminal, when the shell's prompt is there. `make
+    web-test` (both gates) loads the page twice more: headless Chromium
+    clicks each button (the pictures' also while the game has the
+    terminal), plays some keys of the game, and console and pictures (21
+    and 3) must equal the model's on the command line typed what the
+    buttons must type; a button no session clicks fails the test. Six
+    injected faults, all caught (the sixth only once the test clicked
+    while the game ran). `web/README.md`, "The buttons".
+  - Part 2 (rcc) is next. Measured for it: `/bin/rcc` is 162 KiB and
+    compiles a ten-line program in the page's 4 MiB (38 pages, about 5
+    million instructions), but it writes assembly, and the system has no
+    assembler or linker: "runs the result" needs one written as a program
+    of `os/bin` (rcc's output over all of `cc/`, `tests/cc` and `os/bin`
+    is some 60 mnemonics and ten directives, no relocation operators).
 
 ### G2a and G2b, added by the owner (2026-12-16): Fable track, after W3
 
