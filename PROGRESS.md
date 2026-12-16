@@ -3,6 +3,185 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-16 - fifty-ninth scheduled run: **W3 part 4 gated and merged (the link to Linux and back)**; **W3 part 5 done and merged (Linux on four cores in the page: 138,800,000 instructions and 37.0 s to the prompt in headless Chromium, a bar for the boot's progress, `nproc` says 4; four injected faults, all caught after one survived the first test)**; **a fault of mine in it, merged and then put right: the page as first merged took 64 s while its words said 38**; **W3 ticked: five parts of five**; **G2a begun on `claude/wip-gpu2` (the model's `TRI_VERTS`, not gated)**; gate on arrival taken from `337b12b`
+
+**State:** W3 done and ticked. `REQUESTS.md` empty. G2a, step 1: the C model's command and its test on `claude/wip-gpu2` (`0ee30b3`), **not gated, not merged, no RTL yet**. **The long gate has not run whole on the tree as it is** (not with `web-linux-test` in it, nor with the assembler's long half in `cc-test`): it is the first thing owed. Nothing has been on a board.
+
+1. **Gate on arrival: taken from `337b12b`** (CLAUDE.md's exception; the
+   fifty-eighth run's entry, item 4, names it as the commit on which the
+   whole of `make check` passed). `scripts/setup.sh`: a new machine, "all
+   tools present". `git diff --stat 337b12b HEAD` on arrival:
+
+   ```
+    PROGRESS.md | 168 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+    README.md   |   8 +--
+    ROADMAP.md  |  26 ++++++++++
+    RUNLOCK     |   2 +-
+    4 files changed, 199 insertions(+), 5 deletions(-)
+   ```
+2. **W3 part 4, the link to Linux and back: gated and merged.**
+   `claude/wip-playground` with `claude/dev` merged (`cdc0c5e`):
+   `scripts/gate.sh cdc0c5e`, started 10:16:55, pieces ended 10:55:35,
+   10:50:55, 10:56:14, 10:45:30, each 0, "GATE PASSED (quick: 4 pieces)"
+   (39 minutes: the Linux builds and part 5's first trials ran beside it
+   at the lowest priority). Merged as `3bf4568` (`git diff --stat cdc0c5e
+   3bf4568`: nothing), named as done in ROADMAP.md. Its own test, `make
+   web-linux-test`, is in the long gate only; it passed by hand again in
+   this run, whole, with part 5 in it (item 3).
+3. **W3 part 5, Linux on four cores in the page: done.**
+   - `make web` writes a third page, `build/web/linux4.html` (2.6 MiB):
+     the model started with `+harts=4` (`web_start` has a second
+     argument), booting X10's four-hart system. The operating system's
+     page and the one-core Linux page each link to it ("Boot Linux on
+     four cores"); it links back to both. Nothing in `ref/` is changed.
+   - **The wait, measured:** 138,800,000 instructions (the four harts'
+     steps together; the same on every load) to the shell's first
+     prompt; **37.0 s** in headless Chromium on the idle machine (`python3
+     scripts/web_linux_test.py --harts 4`, 12:16 to 12:20, on the page as
+     it is now: item 4), and 35.8 and 33.8 s with the page loaded by
+     itself; 37.7 s at 10:56, before the idle rest was written. Beside
+     the quick gate at the lowest priority: 70 and 88 s. Under the
+     roadmap's three minutes, so the page is there; the test fails over
+     180 s. The page's words say 37 s "in headless Chromium on the
+     machine that tested it".
+   - **The boot's progress:** a bar under the console, the instructions
+     executed against that figure (`LINUX4_BOOT` in
+     `scripts/web_build.py`), with the time left at the browser's rate.
+   - **When Linux is idle** the model's four harts go on executing their
+     idle loops (it skips a WFI's wait with one hart only), so the page
+     would keep a processor busy for ever. `web/ref_web.c` now rests 100
+     ms after a slice in which no step was in user mode, with nothing
+     typed and nothing printed for two seconds, after the first prompt
+     (item 4): 1.2 to 1.4 million steps
+     a second after the prompt against 3.7 to 4.0 while booting; a typed
+     `nproc` answered in 1.7 s. By hand; the test does not look at it.
+   - **The page's words** (as ROADMAP.md allows): it runs the reference
+     model; `par`'s times are the model's clock, which counts
+     instructions, and are no measurement of the Verilog; 3.48 is quoted
+     as the RTL's figure, measured there.
+   - **Test:** `make web-linux-test` (long gate) has a second command,
+     `scripts/web_linux_test.py --harts 4`: Chromium clicks the link on
+     the operating system's page, must arrive at `linux4.html`, types
+     `linux/tests/web4.txt` (`nproc`, the processors in `/proc/cpuinfo`
+     and `/sys`, `par 40`, `poweroff -f`); the console from `/init` on
+     must equal the model's on the command line with `+harts=4`; `nproc`
+     answered 4; the bar went from under a tenth to over nine tenths and
+     is gone at the prompt; the page's count is within a tenth of
+     `LINUX4_BOOT`, which must be the figure inside the page and in its
+     words; under 180 s; the link back boots the OS. **`make
+     web-linux-test` whole, by hand: passed** (11:27 to 11:34; one core
+     8.8 s to the prompt, four 66.9 s: that was the fault of item 4, which
+     I took for the load of a fault's page running beside it).
+   - **A race found and avoided, not a fault of anything:** the first
+     trial ended with the plain `poweroff`, and the consoles differed at
+     the end ("the consoles differ at line 32 from /init: page '$ ',
+     command line ''"); the second trial of the same page was equal.
+     Whether the shell prints a prompt before or after init's "Sent
+     SIGKILL" is timing among four harts, and the page is typed at other
+     moments than the command line. The session ends with `poweroff -f`
+     (no init): equal in all eight runs since. I did not keep the first
+     trial's two consoles, so "at the end" is from the line number.
+   - **Four injected faults** (each a page of its own, the source put
+     back): `+harts=4` not handed to the model (caught: OpenSBI's
+     `sbi_trap_error`, timed out after the 30 minutes allowed); the bar
+     never moved (caught); **the page built with half the figure for its
+     bar: passed the first test**, which compared the page's count with
+     the script's figure and not the page's; the test now reads the
+     figure inside the page and in its words, and the fault is caught;
+     the link's address wrong (caught). A change that is no fault passed:
+     a typed byte's time left at one hart's 2,340 steps.
+   - **A slip, mine:** I started three fault runs at once, and each
+     rebuilt BusyBox in the same directory; all three died in the build
+     ("Bus error", "fixdep: ... No such file"). Run again one build at a
+     time; the image built afterwards boots in the same 138,800,000
+     instructions.
+   - **Gate:** `scripts/gate.sh 109a4f2`, started 11:43:36, pieces ended
+     12:09:46, 12:09:35, 12:08:50, 11:56:56, each 0, "GATE PASSED".
+     Merged as `19816e2`; W3 ticked in ROADMAP.md.
+4. **A fault of mine in part 5, merged, found, put right.** The idle
+   rest as merged in `19816e2` did not wait for the shell's prompt. The
+   boot is all in the kernel and has silent stretches of over two
+   seconds, so the page rested 100 ms a slice in those too: **64 to 69 s
+   to the prompt** in five runs (11:10 to 12:14) where the page's words
+   said 38 s, the figure of the one run made before the rest was
+   written. I had taken the longer times for other work on the machine
+   (each of those runs had some beside it) and merged; a run with
+   nothing beside it at 12:10 gave 64.4 s, and that could not be load.
+   - **Put right:** `web_rest`, which the page calls when it has seen
+     the first prompt; idle is taken only after it. 35.8 and 33.8 s with
+     the page by itself, 37.0 s through the test; after the prompt 1.2 to
+     1.4 million steps a second as before. The words now say 37 s.
+   - **The test did not and does not catch this:** it holds the wait to
+     the roadmap's 180 s. A limit near the measured figure would fail
+     beside the gate's other pieces (70 and 88 s there). Said in
+     `web/README.md`, with the story.
+   - **For 41 minutes `claude/dev` held a page whose words were wrong**
+     (`19816e2`, 12:10, to 12:51, `dc47774`). Nothing was red.
+   - **Gate:** `scripts/gate.sh 8dcfeec`, started 12:20:52, pieces ended
+     12:49:53, 12:49:39, 12:49:35, 12:36:43, each 0, "GATE PASSED".
+     Merged as `dc47774`.
+5. **G2a, step 1, begun** (after W3 was ticked): `claude/wip-gpu2`,
+   `0ee30b3`. **Not gated, not merged; the C model only, no RTL.**
+   - `gpu/model/`: a command `TRI_VERTS` (5; 15 words: TRI's word 0, for
+     each corner its x and y in sixteenths, depth and shade, u, v, then
+     the texture's address and size), there only where `gpu_model.v2` is
+     set; without it the command is an error as in G1, so the machine's
+     reference model and the page are as they were. `tri_setup` in the
+     model is a second writing of the driver's `gpu_tri`; the triangle is
+     then drawn by the model's `tri` as before.
+   - `gpu/driver/gpu_cmd.h`: `gpu_tri_verts`, the corners as they are.
+   - `make gpu-verts-test` (hung on `gpu-test`, so in both gates once
+     merged): 2 x 20,000 random triangles (on and around the screen, far
+     off it, corners on pixels' centres, without area, both windings,
+     all flags), each drawn over a random background by `gpu_tri`'s TRI
+     and by TRI_VERTS: framebuffer, depth buffer, COUNT and CTRL equal;
+     the command an error without `v2`. Passes.
+   - **Ten injected bugs in `tri_setup`, nine caught, one survived:** the
+     box's last column taken from `maxx - 7` instead of `maxx - 8`. The
+     26 words differ (a box one column wider when the rightmost corner
+     is on a pixel's centre) and the picture did not, in 20,000
+     triangles of which an eighth have their corners on centres. **An
+     argument that it cannot, not checked by a machine:** the added
+     column's centres have x = maxx, and the triangle reaches that line
+     only in its rightmost corner or in a vertical edge there. With the
+     corners in the order of positive area, the two edges at a rightmost
+     corner cannot both be left edges (or one a horizontal top edge and
+     the other a left edge): the cross product of the two would be
+     negative; and a vertical edge at maxx is a right edge. So one of
+     the edge values there is decremented below zero and the pixel is
+     outside. The test compares pictures, not the 26 words; when the RTL
+     is there its set-up is to be compared with the model's words too.
+   - `scripts/gate.sh --status`'s check of the pieces against the
+     Makefile still holds; `make ref` builds.
+6. **The long gate was not run.** A quick gate takes 26 to 40 minutes
+   and this run had three; the long gate's five pieces take about two
+   hours.
+
+### Next
+
+1. **The long gate, first, beside the work** (`scripts/gate.sh --long` on
+   the head of `claude/dev`, the work at the lowest priority):
+   `web-linux-test` (with part 5 now), the assembler's long half and
+   `cc-rtl` have not run in it on this tree. Whatever is red comes first.
+2. **G2a, step 1 (triangle setup in hardware)**: it may be begun now (W2
+   and W3 are merged and closed) and not after 2026-12-18T00:00Z; a step
+   not merged by 2026-12-19T00:00Z is split off. The C model first
+   (`gpu/model/`: a command `TRI_VERTS` taking the three corners, giving
+   exactly `gpu_tri`'s 26 words' picture), then `gpu/rtl/gpu.v` behind a
+   parameter that is off by default (`make chip2` must still give 97,537
+   cells), the driver, the machine's reference model, the tests and the
+   injected bugs. **Begun on `claude/wip-gpu2`** (item 5): the model's
+   command and its test are there. Next: the quick gate on that branch
+   and merge (it changes nothing that G1 runs); then the RTL: three
+   multiplications for the area and each plane's two numerators, and
+   twelve divisions by the area that round down (a sequential divider;
+   the processor spends about 4,480 cycles a triangle today, 376,361 for
+   84); `scripts/gpu_test.py`'s scenes and random lists with the new
+   command; the survivor of item 5.
+3. Gate on arrival next run: the whole of `make check` passed on
+   `8dcfeec`. If `git diff --stat 8dcfeec HEAD` shows only the files of
+   CLAUDE.md's exception, it may be skipped.
+
 ## 2026-12-16 - fifty-eighth scheduled run: **W3 part 2 done and merged (compile C inside the system: the page's third button; the assembler's tests in both gates; 28 injected assembler bugs caught after 7 survived the first test)**; **W3 part 3 done and merged (draw a digit, read by the neural engine; drawn with the mouse by the browser test; 11 injected faults caught)**; **part 4 (the link to Linux and back) written and passing by hand, not gated, on `claude/wip-playground`**; gate on arrival taken from `b858d4b`
 
 **State:** W3: parts 1 to 3 of 5 merged; part 4 on `claude/wip-playground` (`189c572`), passed by hand, three faults caught, **not gated, not merged**; part 5 not begun. `REQUESTS.md` empty. The long gate has not run whole on the tree as it is (and not with `web-linux-test`, nor with the assembler's long half in `cc-test`; item 6). Nothing has been on a board.
