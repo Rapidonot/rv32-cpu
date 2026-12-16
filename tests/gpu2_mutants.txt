@@ -272,9 +272,10 @@
 -wire [2:0]  pk_last = persp ? 3'd4 : 3'd3;
 +wire [2:0]  pk_last = 3'd3;
 
-== p_plane_always: TRI_VERTS gets a fifth plane too
--wire [2:0]  pk_last = persp ? 3'd4 : 3'd3;
-+wire [2:0]  pk_last = 3'd4;
+# (A fifth plane made for TRI_VERTS too, pk_last = 4 always, was not caught
+# and is no fault of what is drawn: nothing reads q's three words but a
+# TRI_PERSP's pixels. It costs a TRI_VERTS 330 cycles. PROGRESS.md,
+# sixty-first run.)
 
 == p_plane_words: q's plane is written a word late
 -wire [4:0]  p_word = pk[2] ? 5'd26 : 5'd12 + {1'b0, q0i};

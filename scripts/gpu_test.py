@@ -714,6 +714,26 @@ def scene_persp(checks):
             raw = raw[::-1]
         words += tri_persp(vs, one, T_TEX, 0, 0, tex, 4, 4, raw_q=raw)
     c.step(words, picture="zero_q")
+    # q under zero at pixels that are drawn. q is 0 at two corners, and the
+    # edge between them is a left edge with pixels' centres exactly on it
+    # (every ninth row): there the exact q is 0 and the stepped one, its
+    # steps rounded down, is a little less. u/w and v/w are the same at all
+    # three corners, numbers whose low bits name a texel of the other colour
+    # than texel (0, 0): with the divisor taken as 1 the pixel shows that texel.
+    words = clear(2)
+    for edge, far in (([(10.5, 10.5), (20.5, 100.5)], (75.5, 40.5)), ([(150.5, 100.5), (140.5, 10.5)], (85.5, 70.5))):
+        vs = [(x, y, 0, 0, 0, 0) for x, y in edge + [far]]
+        t = tri_persp(vs, one, T_TEX, 0, 0, tex, 4, 4, raw_q=[0, 0, 0x10000])
+        for i in range(3):
+            t[3 + 5 * i], t[4 + 5 * i] = 0x54ccc, 0x30001
+        words += t
+    c.step(words, picture="negative_q")
+    # Behind what is there: a textured TRI_PERSP wholly behind the cleared
+    # depth draws nothing, and one that passes through it draws its near part.
+    behind = [(20, 20, 0x9000, 0, 0, 0), (140, 30, 0x9000, 0, 40, 0), (60, 110, 0x9000, 0, 0, 40)]
+    through = [(20, 20, 0x2000, 0, 0, 0), (140, 30, 0xf000, 0, 40, 0), (60, 110, 0x2000, 0, 0, 40)]
+    c.step(clear(1, 0x8000) + tri_persp(behind, [1, 2, 3], T_TEX | T_ZTEST | T_ZWRITE, 0, 0, tex, 4, 4))
+    c.step(clear(1, 0x8000) + tri_persp(through, [1, 2, 3], T_TEX | T_ZTEST | T_ZWRITE, 0, 0, tex, 4, 4), picture="through")
     checks.append(("persp", None, same_pictures([(0, 1), (0, 2)]),
                    "TRI_PERSP with a w of 1 does not draw what TRI_VERTS draws, or bits above q's 17 count"))
 
@@ -738,6 +758,14 @@ def scene_persp(checks):
                 judged += 1
                 wrong += fb[y][x] != (12 if ((int(u) >> 2) ^ (int(v) >> 2)) & 1 else 8)
         return judged > 1500 and wrong == 0 and differ > 500
+    def negative(reps):
+        # The pixels on the first triangle's zero edge: texel (12, 1), colour 12, not texel (0, 0)'s 8.
+        return [reps[5][1][10 + 9 * k][10 + k] for k in range(1, 10)] == [12] * 9
+    checks.append(("persp", None, negative, "where q is under zero at a drawn pixel the divisor is not taken as 1"))
+    def hidden(reps):
+        near = sum(p != 1 for row in reps[7][1] for p in row)
+        return all(p == 1 for row in reps[6][1] for p in row) and "count=19200" in reps[6][0] and 1000 < near < 4500
+    checks.append(("persp", None, hidden, "a TRI_PERSP behind the depth buffer's values draws, or one through them draws all or nothing"))
     checks.append(("persp", None, floors,
                    "the floor by TRI_PERSP is not the exact perspective-correct texels, or equals TRI_VERTS' floor"))
     return c
