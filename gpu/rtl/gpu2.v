@@ -9,7 +9,7 @@
 // changed its cell count (PROGRESS.md, sixtieth run). So gpu.v is left as
 // it is to the byte, and everything of G1 is here a second time, line for
 // line: scripts/gpu2_same.py ('make lint') requires every line of gpu.v to
-// be in this file, in order, but for the three it names. What is new is
+// be in this file, in order, but for the four it names. What is new is
 // marked "GPU v2" or "TRI_VERTS".
 //
 // gpu.v's own description follows.
@@ -41,6 +41,12 @@
 // GPU v2: the command TRI_VERTS gives a triangle by its three corners, and
 // gpu_setup (below, in this file) works out TRI's 26 words from them with
 // one sequential multiplier and one sequential divider.
+//
+// GPU v2, step 2: the command TRI_PERSP is TRI_VERTS with q = 1/w at each
+// corner and u/w, v/w for u, v. gpu_setup makes q a plane of its own (an
+// eighth accumulator here), and a textured pixel's texel is u/w and v/w
+// each divided by q: two dividers side by side, two bits of the quotient
+// a cycle, 17 cycles a textured pixel (S_TRI_DIV). What is new for it is marked "TRI_PERSP".
 `default_nettype none
 
 // The module keeps G1's name in a file of another: see above.
@@ -75,6 +81,7 @@ module gpu #(
 );
     localparam [7:0] OP_END = 8'd0, OP_FILL = 8'd1, OP_COPY = 8'd2, OP_BLIT = 8'd3, OP_TRI = 8'd4;
     localparam [7:0] OP_VERTS = 8'd5;       // GPU v2: TRI_VERTS
+    localparam [7:0] OP_PERSP = 8'd6;       // GPU v2: TRI_PERSP
 
     localparam [3:0] S_IDLE    = 4'd0,
                      S_FETCH   = 4'd1,   // reading the words of a command
@@ -88,7 +95,8 @@ module gpu #(
                      S_TRI_TEX = 4'd9,   // waiting for the texel's byte
                      S_TRI_WR  = 4'd10,
                      S_VFETCH  = 4'd11,  // GPU v2: reading the words of TRI_VERTS
-                     S_VSETUP  = 4'd12;  // GPU v2: gpu_setup is making TRI's words
+                     S_VSETUP  = 4'd12,  // GPU v2: gpu_setup is making TRI's words
+                     S_TRI_DIV = 4'd13;  // TRI_PERSP: the texel's column and row are being divided out
 
     reg [3:0]  state;
     reg        error, stopped;
@@ -124,8 +132,24 @@ module gpu #(
     // and 25; the twelve between go to gpu_setup, which writes words 1 to
     // 23 and then says whether there is anything to draw. From there on
     // the command is a TRI.
+    //
+    // TRI_PERSP is the same with a fifth word for each corner, q: 18 words.
+    // vidx is the word's number as TRI_VERTS counts (1 to 12 the corners,
+    // 13 and 14 the texture), and 16 to 18 for the three q.
+    reg         persp;                  // the command being fetched or drawn is a TRI_PERSP
+    reg  [4:0]  p_map;
+    always @(*) begin
+        case (widx)
+            5'd5:    p_map = 5'd16;
+            5'd10:   p_map = 5'd17;
+            5'd15:   p_map = 5'd18;
+            default: p_map = widx < 5'd5 ? widx : widx < 5'd10 ? widx - 5'd1 :
+                             widx < 5'd15 ? widx - 5'd2 : widx - 5'd3;
+        endcase
+    end
+    wire [4:0]  vidx = persp ? p_map : widx;
     wire        verts_first = state == S_FETCH && m_ready && !m_err &&
-                              widx == 5'd0 && new_op == OP_VERTS;
+                              widx == 5'd0 && (new_op == OP_VERTS || new_op == OP_PERSP);
     wire        v_fetch = state == S_VFETCH;
     wire        v_setup = state == S_VSETUP;
     wire        su_we, su_done, su_empty;
@@ -134,8 +158,10 @@ module gpu #(
     wire        v_word = v_fetch && m_ready && !m_err;
     gpu_setup #(.FB_W(FB_W), .FB_H(FB_H)) setup (
         .clk(clk),
-        .w_en(v_word && widx <= 5'd12), .w_idx(widx[3:0]), .w_data(m_rdata),
-        .go(v_word && widx == 5'd14),
+        .persp(persp),
+        .w_en(v_word && vidx <= 5'd12), .w_idx(vidx[3:0]), .w_data(m_rdata),
+        .q_en(v_word && vidx[4]), .q_c(vidx[1:0]),
+        .go(v_word && vidx == 5'd14),
         .c_we(su_we), .c_idx(su_idx), .c_data(su_data),
         .done(su_done), .empty(su_empty)
     );
@@ -217,6 +243,52 @@ module gpu #(
     wire [3:0]  tri_colour = f9 ? (f8 ? (lit[4] ? 4'd15 : lit[3:0]) : texel)
                                 : (f8 ? level : colour);
 
+    // ------------------------------------------------ TRI_PERSP: q, the divisions
+    // q = 1/w is an eighth quantity (8.24: gpu_setup's words 26 to 28), and
+    // acc[5] and acc[6] hold u/w and v/w. A textured pixel that is to be
+    // drawn has its column floor((u/w) / q) and its row likewise, q without
+    // its low 8 bits and at least 1 (so 23 bits), as tri() in
+    // gpu/model/gpu_model.c: two restoring dividers side by side, two bits
+    // of the quotient a step (the remainder with the dividend's next two
+    // bits is compared with q, 2 q and 3 q), 16 steps.
+    // For a negative dividend n, floor(n / d) is ~(~n / d).
+    reg  [31:0] cq [0:2];               // q's value at the box's first pixel, its steps right and down
+    reg  [31:0] q_acc, q_row;
+    wire [22:0] qd = (q_acc[31] || q_acc[30:8] == 23'd0) ? 23'd1 : q_acc[30:8];
+    reg  [4:0]  pd_cnt;
+    reg  [31:0] pu_n, pv_n;             // the dividend's magnitude, then the quotient
+    reg  [22:0] pu_rem, pv_rem;
+    reg         pu_neg, pv_neg;
+    // One step: the remainder (under d) and two more bits of the dividend
+    // in; the new remainder and two bits of the quotient out.
+    function [24:0] div_step;
+        input [22:0] rem;
+        input [1:0]  top;
+        input [22:0] d;
+        reg   [24:0] r, d1, d2, d3;
+        begin
+            r  = {rem, top};                    // under 4 d
+            d1 = {2'b00, d};
+            d2 = {1'b0, d, 1'b0};
+            d3 = d1 + d2;
+            if (r >= d3)      div_step = {r[22:0] - d3[22:0], 2'd3};    // the differences are under d,
+            else if (r >= d2) div_step = {r[22:0] - d2[22:0], 2'd2};    // so their low 23 bits are all of them
+            else if (r >= d1) div_step = {r[22:0] - d1[22:0], 2'd1};
+            else              div_step = {r[22:0], 2'd0};
+        end
+    endfunction
+    wire [24:0] pu_step = div_step(pu_rem, pu_n[31:30], qd);
+    wire [24:0] pv_step = div_step(pv_rem, pv_n[31:30], qd);
+    wire [15:0] pu_q = pu_neg ? ~pu_n[15:0] : pu_n[15:0];
+    wire [15:0] pv_q = pv_neg ? ~pv_n[15:0] : pv_n[15:0];
+    // The texel's address from the quotients, as tex_addr from u and v.
+    wire [15:0] ptu = pu_q & ~(16'hffff << lw);
+    wire [15:0] ptv = pv_q & ~(16'hffff << lh);
+    wire [31:0] p_tex_addr = cw[24] + ({16'd0, ptv} << lw) + {16'd0, ptu};
+    // The pixel is to be drawn and has a texture: where G1 goes to S_TRI_TEX.
+    wire        to_tex = (state == S_TRI_PIX && covered && !t_ztest && f9) ||
+                         (state == S_TRI_Z && f9 && !(t_ztest && !(z < zq)));
+
     // ------------------------------------------------------- depth buffer
     reg  [15:0] zmem [0:FB_W*FB_H-1];
     reg  [15:0] zq;
@@ -230,7 +302,7 @@ module gpu #(
 
     // ---------------------------------------------------------------- bus
     wire [31:0] blit_addr = cw[1] + {12'd0, bidx};
-    wire [31:0] byte_addr = state == S_BLIT ? blit_addr : tex_addr;
+    wire [31:0] byte_addr = state == S_BLIT ? blit_addr : persp ? p_tex_addr : tex_addr;    // GPU v2: TRI_PERSP's texel
     wire        blit_go   = state == S_BLIT && dst_on;
     wire        fetching = state == S_FETCH || v_fetch;     // GPU v2: TRI_VERTS' words too
     assign m_valid = fetching || blit_go || state == S_TRI_TEX;
@@ -395,8 +467,10 @@ module gpu #(
             end
 
             // GPU v2: TRI_VERTS. These come after the case and override it.
+            if (state == S_FETCH && m_ready && widx == 5'd0)
+                persp <= !m_err && new_op == OP_PERSP;
             if (verts_first) begin
-                // S_FETCH above took the 5 for no command: an error,
+                // S_FETCH above took the 5 (or 6) for no command: an error,
                 // with pc past it. It is a command here, and no error
                 // (the bit is clear while a list runs).
                 cw[0]  <= {m_rdata[31:8], OP_TRI};
@@ -413,20 +487,60 @@ module gpu #(
                 end else begin
                     pc   <= pc + 32'd4;
                     widx <= widx + 5'd1;
-                    if (widx == 5'd13)
+                    if (vidx == 5'd13)
                         cw[24] <= m_rdata;
-                    if (widx == 5'd14) begin
+                    if (vidx == 5'd14) begin
                         cw[25] <= m_rdata;
                         state  <= S_VSETUP;
                     end
                 end
             end
             if (v_setup) begin
-                if (su_we)
-                    cw[su_idx] <= su_data;
+                if (su_we) begin
+                    if (su_idx >= 5'd26)
+                        cq[su_idx[1:0] - 2'd2] <= su_data;      // TRI_PERSP: 26 to 28 are q's plane
+                    else
+                        cw[su_idx] <= su_data;
+                end
                 if (su_done) begin
                     widx  <= 5'd0;
                     state <= su_empty ? S_FETCH : S_SETUP;
+                end
+            end
+
+            // TRI_PERSP: q walks the box as the seven others do.
+            if (state == S_SETUP) begin
+                q_acc <= cq[0];
+                q_row <= cq[0];
+            end
+            if (box_step && !box_last) begin
+                if (box_last_x) begin
+                    q_acc <= q_row + cq[2];
+                    q_row <= q_row + cq[2];
+                end else begin
+                    q_acc <= q_acc + cq[1];
+                end
+            end
+            // And a textured pixel waits for its two divisions.
+            if (persp && to_tex) begin
+                state  <= S_TRI_DIV;
+                pd_cnt <= 5'd0;
+                pu_neg <= acc[5][31];
+                pv_neg <= acc[6][31];
+                pu_n   <= acc[5][31] ? ~acc[5] : acc[5];
+                pv_n   <= acc[6][31] ? ~acc[6] : acc[6];
+                pu_rem <= 23'd0;
+                pv_rem <= 23'd0;
+            end
+            if (state == S_TRI_DIV) begin
+                if (pd_cnt == 5'd16) begin
+                    state <= S_TRI_TEX;
+                end else begin
+                    pu_rem <= pu_step[24:2];
+                    pv_rem <= pv_step[24:2];
+                    pu_n   <= {pu_n[29:0], pu_step[1:0]};
+                    pv_n   <= {pv_n[29:0], pv_step[1:0]};
+                    pd_cnt <= pd_cnt + 5'd1;
                 end
             end
 
@@ -460,7 +574,8 @@ endmodule
 // made positive, and rounds down: 64 subtract-and-shift steps on the
 // dividend's magnitude (for a negative dividend n, floor(n / d) is
 // ~(~n / d)), 66 cycles. A triangle is 32 products and 12 divisions,
-// about 1,400 cycles.
+// about 1,400 cycles (TRI_PERSP: a fifth plane, 6 products and 3 divisions
+// more, about 1,700).
 // It lives in this file so that the GPU stays one source file, as the
 // builds of the SoC expect.
 module gpu_setup #(
@@ -468,13 +583,18 @@ module gpu_setup #(
     parameter FB_H = 120
 ) (
     input  wire        clk,
+    // TRI_PERSP: there is a fifth plane, q's, whose three words are numbered 26 to 28.
+    input  wire        persp,
     // The corners, as the command's words 1 to 12 arrive.
     input  wire        w_en,
     input  wire [3:0]  w_idx,
     input  wire [31:0] w_data,
+    // TRI_PERSP: corner q_c's q, in w_data's low 17 bits.
+    input  wire        q_en,
+    input  wire [1:0]  q_c,
     // The command's last word is here: begin (again, whatever was going on).
     input  wire        go,
-    // TRI's words 1 to 23, one at a time.
+    // TRI's words 1 to 23, one at a time (and 26 to 28).
     output reg         c_we,
     output reg  [4:0]  c_idx,
     output reg  [31:0] c_data,
@@ -497,12 +617,13 @@ module gpu_setup #(
     reg [4:0] st;
     reg [6:0] cnt;                  // the cycle within a product or a division
     reg [1:0] ei;                   // which edge; 0 while the planes are made
-    reg [1:0] pk;                   // which plane: depth, shade, u, v
+    reg [2:0] pk;                   // which plane: depth, shade, u, v, and TRI_PERSP's q
 
     // ------------------------------------------------------------ corners
     reg [15:0] vx [0:2];            // signed sixteenths of a pixel
     reg [15:0] vy [0:2];
-    reg [32:0] vq [0:11];           // signed 16.16: plane k's value at corner i in vq[3k + i]
+    reg [32:0] vq [0:14];           // signed 16.16: plane k's value at corner i in vq[3k + i]
+                                    // (q: 8.24, eight bits more of fraction, as the model's)
 
     wire [3:0] w_n = w_idx - 4'd1;  // corner in bits 3:2, which word of it in 1:0
     wire [1:0] w_c = w_n[3:2];
@@ -568,7 +689,9 @@ module gpu_setup #(
     wire        top_left = (!ea[16] && ea != 17'd0) || (ea == 17'd0 && !eb[16] && eb != 17'd0);
 
     // ------------------------------------------------------------- planes
-    wire [3:0]  q0i = {pk, 1'b0} + {2'd0, pk};      // 3 pk
+    wire [3:0]  q0i = {pk, 1'b0} + {1'b0, pk};      // 3 pk
+    wire [4:0]  p_word = pk[2] ? 5'd26 : 5'd12 + {1'b0, q0i};       // the plane's first word
+    wire [2:0]  pk_last = persp ? 3'd4 : 3'd3;
     wire [32:0] q0 = vq[q0i];
     wire [33:0] dq1 = {vq[q0i + 4'd1][32], vq[q0i + 4'd1]} - {q0[32], q0};
     wire [33:0] dq2 = {vq[q0i + 4'd2][32], vq[q0i + 4'd2]} - {q0[32], q0};
@@ -619,7 +742,7 @@ module gpu_setup #(
     wire        rem_ge = rem_sh >= {1'b0, area};
     wire [31:0] rem_sub = rem_sh[31:0] - area;      // right where rem_ge: then it is under the area
     wire [31:0] quot = dneg ? ~dn[31:0] : dn[31:0];
-    wire [31:0] half = pk[1] ? 32'd0 : 32'h0000_8000;       // depth and shade: half a unit
+    wire [31:0] half = (pk[2] || pk[1]) ? 32'd0 : 32'h0000_8000;    // depth and shade: half a unit
 
     integer i;
     always @(posedge clk) begin
@@ -639,12 +762,14 @@ module gpu_setup #(
                 default: vq[4'd9 + {2'd0, w_c}] <= {w_data[31], w_data};
             endcase
         end
+        if (q_en)
+            vq[4'd12 + {2'd0, q_c}] <= {8'd0, w_data[16:0], 8'd0};
 
         if (go) begin
             st  <= T_A1;
             cnt <= 7'd0;
             ei  <= 2'd0;
-            pk  <= 2'd0;
+            pk  <= 3'd0;
         end else if (is_mac) begin
             if (cnt == 7'd0) begin
                 ma  <= sel_a;
@@ -678,21 +803,21 @@ module gpu_setup #(
                 c_we <= 1'b1;
                 case (st)
                     T_D0: begin
-                        c_idx  <= 5'd12 + {1'b0, q0i};
+                        c_idx  <= p_word;
                         c_data <= q0[31:0] + quot + half;
                         st     <= T_D1;
                     end
                     T_D1: begin
-                        c_idx  <= 5'd13 + {1'b0, q0i};
+                        c_idx  <= p_word + 5'd1;
                         c_data <= quot;
                         st     <= T_D2;
                     end
                     default: begin
-                        c_idx  <= 5'd14 + {1'b0, q0i};
+                        c_idx  <= p_word + 5'd2;
                         c_data <= quot;
-                        pk     <= pk + 2'd1;
-                        st     <= pk == 2'd3 ? T_IDLE : T_NX1;
-                        if (pk == 2'd3) begin
+                        pk     <= pk + 3'd1;
+                        st     <= pk == pk_last ? T_IDLE : T_NX1;
+                        if (pk == pk_last) begin
                             done  <= 1'b1;
                             empty <= 1'b0;
                         end
@@ -714,7 +839,7 @@ module gpu_setup #(
                             vx[2] <= vx[1];
                             vy[1] <= vy[2];
                             vy[2] <= vy[1];
-                            for (i = 0; i < 4; i = i + 1) begin
+                            for (i = 0; i < 5; i = i + 1) begin
                                 vq[3 * i + 1] <= vq[3 * i + 2];
                                 vq[3 * i + 2] <= vq[3 * i + 1];
                             end

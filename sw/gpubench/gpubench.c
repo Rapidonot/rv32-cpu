@@ -24,9 +24,17 @@
 /* sw/gpubench2 is this file compiled with GPU_V2 (ROADMAP G2a): every
  * triangle goes into the list as TRI_VERTS, its three corners, and the GPU
  * sets it up; "setup" is then what is left to the processor, the scene's
- * own arithmetic. Needs GPU v2 (gpu/rtl/gpu2.v) and a model with v2. */
+ * own arithmetic. Needs GPU v2 (gpu/rtl/gpu2.v) and a model with v2.
+ *
+ * sw/gpubench3 is it with GPU_V2=2 (G2a step 2): the floor besides is
+ * twelve large triangles given as TRI_PERSP, 1/w at each corner, where the
+ * other two cut it into 72 small ones to hide that their textures are
+ * affine. Its floor is therefore not the same picture: the pattern is
+ * where the plane has it, at every pixel. */
 #ifdef GPU_V2
 #define gpu_tri gpu_tri_verts
+#else
+#define GPU_V2 0
 #endif
 
 #define GPU_CTRL   REG32(0x20040000u)
@@ -95,6 +103,22 @@ static void scene(int frame) {
     /* The floor: six strips whose depth grows by the same factor, each cut
      * into six. The GPU's textures are not perspective-correct, and large
      * triangles from near to far would bend the pattern. */
+#if GPU_V2 == 2
+    /* TRI_PERSP: one strip from the nearest edge to the farthest, six
+     * wide; v goes evenly with the distance (96 texels over 1400), and each
+     * corner's q is 65536 / w with w = 1 at the near edge (200 from the eye). */
+    for (int j = 0; j < 6; j++) {
+        int x0 = -600 + 200 * j, x1 = x0 + 200, u0 = 16 * j, u1 = u0 + 16;
+        gpu_vertex f0 = project(x0, -75, -200, 0, u0, 0);
+        gpu_vertex f1 = project(x1, -75, -200, 0, u1, 0);
+        gpu_vertex f2 = project(x1, -75, 1200, 0, u1, 96);
+        gpu_vertex f3 = project(x0, -75, 1200, 0, u0, 96);
+        static const uint32_t qa[3] = {65536, 65536, 65536 * 200 / 1600};
+        static const uint32_t qb[3] = {65536, 65536 * 200 / 1600, 65536 * 200 / 1600};
+        gpu_tri_persp(&list, GPU_TRI_TEX | zt, &f0, &f1, &f2, qa, 0, 0, (uint32_t)texture, 4, 4);
+        gpu_tri_persp(&list, GPU_TRI_TEX | zt, &f0, &f2, &f3, qb, 0, 0, (uint32_t)texture, 4, 4);
+    }
+#else
     static const int16_t strip_z[7] = {-200, -117, 0, 166, 400, 731, 1200};
     static const uint8_t strip_v[7] = {0, 6, 14, 25, 41, 64, 96};
     for (int i = 0; i < 6; i++)
@@ -107,6 +131,7 @@ static void scene(int frame) {
             gpu_tri(&list, GPU_TRI_TEX | zt, &f0, &f1, &f2, 0, 0, (uint32_t)texture, 4, 4);
             gpu_tri(&list, GPU_TRI_TEX | zt, &f0, &f2, &f3, 0, 0, (uint32_t)texture, 4, 4);
         }
+#endif
 
     /* The cube: all six faces, the depth buffer hides the far ones. A face
      * is lit by its normal against a light from the upper left in front,
@@ -146,9 +171,7 @@ int main(void) {
         for (unsigned x = 0; x < 16; x++)
             texture[y * 16 + x] = ((x >> 2) ^ (y >> 2)) & 1 ? 4 : 6;
     model.read = model_read;
-#ifdef GPU_V2
-    model.v2 = 1;
-#endif
+    model.v2 = GPU_V2;
 
     for (int frame = 0; frame < FRAMES; frame++) {
         uint32_t t0 = MTIME_LO;

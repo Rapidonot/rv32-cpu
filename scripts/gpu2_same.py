@@ -15,9 +15,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 REPLACED = [
-    "                     S_TRI_WR  = 4'd10;",            # two more states follow
+    "                     S_TRI_WR  = 4'd10;",            # three more states follow
     "    assign m_valid = state == S_FETCH || blit_go || state == S_TRI_TEX;",      # TRI_VERTS' words are fetched too
     "    assign m_addr  = state == S_FETCH ? pc : {byte_addr[31:2], 2'b00};",
+    "    wire [31:0] byte_addr = state == S_BLIT ? blit_addr : tex_addr;",      # TRI_PERSP's texel is at another address
 ]
 
 
