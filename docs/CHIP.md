@@ -655,7 +655,14 @@ ways (`docs/OPUS-LOG.md`, twentieth run): as the second chip's regions
 memories and control never did; placed flat and then moved into their
 regions, the detailed placement is legal but the global router was still
 working on its overflow after 45 minutes, where the same netlist placed
-flat without regions routes globally in about five. Nothing of N2 is
+flat without regions routes globally in about five and to 0 violations
+after four passes of the detailed router, meeting 20 MHz at every corner
+(a trial, `scripts/chip_layout.py --chip npu --no-regions`; design rules
+and LVS not run on it). The router's report put the regions' congestion
+in the memories and the control, whose multiplexer trees are dense in
+wires; regions for them larger than their share of the cells
+(`npu_regions.py --room`) cut the overflow after five passes of the
+global router from 13,763 to 4,031. Nothing of N2 is
 merged, and there is no picture yet.
 
 ## The pad ring (X7a done; X7b, the second chip in it, set aside)
