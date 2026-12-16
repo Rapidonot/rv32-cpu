@@ -655,7 +655,7 @@ threads were slower.
 
 ### W3, added by the owner (2026-12-15): second builder, after W2
 
-- [ ] **W3 - The browser demo as a playground.** The pages of S6 and W2 get
+- [x] **W3 - The browser demo as a playground.** The pages of S6 and W2 get
   buttons, so that a visitor sees what the project does without knowing a
   shell command. Five parts, in this order, each whole by itself: gated,
   merged into `claude/dev` and named here as done before the next is begun.
@@ -769,6 +769,27 @@ threads were slower.
     hand in the fifty-eighth run; **the long gate has not run whole with
     it yet.** Three injected faults, all caught. `web/README.md`, "The
     link to Linux and back".
+  - **Part 5, Linux on four cores: done 2026-12-16** (main builder,
+    fifty-ninth run; merged as `19816e2`, quick gate passed on its second
+    parent `109a4f2`, 11:43:36 to 12:09:46 UTC). A third page,
+    `linux4.html`: the model with `+harts=4` booting X10's image, linked
+    from the two other pages. **The wait, measured: 138,800,000
+    instructions and 37.7 s** from the page's start to the shell's prompt
+    in headless Chromium on an idle machine (67 to 88 s with other work
+    beside it): under three minutes, so the page is there. A bar under
+    the console shows the boot's progress, and the page's words give the
+    wait as measured there. `nproc` says 4. `make web-linux-test` (long
+    gate) runs it second: the link clicked, `linux/tests/web4.txt`
+    typed, the console from `/init` on equal to the command line's
+    model's with `+harts=4`, the bar seen from start to end, the page's
+    figure checked, under 180 s. Passed by hand, whole; **the long gate
+    has not run whole with it yet.** Four injected faults, all caught
+    (the stale figure only after the test was made to read the page's
+    own). `web/README.md`, "Linux on four cores".
+
+  **W3 ticked 2026-12-16: five parts of five,** each gated (the quick
+  gate) and merged before the next was begun. What is owed is the long
+  gate whole on the tree with parts 4 and 5, whose own test is in it.
 
 ### G2a and G2b, added by the owner (2026-12-16): Fable track, after W3
 
