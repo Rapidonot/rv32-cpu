@@ -3,6 +3,174 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-16 - fifty-eighth scheduled run: **W3 part 2 done and merged (compile C inside the system: the page's third button; the assembler's tests in both gates; 28 injected assembler bugs caught after 7 survived the first test)**; **W3 part 3 done and merged (draw a digit, read by the neural engine; drawn with the mouse by the browser test; 11 injected faults caught)**; **part 4 (the link to Linux and back) written and passing by hand, not gated, on `claude/wip-playground`**; gate on arrival taken from `b858d4b`
+
+**State:** W3: parts 1 to 3 of 5 merged; part 4 on `claude/wip-playground` (`189c572`), passed by hand, three faults caught, **not gated, not merged**; part 5 not begun. `REQUESTS.md` empty. The long gate has not run whole on the tree as it is (and not with `web-linux-test`, nor with the assembler's long half in `cc-test`; item 6). Nothing has been on a board.
+
+1. **Gate on arrival: taken from `b858d4b`** (CLAUDE.md's exception; the
+   fifty-seventh run's entry, item 4, names it as the commit on which the
+   whole of `make check` passed). `scripts/setup.sh`: a new machine, "all
+   tools present". `git diff --stat b858d4b HEAD` on arrival:
+
+   ```
+    PROGRESS.md | 170 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+    README.md   |  10 ++--
+    ROADMAP.md  |  47 ++++++++++++++++-
+    RUNLOCK     |   2 +-
+    4 files changed, 221 insertions(+), 8 deletions(-)
+   ```
+   The branch `claude/wip-playground` as the last run left it (with
+   `claude/dev` merged, `3f4fbb9`) then went through the quick gate while
+   I worked beside it at the lowest priority: started 07:16:43, pieces
+   ended 07:55:49, 07:53:31, 07:56:42, 07:43:09, each 0, "GATE PASSED"
+   (40 minutes: my trials beside it slowed it). That was the first run of
+   the sessions that list `/bin` with `as` in it on the RTL.
+2. **W3 part 2, the assembler's tests: in both gates, and they had holes.**
+   - `make q-cc` (quick gate) now runs `scripts/as_mutants.py --check`,
+     the host's half (`scripts/as_test.py`, 3 s) and a short half inside
+     the OS (`--os --short`: the ten-line program, `wc` and `echo` built
+     by `/bin/rcc` and `/bin/as` in the page's 4 MiB, 82,187,054
+     instructions, half a minute); `make cc-test` (long gate) runs both
+     halves whole. **The long half was run by hand, not in the long
+     gate:** 8 programs built inside the OS, 6 of 6 comparisons equal,
+     2,968,374,959 instructions.
+   - **`tests/as_mutants.txt`, `make as-mutants`: 28 deliberate bugs in
+     `os/bin/as.c`**, 23 judged by the host's half and 5 (the linking
+     with the library, which that half cannot see) by the short half
+     inside the OS, the unchanged assembler through both first. **First
+     run: 21 of 28 caught, 7 survived.** Not faults of the assembler:
+     holes in the test.
+     - `bgt`/`ble`/`bgtu`/`bleu` not swapped, `blez`/`bgtz` wrong: rcc
+       never writes them (nor nine other instructions `as.c` knows).
+     - Both long-branch bugs: no function in the 52 files has a branch
+       out of reach, so that code had never run in a test.
+     - `1b` taken as the file's first `1:`.
+     - The program entered at its own start instead of the library's
+       crt0: it printed its ten lines and died afterwards, and nothing
+       looked.
+   - **Closed:** `tests/as/directed.s`, written by hand, assembled by
+     both assemblers like the other files; the test refuses it unless it
+     uses every instruction, directive and section name `as.c` knows
+     (read from `as.c`'s table and its `strcmp`s). `./fib; echo ENDED $?`
+     must show 0 with nothing between. **Second run: 28 of 28 caught**
+     (3 minutes 39 s). Host half then: 53 of 53 files, 497,215 bytes; 499,069 since
+     part 3 made `digits.c` longer (docs/CC.md and docs/STATUS.md say
+     497,215 on `claude/dev`; put right on `claude/wip-playground`,
+     `189c572`).
+   - **What `directed.s` showed besides** (neither a bug; the file avoids
+     both and says so): at the very edge of a forward branch's reach the
+     GNU assembler keeps the two-instruction form where one instruction
+     reaches (4,092 bytes ahead), and it fills a section's end to its
+     alignment. `as.c` does neither. Backwards the edge is in the file,
+     to the instruction.
+   - `scripts/os_cc.py` now makes what a disk needs for compiling
+     (`/bin/rcc`, `/lib/libc.elf`, `/lib/libc.sym`, the 26 headers in
+     `/include`), for the test and for the page.
+3. **W3 part 2, the page: done.** The third button, "Compile a C program
+   and run it", types `cd /home`, `cat fib.c`, `rcc -I/include -o fib.s
+   fib.c`, `as -l /lib/libc.elf /lib/libc.sym -o fib fib.s`, `./fib`. The
+   page's disk carries rcc, the library, the headers and `fib.c` (1,226
+   of 1,989 data blocks used); the page is 718 KiB (541 before; 724 with
+   part 3). `make web-test` loads the page a fourth time
+   (`tests/web_compile.txt`): console equal to the model's, and the
+   session's fourteen `@expect` lines (the three commands, `fib(1) = 1`
+   to `fib(10) = 55`, the prompt) must be in the console one after
+   another, because page and model agreeing says nothing about the
+   compiled program being right.
+   - **Five injected faults, all caught** (`web/README.md` has the test's
+     words): the `as` line without the library; `./fib` forgotten; the
+     library's names not on the disk; `fib.c`'s loop one short (page and
+     model agree, the expected lines do not); rcc not on the disk.
+   - **Gate:** `scripts/gate.sh b5ac1fe`, started 07:57:02, pieces ended
+     08:30:03, 08:31:18, 08:28:59, 08:15:45, each 0, "GATE PASSED".
+     Merged as `799c0df` (`git diff --stat b5ac1fe 799c0df`: nothing),
+     named as done in ROADMAP.md (`16bd904`).
+   - **A slip, mine:** after the first fault I put the page back with
+     `git checkout web/index.html` before the button itself was
+     committed, and lost the button's two lines. Seen at once in `git
+     status`, written again, committed before the next fault.
+   - **A figure wrong for one commit:** docs/CC.md in the merged commit
+     gave the short half 82,167,228 instructions (measured before `echo
+     ENDED $?` was added); it is 82,187,054. Put right in part 3's commit.
+4. **W3 part 3, draw a digit: done.** Begun after part 2 was merged.
+   - `os/bin/digits.c -d PICTURE`: one digit from the command line to the
+     engine as the first of eight, through the same command list as the
+     demo; prints the picture (16 rows), "the engine reads: 7 (second
+     guess: 2)", and the processor's agreement in all ten outputs.
+   - **The first form hung.** A hexadecimal digit a pixel is a command of
+     266 characters; the kernel's console holds 256 and drops what comes
+     while it is full, the newline with it ("RESULT TIMEOUT" on the
+     model). The kernel is not mine to change for this: the picture is
+     now packed six bits to a character, 171 characters.
+   - The page: a box of 192 x 192, "Read my digit with the neural engine"
+     and "Clear". The strokes are whole-number points; `pictureOf` centres
+     the bounding box in 64 x 64, scales its longer side to 36, takes a
+     pen of radius 2.75, and counts ink in 4 x 4 blocks: arithmetic, no
+     canvas, so `scripts/web_digit.py` can do it a second time for the
+     test. The page's text is what ROADMAP.md allows (fonts not
+     handwriting, can be wrong, second guess shown, 46.5 as the RTL's
+     figure).
+   - **By hand:** eleven digits made of straight strokes and arcs (0 to
+     9, the 1 twice), through `digits -d` on the model: all read right.
+     An anecdote, not a rate; the page and the documents say so.
+   - `make web-test` loads the page a fifth time (`tests/web_digit.txt`):
+     Chromium draws with the mouse, clears, draws a small four in a
+     corner, clicks, clears, draws a seven, clicks; the model is typed
+     what `web_digit.py` computes; console equal, "reads: 4 (second guess:
+     0)" and the seven's picture and "reads: 7 (second guess: 2)" in it.
+     The session `npu` of the OS has `digits -d` with the seven and three
+     wrong uses: model 7,750,917 instructions, RTL 12,589,505 cycles, the
+     same text (its expected text written from the model and read).
+   - **Eleven injected faults: ten caught at once, one passed** (the
+     button enabled on an empty box: no step clicked it then). The session
+     now requires the button disabled before anything is drawn and after
+     Clear ("@disabled"), and the fault is caught. `web/README.md` has
+     the table.
+   - **Gate:** `scripts/gate.sh 337b12b`, started 08:47:10, pieces ended
+     09:19:09, 09:20:52, 09:18:17, 09:04:59, each 0, "GATE PASSED". Merged as `ee2e797`. **This is the
+     commit (`337b12b`) on which the whole of `make check` last passed.**
+5. **W3 part 4, the link to Linux and back: written, passes by hand, not
+   gated** (`claude/wip-playground`, `a392421` and `189c572`; begun after
+   part 3 was merged, at 09:21). "Boot Linux on this machine" on the
+   operating system's page leads to `linux.html`, "Back to this project's
+   own operating system" leads back; the first is on the page only when
+   `make web` builds both (the page `make web-test` builds alone has
+   none). `make web-linux-test` (long gate) now starts at the operating
+   system's page: Chromium clicks the link, must arrive at `linux.html`,
+   and the Linux session runs there; then `linux.html` is loaded, its
+   link back clicked, and the page arrived at must boot the OS and obey
+   `exit`. **By hand: passed** (Linux built on this machine in four
+   minutes; first prompt 10.0 s after arriving; console from `/init`
+   equal to the command line's). The five sessions of `make web-test`
+   pass on the page that has the link (`--page`, without the RTL).
+   - **Three injected faults, all caught:** the link's address wrong;
+     the link back leading to Linux's own page; the OS's page built
+     without the link (`web/README.md` has the test's words).
+   - **Why not gated:** part 3's gate ended at 09:20:52; a quick gate
+     takes 34 minutes here and this run has to end by 10:12.
+6. **`make cc-test` by hand on the tree with parts 2, 3 and 4**
+   (`189c572`), alone on the machine: **passed** (exit status 0, 09:39 to 09:53). It is the long gate's target that the quick gate leaves out, and had not run with any of this: the eight shell sessions with every program of `os/bin` compiled by rcc, `as` and the changed `digits` among them (`npu`, with `digits -d`: as expected, 10,630,672 instructions), the six picture sessions, rcc compiling itself inside the OS (3,436,944,351 instructions), and the assembler's two halves whole (53 of 53 files, 499,069 bytes; 8 programs built inside the OS, 6 of 6 comparisons equal, 2,968,374,959 instructions). On the model only: `cc-rtl` was not run.
+7. **The long gate was not run.**
+
+### Next
+
+1. **W3 part 4 from `claude/wip-playground`** (`189c572`; merge
+   `claude/dev` first): the quick gate on it, merge, name it as done in
+   ROADMAP.md. Its own test is `make web-linux-test`, which is in the long
+   gate only: it passed by hand in this run (item 5), and the next whole
+   long gate runs it. If the owner's "done when" is read as asking for the
+   click in the quick gate too, `make web-test` cannot do it without
+   building Linux (ten minutes on a new machine); say so in the entry.
+2. **Part 5** (X10's image with `+harts=4`; 580 million instructions for
+   the session on the model: measure the wait in headless Chromium; over
+   three minutes, leave the button out and write the figure down).
+3. The long gate once, between two parts (`scripts/gate.sh --long`):
+   `web-linux-test` and the assembler's long half are new in it.
+4. Gate on arrival next run: the whole of `make check` passed on
+   `337b12b` (item 4). If `git diff --stat 337b12b HEAD` shows only the
+   five files of CLAUDE.md's exception, it may be skipped.
+5. G2a only with W3 closed, and not begun after 2026-12-18T00:00Z.
+
 ## 2026-12-16 - fifty-seventh scheduled run: **W2 done and merged (Linux in the browser; the legacy ptys off: to the first prompt 62.8 -> 32.8 million instructions, 16 -> 8 s in the browser)**; **W3 part 1 done and merged (the page's two buttons)**; **part 2 begun: an assembler and linker for rcc's output, byte for byte the GNU assembler's on 52 files, and in a trial rcc and it build and run programs inside the OS**; the gate on arrival passed with the runner's line merged
 
 **State:** W2 ticked. W3: part 1 of 5 merged; part 2 (rcc) begun on `claude/wip-playground` (`os/bin/as.c`; item 6), not gated, not merged. `REQUESTS.md` empty. The long gate has not run whole on the tree as it is, and not with `web-linux-test` in it. Nothing has been on a board.

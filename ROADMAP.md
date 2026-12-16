@@ -736,6 +736,32 @@ threads were slower.
     injected faults caught. `docs/CC.md`, "Inside the system";
     `web/README.md`, "The third button".
 
+  - **Part 3, draw a digit: done 2026-12-16** (main builder, fifty-eighth
+    run; merged as `ee2e797`, quick gate passed on its second parent
+    `337b12b`, 08:47:10 to 09:20:52 UTC). A drawing box on the
+    operating system's page; the button brings the strokes to 16 x 16,
+    centred and scaled as the training pictures were (plain arithmetic,
+    no canvas), and types `digits -d` with the picture (171 characters:
+    the console holds a line of 256); `os/bin/digits.c -d` gives it to the
+    engine through the system call `npu` and prints the picture, the
+    digit read, the second guess, and the processor's agreement. The page
+    says that the network learned from fonts and can be wrong, claims no
+    accuracy for mouse drawings, and quotes 46.5 as the RTL's measured
+    figure. `make web-test` loads the page a fifth time: Chromium draws
+    fixed strokes with the mouse (a stroke cleared away, a small four in
+    a corner, a seven), the model is typed the command that
+    `scripts/web_digit.py` computes from the same strokes, the console
+    must be equal and hold "reads: 4" and "reads: 7" with the seven's
+    picture. `digits -d` is also in the OS's session `npu`, on the model
+    and the RTL. Eleven injected faults, all caught (one only after the
+    session was made to require the button disabled on an empty box).
+    `web/README.md`, "The drawing box".
+  - **Part 4 (Linux from the page): begun 2026-12-16, not merged**
+    (`claude/wip-playground`, `189c572`). A link on each page to the
+    other; `make web-linux-test` reaches Linux by clicking it and tries
+    the link back; passed by hand, three injected faults caught; the
+    quick gate has not run on it. PROGRESS.md, fifty-eighth run, item 5.
+
 ### G2a and G2b, added by the owner (2026-12-16): Fable track, after W3
 
 For both, G1 as it is stays whole. Commands 0 to 4, the 160 x 120 default and
