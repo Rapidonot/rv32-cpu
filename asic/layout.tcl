@@ -246,7 +246,11 @@ set_routing_layers -signal Metal2-Metal5 -clock Metal2-Metal5
 # shorts, mostly on Metal2; with 0.5 and 0.3 the global route failed.
 set_global_routing_layer_adjustment Metal2 $::env(GRT_ADJ_M2)
 set_global_routing_layer_adjustment Metal3-Metal5 $::env(GRT_ADJ)
-global_route -congestion_report_file $out/congestion.rpt
+# GRT_OPTS: more options for the first global route, for a trial (e.g.
+# "-verbose -allow_congestion -overflow_iterations 5", to see where a
+# layout is congested without waiting for the router to give up).
+set grt_opts [expr {[info exists ::env(GRT_OPTS)] ? $::env(GRT_OPTS) : ""}]
+global_route -congestion_report_file $out/congestion.rpt {*}$grt_opts
 estimate_parasitics -global_routing
 repair_antennas ${lib}__antenna
 if {[info exists ::env(REGIONS)]} { adopt_new_cells }
