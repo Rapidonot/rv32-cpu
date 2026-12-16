@@ -50,6 +50,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LIB = ROOT / "build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib"
 N = 8
 READOUT = True      # each row's readout in a region beside its row (see assign)
+GRID_ONLY = False   # --grid-only: regions for the 64 units only (a trial)
 
 
 def read_lib(path):
@@ -170,6 +171,14 @@ def assign(insts, outs, seq):
 
 def floorplan(area):
     """The regions as fractions of the core: (name, x0, y0, x1, y1)."""
+    if GRID_ONLY:
+        # The units only, as a square in the middle of the core's right
+        # side, filled as the core is; the rest placed freely round it.
+        tot = sum(area.values())
+        side = (sum(v for g, v in area.items() if g.startswith("u")) / tot) ** 0.5
+        gx0, gy0 = 1 - side - 0.02, (1 - side) / 2
+        return [(f"u{i}{j}", gx0 + side * j / N, gy0 + side * (N - 1 - i) / N,
+                 gx0 + side * (j + 1) / N, gy0 + side * (N - i) / N) for i in range(N) for j in range(N)]
     tot = sum(area.values())
     grid = sum(v for g, v in area.items() if re.fullmatch(r"[ur]\d+", g))
     cols = N + 1 if READOUT else N            # the readout's column on the left
@@ -197,7 +206,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--netlist", type=Path, default=ROOT / "build/npu_chip/npu_synth.v")
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--grid-only", action="store_true", help="regions for the 64 units only (a trial)")
     a = ap.parse_args()
+    global GRID_ONLY
+    GRID_ONLY = a.grid_only
     area_of, outs, seq = read_lib(LIB)
     insts = read_netlist(a.netlist)
     if not insts:
@@ -223,7 +235,7 @@ def main():
             f.write(f"    {name} {x0:.4f} {y0:.4f} {x1:.4f} {y1:.4f}\n")
         f.write("}\n")
         for name, *_ in regs:
-            if name == "ctrl":
+            if name == "ctrl" or (GRID_ONLY and not name.startswith("u")):
                 continue        # control: the cells in no group (asic/regions_npu.tcl)
             f.write(f"set members({name}) {{\n")
             for nm in members[name]:

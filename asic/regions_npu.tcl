@@ -140,6 +140,29 @@ proc after_global_placement {} {
     puts "chip-layout: the cells moved into their regions after global placement"
 }
 
+# --grid-only (scripts/npu_regions.py): regions for the 64 units only, in
+# the middle of the core, given to the global placer as power domains, as
+# the second chip's are (the units' converged that way); the memories, the
+# readout and the control are placed freely around the grid. A trial
+# (twentieth backup run): with every group in a region, the global route
+# was still maze routing after 30 minutes, where the engine placed flat
+# routed globally in a few.
+if {![info exists ::npu_free]} {
+    dict for {name insts} $::npu_cells {
+        lassign [dict get $::npu_box $name] x0 y0 x1 y1
+        set r [odb::dbRegion_create $block $name]
+        $r setRegionType INCLUSIVE
+        odb::dbBox_create $r $x0 $y0 $x1 $y1
+        set g [odb::dbGroup_create $r $name]
+        set pd [odb::dbPowerDomain_create $block $name]
+        $pd setGroup $g
+        foreach inst $insts {
+            $g addInst $inst
+        }
+    }
+    rename after_global_placement ""
+}
+
 # Before routing (asic/layout.tcl): every cell is placed by then, inside
 # its region. The regions are recorded and released, because with them in
 # place the antenna repair of global routing crashed in the detailed
