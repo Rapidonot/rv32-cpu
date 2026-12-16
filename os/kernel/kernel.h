@@ -148,6 +148,7 @@ struct cpu {
 };
 extern struct cpu cpus[NCPU];
 extern int ncpu;                            /* harts the kernel runs on */
+extern int kinds;                           /* the scheduler heeds the two kinds (nfast != 0, until cpu(CPU_KINDS, 0)) */
 extern int nfast;                           /* how many are fast cores; 0 when all are of one kind */
 register struct cpu *thiscpu __asm__("tp");
 #define cur (thiscpu->proc)                 /* the running process, 0 in the scheduler */
@@ -255,6 +256,7 @@ int  proc_kill(int pid, int sig);
 int  proc_killpg(int pgid, int sig);
 int  proc_setpgid(int pid, int pgid);
 int  proc_info(uint32_t slot, uint32_t uinfo);
+int  cpu_ctl(uint32_t op, uint32_t a, uint32_t b);
 
 /* exec.c */
 int  exec(struct proc *p, const char *path, char *args, int argc, int envc, uint32_t arglen);

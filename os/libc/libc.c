@@ -67,6 +67,7 @@ void *fbmap(void) { return (void *)syscall(SYS_fbmap, 0, 0, 0); }
 int  gpu(const void *list, unsigned nwords) { return (int)syscall(SYS_gpu, (long)list, (long)nwords, 0); }
 int  npu(const struct npu_cmd *cmds, unsigned n) { return (int)syscall(SYS_npu, (long)cmds, (long)n, 0); }
 int  sigign(unsigned mask) { return (int)syscall(SYS_sigign, (long)mask, 0, 0); }
+int  cpu(int op, int a, void *b) { return (int)syscall(SYS_cpu, op, a, (long)b); }
 int  procinfo(int slot, struct procinfo *pi) { return (int)syscall(SYS_procinfo, slot, (long)pi, 0); }
 
 /* The kernel can only put a descriptor in the lowest free slot. */
