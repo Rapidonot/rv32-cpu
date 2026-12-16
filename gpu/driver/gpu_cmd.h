@@ -228,4 +228,32 @@ static inline unsigned gpu_tri_verts(gpu_list *l, unsigned flags, const gpu_vert
     return GPU_TRI_VERTS_WORDS;
 }
 
+/* GPU v2, step 2 (in the reference model only so far): the same with a
+ * perspective-correct texture. q[i] is 65536 / w at corner i (0x10000 for
+ * a w of 1; at most 0x1ffff); the corners' u and v are texels as before,
+ * and are multiplied by q here. */
+#define GPU_CMD_TRI_PERSP 6u
+#define GPU_TRI_PERSP_WORDS 18
+static inline unsigned gpu_tri_persp(gpu_list *l, unsigned flags, const gpu_vertex *va, const gpu_vertex *vb,
+                                     const gpu_vertex *vc, const uint32_t *q, unsigned colour, unsigned key,
+                                     uint32_t tex, unsigned lw, unsigned lh)
+{
+    const gpu_vertex *v[3] = {va, vb, vc};
+    uint32_t *p = gpu_room(l, GPU_TRI_PERSP_WORDS);
+    if (!p)
+        return 0;
+    p[0] = GPU_CMD_TRI_PERSP | flags | (uint32_t)(colour & 15u) << 16 | (uint32_t)(key & 15u) << 20;
+    for (int i = 0; i < 3; i++) {
+        uint32_t qi = q[i] & 0x1ffffu;
+        p[1 + 5 * i] = gpu_xy((unsigned)v[i]->x, (unsigned)v[i]->y);
+        p[2 + 5 * i] = (v[i]->z & 0xffffu) | (v[i]->shade & 0xffu) << 16;
+        p[3 + 5 * i] = (uint32_t)gpu_floordiv((int64_t)v[i]->u * qi, 65536);
+        p[4 + 5 * i] = (uint32_t)gpu_floordiv((int64_t)v[i]->v * qi, 65536);
+        p[5 + 5 * i] = qi;
+    }
+    p[16] = tex;
+    p[17] = (lw & 15u) | (lh & 15u) << 4;
+    return GPU_TRI_PERSP_WORDS;
+}
+
 #endif

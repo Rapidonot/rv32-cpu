@@ -170,7 +170,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: gpu-verts-test npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants as-test as-os-test as-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test web-linux-test linux linux-boot linux-smp linux-smp-ooo ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-par ooo-mp-table ooo-l2s q-ooo-l2s ooo-mp-table-l2s ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu2-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp q-pe pe-soc pe pe-synth-stat sim-pe-soc sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean chip-padring-check
+.PHONY: gpu-verts-test gpu-persp-test npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants as-test as-os-test as-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test web-linux-test linux linux-boot linux-smp linux-smp-ooo ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-par ooo-mp-table ooo-l2s q-ooo-l2s ooo-mp-table-l2s ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu2-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp q-pe pe-soc pe pe-synth-stat sim-pe-soc sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean chip-padring-check
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -613,7 +613,7 @@ gfx-test: ref
 # with TRI_VERTS, and the 26 words of every set-up equal to the model's.
 # gpu2-mutants (not in the gate, about half an hour):
 # tests/gpu2_mutants.txt and tests/gpu_mutants.txt on gpu2.v.
-gpu-test: gpu-verts-test
+gpu-test: gpu-verts-test gpu-persp-test
 	python3 scripts/gpu_test.py --docs --check
 	python3 scripts/gpu_test.py --sim iverilog --random 4
 	python3 scripts/gpu_test.py --mutants --check
@@ -630,6 +630,17 @@ gpu-verts-test:
 	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -o $(BUILD)/gpu/gpu_verts_test gpu/model/gpu_verts_test.c gpu/model/gpu_model.c
 	$(BUILD)/gpu/gpu_verts_test 20000 1
 	$(BUILD)/gpu/gpu_verts_test 20000 2
+
+# GPU v2, step 2, the model only so far (TRI_PERSP, there with
+# gpu_model.v2 = 2; gpu/rtl/gpu2.v does not have it): with q = 1 it must
+# draw what TRI_VERTS draws, and with a w at each corner every textured
+# pixel must show the exact perspective-correct texel, which the affine
+# TRI_VERTS must miss often (gpu/model/gpu_persp_test.c).
+gpu-persp-test:
+	@mkdir -p $(BUILD)/gpu
+	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -o $(BUILD)/gpu/gpu_persp_test gpu/model/gpu_persp_test.c gpu/model/gpu_model.c -lm
+	$(BUILD)/gpu/gpu_persp_test 2000 1
+	$(BUILD)/gpu/gpu_persp_test 2000 2
 
 gpu-mutants:
 	python3 scripts/gpu_test.py --mutants

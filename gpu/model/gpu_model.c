@@ -100,21 +100,27 @@ static int blit(gpu_model *g, const uint32_t *w)
  * three edge functions and four interpolated quantities, each as its value
  * at the box's first pixel and its steps to the right and down. A pixel is
  * inside where none of the edge functions is negative. */
-static int tri(gpu_model *g, const uint32_t *w)
+/* persp (TRI_PERSP only): an eighth quantity, q = 1/w as 8.24 (words 26
+ * to 28), and u and v are u/w and v/w: a pixel's texel is their quotient
+ * by q (as 16.16, its low 8 bits dropped), rounded down; a q under 1/65536
+ * is taken as that. */
+static int64_t floordiv(int64_t a, int64_t b);
+static int tri(gpu_model *g, const uint32_t *w, int persp)
 {
     uint32_t f = w[0];
     uint32_t x0 = w[1] & 0xffff, y0 = w[1] >> 16;
     uint32_t x1 = w[2] & 0xffff, y1 = w[2] >> 16;
-    uint32_t row[7], cur[7];    /* e0 e1 e2 z s u v */
+    uint32_t row[8], cur[8];    /* e0 e1 e2 z s u v q */
+    int n = persp ? 8 : 7;
     uint32_t lw = w[25] & 15, lh = (w[25] >> 4) & 15;
     if (x1 > GPU_W - 1) x1 = GPU_W - 1;
     if (y1 > GPU_H - 1) y1 = GPU_H - 1;
     if (x0 > x1 || y0 > y1)
         return 0;
-    for (int k = 0; k < 7; k++)
-        row[k] = w[3 + 3 * k];
+    for (int k = 0; k < n; k++)
+        row[k] = w[(k < 7 ? 3 : 5) + 3 * k];        /* q's words come after the texture's two */
     for (uint32_t y = y0; y <= y1; y++) {
-        for (int k = 0; k < 7; k++)
+        for (int k = 0; k < n; k++)
             cur[k] = row[k];
         for (uint32_t x = x0; x <= x1; x++) {
             if (!((cur[0] | cur[1] | cur[2]) >> 31)) {
@@ -128,8 +134,16 @@ static int tri(gpu_model *g, const uint32_t *w)
                 if (f & GPU_T_GOURAUD)
                     c = level;
                 if (draw && (f & GPU_T_TEX)) {
-                    uint32_t tu = (cur[5] >> 16) & ((1u << lw) - 1);
-                    uint32_t tv = (cur[6] >> 16) & ((1u << lh) - 1);
+                    uint32_t tu = cur[5] >> 16, tv = cur[6] >> 16;
+                    if (persp) {
+                        int32_t q = (int32_t)cur[7] >> 8;       /* the plane has 8 bits more: below */
+                        if (q < 1)
+                            q = 1;
+                        tu = (uint32_t)floordiv((int32_t)cur[5], q);
+                        tv = (uint32_t)floordiv((int32_t)cur[6], q);
+                    }
+                    tu &= (1u << lw) - 1;
+                    tv &= (1u << lh) - 1;
                     uint32_t b;
                     if (read_byte(g, w[24] + (tv << lw) + tu, &b))
                         return 1;
@@ -146,11 +160,11 @@ static int tri(gpu_model *g, const uint32_t *w)
                         g->zb[idx] = z;
                 }
             }
-            for (int k = 0; k < 7; k++)
-                cur[k] += w[4 + 3 * k];
+            for (int k = 0; k < n; k++)
+                cur[k] += w[(k < 7 ? 4 : 6) + 3 * k];
         }
-        for (int k = 0; k < 7; k++)
-            row[k] += w[5 + 3 * k];
+        for (int k = 0; k < n; k++)
+            row[k] += w[(k < 7 ? 5 : 7) + 3 * k];
     }
     return 0;
 }
@@ -178,19 +192,31 @@ static int64_t floordiv(int64_t a, int64_t b)
  *
  * The arithmetic is in 64 bits. It draws exactly what TRI draws with the 26 words below, and nothing if
  * the corners have no area or no pixel's centre can be inside: t is those
- * words, and the result is zero when there is nothing to draw. */
-static int tri_setup(const uint32_t *w, uint32_t *t)
+ * words, and the result is zero when there is nothing to draw.
+ *
+ * TRI_PERSP (persp; 18 words): each corner has a fifth word, q = 65536 / w
+ * in its low 17 bits (0x10000 is a w of 1), and its u and v are u / w and
+ * v / w (the texel coordinate times q, shifted right by 16: the driver's
+ * gpu_tri_persp does it). q gets a plane as u and v do, in t[26] to t[28],
+ * and the texture's two words are the command's last two as before. */
+static int tri_setup(const uint32_t *w, uint32_t *t, int persp)
 {
     int32_t  x[3], y[3];
-    int64_t  q[4][3];
+    int64_t  q[5][3];
     int      o[3] = {0, 1, 2};
+    int      cw = persp ? 5 : 4;        /* words a corner */
     for (int i = 0; i < 3; i++) {
-        x[i] = (int16_t)(w[1 + 4 * i] & 0xffff);
-        y[i] = (int16_t)(w[1 + 4 * i] >> 16);
-        q[0][i] = (int64_t)(w[2 + 4 * i] & 0xffff) << 16;
-        q[1][i] = (int64_t)((w[2 + 4 * i] >> 16) & 0xff) << 16;
-        q[2][i] = (int32_t)w[3 + 4 * i];
-        q[3][i] = (int32_t)w[4 + 4 * i];
+        x[i] = (int16_t)(w[1 + cw * i] & 0xffff);
+        y[i] = (int16_t)(w[1 + cw * i] >> 16);
+        q[0][i] = (int64_t)(w[2 + cw * i] & 0xffff) << 16;
+        q[1][i] = (int64_t)((w[2 + cw * i] >> 16) & 0xff) << 16;
+        q[2][i] = (int32_t)w[3 + cw * i];
+        q[3][i] = (int32_t)w[4 + cw * i];
+        /* 8 bits more of fraction than u and v have: q changes little
+         * from pixel to pixel, and steps rounded to 1/65536 would be 2% out
+         * after 160 of them (found by gpu_persp_test.c: 0.6% of pixels more
+         * than a quarter of a texel out). The pixel divides by q without them. */
+        q[4][i] = persp ? (int64_t)(w[5 + cw * i] & 0x1ffff) << 8 : 0;
     }
     int64_t area = (int64_t)(x[1] - x[0]) * (y[2] - y[0]) - (int64_t)(y[1] - y[0]) * (x[2] - x[0]);
     if (area == 0)
@@ -234,7 +260,8 @@ static int tri_setup(const uint32_t *w, uint32_t *t)
         t[5 + 3 * i] = (uint32_t)(16 * eb);
     }
     int a = o[0], b = o[1], c = o[2];
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < (persp ? 5 : 4); k++) {
+        int p = k < 4 ? 12 + 3 * k : 26;    /* where the plane's three words go */
         int64_t nx = (q[k][b] - q[k][a]) * (y[c] - y[a]) - (q[k][c] - q[k][a]) * (y[b] - y[a]);
         int64_t ny = (q[k][c] - q[k][a]) * (x[b] - x[a]) - (q[k][b] - q[k][a]) * (x[c] - x[a]);
         /* 64 bits, wrapping: with corners or texels far outside what the
@@ -244,19 +271,19 @@ static int tri_setup(const uint32_t *w, uint32_t *t)
         int64_t start = q[k][a] + floordiv(num, area);
         if (k < 2)
             start += 0x8000;    /* half a unit: docs/GPU.md */
-        t[12 + 3 * k] = (uint32_t)start;
-        t[13 + 3 * k] = (uint32_t)floordiv(16 * nx, area);
-        t[14 + 3 * k] = (uint32_t)floordiv(16 * ny, area);
+        t[p] = (uint32_t)start;
+        t[p + 1] = (uint32_t)floordiv(16 * nx, area);
+        t[p + 2] = (uint32_t)floordiv(16 * ny, area);
     }
-    t[24] = w[13];
-    t[25] = w[14];
+    t[24] = w[1 + 3 * cw];
+    t[25] = w[2 + 3 * cw];
     return 1;
 }
 
 void gpu_model_run(gpu_model *g)
 {
-    static const int words[6] = {1, 4, 4, 4, 26, 15};
-    uint32_t w[26], t[26];
+    static const int words[7] = {1, 4, 4, 4, 26, 15, 18};
+    uint32_t w[26], t[29];
 
     g->pc = g->list & ~3u;
     g->count = 0;
@@ -264,7 +291,7 @@ void gpu_model_run(gpu_model *g)
     for (;;) {
         int err = fetch(g, &w[0]);
         uint32_t op = w[0] & 0xff;
-        if (!err && op > (g->v2 ? GPU_TRI_VERTS : GPU_TRI))
+        if (!err && op > (g->v2 >= 2 ? GPU_TRI_PERSP : g->v2 ? GPU_TRI_VERTS : GPU_TRI))
             err = 1;
         for (int i = 1; !err && i < words[op]; i++)
             err = fetch(g, &w[i]);
@@ -274,12 +301,13 @@ void gpu_model_run(gpu_model *g)
             case GPU_FILL: fill(g, w); break;
             case GPU_COPY: copy(g, w); break;
             case GPU_BLIT: err = blit(g, w); break;
-            case GPU_TRI:  err = tri(g, w); break;
-            case GPU_TRI_VERTS: {
-                int draws = tri_setup(w, t);
+            case GPU_TRI:  err = tri(g, w, 0); break;
+            case GPU_TRI_VERTS:
+            case GPU_TRI_PERSP: {
+                int draws = tri_setup(w, t, op == GPU_TRI_PERSP);
                 if (g->on_setup)
                     g->on_setup(g->ctx, draws ? t : 0);
-                err = draws ? tri(g, t) : 0;
+                err = draws ? tri(g, t, op == GPU_TRI_PERSP) : 0;
                 break;
             }
             }
