@@ -788,6 +788,7 @@ def scene_texcache(checks):
     a word with an address one bit away is in the cache."""
     c = Case("texcache")
     tex = checker_texture(c, 2, 2, 9, 2, cell=0)        # four words
+    c.put([0x0e0d0b0a] * 12)                            # and a picture for a BLIT, two words on: the same places in the cache
     quad = [(10, 10, 0, 0, 0, 0), (80, 10, 0, 0, 48, 0), (80, 110, 0, 0, 48, 40), (10, 110, 0, 0, 0, 40)]
     far = [(90, 15, 0, 0, 0, 0), (155, 60, 0, 0, 30, 3), (100, 112, 0, 0, 4, 33)]
     words = clear(1) + tri_verts(quad[:3], T_TEX, tex=tex, lw=2, lh=2) + \
@@ -799,6 +800,9 @@ def scene_texcache(checks):
         c.poke((tex - BASE) // 4 + i, 0x0c0c0505 if i & 1 else 0x05050c0c)
     c.steps.append((addr, 0))
     c.pictures.append((1, "after"))
+    # And written back before the last step, which wants the first colours.
+    for i in range(4):
+        c.poke((tex - BASE) // 4 + i, c.mem[(tex - BASE) // 4 + i], step=16)
     c.texreq[0] = c.texreq[1] = 4       # each of its four words once in each list
 
     def colours(rep, want):
@@ -838,6 +842,15 @@ def scene_texcache(checks):
         c.texreq[len(c.steps) - 1] = 2
     checks.append(("texcache", None, lambda reps: all("ctrl=2 " in r[0] for r in reps[3:16]),
                    "a texture that is not in memory is no error"))
+    # A BLIT between two textured triangles, its bytes from words that
+    # would have the texture's places: the cache is for textures, and the
+    # second triangle asks for nothing.
+    c.step(clear(1) + tri_verts(quad[:3], T_TEX, tex=tex, lw=2, lh=2) + blit(tex + 32, 100, 100, 16, 1) +
+           tri_verts([quad[0], quad[2], quad[3]], T_TEX, tex=tex, lw=2, lh=2), picture="blit")
+    c.texreq[len(c.steps) - 1] = 4
+    checks.append(("texcache", 16, lambda rep: rep[1][100][100:116] == [10, 11, 13, 14] * 4 and
+                   {p for row in rep[1][:100] for p in row} == {1, 9, 2},
+                   "the BLIT's bytes or the texture around it are not what is drawn"))
     return c
 
 
@@ -1320,9 +1333,11 @@ def main():
             # G1's bugs on gpu2.v, but for the one that is no bug there:
             # "5 is taken for a command", which in GPU v2 it is (it
             # survived the sixtieth run's judging, as it must).
+            # And two name a line the texture cache changed: they are in
+            # tests/gpu2_mutants.txt on the line as it is there.
             muts = parse_mutants(ROOT / "tests/gpu2_mutants.txt", "gpu/rtl/gpu2.v") + \
                 [m for m in parse_mutants(ROOT / "tests/gpu_mutants.txt", "gpu/rtl/gpu2.v")
-                 if m["name"] != "gpu_bad_op_accepted"]
+                 if m["name"] not in ("gpu_bad_op_accepted", "gpu_blit_word_aligned", "gpu_byte_lane")]
         muts = [m for m in muts if re.search(args.match, m["name"])]
         bad = 0
         if args.check:

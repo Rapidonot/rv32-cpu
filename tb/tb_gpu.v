@@ -97,6 +97,22 @@ module tb_gpu (
         end
     end
 
+    // The bus' rule (gpu.v's header): a request is held, its address the
+    // same, until it is answered. Only a stop may end one early. Nothing
+    // else here would notice a request taken back: this memory answers it
+    // all the same, into the air.
+    reg        was_valid, was_ready;
+    reg [31:0] was_addr;
+    always @(posedge clk) begin
+        was_valid <= !rst && m_valid;
+        was_ready <= m_ready;
+        was_addr  <= m_addr;
+        if (!rst && was_valid && !was_ready && busy && (!m_valid || m_addr != was_addr)) begin
+            $display("tb_gpu: a request on the memory bus (%08x) was taken back or moved before its answer", was_addr);
+            $finish;
+        end
+    end
+
     // -------------------------------------------------------- framebuffer
     reg [3:0] fbm [0:FB_W*FB_H-1];
     always @(posedge clk) begin
