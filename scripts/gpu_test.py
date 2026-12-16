@@ -1065,7 +1065,7 @@ def build_sim(sim, rtl, build, v2=False, defines=()):
     cores = next((int(x.split("=")[1]) for x in defines if x.startswith("GPU_CORES=")), 0)
     if cores:
         # Several rasterisers: gpu_mc.v has the module gpu, gpu2.v the core.
-        srcs.append(str(ROOT / "gpu/rtl/gpu_mc.v"))
+        srcs.append(str(Path(rtl) / "gpu_mc.v"))
         defines = list(defines) + ["GPU_MC"] + (["GPU_C2"] if cores >= 2 else []) + (["GPU_C4"] if cores >= 4 else [])
     if sim == "iverilog":
         r = sh(["iverilog", "-g2005", "-s", "tb_gpu_iverilog"] + (["-DGPU_V2"] if v2 else []) + [f"-D{x}" for x in defines] +
@@ -1280,6 +1280,8 @@ def apply_mutant(m, dest):
     dest.mkdir(parents=True)
     shutil.copy(ROOT / "gpu/rtl/gpu.v", dest)
     shutil.copy(ROOT / "gpu/rtl/gpu2.v", dest)
+    if (ROOT / "gpu/rtl/gpu_mc.v").exists():
+        shutil.copy(ROOT / "gpu/rtl/gpu_mc.v", dest)
     f = dest / Path(m["file"]).name
     text = f.read_text()
     for old, new in m["pairs"]:
@@ -1318,8 +1320,8 @@ def main():
         sys.exit("--docs is G1's picture; not with --v2")
     defines = []
     if args.cores:
-        if not v2 or args.mutants or args.no_texcache or args.tc_log is not None:
-            sys.exit("--cores is for --v2 alone")
+        if not v2 or args.no_texcache or args.tc_log is not None:
+            sys.exit("--cores is for --v2, with or without --mutants")
         run_cases.texcache = run_cases.words = False
         defines = [f"GPU_CORES={args.cores}"]
     elif args.no_texcache or args.tc_log is not None:
@@ -1346,7 +1348,12 @@ def main():
 
     if args.mutants:
         muts = parse_mutants(ROOT / "tests/gpu_mutants.txt")
-        if v2:
+        if args.cores:
+            # Several rasterisers: the bugs of the dispatcher, the queues,
+            # the turns and the banks, in gpu_mc.v (and in gpu2.v's GPU_MC
+            # parts, named with @).
+            muts = parse_mutants(ROOT / "tests/gpu_mc_mutants.txt", "gpu/rtl/gpu_mc.v")
+        elif v2:
             # G1's bugs on gpu2.v, but for the one that is no bug there:
             # "5 is taken for a command", which in GPU v2 it is (it
             # survived the sixtieth run's judging, as it must).
@@ -1366,7 +1373,7 @@ def main():
             print(f"GPU mutants: {len(muts) - bad} of {len(muts)} apply")
             sys.exit(1 if bad else 0)
         # The unchanged RTL through the same machinery first: it must pass.
-        base_cmd, err = build_sim("verilator", GPU_RTL, build / "mutant_base", v2)
+        base_cmd, err = build_sim("verilator", GPU_RTL, build / "mutant_base", v2, defines)
         if not base_cmd or run_cases(cases, base_cmd, model, build, stalls, "mutbase", v2=v2)[0]:
             sys.exit("GPU mutants: the unchanged RTL does not pass; nothing can be said about mutants")
         survivors = []
@@ -1376,7 +1383,7 @@ def main():
                 print(f"GPU mutant {m['name']}: does not apply: {err}")
                 bad += 1
                 continue
-            cmd, err = build_sim("verilator", build / "mutant_rtl", build / "mutant_sim", v2)
+            cmd, err = build_sim("verilator", build / "mutant_rtl", build / "mutant_sim", v2, defines)
             if not cmd:
                 print(f"GPU mutant {m['name']}: does not build:\n{err[-400:]}")
                 bad += 1
