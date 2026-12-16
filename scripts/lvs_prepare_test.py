@@ -16,6 +16,11 @@ on the text and then by Netgen, with a fault that Netgen must report.
      dropped from the cell and from its instance, and a top-level port left
      floating is dropped too (so a cut wire shows as a missing pin).
   4. Two names in one circuit that differ only in case: refused.
+  5. Two ports joined by an assign (the neural engine's m_addr[1:0], both
+     tied to one cell's output): scripts/chip_lvs.py makes them one net and
+     one pin named "a|b", as the deck's extraction names it; Netgen matches
+     that against a layout with the one pin, and does not when the layout
+     has the two ports apart (one of them driven by a cell of its own).
 """
 import subprocess
 import sys
@@ -70,6 +75,30 @@ M_2 ZN I VSS VPW nfet_05v0 W=1e-06 L=6e-07
 .ENDS
 .SUBCKT top""")
 
+# 5: two output ports joined by an assign, both driven by one inverter.
+JOIN_V = """module top(a, b, x, y);
+  output a;
+  output b;
+  input x;
+  output y;
+  wire n;
+  lib__inv X1 (.I(x), .ZN(n), .VDD(VDD), .VSS(VSS));
+  lib__inv X2 (.I(n), .ZN(a), .VDD(VDD), .VSS(VSS));
+  lib__inv X3 (.I(a), .ZN(y), .VDD(VDD), .VSS(VSS));
+  assign b = a;
+endmodule
+"""
+JOIN_LAY = """.SUBCKT lib__inv VSS I ZN VDD \\$7 gf180mcu_gnd
+M$1 ZN I VDD \\$7 pfet_05v0 L=0.5U W=2.4U AS=1P AD=1P PS=4U PD=4U
+M$2 ZN I VSS gf180mcu_gnd nfet_05v0 L=0.6U W=1U AS=1P AD=1P PS=4U PD=4U
+.ENDS
+.SUBCKT top {PINS} x y VDD VSS gf180mcu_gnd
+X$1 VSS x n VDD \\$9 gf180mcu_gnd lib__inv
+X$2 VSS n {A} VDD \\$9 gf180mcu_gnd lib__inv
+X$3 VSS {A} y VDD \\$9 gf180mcu_gnd lib__inv
+{EXTRA}.ENDS
+"""
+
 failures = []
 
 
@@ -86,6 +115,27 @@ def netgen(d, lay_text, sch_text, name):
     (nd / "sch.spice").write_text(sch_text)
     ok, final, _, _ = chip_lvs.netgen_compare(nd / "lay.cir", nd / "sch.spice", "top", "gf180mcu_gnd", nd / "out")
     return ok
+
+
+def join_case(d):
+    (d / "join.v").write_text(JOIN_V)
+    top, ports, insts, joins = chip_lvs.parse_verilog(d / "join.v")
+    net, port_nets = chip_lvs.assign_nets(ports, joins)
+    check("joined ports: one net named a|b, one pin", port_nets == ["a|b", "x", "y"])
+    check("joined ports: the cells' pins on that net",
+          [net(c["ZN"]) for _, i, c in insts if i == "X2"] == ["a|b"]
+          and [net(c["I"]) for _, i, c in insts if i == "X3"] == ["a|b"])
+    # The schematic as chip_lvs writes it (cells' pins in the CDL's order).
+    lines = [CELL_SCH.split(".SUBCKT lib__inv ")[0], ".SUBCKT lib__inv " + CELL_SCH.split(".SUBCKT lib__inv ")[1],
+             ".SUBCKT top " + " ".join(port_nets) + " VDD VSS gf180mcu_gnd"]
+    for _, i, c in insts:
+        lines.append(f"X{i} {net(c['I'])} {net(c['ZN'])} VDD VDD gf180mcu_gnd VSS lib__inv")
+    sch = "\n".join(lines) + "\n.ENDS\n"
+    good = JOIN_LAY.format(PINS="a|b", A="a|b", EXTRA="")
+    check("Netgen: two joined ports as one pin match", netgen(d, good, sch, "join"))
+    # The layout with a and b apart: b driven by an inverter of its own.
+    apart = JOIN_LAY.format(PINS="a b", A="a", EXTRA="X$4 VSS n b VDD \\$9 gf180mcu_gnd lib__inv\n")
+    check("Netgen: the two ports apart in the layout do not match", not netgen(d, apart, sch, "apart"))
 
 
 def main():
@@ -131,6 +181,7 @@ def main():
         r = subprocess.run([sys.executable, str(HERE / "lvs_prepare.py"), str(d / "case.cir"),
                             str(d / "sch.spice"), "top", str(d / "caseout")], capture_output=True, text=True)
         check("names differing only in case refused", r.returncode != 0 and "differ only in case" in r.stderr)
+        join_case(d)
     if failures:
         sys.exit(f"lvs_prepare_test: {len(failures)} FAILED: " + "; ".join(failures))
     print("lvs_prepare_test: passed")

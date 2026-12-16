@@ -148,6 +148,40 @@ def parse_cdl_pins(path):
     return pins, empty
 
 
+def assign_nets(ports, joins):
+    """Nets joined by assigns are one net, named after a port if one is among
+    them. Two ports joined so (the neural engine's m_addr[1:0], both tied
+    to 0 by one cell) are one net with two pins: one pin of the subcircuit,
+    named as the deck's extraction names it, the ports' names joined by "|"
+    (e.g. "m_addr[0]|m_addr[1]"). Returns (the net of a name, the nets of
+    the ports in order, each once)."""
+    rep = {}
+
+    def find(n):
+        while rep.get(n, n) != n:
+            n = rep[n]
+        return n
+    pset = set(ports)
+    for x, y in joins:
+        x, y = find(x), find(y)
+        if x == y:
+            continue
+        if x in pset and y in pset:
+            print(f"chip_lvs: ports {x} and {y} are joined by an assign: one net, two pins")
+            x, y = min(x, y), max(x, y)
+        elif y in pset:
+            x, y = y, x
+        rep[y] = x
+    groups = {}
+    for p in ports:
+        groups.setdefault(find(p), []).append(p)
+    alias = {r: "|".join(sorted(g)) for r, g in groups.items() if len(g) > 1}
+
+    def net(n):
+        return alias.get(find(n), find(n))
+    return net, list(dict.fromkeys(net(p) for p in ports))
+
+
 def spice_name(n):
     return n.replace("\\", "")
 
@@ -191,37 +225,7 @@ def main():
     cdl = cells
     pins, empty = parse_cdl_pins(cdl)
     top, ports, insts, joins = parse_verilog(a.verilog)
-    # Nets joined by assigns are one net, named after a port if one is among
-    # them. Two ports joined so (the neural engine's m_addr[1:0], both tied
-    # to 0 by one cell) are one net with two pins: one pin of the
-    # subcircuit, named as below.
-    rep = {}
-
-    def find(n):
-        while rep.get(n, n) != n:
-            n = rep[n]
-        return n
-    pset = set(ports)
-    for x, y in joins:
-        x, y = find(x), find(y)
-        if x == y:
-            continue
-        if x in pset and y in pset:
-            print(f"chip_lvs: ports {x} and {y} are joined by an assign: one net, two pins")
-            x, y = min(x, y), max(x, y)
-        elif y in pset:
-            x, y = y, x
-        rep[y] = x
-    # A net with several ports is named as the deck's extraction names it:
-    # the ports' names joined by "|" (one pin, e.g. "m_addr[0]|m_addr[1]").
-    groups = {}
-    for p in ports:
-        groups.setdefault(find(p), []).append(p)
-    alias = {r: "|".join(sorted(g)) for r, g in groups.items() if len(g) > 1}
-
-    def net(n):
-        return alias.get(find(n), find(n))
-    port_nets = list(dict.fromkeys(net(p) for p in ports))
+    net, port_nets = assign_nets(ports, joins)
     insts = [(c, i, {p: (net(n) if n else n) for p, n in conns.items()})
              for c, i, conns in insts]
     logical = {i for _, i, _ in insts}
