@@ -545,6 +545,9 @@ web:
 # In the gate: the page in headless Chromium boots the system and runs
 # tests/web_session.txt; its console must equal the reference model's on the
 # command line and the RTL's, its pictures the model's (scripts/web_test.py).
+# Then the page's buttons (ROADMAP W3): clicked by the browser, console and
+# pictures against the model typed what they must type (tests/web_game.txt,
+# tests/web_pictures.txt).
 web-test: ref os-verilator
 	python3 scripts/web_test.py
 

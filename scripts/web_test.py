@@ -2,7 +2,7 @@
 """The web page's test (`make web-test`): the page boots the system and works,
 and what it shows is what the reference model and the RTL show.
 
-Usage: scripts/web_test.py [--page FILE] [--no-rtl] [-v]
+Usage: scripts/web_test.py [--page FILE] [--no-rtl] [--only session|game|pictures] [-v]
 
 1. Builds the page (scripts/web_build.py) unless --page names one.
 2. Loads it in headless Chromium (scripts/web_test.js) and types
@@ -20,6 +20,13 @@ Usage: scripts/web_test.py [--page FILE] [--no-rtl] [-v]
 4. The same on the RTL of the SoC (Verilator, build/os/sim_soc): the console's
    text must be the page's. (The RTL's pictures against the reference
    model's are `make os-check`'s business: scripts/os_gfx.py.)
+5. The buttons (ROADMAP W3): the page is loaded again for each of
+   tests/web_game.txt and tests/web_pictures.txt, in which the browser
+   clicks a button of the page ("@click", "@press") where the model on the
+   command line is typed what the button must type ("@types"); steps 2 and
+   3 for each, and the game's keys must be shown beside the picture after
+   the game's button and not otherwise. Every button of the page must be
+   clicked by one of the sessions.
 """
 import argparse
 import json
@@ -33,20 +40,38 @@ import web_build  # noqa: E402
 
 ROOT = web_build.ROOT
 OUT = web_build.BUILD / "web"
-SESSION = ROOT / "tests/web_session.txt"
+# The page is loaded once for each: name, session, also on the RTL?, are the
+# game's keys shown at the end? The buttons' sessions (ROADMAP W3) are
+# compared with the model only: what they run is on the RTL in make os-check.
+RUNS = [("session", "tests/web_session.txt", True, False),
+        ("game", "tests/web_game.txt", False, True),
+        ("pictures", "tests/web_pictures.txt", False, False)]
 IDLE = 200_000              # as scripts/os_session.py
 MAX_CYCLES = 400_000_000
 
 
 def steps_of(session):
-    """The bytes typed for each line, in the notation of os/tests/sessions
-    (what ref/rv32_ref.c's uart_tick does with +uart_idle)."""
+    """The steps of a session for scripts/web_test.js: the bytes typed for
+    each line, in the notation of os/tests/sessions (what ref/rv32_ref.c's
+    uart_tick does with +uart_idle); "@click ID" is a click on a button of
+    the page and a wait until it has typed its commands, "@press ID" the
+    click without the wait and "@wait" the wait; the "@types" lines (what a
+    button types) are left out."""
     steps = []
     for line in session.splitlines():
-        if line.startswith("##"):
+        if line.startswith("##") or line.startswith("@types "):
+            continue
+        if line.startswith("@click "):
+            steps.append({"click": "#" + line.split()[1]})
+            continue
+        if line.startswith("@press "):
+            steps.append({"click": "#" + line.split()[1], "wait": False})
+            continue
+        if line == "@wait":
+            steps.append({"wait": True})
             continue
         if line.startswith("^~"):
-            sys.exit("error: ^~ is not supported in tests/web_session.txt")
+            sys.exit("error: ^~ is not supported in the web page's sessions")
         out, i, enter = "", 0, True
         while i < len(line):
             c = line[i]
@@ -64,6 +89,14 @@ def steps_of(session):
     return steps
 
 
+def command_line(session):
+    """The same session for the model on the command line: the clicks left
+    out, what the buttons type put in their place."""
+    lines = [l[len("@types "):] if l.startswith("@types ") else l
+             for l in session.splitlines() if not l.startswith(("@click ", "@press ")) and l != "@wait"]
+    return "\n".join(lines) + "\n"
+
+
 def pictures_of(prefix):
     """The reference model's pictures (+frames) as the page keeps them:
     rrggbb per pixel, each 4-bit colour channel c shown as c * 17."""
@@ -76,22 +109,12 @@ def pictures_of(prefix):
     return pics
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--page", help="test this page instead of building one")
-    ap.add_argument("--no-rtl", action="store_true", help="leave out step 4")
-    ap.add_argument("-v", action="store_true")
-    a = ap.parse_args()
-    if a.page:
-        page = Path(a.page).resolve()
-    else:
-        web_build.build(OUT)
-        page = OUT / "index.html"
+def one(name, page, session, hexf, disk, rtl, keys, verbose):
+    """One load of the page with one session; the problems found."""
     import run_os  # noqa: E402  (after web_build has set OS_OUT)
     import os_session  # noqa: E402
-    hexf, disk = OUT / "os.hex", OUT / "disk.img"
-    session = SESSION.read_text()
     steps = steps_of(session)
+    clicks = [s["click"][1:] for s in steps if isinstance(s, dict) and "click" in s]
     failed = []
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -105,7 +128,7 @@ def main():
         except (OSError, ValueError):
             sys.exit("web test: FAILED, the browser test printed nothing usable\n" + r.stdout[-2000:] + r.stderr[-2000:])
         shown = got.get("shown") or ""
-        if a.v:
+        if verbose:
             sys.stdout.write(os_session.visible(shown) + "\n")
         if not got["ok"]:
             failed.append(f"in the browser: {got['error']} {got['errors']}; last shown: {shown[-300:]!r}")
@@ -116,16 +139,19 @@ def main():
             failed.append("the page does not say that it runs the reference model and not the Verilog")
         if "$ " not in shown:
             failed.append("the page never showed the shell's prompt")
+        if got.get("keys") != keys:
+            failed.append("the game's keys are " + ("not shown beside the picture after the click on its button"
+                                                    if keys else "shown though the game's button was not clicked"))
         # The terminal: with no escape sequences in the session, its rows at
         # the end are the last lines of the text (the form feeds draw nothing).
         lines = shown.replace("\f", "").split("\n")
         want_screen = (lines[-24:] + [""] * 24)[:24]
         if [l.rstrip() for l in want_screen] != got.get("screen"):
             failed.append(f"the page's terminal shows {got.get('screen')}, expected {want_screen}")
-        print(f"web page: {len(steps)} lines typed, {len(got.get('pictures') or [])} pictures, "
-              f"{shown.count(chr(10))} lines shown; {got.get('status')}")
+        print(f"web page, {name}: {len(clicks)} clicks, {sum(isinstance(s, str) for s in steps)} lines typed, "
+              f"{len(got.get('pictures') or [])} pictures, {shown.count(chr(10))} lines shown; {got.get('status')}")
 
-        typed = os_session.typed_text(session)
+        typed = os_session.typed_text(command_line(session))
         prefix = tmp / "ref."
         result, output = run_os.run(hexf, "ref", typed, MAX_CYCLES, web_build.RAM, disk, tmp / "ref.img",
                                     idle=IDLE, prompts="$\f", idle_unasked=IDLE, frames=prefix)
@@ -143,10 +169,10 @@ def main():
             problems.append("the session took no pictures")
         for p in problems:
             failed.append(f"against the reference model on the command line: {p}")
-        print(f"reference model: {result}; console {'equal' if shown == output else 'DIFFERENT'}, "
+        print(f"  reference model: {result}; console {'equal' if shown == output else 'DIFFERENT'}, "
               f"{len(pics)} pictures compared with the page's canvas")
 
-        if not a.no_rtl:
+        if rtl:
             result, output = run_os.run(hexf, "verilator", typed, MAX_CYCLES, web_build.RAM, disk,
                                         tmp / "rtl.img", idle=IDLE, prompts="$\f", idle_unasked=IDLE)
             problems = run_os.compare(shown, output) if shown != output else []
@@ -154,7 +180,35 @@ def main():
                 problems.append(f"it did not shut down: {result}")
             for p in problems:
                 failed.append(f"against the RTL (Verilator): {p}")
-            print(f"RTL (Verilator): {result}; console {'equal' if shown == output else 'DIFFERENT'} to the page's")
+            print(f"  RTL (Verilator): {result}; console {'equal' if shown == output else 'DIFFERENT'} to the page's")
+    return [f"{name}: {f}" for f in failed], got.get("buttons") or []
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--page", help="test this page instead of building one")
+    ap.add_argument("--no-rtl", action="store_true", help="leave out the RTL")
+    ap.add_argument("--only", help="one of: " + ", ".join(n for n, *_ in RUNS))
+    ap.add_argument("-v", action="store_true")
+    a = ap.parse_args()
+    if a.page:
+        page = Path(a.page).resolve()
+    else:
+        web_build.build(OUT)
+        page = OUT / "index.html"
+    hexf, disk = OUT / "os.hex", OUT / "disk.img"
+    failed, clicked, buttons = [], set(), []
+    for name, path, rtl, keys in RUNS:
+        if a.only and a.only != name:
+            continue
+        session = (ROOT / path).read_text()
+        f, buttons = one(name, page, session, hexf, disk, rtl and not a.no_rtl, keys, a.v)
+        failed += f
+        clicked |= {s["click"][1:] for s in steps_of(session) if isinstance(s, dict) and "click" in s}
+    # No button without its test (ROADMAP W3: a button is on the page only
+    # when its part works).
+    if not a.only and set(buttons) != clicked:
+        failed.append(f"the page's buttons are {sorted(buttons)}, the sessions click {sorted(clicked)}")
 
     for f in failed:
         print("  " + f)

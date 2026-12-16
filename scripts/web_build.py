@@ -44,6 +44,18 @@ LINUX_TRY = """Click the terminal and type, once Linux has booted (a minute or t
     <code>uname -a</code>, <code>cat /proc/cpuinfo</code>, <code>lua -v</code>, or
     <code>poweroff</code>. BusyBox's shell and programs, linked with musl; nothing typed here
     leaves the page."""
+# The buttons of ROADMAP W3 (the page of the operating system only): each
+# types commands at the terminal (web/index.html, SCRIPTS). A button is here
+# only when its part works and is tested (scripts/web_test.py).
+OS_BUTTONS = """<div class="box buttons" id="buttons">
+    <h2>One click</h2>
+    <button id="b-game" type="button">Play the game, drawn by the GPU</button>
+    <button id="b-pictures" type="button">Show the GPU's and the framebuffer's pictures</button>
+    <span id="doing"></span>
+    <p>A button types a command at the console below, as you could: <code>lamps -g</code> for the game;
+    <code>gputest draw</code> and <code>fbtest paint</code> for the pictures. The system boots when the
+    page loads; a click made before the shell's prompt waits for it.</p>
+  </div>"""
 RAM = 4 << 20           # what the OS sessions boot with (scripts/run_os.py, DEFAULT_RAM)
 DISK_BLOCKS = 2048      # ... and their disk (scripts/os_session.py)
 
@@ -73,7 +85,7 @@ def build(out):
 
     os_hex = (out / "os.hex").read_text()
     page = make_page(js, os_hex, disk.read_bytes(), RAM, "rv32 reference model",
-                     "A RISC-V machine and its operating system, in the browser", OS_TRY)
+                     "A RISC-V machine and its operating system, in the browser", OS_TRY, OS_BUTTONS)
     (out / "index.html").write_text(page)
     print(f"web: {out / 'index.html'} ({len(page) // 1024} KiB; OS image {size} bytes, "
           f"disk {DISK_BLOCKS} blocks, built from {commit()})")
@@ -88,7 +100,7 @@ def commit():
     return c + (" with changes not committed" if dirty else "")
 
 
-def make_page(js, hex_text, disk, ram, title, heading, try_text):
+def make_page(js, hex_text, disk, ram, title, heading, try_text, buttons=""):
     """web/index.html with its parts filled in: the model, an image for it
     to boot (hex words) and a disk, the RAM it boots with, the words."""
     # RAM is zero when the model starts (calloc), so the zero words at the
@@ -106,6 +118,7 @@ def make_page(js, hex_text, disk, ram, title, heading, try_text):
         "@TITLE@": title,
         "@HEADING@": heading,
         "@TRY@": try_text,
+        "@BUTTONS@": buttons,
         "/*@TERM_JS@*/": (ROOT / "web/term.js").read_text(),
         "/*@REF_JS@*/": js.read_text(),
         "@OS_HEX_GZ@": blob(hex_text.encode()),
