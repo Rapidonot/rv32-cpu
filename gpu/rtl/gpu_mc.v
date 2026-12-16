@@ -52,7 +52,11 @@ module gpu #(
 `else
     parameter GPU_CORES = 2,
 `endif
+`ifdef GPU_TILE_LOG
+    parameter TILE_LOG  = `GPU_TILE_LOG,    // a tile is 2**TILE_LOG pixels square
+`else
     parameter TILE_LOG  = 4,
+`endif
     parameter Q_LOG     = 6,        // each core's queue holds 2**Q_LOG words of commands
     parameter FB_W  = 160,
     parameter FB_H  = 120,
