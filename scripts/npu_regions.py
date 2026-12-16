@@ -16,7 +16,9 @@ to a group when every flip-flop its output reaches before the next
 flip-flop (its forward cone) is that group's; a cell whose output reaches
 several groups, or an output pin, is control's. So unit k's multiplier and
 adder are unit k's, and a decoder shared by all of memory A's words is
-memory A's.
+memory A's. Then each row's readout (r0..r7: the multiplexer that picks
+one of the row's sums and the requantisation after it) is taken out of
+control: the cells reached forward from one row's units only (see assign).
 
 Writes DIR/regions_npu_data.tcl for asic/regions_npu.tcl: the regions as
 fractions of the core, and each group's instance names; and prints the
@@ -24,18 +26,19 @@ groups' cell counts and areas.
 
 The floorplan, the grid's units in the order of npu/npu.v's picture (row i
 of the grid is fed from the left by lane i of A, column j from above by
-lane j of W, the columns are written out to O and back to A):
+lane j of W, the columns are written out to O and back to A), each row's
+readout (r) on its left:
 
-        +---------+---------------------------------+
-        | control |              W                  |
-        +---------+----+----+----+----+----+---+----+
-        |         |0,0 |0,1 | .. |    |    |   |0,7 |
-        |    A    +----+----+----+----+----+---+----+
-        |         |1,0 |    |    |    |    |   |    |
-        |         +----  ...                        |
-        +---------+                                 |
-        |    O    |7,0 |    |    |    |    |   |7,7 |
-        +---------+----+----+----+----+----+---+----+
+        +---------+--------------------------------------+
+        | control |                 W                    |
+        +---------+----+----+----+----+----+----+---+----+
+        |         | r0 |0,0 |0,1 | .. |    |    |   |0,7 |
+        |    A    +----+----+----+----+----+----+---+----+
+        |         | r1 |1,0 |    |    |    |    |   |    |
+        |         +----+----  ...                        |
+        +---------+    |                                 |
+        |    O    | r7 |7,0 |    |    |    |    |   |7,7 |
+        +---------+----+----+----+----+----+----+---+----+
 """
 import argparse
 import re
