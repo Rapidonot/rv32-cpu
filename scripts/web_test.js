@@ -55,6 +55,10 @@ async function main() {
                   pictures: await page.evaluate(() => window.rv.pictures()).catch(() => []),
                   screen: await page.evaluate(() => window.rv.screen()).catch(() => []),
                   status: await page.textContent("#status").catch(() => null),
+                  boot: await page.evaluate(() => window.rv.boot()).catch(() => null),
+                  bar: await page.evaluate(() => Object.assign({ hidden: document.getElementById("boot").hidden },
+                                                               window.rv.bar())).catch(() => null),
+                  footer: await page.textContent("footer").catch(() => null),
                   keys: await page.isVisible("#keys").catch(() => null),
                   buttons: await page.$$eval("#buttons button", (bs) => bs.map((b) => b.id)).catch(() => []) };
     if (process.env.WEB_SCREENSHOT) await page.screenshot({ path: process.env.WEB_SCREENSHOT, fullPage: true });
