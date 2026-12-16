@@ -435,7 +435,9 @@ lint: $(OOO_CSR) $(PE_GEN)/rv32_ecore.v
 	@# The GPU (roadmap G1) alone, and the SoC with it; and that nothing of
 	@# it is left in the SoC's sources when SOC_GPU is not defined.
 	verilator --lint-only -Wall --top-module gpu $(GPU_RTL)
-	verilator --lint-only -Wall -GSETUP=1 --top-module gpu $(GPU_RTL)
+	@# GPU v2 (ROADMAP G2a): a second file, which must stay gpu.v with things added.
+	verilator --lint-only -Wall --top-module gpu gpu/rtl/gpu2.v
+	python3 scripts/gpu2_same.py
 	verilator --lint-only -Wall -DSOC_GPU -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 --top-module rv32_soc $(RTL) $(SOC) $(GPU_RTL)
 	verilator --lint-only -Wall -DSOC_GPU -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(RTL) $(SOC) $(GPU_RTL)
 	python3 scripts/soc_gpu_inert.py
@@ -606,10 +608,11 @@ gfx-test: ref
 # in the gate, about ten minutes): every bug in tests/gpu_mutants.txt must
 # make a case differ.
 #
-# GPU v2 (ROADMAP G2a, step 1), the same with --v2: the RTL built with
-# SETUP = 1 and the model with v2, G1's scenes on that build, scenes and
-# random lists with TRI_VERTS, and the 26 words of every set-up equal to
-# the model's. gpu2-mutants (not in the gate): tests/gpu2_mutants.txt.
+# GPU v2 (ROADMAP G2a, step 1), the same with --v2: gpu/rtl/gpu2.v and
+# the model with v2, G1's scenes on that file, scenes and random lists
+# with TRI_VERTS, and the 26 words of every set-up equal to the model's.
+# gpu2-mutants (not in the gate, about half an hour):
+# tests/gpu2_mutants.txt and tests/gpu_mutants.txt on gpu2.v.
 gpu-test: gpu-verts-test
 	python3 scripts/gpu_test.py --docs --check
 	python3 scripts/gpu_test.py --sim iverilog --random 4
@@ -688,7 +691,7 @@ gpu-soc-test: ref sim-soc
 	python3 scripts/gpu_soc_test.py
 	python3 scripts/gpu_bench.py --docs --check
 	python3 scripts/gpu_demo.py --docs --check
-	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA) -DGPU_SETUP=1" sim-soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA)" GPU_RTL=gpu/rtl/gpu2.v sim-soc
 	python3 scripts/gpu_bench.py --v2
 
 # Not a check: yosys synth_gowin cell counts for the GPU alone, without
@@ -698,9 +701,9 @@ gpu-synth-stat:
 	yosys -q -p "read_verilog $(GPU_RTL); synth_gowin -top gpu; tee -o $(BUILD)/synth/gpu_stat.txt stat" \
 		> $(BUILD)/synth/gpu_yosys.log 2>&1 || (tail -20 $(BUILD)/synth/gpu_yosys.log; exit 1)
 	@python3 scripts/synth_summary.py $(BUILD)/synth/gpu_stat.txt "the GPU alone (gpu/rtl/gpu.v)"
-	yosys -q -p "read_verilog $(GPU_RTL); chparam -set SETUP 1 gpu; synth_gowin -top gpu; tee -o $(BUILD)/synth/gpu2_stat.txt stat" \
+	yosys -q -p "read_verilog gpu/rtl/gpu2.v; synth_gowin -top gpu; tee -o $(BUILD)/synth/gpu2_stat.txt stat" \
 		> $(BUILD)/synth/gpu2_yosys.log 2>&1 || (tail -20 $(BUILD)/synth/gpu2_yosys.log; exit 1)
-	@python3 scripts/synth_summary.py $(BUILD)/synth/gpu2_stat.txt "the GPU with triangle set-up (SETUP = 1)"
+	@python3 scripts/synth_summary.py $(BUILD)/synth/gpu2_stat.txt "GPU v2, with the triangle's set-up (gpu/rtl/gpu2.v)"
 
 # The same scene by the GPU and by the processor alone, and the cycles each
 # takes (scripts/gpu_bench.py, sw/gpubench); also the last step of
@@ -708,7 +711,7 @@ gpu-synth-stat:
 gpu-bench: ref
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
 	python3 scripts/gpu_bench.py --docs --check
-	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA) -DGPU_SETUP=1" sim-soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA)" GPU_RTL=gpu/rtl/gpu2.v sim-soc
 	python3 scripts/gpu_bench.py --v2
 
 # The demo's cube (sw/demo) by the GPU, by the processor from the same

@@ -3,7 +3,7 @@
  *
  *   gpu_model <mem.hex> <steps.txt> <out.txt> [v2 [words.txt]]
  *
- * v2: with the commands of GPU v2 (TRI_VERTS), as the RTL built with SETUP = 1.
+ * v2: with the commands of GPU v2 (TRI_VERTS), as gpu/rtl/gpu2.v.
  * words.txt: for every TRI_VERTS of a list that is not stopped, a line "T"
  * and the 26 words of the TRI it is set up as, or "E" where there is
  * nothing to draw; the testbench writes the same from the RTL's set-up.

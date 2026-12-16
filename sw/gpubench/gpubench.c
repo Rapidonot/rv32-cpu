@@ -24,7 +24,7 @@
 /* sw/gpubench2 is this file compiled with GPU_V2 (ROADMAP G2a): every
  * triangle goes into the list as TRI_VERTS, its three corners, and the GPU
  * sets it up; "setup" is then what is left to the processor, the scene's
- * own arithmetic. Needs a GPU with SETUP = 1 and a model with v2. */
+ * own arithmetic. Needs GPU v2 (gpu/rtl/gpu2.v) and a model with v2. */
 #ifdef GPU_V2
 #define gpu_tri gpu_tri_verts
 #endif

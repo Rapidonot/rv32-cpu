@@ -30,12 +30,14 @@ checked here against something that is not the model:
 --mutants: every deliberate bug in tests/gpu_mutants.txt is applied to a
 copy of gpu/rtl/gpu.v and must make at least one case differ.
 
---v2 (ROADMAP G2a): the GPU built with SETUP = 1 and the model with its v2
+--v2 (ROADMAP G2a): GPU v2, gpu/rtl/gpu2.v, and the model with its v2
 set, so that command 5 is TRI_VERTS, a triangle by its corners. G1's
-scenes are run on that build too (all but 'errors', where 5 is the command
+scenes are run on that file too (all but 'errors', where 5 is the command
 that is none), then scenes of TRI_VERTS (V2_SCENES below) and random lists
 in which triangles come as TRI_VERTS, as TRI, and as fifteen words of
-noise. With --mutants the bugs are those of tests/gpu2_mutants.txt.
+noise; and the 26 words of every set-up must be the model's. With
+--mutants the bugs are those of tests/gpu2_mutants.txt and, since gpu2.v
+holds all of G1 again, those of tests/gpu_mutants.txt applied to gpu2.v.
 """
 import argparse
 import random
@@ -782,14 +784,14 @@ def build_model(build):
 def build_sim(sim, rtl, build, v2=False):
     """The command that runs the testbench. None, with the reason, if the RTL does not build."""
     build.mkdir(parents=True, exist_ok=True)
-    srcs = [str(Path(rtl) / "gpu.v")]
+    srcs = [str(Path(rtl) / ("gpu2.v" if v2 else "gpu.v"))]
     if sim == "iverilog":
-        r = sh(["iverilog", "-g2005", "-s", "tb_gpu_iverilog"] + (["-Ptb_gpu_iverilog.SETUP=1"] if v2 else []) +
+        r = sh(["iverilog", "-g2005", "-s", "tb_gpu_iverilog"] + (["-DGPU_V2"] if v2 else []) +
                ["-o", str(build / "tb.vvp"), "tb/tb_gpu_iverilog.v", "tb/tb_gpu.v"] + srcs)
         return (["vvp", "-n", str(build / "tb.vvp")], None) if r.returncode == 0 else (None, r.stdout)
     d = build / "obj"
     r = sh(["verilator", "--cc", "--exe", "-O2", "-Wall", "-Wno-fatal", "--top-module", "tb_gpu"] +
-           (["-GSETUP=1"] if v2 else []) + ["-Mdir", str(d),
+           (["-DGPU_V2"] if v2 else []) + ["-Mdir", str(d),
             "-o", "Vtb_gpu", "tb/tb_gpu.v"] + srcs + [str(ROOT / "tb/sim_gpu.cpp")])
     if r.returncode == 0:
         r = sh(["make", "-s", "-C", str(d), "-f", "Vtb_gpu.mk", "-j", "4"])
@@ -953,12 +955,12 @@ def check_driver(build, n=3000):
     return []
 
 
-def parse_mutants(path):
+def parse_mutants(path, file="gpu/rtl/gpu.v"):
     muts, cur = [], None
     for line in Path(path).read_text().splitlines():
         if line.startswith("== "):
             name, _, what = line[3:].partition(":")
-            cur = {"name": name.strip(), "what": what.strip(), "file": "gpu/rtl/gpu.v", "pairs": []}
+            cur = {"name": name.strip(), "what": what.strip(), "file": file, "pairs": []}
             muts.append(cur)
         elif cur and line.startswith("@"):
             cur["file"] = line[1:].strip()
@@ -976,6 +978,7 @@ def apply_mutant(m, dest):
     shutil.rmtree(dest, ignore_errors=True)
     dest.mkdir(parents=True)
     shutil.copy(ROOT / "gpu/rtl/gpu.v", dest)
+    shutil.copy(ROOT / "gpu/rtl/gpu2.v", dest)
     f = dest / Path(m["file"]).name
     text = f.read_text()
     for old, new in m["pairs"]:
@@ -1000,7 +1003,7 @@ def main():
     ap.add_argument("--png")
     ap.add_argument("--docs", action="store_true",
                     help="write docs/gpu-cube.png from the model's picture; with --check, require it to be current")
-    ap.add_argument("--v2", action="store_true", help="GPU v2: the RTL with SETUP = 1, the model with v2, TRI_VERTS")
+    ap.add_argument("--v2", action="store_true", help="GPU v2: gpu/rtl/gpu2.v, the model with v2, TRI_VERTS")
     ap.add_argument("--build", default=None)
     args = ap.parse_args()
     v2 = args.v2
@@ -1023,8 +1026,11 @@ def main():
     model = build_model(build)
 
     if args.mutants:
-        muts = [m for m in parse_mutants(ROOT / ("tests/gpu2_mutants.txt" if v2 else "tests/gpu_mutants.txt"))
-                if re.search(args.match, m["name"])]
+        muts = parse_mutants(ROOT / "tests/gpu_mutants.txt")
+        if v2:
+            muts = parse_mutants(ROOT / "tests/gpu2_mutants.txt", "gpu/rtl/gpu2.v") + \
+                parse_mutants(ROOT / "tests/gpu_mutants.txt", "gpu/rtl/gpu2.v")
+        muts = [m for m in muts if re.search(args.match, m["name"])]
         bad = 0
         if args.check:
             for m in muts:
@@ -1094,7 +1100,7 @@ def main():
     steps = sum(len(c.steps) for c in cases)
     how = {"0": "without", "1": "with", "both": "with and without"}[args.stall]
     if v2:
-        args.sim += ", SETUP = 1"
+        args.sim += ", gpu2.v"
     if bad:
         print(f"GPU ({args.sim}): FAILED, {bad} problems")
         sys.exit(1)

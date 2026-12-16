@@ -11,7 +11,8 @@
 //                   nonzero stop the GPU is stopped that many cycles after
 //                   the start and only that is reported
 //   +out=<file>     the report
-//   +words=<file>   with SETUP: for every TRI_VERTS of a list that is not
+//   +words=<file>   GPU v2 only (gpu/rtl/gpu2.v, compiled with GPU_V2
+//                   defined): for every TRI_VERTS of a list that is not
 //                   stopped, the 26 words it was set up as ("T ...") or
 //                   "E" for nothing to draw, as gpu/model/gpu_main.c writes
 //   +stall=<n>      0: the memory answers in the cycle after a request;
@@ -24,9 +25,7 @@
 // stop.
 `default_nettype none
 
-module tb_gpu #(
-    parameter SETUP = 0             // 1: the GPU with TRI_VERTS (GPU v2)
-) (
+module tb_gpu (
     input wire clk,
     input wire rst
 );
@@ -50,7 +49,7 @@ module tb_gpu #(
     reg  [3:0]  fb_rdata;
     wire        busy;
 
-    gpu #(.SETUP(SETUP)) dut (
+    gpu dut (
         .clk(clk), .rst(rst),
         .reg_sel(reg_sel), .reg_addr(reg_addr), .reg_wstrb(reg_high ? 4'b1110 : {4{reg_we}}),
         .reg_wdata(reg_wdata), .reg_rdata(reg_rdata),
@@ -108,6 +107,7 @@ module tb_gpu #(
                      P_COUNT = 3'd5;
     reg [31:0] r_ctrl, r_pc;
 
+`ifdef GPU_V2
     // The set-up's words, the cycle after gpu_setup says it has finished.
     reg [8191:0] words_file;
     integer      words_fd, wi;
@@ -131,6 +131,10 @@ module tb_gpu #(
             end
         end
     end
+`else
+    integer words_fd;
+    initial words_fd = 0;
+`endif
 
     initial begin
         if (!$value$plusargs("mem=%s", mem_file) || !$value$plusargs("steps=%s", steps_file) ||

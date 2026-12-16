@@ -21,27 +21,12 @@
 //
 // The design favours being obviously the same as the model over speed: one
 // state machine, one pixel at a time, one to four cycles a pixel.
-//
-// GPU v2 (ROADMAP G2a), behind the parameter SETUP, which is off unless
-// asked for: the command TRI_VERTS gives a triangle by its three corners,
-// and gpu_setup (below, in this file) works out TRI's 26 words from them
-// with one sequential multiplier and one sequential divider. With SETUP = 0
-// nothing of it is built and command 5 is an error, as in G1.
 `default_nettype none
-
-// SETUP's value where an instance does not give one. The SoC's file
-// (soc/rv32_soc.v) is one of the January kit's sources and is not changed
-// for GPU v2, so a simulation of the SoC with the set-up is built by
-// defining this to 1.
-`ifndef GPU_SETUP
-`define GPU_SETUP 0
-`endif
 
 module gpu #(
     parameter FB_W  = 160,
     parameter FB_H  = 120,
-    parameter FB_AW = 15,           // FB_W * FB_H <= 2**FB_AW
-    parameter SETUP = `GPU_SETUP    // 1: TRI_VERTS, the triangle's set-up in hardware (0 unless asked for)
+    parameter FB_AW = 15            // FB_W * FB_H <= 2**FB_AW
 ) (
     input  wire             clk,
     input  wire             rst,
@@ -67,7 +52,6 @@ module gpu #(
     output wire             busy
 );
     localparam [7:0] OP_END = 8'd0, OP_FILL = 8'd1, OP_COPY = 8'd2, OP_BLIT = 8'd3, OP_TRI = 8'd4;
-    localparam [7:0] OP_VERTS = 8'd5;       // only with SETUP
 
     localparam [3:0] S_IDLE    = 4'd0,
                      S_FETCH   = 4'd1,   // reading the words of a command
@@ -79,9 +63,7 @@ module gpu #(
                      S_TRI_PIX = 4'd7,   // is the pixel in the triangle?
                      S_TRI_Z   = 4'd8,   // the stored depth is here
                      S_TRI_TEX = 4'd9,   // waiting for the texel's byte
-                     S_TRI_WR  = 4'd10,
-                     S_VFETCH  = 4'd11,  // SETUP: reading the words of TRI_VERTS
-                     S_VSETUP  = 4'd12;  // SETUP: gpu_setup is making TRI's words
+                     S_TRI_WR  = 4'd10;
 
     reg [3:0]  state;
     reg        error, stopped;
@@ -111,37 +93,6 @@ module gpu #(
             default: last_word = 5'd3;
         endcase
     end
-
-    // ------------------------------------------- TRI_VERTS (SETUP only)
-    // Its first word becomes TRI's word 0 and its last two TRI's words 24
-    // and 25; the twelve between go to gpu_setup, which writes words 1 to
-    // 23 and then says whether there is anything to draw. From there on
-    // the command is a TRI.
-    wire        verts_first = SETUP != 0 && state == S_FETCH && m_ready && !m_err &&
-                              widx == 5'd0 && new_op == OP_VERTS;
-    wire        v_fetch = SETUP != 0 && state == S_VFETCH;
-    wire        v_setup = SETUP != 0 && state == S_VSETUP;
-    wire        su_we, su_done, su_empty;
-    wire [4:0]  su_idx;
-    wire [31:0] su_data;
-    generate
-        if (SETUP != 0) begin : g_setup
-            wire v_word = v_fetch && m_ready && !m_err;
-            gpu_setup #(.FB_W(FB_W), .FB_H(FB_H)) setup (
-                .clk(clk),
-                .w_en(v_word && widx <= 5'd12), .w_idx(widx[3:0]), .w_data(m_rdata),
-                .go(v_word && widx == 5'd14),
-                .c_we(su_we), .c_idx(su_idx), .c_data(su_data),
-                .done(su_done), .empty(su_empty)
-            );
-        end else begin : g_no_setup
-            assign su_we    = 1'b0;
-            assign su_done  = 1'b0;
-            assign su_empty = 1'b0;
-            assign su_idx   = 5'd0;
-            assign su_data  = 32'd0;
-        end
-    endgenerate
 
     // ------------------------------------------------------------ counters
     // FILL and TRI walk a box of the screen: (px, py) from (x0, y0) to
@@ -235,8 +186,8 @@ module gpu #(
     wire [31:0] blit_addr = cw[1] + {12'd0, bidx};
     wire [31:0] byte_addr = state == S_BLIT ? blit_addr : tex_addr;
     wire        blit_go   = state == S_BLIT && dst_on;
-    assign m_valid = state == S_FETCH || v_fetch || blit_go || state == S_TRI_TEX;
-    assign m_addr  = (state == S_FETCH || v_fetch) ? pc : {byte_addr[31:2], 2'b00};
+    assign m_valid = state == S_FETCH || blit_go || state == S_TRI_TEX;
+    assign m_addr  = state == S_FETCH ? pc : {byte_addr[31:2], 2'b00};
     wire [3:0]  m_nib  = m_rdata[{byte_addr[1:0], 3'b000} +: 4];   // a pixel is a byte's low half
     wire        m_ok   = m_valid && m_ready && !m_err;
     wire        m_bad  = m_valid && m_ready && m_err;
@@ -301,12 +252,7 @@ module gpu #(
                 count <= count + 32'd1;
 
             case (state)
-                S_FETCH: if (verts_first) begin
-                    cw[0]  <= {m_rdata[31:8], OP_TRI};
-                    pc     <= pc + 32'd4;
-                    widx   <= 5'd1;
-                    state  <= S_VFETCH;
-                end else if (m_ready) begin
+                S_FETCH: if (m_ready) begin
                     if (m_err || (widx == 5'd0 && new_op > OP_TRI)) begin
                         // Nothing there, or not a command. pc stays at a
                         // word that could not be read, and is past one that
@@ -344,32 +290,6 @@ module gpu #(
                         OP_BLIT: state <= rect_empty ? S_FETCH : S_BLIT;
                         default: state <= box_empty  ? S_FETCH : S_TRI_PIX;
                     endcase
-                end
-
-                // TRI_VERTS. A word that cannot be read is an error with pc
-                // left on it, as in S_FETCH.
-                S_VFETCH: if (v_fetch && m_ready) begin
-                    if (m_err) begin
-                        error <= 1'b1;
-                        state <= S_IDLE;
-                    end else begin
-                        pc   <= pc + 32'd4;
-                        widx <= widx + 5'd1;
-                        if (widx == 5'd13)
-                            cw[24] <= m_rdata;
-                        if (widx == 5'd14) begin
-                            cw[25] <= m_rdata;
-                            state  <= S_VSETUP;
-                        end
-                    end
-                end
-                S_VSETUP: if (v_setup) begin
-                    if (su_we)
-                        cw[su_idx] <= su_data;
-                    if (su_done) begin
-                        widx  <= 5'd0;
-                        state <= su_empty ? S_FETCH : S_SETUP;
-                    end
                 end
 
                 S_COPY_RD: if (src_on && dst_on) state <= S_COPY_WR;
@@ -440,336 +360,6 @@ module gpu #(
                 state   <= S_IDLE;
                 stopped <= 1'b1;
             end
-        end
-    end
-endmodule
-
-
-// gpu_setup - a triangle's set-up: from three corners to the box, the three
-// edge functions and the four planes of the TRI command, as tri_setup in
-// gpu/model/gpu_model.c defines them (and as the driver's gpu_tri computes
-// them for G1). Only built into gpu with SETUP = 1.
-//
-// The arithmetic is 64 bits wide and wraps, as the model's does. Every
-// product has one factor of 17 bits (a difference of two coordinates), so
-// the multiplier adds the other factor shifted, one bit of the short
-// factor a cycle: 18 cycles. Every division is by the triangle's area,
-// made positive, and rounds down: 64 subtract-and-shift steps on the
-// dividend's magnitude (for a negative dividend n, floor(n / d) is
-// ~(~n / d)), 66 cycles. A triangle is 32 products and 12 divisions,
-// about 1,400 cycles.
-// It lives in this file because gpu.v is named as the GPU's one source in
-// many places (the SoC's builds, the second chip's synthesis script).
-/* verilator lint_off DECLFILENAME */
-module gpu_setup #(
-    parameter FB_W = 160,
-    parameter FB_H = 120
-) (
-    input  wire        clk,
-    // The corners, as the command's words 1 to 12 arrive.
-    input  wire        w_en,
-    input  wire [3:0]  w_idx,
-    input  wire [31:0] w_data,
-    // The command's last word is here: begin (again, whatever was going on).
-    input  wire        go,
-    // TRI's words 1 to 23, one at a time.
-    output reg         c_we,
-    output reg  [4:0]  c_idx,
-    output reg  [31:0] c_data,
-    // One cycle: finished. empty: there is nothing to draw (no area, or no
-    // pixel's centre on the screen can be inside), and not all words were made.
-    output reg         done,
-    output reg         empty
-);
-    localparam [4:0] T_IDLE = 5'd0,
-                     T_A1 = 5'd1,  T_A2 = 5'd2,     // the area (twice the triangle's)
-                     T_ORIENT = 5'd3,               // corners in the order of positive area
-                     T_BOX = 5'd4, T_BOX2 = 5'd5,   // the box: words 1 and 2
-                     T_E1 = 5'd6,  T_E2 = 5'd7,     // an edge function at the first centre
-                     T_EW0 = 5'd8, T_EW1 = 5'd9, T_EW2 = 5'd10,
-                     T_NX1 = 5'd11, T_NX2 = 5'd12, T_NXL = 5'd13,   // a plane's numerators
-                     T_NY1 = 5'd14, T_NY2 = 5'd15, T_NYL = 5'd16,
-                     T_S1 = 5'd17, T_S2 = 5'd18,    // its value at the first centre, times the area
-                     T_D0 = 5'd19, T_D1 = 5'd20, T_D2 = 5'd21;      // the three divisions
-
-    reg [4:0] st;
-    reg [6:0] cnt;                  // the cycle within a product or a division
-    reg [1:0] ei;                   // which edge; 0 while the planes are made
-    reg [1:0] pk;                   // which plane: depth, shade, u, v
-
-    // ------------------------------------------------------------ corners
-    reg [15:0] vx [0:2];            // signed sixteenths of a pixel
-    reg [15:0] vy [0:2];
-    reg [32:0] vq [0:11];           // signed 16.16: plane k's value at corner i in vq[3k + i]
-
-    wire [3:0] w_n = w_idx - 4'd1;  // corner in bits 3:2, which word of it in 1:0
-    wire [1:0] w_c = w_n[3:2];
-
-    function [16:0] sx17;           // a coordinate, a bit wider for differences
-        input [15:0] a;
-        sx17 = {a[15], a};
-    endfunction
-    function [63:0] sx64;
-        input [16:0] a;
-        sx64 = {{47{a[16]}}, a};
-    endfunction
-
-    wire [16:0] dx10 = sx17(vx[1]) - sx17(vx[0]);
-    wire [16:0] dy10 = sx17(vy[1]) - sx17(vy[0]);
-    wire [16:0] dx20 = sx17(vx[2]) - sx17(vx[0]);
-    wire [16:0] dy20 = sx17(vy[2]) - sx17(vy[0]);
-
-    // ---------------------------------------------------------------- box
-    // The pixels whose centres (16 X + 8, 16 Y + 8) can be inside, on the
-    // screen: from floor((min + 7) / 16) to floor((max - 8) / 16).
-    function [15:0] min2;
-        input [15:0] a;
-        input [15:0] b;
-        min2 = $signed(a) < $signed(b) ? a : b;
-    endfunction
-    function [15:0] max2;
-        input [15:0] a;
-        input [15:0] b;
-        max2 = $signed(a) > $signed(b) ? a : b;
-    endfunction
-    // The four low bits are the sixteenths, which the division by 16 drops.
-    /* verilator lint_off UNUSEDSIGNAL */
-    wire [16:0] lo_x = sx17(min2(vx[0], min2(vx[1], vx[2]))) + 17'd7;
-    wire [16:0] lo_y = sx17(min2(vy[0], min2(vy[1], vy[2]))) + 17'd7;
-    wire [16:0] hi_x = sx17(max2(vx[0], max2(vx[1], vx[2]))) - 17'd8;
-    wire [16:0] hi_y = sx17(max2(vy[0], max2(vy[1], vy[2]))) - 17'd8;
-    /* verilator lint_on UNUSEDSIGNAL */
-    // In pixels, 13 bits with the sign; then clamped to the screen.
-    wire [12:0] bx0 = lo_x[16] ? 13'd0 : lo_x[16:4];
-    wire [12:0] by0 = lo_y[16] ? 13'd0 : lo_y[16:4];
-    wire        x1_over = !hi_x[16] && hi_x[16:4] > FB_W - 1;
-    wire        y1_over = !hi_y[16] && hi_y[16:4] > FB_H - 1;
-    wire [12:0] bx1 = x1_over ? FB_W - 1 : hi_x[16:4];
-    wire [12:0] by1 = y1_over ? FB_H - 1 : hi_y[16:4];
-    wire        box_none = $signed(bx0) > $signed(bx1) || $signed(by0) > $signed(by1);
-    reg  [11:0] fx, fy;             // the box's first pixel
-    wire [16:0] cx = {1'b0, fx, 4'd8};      // its centre, in sixteenths
-    wire [16:0] cy = {1'b0, fy, 4'd8};
-
-    // -------------------------------------------------------------- edges
-    // Edge ei goes from corner ei to the next. With ei = 0, (xa, ya) is
-    // corner 0, which the planes start from.
-    wire [1:0]  en = ei == 2'd2 ? 2'd0 : ei + 2'd1;
-    wire [16:0] xa = sx17(vx[ei]), ya = sx17(vy[ei]);
-    wire [16:0] xb = sx17(vx[en]), yb = sx17(vy[en]);
-    wire [16:0] ea = ya - yb;
-    wire [16:0] eb = xb - xa;
-    wire [16:0] cxd = cx - xa;      // from the corner to the first centre
-    wire [16:0] cyd = cy - ya;
-    // A centre exactly on the edge is inside only for a left edge or a
-    // horizontal top one.
-    wire        top_left = (!ea[16] && ea != 17'd0) || (ea == 17'd0 && !eb[16] && eb != 17'd0);
-
-    // ------------------------------------------------------------- planes
-    wire [3:0]  q0i = {pk, 1'b0} + {2'd0, pk};      // 3 pk
-    wire [32:0] q0 = vq[q0i];
-    wire [33:0] dq1 = {vq[q0i + 4'd1][32], vq[q0i + 4'd1]} - {q0[32], q0};
-    wire [33:0] dq2 = {vq[q0i + 4'd2][32], vq[q0i + 4'd2]} - {q0[32], q0};
-    wire [63:0] dq1x = {{30{dq1[33]}}, dq1};
-    wire [63:0] dq2x = {{30{dq2[33]}}, dq2};
-    reg  [63:0] nx, ny;
-
-    // --------------------------------------------- multiply and accumulate
-    // acc <= (0 or acc) + or - a * b, b a signed 17 bits.
-    reg  [63:0] acc, ma;
-    reg  [16:0] mb;
-    reg  [63:0] sel_a;
-    reg  [16:0] sel_b;
-    reg         is_mac, mac_clear, mac_sub;
-    always @(*) begin
-        sel_a = 64'd0;
-        sel_b = 17'd0;
-        is_mac = 1'b1;
-        mac_clear = 1'b0;
-        mac_sub = 1'b0;
-        case (st)
-            T_A1:  begin sel_a = sx64(dx10); sel_b = dy20; mac_clear = 1'b1; end
-            T_A2:  begin sel_a = sx64(dy10); sel_b = dx20; mac_sub = 1'b1; end
-            T_E1:  begin sel_a = sx64(eb);   sel_b = cyd;  mac_clear = 1'b1; end
-            T_E2:  begin sel_a = sx64(ea);   sel_b = cxd; end
-            T_NX1: begin sel_a = dq1x;       sel_b = dy20; mac_clear = 1'b1; end
-            T_NX2: begin sel_a = dq2x;       sel_b = dy10; mac_sub = 1'b1; end
-            T_NY1: begin sel_a = dq2x;       sel_b = dx10; mac_clear = 1'b1; end
-            T_NY2: begin sel_a = dq1x;       sel_b = dx20; mac_sub = 1'b1; end
-            T_S1:  begin sel_a = nx;         sel_b = cxd;  mac_clear = 1'b1; end
-            T_S2:  begin sel_a = ny;         sel_b = cyd; end
-            default: is_mac = 1'b0;
-        endcase
-    end
-    // The short factor's top bit counts negative.
-    wire mac_minus = mac_sub ^ (cnt == 7'd17);
-
-    // ------------------------------------------------------------ division
-    // The area (twice the triangle's) is under 2**32: the corners lie in a
-    // square of 65535 sixteenths, and a triangle fills at most half of one.
-    reg  [31:0] area;               // positive
-    reg  [63:0] dn;                 // the dividend's magnitude, then the quotient
-    reg  [31:0] rem;
-    reg         dneg;
-    wire        is_div = st == T_D0 || st == T_D1 || st == T_D2;
-    wire [63:0] div_n = st == T_D0 ? acc : st == T_D1 ? {nx[59:0], 4'd0} : {ny[59:0], 4'd0};
-    wire [32:0] rem_sh = {rem, dn[63]};
-    wire        rem_ge = rem_sh >= {1'b0, area};
-    wire [31:0] rem_sub = rem_sh[31:0] - area;      // right where rem_ge: then it is under the area
-    wire [31:0] quot = dneg ? ~dn[31:0] : dn[31:0];
-    wire [31:0] half = pk[1] ? 32'd0 : 32'h0000_8000;       // depth and shade: half a unit
-
-    integer i;
-    always @(posedge clk) begin
-        c_we <= 1'b0;
-        done <= 1'b0;
-        if (w_en) begin
-            case (w_n[1:0])
-                2'd0: begin
-                    vx[w_c] <= w_data[15:0];
-                    vy[w_c] <= w_data[31:16];
-                end
-                2'd1: begin
-                    vq[{2'd0, w_c}]         <= {1'b0, w_data[15:0], 16'd0};
-                    vq[4'd3 + {2'd0, w_c}]  <= {9'd0, w_data[23:16], 16'd0};
-                end
-                2'd2: vq[4'd6 + {2'd0, w_c}] <= {w_data[31], w_data};
-                default: vq[4'd9 + {2'd0, w_c}] <= {w_data[31], w_data};
-            endcase
-        end
-
-        if (go) begin
-            st  <= T_A1;
-            cnt <= 7'd0;
-            ei  <= 2'd0;
-            pk  <= 2'd0;
-        end else if (is_mac) begin
-            if (cnt == 7'd0) begin
-                ma  <= sel_a;
-                mb  <= sel_b;
-                if (mac_clear)
-                    acc <= 64'd0;
-                cnt <= 7'd1;
-            end else begin
-                if (mb[0])
-                    acc <= mac_minus ? acc - ma : acc + ma;
-                ma  <= {ma[62:0], 1'b0};
-                mb  <= {1'b0, mb[16:1]};
-                cnt <= cnt + 7'd1;
-                if (cnt == 7'd17) begin
-                    cnt <= 7'd0;
-                    st  <= st + 5'd1;
-                end
-            end
-        end else if (is_div) begin
-            if (cnt == 7'd0) begin
-                dneg <= div_n[63];
-                dn   <= div_n[63] ? ~div_n : div_n;
-                rem  <= 32'd0;
-                cnt  <= 7'd1;
-            end else if (cnt != 7'd65) begin
-                rem <= rem_ge ? rem_sub : rem_sh[31:0];
-                dn  <= {dn[62:0], rem_ge};
-                cnt <= cnt + 7'd1;
-            end else begin
-                cnt  <= 7'd0;
-                c_we <= 1'b1;
-                case (st)
-                    T_D0: begin
-                        c_idx  <= 5'd12 + {1'b0, q0i};
-                        c_data <= q0[31:0] + quot + half;
-                        st     <= T_D1;
-                    end
-                    T_D1: begin
-                        c_idx  <= 5'd13 + {1'b0, q0i};
-                        c_data <= quot;
-                        st     <= T_D2;
-                    end
-                    default: begin
-                        c_idx  <= 5'd14 + {1'b0, q0i};
-                        c_data <= quot;
-                        pk     <= pk + 2'd1;
-                        st     <= pk == 2'd3 ? T_IDLE : T_NX1;
-                        if (pk == 2'd3) begin
-                            done  <= 1'b1;
-                            empty <= 1'b0;
-                        end
-                    end
-                endcase
-            end
-        end else begin
-            case (st)
-                T_ORIENT: begin
-                    if (acc == 64'd0) begin
-                        st    <= T_IDLE;
-                        done  <= 1'b1;
-                        empty <= 1'b1;
-                    end else begin
-                        st <= T_BOX;
-                        if (acc[63]) begin
-                            area  <= 32'd0 - acc[31:0];
-                            vx[1] <= vx[2];
-                            vx[2] <= vx[1];
-                            vy[1] <= vy[2];
-                            vy[2] <= vy[1];
-                            for (i = 0; i < 4; i = i + 1) begin
-                                vq[3 * i + 1] <= vq[3 * i + 2];
-                                vq[3 * i + 2] <= vq[3 * i + 1];
-                            end
-                        end else begin
-                            area <= acc[31:0];
-                        end
-                    end
-                end
-                T_BOX: begin
-                    if (box_none) begin
-                        st    <= T_IDLE;
-                        done  <= 1'b1;
-                        empty <= 1'b1;
-                    end else begin
-                        fx     <= bx0[11:0];
-                        fy     <= by0[11:0];
-                        c_we   <= 1'b1;
-                        c_idx  <= 5'd1;
-                        c_data <= {3'd0, by0, 3'd0, bx0};
-                        st     <= T_BOX2;
-                    end
-                end
-                T_BOX2: begin
-                    c_we   <= 1'b1;
-                    c_idx  <= 5'd2;
-                    c_data <= {3'd0, by1, 3'd0, bx1};
-                    st     <= T_E1;
-                end
-                T_EW0: begin
-                    c_we   <= 1'b1;
-                    c_idx  <= 5'd3 + {2'd0, ei, 1'b0} + {3'd0, ei};
-                    c_data <= top_left ? acc[31:0] : acc[31:0] - 32'd1;
-                    st     <= T_EW1;
-                end
-                T_EW1: begin
-                    c_we   <= 1'b1;
-                    c_idx  <= 5'd4 + {2'd0, ei, 1'b0} + {3'd0, ei};
-                    c_data <= {{11{ea[16]}}, ea, 4'd0};
-                    st     <= T_EW2;
-                end
-                T_EW2: begin
-                    c_we   <= 1'b1;
-                    c_idx  <= 5'd5 + {2'd0, ei, 1'b0} + {3'd0, ei};
-                    c_data <= {{11{eb[16]}}, eb, 4'd0};
-                    ei     <= ei == 2'd2 ? 2'd0 : ei + 2'd1;
-                    st     <= ei == 2'd2 ? T_NX1 : T_E1;
-                end
-                T_NXL: begin
-                    nx <= acc;
-                    st <= T_NY1;
-                end
-                T_NYL: begin
-                    ny <= acc;
-                    st <= T_S1;
-                end
-                default: ;          // T_IDLE
-            endcase
         end
     end
 endmodule

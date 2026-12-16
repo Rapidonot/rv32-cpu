@@ -1138,7 +1138,7 @@ int main(int argc, char **argv) {
     if (videoarg) video = atoi(videoarg) != 0;
     const char *gpuarg = arg_val(argc, argv, "+gpu=");
     if (gpuarg) gpu = atoi(gpuarg) != 0;
-    /* +gpu2=1: GPU v2's commands are there (TRI_VERTS), as in an RTL built with GPU_SETUP=1. */
+    /* +gpu2=1: GPU v2's commands are there (TRI_VERTS), as in an RTL built with gpu/rtl/gpu2.v. */
     const char *gpu2arg = arg_val(argc, argv, "+gpu2=");
     if (gpu2arg) gpu_m.v2 = atoi(gpu2arg) != 0;
     const char *npuarg = arg_val(argc, argv, "+npu=");

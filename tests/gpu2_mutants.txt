@@ -1,8 +1,8 @@
 # Deliberate bugs in GPU v2's triangle set-up (gpu_setup and the fetch of
-# TRI_VERTS in gpu/rtl/gpu.v, ROADMAP G2a step 1), to prove that
+# TRI_VERTS in gpu/rtl/gpu2.v, ROADMAP G2a step 1), to prove that
 # 'scripts/gpu_test.py --v2' can fail. 'make gpu2-mutants'
 # (scripts/gpu_test.py --v2 --mutants) applies each to a copy of
-# gpu/rtl/gpu.v, builds the testbench from the copy with SETUP = 1 and
+# gpu/rtl/gpu2.v, builds the testbench from the copy and
 # requires at least one case to differ from the reference model, in the
 # picture, the depth buffer, the registers or the 26 words of a set-up.
 # A mutant nobody catches is a hole in the tests: fix the tests, never

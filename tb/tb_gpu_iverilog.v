@@ -3,7 +3,6 @@
 `default_nettype none
 `timescale 1ns/1ps
 module tb_gpu_iverilog;
-    parameter SETUP = 0;
     reg clk = 1'b0;
     reg rst = 1'b1;
     always #5 clk = ~clk;
@@ -11,5 +10,5 @@ module tb_gpu_iverilog;
         repeat (4) @(posedge clk);
         @(negedge clk) rst = 1'b0;
     end
-    tb_gpu #(.SETUP(SETUP)) tb (.clk(clk), .rst(rst));
+    tb_gpu tb (.clk(clk), .rst(rst));
 endmodule

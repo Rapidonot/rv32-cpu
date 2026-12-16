@@ -23,8 +23,8 @@ second at the SoC's 27 MHz. The GPU has not been synthesized: that it
 would run at 27 MHz in an FPGA is an assumption, not a result.
 
 --v2 (ROADMAP G2a): sw/gpubench2, the same program with every triangle
-given to the GPU as TRI_VERTS, its three corners, on an RTL built with
-GPU_SETUP=1 (build/os2) and the reference model with +gpu2=1. Required
+given to the GPU as TRI_VERTS, its three corners, on the SoC built with
+gpu/rtl/gpu2.v (build/os2) and the reference model with +gpu2=1. Required
 besides: its pictures are those of sw/gpubench on the reference model, and
 a frame takes the GPU's way fewer cycles than G1's way took on this run's
 own measurement of sw/gpubench (build/os), which is printed beside it.

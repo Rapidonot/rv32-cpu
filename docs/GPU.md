@@ -16,13 +16,14 @@ It has not been placed and routed.** What is here:
 
 | | |
 |---|---|
-| `gpu/rtl/gpu.v` | the GPU, 365 lines of Verilog |
+| `gpu/rtl/gpu.v` | the GPU, 365 lines of Verilog as G1 made it; with GPU v2's triangle set-up (`gpu_setup`, off unless `SETUP = 1`) 787 |
 | `gpu/model/gpu_model.c` | the reference model: the definition of what every command draws |
 | `gpu/model/gpu_main.c` | runs the model on a memory image, as the testbench runs the RTL |
 | `gpu/driver/gpu_cmd.h` | for C programs: builds command lists, including triangle setup |
 | `tb/tb_gpu.v` | the testbench for the GPU alone: a memory, a framebuffer, and something that starts lists |
 | `scripts/gpu_test.py` | the cases for the GPU alone, the comparison, the pictures, the mutants (`make gpu-test`) |
 | `tests/gpu_mutants.txt` | deliberate bugs that those cases must catch (`make gpu-mutants`) |
+| `tests/gpu2_mutants.txt`, `sw/gpubench2`, `gpu/model/gpu_verts_test.c` | GPU v2 (the last section but one): the set-up's injected bugs, the benchmark with `TRI_VERTS`, the model's set-up against the driver's |
 | `sw/gputest` | a program that draws with it on the whole SoC |
 | `scripts/gpu_soc_test.py` | runs that on the RTL and on the reference model and compares (`make gpu-soc-test`) |
 | `sw/gpubench`, `scripts/gpu_bench.py` | one scene by the GPU and by the processor alone, compared and timed (`make gpu-bench`) |
@@ -406,6 +407,124 @@ block RAMs) with little block RAM to spare; that has not been tried, and
 the SoC would also need the RAM for the lists. No clock frequency is
 known.
 
+## GPU v2, step 1: triangle set-up in the GPU (`SETUP = 1`)
+
+Roadmap G2a, its first step of three. G1 as described above is unchanged:
+what follows is built only where the parameter `SETUP` of `gpu/rtl/gpu.v`
+is 1, and it is 0 unless asked for (the board designs, the second chip and
+the operating system's SoC do not ask). Without it command 5 is an error,
+as before.
+
+### 5 `TRI_VERTS` (15 words)
+
+A triangle by its three corners. The GPU works out what `gpu_tri` works
+out for `TRI` and draws exactly what `TRI` draws with those 26 words;
+nothing where the corners have no area or no pixel's centre on the screen
+can be inside.
+
+| Word | |
+|---|---|
+| 0 | as `TRI`'s word 0: the flags, the flat colour, the key colour |
+| 1 + 4i | corner i: x in bits 15:0, y in bits 31:16, each a signed number of sixteenths of a pixel |
+| 2 + 4i | its depth in bits 15:0, its shade in bits 23:16 (sixteenths of a colour number) |
+| 3 + 4i, 4 + 4i | its u and v: texel column and row, signed 16.16 |
+| 13, 14 | as `TRI`'s words 24 and 25: the texture's address and size |
+
+`tri_setup` in `gpu/model/gpu_model.c` is the definition (there with
+`gpu_model.v2` set), a second writing of the driver's `gpu_tri`. Its
+arithmetic is in 64 bits; the one sum that can pass 64 bits (a plane's
+starting value, with corners and texels far outside what `gpu_cmd.h`
+allows a program) keeps its low 64, in the model and in the RTL.
+`gpu_tri_verts` in `gpu/driver/gpu_cmd.h` writes the command: the corners
+as they are, no arithmetic.
+
+### The hardware
+
+`gpu_setup`, a second module in `gpu/rtl/gpu.v` (the file is named as the
+GPU's one source in many places). The words of `TRI_VERTS` are fetched as
+any command's; the corners go to `gpu_setup`, which writes `TRI`'s words 1
+to 23 into the GPU's command words, and from there the command is a `TRI`.
+One multiplier and one divider, both sequential:
+
+- every product has one factor of 17 bits (a difference of two
+  coordinates), so the multiplier adds the other factor shifted, a bit of
+  the short one a cycle: 18 cycles, 32 products a triangle;
+- every division is by the area, made positive (it is under 2^32), and
+  rounds down: 64 subtract-and-shift steps, 66 cycles, 12 divisions a
+  triangle.
+
+**1,367 clock cycles more than a `TRI`** for a triangle that is drawn (the
+scene `verts` of `scripts/gpu_test.py --v2` draws 24 triangles both ways:
+78,124 and 110,932 cycles), where the processor takes about 4,500 for the
+same arithmetic. Nothing was done to make it faster than that: a
+multiplier and a divider that take two bits a cycle would about halve it.
+
+`SETUP` cannot be given through `soc/rv32_soc.v`, which is one of the
+January kit's sources and is not changed: a simulation of the SoC with the
+set-up is built with the macro `GPU_SETUP=1`, which is the parameter's
+value where an instance gives none (`build/os2`, `make gpu-bench`). The
+machine's reference model has it with `+gpu2=1`. **The operating system's
+driver, the page in the browser and the board designs do not use it.**
+
+### How it is verified
+
+`make gpu-test` (in both gates) runs, besides G1's tests, `scripts/gpu_test.py
+--v2`: the RTL built with `SETUP = 1` against the model with `v2`.
+
+- G1's scenes on that build (all but `errors`, where 5 is the command that
+  is none), with and without wait states.
+- `verts`: 33 triangles drawn by `TRI` and by `TRI_VERTS` (a fan through
+  every slope in both windings, corners on pixels' centres and on the
+  screen's edges, triangles that leave the screen, one without area, one
+  outside, textures with shading, depth and negative texel coordinates);
+  the pictures, depth buffers and COUNT of each pair must be equal.
+- `verts_errors`: a number that is no command after a `TRI_VERTS`, the
+  command cut off by the end of memory, texels that are not there, and the
+  GPU stopped during the command's fetch, during its set-up and just after.
+- Random lists (12 on Verilator, 2 on Icarus) in which triangles come as
+  `TRI_VERTS`, as `TRI` and as fifteen words of noise; and two cases of 400
+  `TRI_VERTS` each with few pixels: corners close together, on pixels'
+  centres, anywhere in their 16 bits, as large as corners allow; depths,
+  shades and texel coordinates anywhere in their bits.
+- **The set-up's words.** For every `TRI_VERTS` the testbench writes the 26
+  words the RTL made and the model's program the 26 it made; they must be
+  equal (1,844 set-ups on Verilator, 1,704 on Icarus). The pictures alone
+  do not show every difference: see the injected bugs.
+- `make gpu-verts-test`: the model's `TRI_VERTS` against the driver's
+  `gpu_tri` on 40,000 random triangles.
+- `make gpu-bench`: `sw/gpubench2` on the SoC (below).
+
+**Injected bugs** (`tests/gpu2_mutants.txt`, `make gpu2-mutants`, not in
+the gate; the gate checks that each applies): MUTANTS_RESULT
+
+### How fast (`make gpu-bench`, `scripts/gpu_bench.py --v2`)
+
+`sw/gpubench2` is `sw/gpubench` with every triangle given to the GPU as
+`TRI_VERTS` (all 84; the GPU finds the 18 that are off the screen). It
+runs on the operating system's SoC built with `GPU_SETUP=1` and on the
+reference model; its pictures must be those of `sw/gpubench`, and the
+script measures `sw/gpubench` again on the SoC without the set-up, where
+`sw/gpubench2`'s lists must end with the error bit.
+
+| Clock cycles per frame, mean of four | G1: `TRI`, set up by the processor | G2a step 1: `TRI_VERTS` |
+|---|---:|---:|
+| the processor builds the list | 376,361 | 18,451 |
+| the GPU: fetch, set-up, drawing | 93,392 | 184,883 |
+| a frame | 469,753 | 203,334 |
+| frames per second at 27 MHz | **57.5** | **132.8** |
+
+2.31 times as many frames. Where the cycles go now: of the GPU's 184,883,
+about 90,000 are the set-up of the 66 triangles that reach the screen
+(1,367 each) and the rest is drawing as before; the processor's 18,451 are
+the scene's own arithmetic (rotating and projecting the corners). The
+set-up is now half of the GPU's time, so a faster multiplier and divider
+would show. As before: one scene, from simulation, and 27 MHz is an
+assumption.
+
+### How big (`make gpu-synth-stat`)
+
+SIZE_RESULT
+
 ## What G1 leaves undone
 
 1. In the browser demo through the C model: with roadmap S6, which is the
@@ -413,9 +532,10 @@ known.
 2. Place and route for a target it fits, for a clock frequency.
 3. Random command lists on the SoC as well (they run on the GPU alone
    only), and a measurement of how the two hold each other up.
-4. Triangle setup in the hardware, perspective-correct textures, a
-   software rasteriser for depth, shading and textures to compare the
-   benchmark's scene with ("How fast").
+4. Perspective-correct textures (G2a's second step); a software
+   rasteriser for depth, shading and textures to compare the benchmark's
+   scene with ("How fast"). Triangle setup in the hardware is G2a's first
+   step, above.
 5. In the operating system: textures larger than one page, and a wait
    for the GPU that does not hold the whole machine (`docs/OS.md`, "The
    GPU").
