@@ -389,6 +389,7 @@ def main():
     ap.add_argument("what", choices=["run", "check", "pictures", "report", "sta"])
     ap.add_argument("--period", type=float, help="sta: the clock period in ns")
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--util", type=int, help="the core's utilisation in percent (default 30)")
     ap.add_argument("--out", type=Path, help="another directory for the layout than build/<chip>_layout (a trial beside it)")
     ap.add_argument("--chip", choices=["chip", "chip2", "chip3", "npu"], default="chip")
     ap.add_argument("--rounds", type=int, default=3,
@@ -400,7 +401,7 @@ def main():
                     help="chip3: start from this antenna list (e.g. asic/chip3_antenna.txt, which an earlier "
                          "run's check wrote): its diodes from the first pass, as with --keep-list")
     a = ap.parse_args()
-    global OUT, CHIP, PERIOD, ROUNDS, KEEP_LIST
+    global OUT, CHIP, PERIOD, ROUNDS, KEEP_LIST, UTIL
     CHIP = a.chip
     ROUNDS = 0 if a.no_diodes else a.rounds
     KEEP_LIST = a.keep_list
@@ -427,6 +428,8 @@ def main():
             KEEP_LIST = True
     if a.out:
         OUT = a.out.resolve()
+    if a.util:
+        UTIL = a.util
     if a.what == "pictures":
         if not (OUT / "chip.gds").exists():
             sys.exit(f"chip_layout: no {OUT / 'chip.gds'}: run make {CHIP}-layout first")
