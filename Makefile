@@ -524,10 +524,12 @@ linux-boot:
 # mtimecmp each) on the model and on four pipelines, the session
 # linux/tests/smp.txt against smp.expected, 4 CPUs brought up, and the
 # workload's four jobs at once at least 2.5 times as fast as one after
-# another on the RTL (measured 3.33; in simulated time, so the same every
+# another on the RTL (measured 3.48, and 3.33 on the image with the legacy
+# ptys; in simulated time, so the same every
 # run). In make check-long. linux-smp-ooo is the same on four out-of-order
 # cores: most of an hour of simulation, so run by hand and not in either gate
-# (passed in the fifty-first run: 173,663,144 cycles, 3.25).
+# (passed in the fifty-first run: 173,663,144 cycles, 3.25, on the image
+# with the legacy ptys; not run again since).
 linux-smp:
 	python3 scripts/linux_boot.py --harts 4 --min-speedup 2.5
 
@@ -545,6 +547,9 @@ web:
 # In the gate: the page in headless Chromium boots the system and runs
 # tests/web_session.txt; its console must equal the reference model's on the
 # command line and the RTL's, its pictures the model's (scripts/web_test.py).
+# Then the page's buttons (ROADMAP W3): clicked by the browser, console and
+# pictures against the model typed what they must type (tests/web_game.txt,
+# tests/web_pictures.txt).
 web-test: ref os-verilator
 	python3 scripts/web_test.py
 

@@ -37,6 +37,15 @@
   #status { font: 13px ui-monospace, Menlo, Consolas, monospace; color: var(--muted); margin-top: 8px; }
   .termbox { flex: 1 1 640px; min-width: 0; }
   .termbox pre { max-width: 100%; }
+  .buttons { margin: 0 0 16px; max-width: 75ch; }
+  .buttons button { font: inherit; margin: 0 8px 6px 0; padding: 6px 12px; border-radius: 4px; cursor: pointer;
+                    border: 1px solid var(--accent); background: var(--accent); color: #fff; }
+  .buttons button:disabled { opacity: 0.55; cursor: default; }
+  .buttons p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+  #doing { font: 13px ui-monospace, Menlo, Consolas, monospace; color: var(--muted); }
+  #keys { margin: 8px 0 0; font-size: 13px; max-width: 480px; }
+  #keys kbd { font: 12px ui-monospace, Menlo, Consolas, monospace; border: 1px solid var(--line);
+              border-radius: 3px; padding: 0 4px; }
   footer { margin-top: 18px; color: var(--muted); font-size: 13px; max-width: 75ch; }
   code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.92em; }
 </style>
@@ -52,6 +61,7 @@
     design's timing, and the clock here is a count of instructions, not seconds.</p>
     <p>@TRY@</p>
   </div>
+  @BUTTONS@
   <div class="row">
     <div class="box termbox">
       <h2>Console (the UART)</h2>
@@ -61,6 +71,10 @@
     <div class="box">
       <h2>Screen (the framebuffer, 160 x 120)</h2>
       <canvas id="screen" width="160" height="120"></canvas>
+      <div id="keys" hidden><strong>The game's keys</strong> (click the console first):
+        <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> or the arrow keys walk left, down, up, right;
+        <kbd>x</kbd> or the space bar sets down a lamp; <kbd>r</kbd> starts the level again;
+        <kbd>q</kbd> leaves. Light every street before the shades catch you.</div>
     </div>
   </div>
   <footer>Built by <code>make web</code> from commit @COMMIT@. Machine: RV32IMAC with
@@ -102,7 +116,56 @@ window.rv = {
   screen: () => term.grid.map((row) => row.map((cell) => cell[0]).join("").trimEnd()),
   result: () => result,
   type: (s) => { for (const ch of s) mod._web_key(ch.charCodeAt(0)); },
+  busy: () => script !== null,          // a button's commands are still being typed
+  typedMarks: () => typedMarks,         // prompts and pictures shown when a button last typed
 };
+
+// The buttons (ROADMAP W3). A click does nothing a visitor could not do at
+// the keyboard: it types commands at the terminal, where they are seen. A
+// command is typed when the console's last word is the shell's prompt and
+// nothing has come for QUIET_MS (so a click made while the system boots, or
+// while a program has the terminal, waits); a key for a program that waits
+// with a picture on the screen is typed PICTURE_MS after the form feed that
+// says the picture is complete, so that the picture can be looked at.
+const QUIET_MS = 400, PICTURE_MS = 1500;
+const SCRIPTS = {
+  "b-game": { steps: [{ cmd: "lamps -g" }], keys: true },
+  "b-pictures": { steps: [{ cmd: "gputest draw" }, { key: " " }, { cmd: "fbtest paint" }, { key: " " }, { key: " " }] },
+};
+const doingEl = document.getElementById("doing");
+let script = null, lastByteAt = 0, typedMarks = 0;
+const marks = () => (term.text.match(/[$\f]/g) || []).length;
+function setButtons() {
+  for (const id in SCRIPTS) { const b = document.getElementById(id); if (b) b.disabled = script !== null || result !== null; }
+}
+function pump() {
+  if (!script || !mod || result) return;
+  const step = script[0], quiet = performance.now() - lastByteAt;
+  const ready = step.cmd !== undefined ? term.text.endsWith("$ ") && quiet >= QUIET_MS
+                                       : term.text.endsWith("\f") && quiet >= PICTURE_MS;
+  if (!ready) {
+    if (doingEl) doingEl.textContent = step.cmd !== undefined ? `waiting for the shell's prompt to type: ${step.cmd}` : "the next picture follows";
+    return;
+  }
+  typedMarks = marks();
+  window.rv.type(step.cmd !== undefined ? step.cmd + "\r" : step.key);
+  lastByteAt = performance.now();
+  script.shift();
+  if (!script.length) { script = null; if (doingEl) doingEl.textContent = ""; setButtons(); }
+}
+for (const id in SCRIPTS) {
+  const b = document.getElementById(id);
+  if (!b) continue;
+  b.addEventListener("click", () => {
+    if (script || result) return;
+    script = SCRIPTS[id].steps.slice();
+    if (SCRIPTS[id].keys) document.getElementById("keys").hidden = false;
+    setButtons();
+    termEl.focus();
+    pump();
+  });
+}
+setInterval(pump, 50);
 
 function drawScreen() {
   const fb = new Uint8Array(mod.HEAPU8.buffer, mod._web_fb(), 160 * 120);
@@ -152,6 +215,7 @@ termEl.addEventListener("blur", () => { focused = false; term.dirty = true; term
   const [hex, disk] = await Promise.all([gunzip(OS_HEX_GZ), gunzip(DISK_GZ)]);
   mod = await RefModel({
     onUartByte: (b) => {
+      lastByteAt = performance.now();
       term.put(b);
       // A form feed is the system's sign that a picture is complete (the
       // model's +frames takes its picture at the same moment): draw it and
@@ -167,7 +231,7 @@ termEl.addEventListener("blur", () => { focused = false; term.dirty = true; term
     },
     onSlice: slice,
     print: (line) => {
-      if (line.startsWith("RESULT")) { result = line; slice(); }  // the model's last word: shown in the status line
+      if (line.startsWith("RESULT")) { result = line; script = null; setButtons(); slice(); }  // the model's last word: shown in the status line
       else console.log(line);
     },
     printErr: (line) => console.warn(line),

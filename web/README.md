@@ -1,4 +1,4 @@
-# The system in a web page (ROADMAP S6, W2)
+# The system in a web page (ROADMAP S6, W2, W3)
 
 `make web` writes `build/web/index.html`: one file, about 480 KiB, that
 boots this project's operating system in a browser, with a terminal on the
@@ -29,6 +29,7 @@ writes only the first page. "Linux in the page" below.
 | `web/index.html` | the page's template; `scripts/web_build.py` fills in the model, the terminal, the OS image and the disk |
 | `scripts/web_build.py` | `make web`: builds the OS image and disk exactly as `make os-check`'s sessions do, runs `emcc`, writes the page (and `os.hex`, `disk.img` beside it) |
 | `scripts/web_test.js`, `scripts/web_test.py`, `tests/web_session.txt` | `make web-test`, in `make check` |
+| `tests/web_game.txt`, `tests/web_pictures.txt` | the buttons' sessions for the same test (W3) |
 
 ## How it is tested (`make web-test`)
 
@@ -54,6 +55,52 @@ Deliberate bugs, each tried by hand and each made the test fail (2026-12-09):
 a key lost after every space (`ref_web.c`), red drawn from the blue bits
 (the canvas), a terminal that does not scroll (`term.js`), the statement
 removed from the page, the '/' key ignored (the keyboard handler).
+
+## The buttons (ROADMAP W3, part 1)
+
+The operating system's page has two buttons, so that a visitor sees
+something without knowing a command (the Linux page has none):
+
+- **Play the game, drawn by the GPU** types `lamps -g` and shows the
+  game's keys under the picture; the visitor plays at the console.
+- **Show the GPU's and the framebuffer's pictures** types `gputest draw`,
+  then `fbtest paint`, and the key each picture waits for, a second and
+  a half after the picture is complete.
+
+A click does nothing that the keyboard could not: it types at the
+terminal, where the command is seen (`SCRIPTS` in `web/index.html`). The
+system boots when the page loads; a command is typed when the console's
+last word is the shell's prompt and nothing has come for 0.4 s, so a
+click made during the boot waits, and so does one made while a program
+has the terminal. A button is on the page only if a session of the test
+clicks it: the test fails on a button that none does.
+
+**Tested in `make web-test`** (both gates): the page is loaded three
+times. Besides the typed session above, headless Chromium clicks the
+game's button as soon as the page is loaded, plays fifteen keys of the
+first level (two lamps) on the keyboard, clicks the pictures' button
+while the game has the terminal, plays two more keys and `q`, waits for
+that button to type its commands at the shell, and types `exit`
+(`tests/web_game.txt`); and clicks the pictures' button on a freshly
+loaded page and types only `exit` when the shell is back
+(`tests/web_pictures.txt`). For each, the
+console must equal the reference model's on the command line with the
+same input typed (what the button types is in the session file, on the
+lines `@types`), and every picture the model's at the same form feed (21
+and 3 pictures); the keys must be shown after the game's button and not
+otherwise. The buttons' sessions are not run on the RTL here: `lamps
+-g`, `gputest draw` and `fbtest paint` are on the RTL in `make os-check`.
+
+Deliberate faults, each tried by hand and put back (2026-12-16):
+
+| fault | the test said |
+|---|---|
+| the game's button types `lamps` without `-g` | "line 3: got '$ lamps', expected '$ lamps -g'" |
+| a picture's key typed without waiting for the picture | the key reaches the shell: "got ' clear: 37296 pixels'", 1 picture of 3, timed out |
+| the keys never shown | "the game's keys are not shown beside the picture after the click on its button" |
+| a third button that no session clicks | "the page's buttons are ['b-game', 'b-pictures', 'b-soon'], the sessions click ['b-game', 'b-pictures']" |
+| the pictures' button forgets its last key | timed out before `exit`; "got 'xpaint: read back ok ...'" |
+| a command typed without waiting for the prompt | first **passed**: with the click during the boot only, the console holds what is typed ahead and the shell echoes it when it reads, so nothing differs. The game's session now also clicks the other button while the game has the terminal; then: "gputest draw" is typed at the game, 31 pictures for 21, timed out |
 
 ## Linux in the page (`make web-linux-test`, in `make check-long`)
 

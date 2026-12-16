@@ -356,13 +356,17 @@ one after another. `make linux-smp` is that with 2.5, and is in `make
 check-long`; `make linux-smp-ooo` is the same on four out-of-order cores
 and is run by hand (56 minutes with the build, beside other work, in the fifty-first run).
 
-Measured (fifty-first run, image md5 5589d6563bcf520235d6211a6552e1f8):
+Measured. The first two rows are the image without the legacy ptys
+("Boot time"; fifty-seventh run, 2026-12-16, md5 8df89f8c966c1e1367c8e621ea8cf5e4); the third was
+not run again and is the image before that (fifty-first run, md5
+5589d6563bcf520235d6211a6552e1f8), on which the first two were
+736,839,665 instructions and 278,411,732 cycles, 1.80 and 0.54 s, 3.33:
 
 | four harts | to boot, run the session and power off | four jobs one after another | at once | speed-up |
 |---|---|---|---|---|
-| reference model | 736,839,665 instructions | (1.01 s) | (0.29 s) | not a measurement: the model's time counts every hart's instructions |
-| four pipelines, Verilator | 278,411,732 clock cycles | 1.80 s | 0.54 s | **3.33** |
-| four out-of-order cores, Verilator (by hand) | 173,663,144 clock cycles | 0.78 s | 0.24 s | **3.25** |
+| reference model | 580,151,929 instructions | (1.02 s) | (0.30 s) | not a measurement: the model's time counts every hart's instructions |
+| four pipelines, Verilator | 206,064,600 clock cycles | 1.88 s | 0.54 s | **3.48** |
+| four out-of-order cores, Verilator (by hand), **the earlier image** | 173,663,144 clock cycles | 0.78 s | 0.24 s | **3.25** |
 
 The times are the system's own (`/proc/uptime`, hundredths of a second
 at the board's 27 MHz), in simulated time, so the same every run. The

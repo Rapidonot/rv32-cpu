@@ -1,0 +1,39 @@
+## The button "Play the game" of the web page (ROADMAP W3, part 1;
+## scripts/web_test.py, make web-test). "@click ID" is a click on that button
+## by the browser test, as soon as the page is loaded; the "@types" lines
+## after it are what the button must type, and are typed at the reference
+## model on the command line in the click's place. The other lines are typed
+## at both, in the notation of os/tests/sessions: here some steps of the
+## first level (two lamps set down), a key at a time. Then the other button
+## is clicked while the game has the terminal ("@press": a click that is not
+## waited for): nothing of it may be typed at the game. Two more steps, q,
+## and only then, at the shell's prompt, the button types ("@wait": until it
+## has); then exit.
+@click b-game
+@types lamps -g
+l^.
+l^.
+l^.
+l^.
+j^.
+j^.
+l^.
+x^.
+l^.
+x^.
+k^.
+k^.
+l^.
+l^.
+l^.
+@press b-pictures
+h^.
+h^.
+q^.
+@wait
+@types gputest draw
+@types  ^.
+@types fbtest paint
+@types  ^.
+@types  ^.
+exit

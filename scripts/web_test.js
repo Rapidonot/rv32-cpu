@@ -4,7 +4,13 @@
 //
 // Usage: node scripts/web_test.js PAGE STEPS.json OUT.json
 //
-// STEPS.json is a list of strings, each typed as it is (scripts/web_test.py
+// STEPS.json is a list. A step {"click": "#id"} clicks that button of the
+// page at once (not waiting for a prompt: the page's buttons wait themselves),
+// then waits until the page has typed all the button's commands (rv.busy());
+// with "wait": false it does not wait (a click while a program has the
+// terminal: the button's commands must not be typed until the shell is back),
+// and a later step {"wait": true} is that wait by itself.
+// The other steps are strings, each typed as it is (scripts/web_test.py
 // has turned the session's notation into bytes). Each is typed the way
 // tb/tb_soc.v types under +uart_idle: once the console has shown a prompt
 // ('$') or a form feed since the last thing typed, and then nothing for
@@ -42,7 +48,9 @@ async function main() {
                   shown: await shown().catch(() => null), result: await result().catch(() => null),
                   pictures: await page.evaluate(() => window.rv.pictures()).catch(() => []),
                   screen: await page.evaluate(() => window.rv.screen()).catch(() => []),
-                  status: await page.textContent("#status").catch(() => null) };
+                  status: await page.textContent("#status").catch(() => null),
+                  keys: await page.isVisible("#keys").catch(() => null),
+                  buttons: await page.$$eval("#buttons button", (bs) => bs.map((b) => b.id)).catch(() => []) };
     if (process.env.WEB_SCREENSHOT) await page.screenshot({ path: process.env.WEB_SCREENSHOT, fullPage: true });
     await browser.close();
     fs.writeFileSync(outPath, JSON.stringify(out));     // not stdout: process.exit can cut a pipe short
@@ -51,6 +59,27 @@ async function main() {
 
   let seen = 0;     // marks when the last step was typed
   for (let i = 0; i <= steps.length; i++) {
+    if (i < steps.length && typeof steps[i] === "object") {
+      const sel = steps[i].click;
+      if (sel) {
+        try {
+          await page.click(sel, { timeout: 10000 });
+        } catch (e) {
+          return report(false, `no button ${sel} to click at step ${i}`);
+        }
+        if (steps[i].wait === false) { times.push(Date.now() - start); continue; }
+      }
+      for (;;) {
+        if (errors.length) return report(false, "page error");
+        if (Date.now() - start > TIMEOUT_MS) return report(false, `timed out in the button of step ${i}`);
+        if (await result()) return report(false, `the run ended in the button of step ${i}`);
+        if (!(await page.evaluate(() => window.rv.busy()))) break;
+        await new Promise((r) => setTimeout(r, POLL_MS));
+      }
+      seen = await page.evaluate(() => window.rv.typedMarks());
+      times.push(Date.now() - start);
+      continue;
+    }
     // Wait for a new prompt and then silence (or the end of the run).
     let last = null, quietSince = Date.now();
     for (;;) {
