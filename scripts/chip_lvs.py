@@ -193,9 +193,8 @@ def main():
     top, ports, insts, joins = parse_verilog(a.verilog)
     # Nets joined by assigns are one net, named after a port if one is among
     # them. Two ports joined so (the neural engine's m_addr[1:0], both tied
-    # to 0 by one cell) are one net with two pins: the subcircuit lists that
-    # net once for each of them, as the layout's extraction does for one
-    # net with two pin labels.
+    # to 0 by one cell) are one net with two pins: one pin of the
+    # subcircuit, named as below.
     rep = {}
 
     def find(n):
@@ -213,7 +212,17 @@ def main():
         elif y in pset:
             x, y = y, x
         rep[y] = x
-    insts = [(c, i, {p: (find(n) if n else n) for p, n in conns.items()})
+    # A net with several ports is named as the deck's extraction names it:
+    # the ports' names joined by "|" (one pin, e.g. "m_addr[0]|m_addr[1]").
+    groups = {}
+    for p in ports:
+        groups.setdefault(find(p), []).append(p)
+    alias = {r: "|".join(sorted(g)) for r, g in groups.items() if len(g) > 1}
+
+    def net(n):
+        return alias.get(find(n), find(n))
+    port_nets = list(dict.fromkeys(net(p) for p in ports))
+    insts = [(c, i, {p: (net(n) if n else n) for p, n in conns.items()})
              for c, i, conns in insts]
     logical = {i for _, i, _ in insts}
     phys = [(i, c) for i, c in parse_def_components(a.def_) if i not in logical]
@@ -230,7 +239,7 @@ def main():
     power = {"VDD": "VDD", "VNW": "VDD", "VSS": "VSS", "VPW": a.sub, "DVDD": "VDD", "DVSS": "VSS"}
     lines = [f"* {top}: {a.verilog} and the physical cells of {a.def_}",
              f".INCLUDE \"{cdl}\"",
-             f".SUBCKT {top} " + " ".join(spice_name(find(p)) for p in ports) + f" VDD VSS {a.sub}"]
+             f".SUBCKT {top} " + " ".join(spice_name(n) for n in port_nets) + f" VDD VSS {a.sub}"]
     nc = 0
     # Cells without devices (end caps, fillers, well taps) leave nothing in
     # the extracted netlist: they are left out of the schematic too.
