@@ -12,6 +12,7 @@
 // and a later step {"wait": true} is that wait by itself.
 // A step {"draw": [[x, y], ...]} draws one stroke with the mouse in the
 // page's drawing box (#pad), the points counted from its corner.
+// A step {"disabled": "#id"} requires that button to be disabled now.
 // The other steps are strings, each typed as it is (scripts/web_test.py
 // has turned the session's notation into bytes). Each is typed the way
 // tb/tb_soc.v types under +uart_idle: once the console has shown a prompt
@@ -61,6 +62,12 @@ async function main() {
 
   let seen = 0;     // marks when the last step was typed
   for (let i = 0; i <= steps.length; i++) {
+    if (i < steps.length && typeof steps[i] === "object" && steps[i].disabled) {
+      if (!(await page.isDisabled(steps[i].disabled).catch(() => false)))
+        return report(false, `the button ${steps[i].disabled} can be clicked at step ${i}, where it must not`);
+      times.push(Date.now() - start);
+      continue;
+    }
     if (i < steps.length && typeof steps[i] === "object" && steps[i].draw) {
       // One stroke with the mouse in the drawing box: down at the first
       // point, one move to each of the others, up.

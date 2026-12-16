@@ -75,6 +75,9 @@ def steps_of(session):
         if line.startswith("@draw "):
             steps.append({"draw": stroke_of(line)})
             continue
+        if line.startswith("@disabled "):
+            steps.append({"disabled": "#" + line.split()[1]})
+            continue
         if line.startswith("@click "):
             steps.append({"click": "#" + line.split()[1]})
             continue
@@ -124,7 +127,7 @@ def command_line(session):
             lines.append(web_digit.command(strokes))
         elif l.startswith("@types "):
             lines.append(l[len("@types "):])
-        elif not l.startswith(("@click ", "@press ", "@expect ")) and l not in ("@wait", "@then"):
+        elif not l.startswith(("@click ", "@press ", "@expect ", "@disabled ")) and l not in ("@wait", "@then"):
             lines.append(l)
     return "\n".join(lines) + "\n"
 

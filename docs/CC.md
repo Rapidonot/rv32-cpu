@@ -328,7 +328,7 @@ nothing else**:
    on the same input; and the assembler built this way must write the
    same file as `/bin/as` does. `make check` runs a short form in the 4
    MiB of the web page's system (the small program, `wc` and `echo`; half
-   a minute, 82,167,228 instructions).
+   a minute, 82,187,054 instructions).
 
 **That it can fail** (`make as-mutants`, `tests/as_mutants.txt`, four
 minutes, not in a gate; the gates check that each still applies): 28
