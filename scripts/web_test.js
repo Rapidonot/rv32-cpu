@@ -13,6 +13,9 @@
 // A step {"draw": [[x, y], ...]} draws one stroke with the mouse in the
 // page's drawing box (#pad), the points counted from its corner.
 // A step {"disabled": "#id"} requires that button to be disabled now.
+// A step {"follow": "#id", "to": "file.html"} clicks that link and requires
+// the browser to arrive at that file beside the page; the later steps are
+// typed at the page arrived at.
 // The other steps are strings, each typed as it is (scripts/web_test.py
 // has turned the session's notation into bytes). Each is typed the way
 // tb/tb_soc.v types under +uart_idle: once the console has shown a prompt
@@ -40,7 +43,7 @@ async function main() {
   page.on("pageerror", (e) => errors.push(String(e)));
   const start = Date.now();
   await page.goto("file://" + path.resolve(pagePath));
-  const banner = await page.textContent("#what");
+  let banner = await page.textContent("#what");
   const shown = () => page.evaluate(() => (window.rv ? window.rv.shown() : ""));
   const result = () => page.evaluate(() => (window.rv ? window.rv.result() : null));
 
@@ -62,6 +65,22 @@ async function main() {
 
   let seen = 0;     // marks when the last step was typed
   for (let i = 0; i <= steps.length; i++) {
+    if (i < steps.length && typeof steps[i] === "object" && steps[i].follow) {
+      // A link of the page to another page of make web (ROADMAP W3, part
+      // 4): click it; the browser must arrive at the file named, and the
+      // rest of the steps are for the system on that page.
+      try {
+        await page.click(steps[i].follow, { timeout: 10000 });
+        await page.waitForURL((u) => u.pathname.endsWith("/" + steps[i].to), { timeout: 20000 });
+        await page.waitForFunction(() => window.rv, null, { timeout: 20000 });
+      } catch (e) {
+        return report(false, `the link ${steps[i].follow} did not lead to ${steps[i].to} (at ${page.url().split("/").pop()})`);
+      }
+      banner = await page.textContent("#what");
+      seen = 0;
+      times.push(Date.now() - start);
+      continue;
+    }
     if (i < steps.length && typeof steps[i] === "object" && steps[i].disabled) {
       if (!(await page.isDisabled(steps[i].disabled).catch(() => false)))
         return report(false, `the button ${steps[i].disabled} can be clicked at step ${i}, where it must not`);

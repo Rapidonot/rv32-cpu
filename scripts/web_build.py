@@ -74,11 +74,25 @@ OS_BUTTONS = """<div class="box buttons" id="buttons">
     the Verilog, in simulation, the engine ran this network 46.5 times as fast as the processor alone;
     that figure was measured there, not on this page, which counts instructions and not time.</p>
   </div>"""
+# ROADMAP W3, part 4: Linux from the same page is a link to the page of W2,
+# which make web writes beside this one. It is put on the operating
+# system's page only when that page is built too (build(out, linux=True)),
+# and the Linux page has the link back.
+OS_LINK = """<div class="box buttons" id="links">
+    <h2>Another system on the same machine</h2>
+    <p><a id="b-linux" href="linux.html">Boot Linux on this machine</a>: a second page beside this one
+    (3.6 MiB), the same model of the same processor booting OpenSBI, Linux 6.12 and BusyBox on one core
+    with 32 MiB of RAM, to a shell's prompt. That page says what to type.</p>
+  </div>"""
+LINUX_LINK = """<div class="box buttons" id="links">
+    <p><a id="b-os" href="index.html">Back to this project's own operating system</a>, on the same
+    machine: its page has buttons for the game, the pictures, the C compiler and the neural engine.</p>
+  </div>"""
 RAM = 4 << 20           # what the OS sessions boot with (scripts/run_os.py, DEFAULT_RAM)
 DISK_BLOCKS = 2048      # ... and their disk (scripts/os_session.py)
 
 
-def build(out):
+def build(out, linux=False):
     out.mkdir(parents=True, exist_ok=True)
     os.environ["OS_OUT"] = str(out / "os")
     sys.path.insert(0, str(ROOT / "scripts"))
@@ -111,7 +125,8 @@ def build(out):
 
     os_hex = (out / "os.hex").read_text()
     page = make_page(js, os_hex, disk.read_bytes(), RAM, "rv32 reference model",
-                     "A RISC-V machine and its operating system, in the browser", OS_TRY, OS_BUTTONS)
+                     "A RISC-V machine and its operating system, in the browser", OS_TRY,
+                     OS_BUTTONS + ("\n  " + OS_LINK if linux else ""))
     (out / "index.html").write_text(page)
     print(f"web: {out / 'index.html'} ({len(page) // 1024} KiB; OS image {size} bytes, "
           f"disk {DISK_BLOCKS} blocks, built from {commit()})")
@@ -168,7 +183,7 @@ def build_linux(out, js):
     import linux_build  # noqa: E402
     hexf = linux_build.build()
     page = make_page(js, hexf.read_text(), bytes(1024), linux_build.RAM_BYTES, "Linux on the rv32 reference model",
-                     "Linux on a RISC-V machine, in the browser", LINUX_TRY)
+                     "Linux on a RISC-V machine, in the browser", LINUX_TRY, LINUX_LINK)
     (out / "linux.html").write_text(page)
     print(f"web: {out / 'linux.html'} ({len(page) // 1024} KiB; built from {commit()})")
 
@@ -179,7 +194,7 @@ def main():
     ap.add_argument("--linux", action="store_true", help="also DIR/linux.html (W2)")
     a = ap.parse_args()
     out = Path(a.out).resolve()
-    js = build(out)
+    js = build(out, a.linux)
     if a.linux:
         build_linux(out, js)
 

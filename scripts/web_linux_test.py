@@ -3,10 +3,14 @@
 
 Usage: scripts/web_linux_test.py [--page FILE] [-v]
 
-1. Builds build/web/linux.html (scripts/web_build.py --linux: the page of
-   make web with the L1 image and 32 MiB of RAM) unless --page names one.
-2. Loads it in headless Chromium (scripts/web_test.js, as make web-test
-   does) and types linux/tests/web.txt at it, each line after the shell's
+1. Builds both pages of make web (scripts/web_build.py --linux: the
+   operating system's, and linux.html with the L1 image and 32 MiB of RAM)
+   unless --page names a Linux page.
+2. Loads the operating system's page in headless Chromium
+   (scripts/web_test.js, as make web-test does), clicks its link "Boot
+   Linux on this machine" (ROADMAP W3, part 4), must arrive at linux.html
+   (with --page: loads that page itself), and types linux/tests/web.txt
+   at it, each line after the shell's
    prompt and then silence. The run must reach the prompt, carry out
    every line and power off (RESULT EXIT), and the page must say that it
    runs the reference model and not the Verilog.
@@ -15,6 +19,10 @@ Usage: scripts/web_linux_test.py [--page FILE] [-v]
    From "Run /init" on, with the kernel's timestamps hidden and carriage
    returns before newlines taken out (scripts/linux_boot.py's after_init),
    the page's console must equal the command line's.
+
+4. The link back: linux.html is loaded, its link clicked; the browser
+   must arrive at the operating system's page, which must boot to its
+   prompt and shut down at `exit`.
 
 Prints the wall-clock time from loading the page to the first prompt: the
 boot time in this browser (headless Chromium, on whatever machine runs it).
@@ -46,12 +54,36 @@ def main():
     if a.page:
         page = Path(a.page).resolve()
     else:
-        web_build.build_linux(OUT, web_build.build(OUT))
+        web_build.build_linux(OUT, web_build.build(OUT, linux=True))
         page = OUT / "linux.html"
     hexf = linux_build.build()
     session = SESSION.read_text()
     steps = web_test.steps_of(session)
     failed = []
+    followed = not a.page
+    if followed:
+        # ROADMAP W3, part 4: Linux is reached from the operating system's
+        # page by its link, which the browser clicks; and from Linux's page
+        # the link back must arrive at a page that boots the operating
+        # system and obeys `exit`.
+        steps = [{"follow": "#b-linux", "to": "linux.html"}] + steps
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "steps.json").write_text(json.dumps([{"follow": "#b-os", "to": "index.html"}, "exit\n"]))
+            subprocess.run(["node", str(ROOT / "scripts/web_test.js"), str(page), str(tmp / "steps.json"),
+                            str(tmp / "page.json")], capture_output=True, text=True, timeout=600)
+            try:
+                back = json.loads((tmp / "page.json").read_text())
+            except (OSError, ValueError):
+                back = {"ok": False, "error": "the browser test printed nothing usable"}
+        text = back.get("shown") or ""
+        if not back.get("ok") or not (back.get("result") or "").startswith("RESULT EXIT") or \
+                "rv32 kernel" not in text or "$ exit" not in text:
+            failed.append(f"the link back from Linux's page: {back.get('error')}; result {back.get('result')}; "
+                          f"last shown: {text[-200:]!r}")
+        print("web page (Linux): its link back arrives at the operating system's page, which boots and obeys exit: "
+              + ("no" if failed else "yes"))
+        page = OUT / "index.html"
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         (tmp / "steps.json").write_text(json.dumps(steps))
@@ -74,9 +106,15 @@ def main():
     if "runs the reference model, not the Verilog" not in banner:
         failed.append("the page does not say that it runs the reference model and not the Verilog")
     times = got.get("times") or []
-    boot = f"{times[0] / 1000:.1f} s" if times else "?"
-    print(f"web page (Linux): {len(steps)} lines typed; the first prompt {boot} after loading the page; "
-          f"{got.get('status')}")
+    if followed:        # times[0] is the arrival by the link, times[1] the first line typed
+        boot = f"{(times[1] - times[0]) / 1000:.1f} s" if len(times) > 1 else "?"
+        print(f"web page (Linux), reached by the link on the operating system's page ({times[0] / 1000:.1f} s "
+              f"after that page was loaded): {len(steps) - 1} lines typed; the first prompt {boot} after arriving; "
+              f"{got.get('status')}")
+    else:
+        boot = f"{times[0] / 1000:.1f} s" if times else "?"
+        print(f"web page (Linux): {len(steps)} lines typed; the first prompt {boot} after loading the page; "
+              f"{got.get('status')}")
 
     typed = os_session.typed_text(session)
     result, output = linux_boot.run("ref", hexf, typed, timeout=3600)
