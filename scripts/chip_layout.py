@@ -272,7 +272,14 @@ def label(png):
     except OSError:
         font = small = ImageFont.load_default()
     names = {"cpu": "CPU core", "ram": "RAM (1 KiB)", "gpu": "GPU (and depth buffer)",
-             "video": "video and framebuffer", "bus": "bus"}
+             "video": "video and framebuffer", "bus": "bus",
+             # the neural engine (N2): its memories and the control
+             "amem": "memory A (256 B)", "wmem": "memory W (512 B)", "omem": "memory O (256 B)",
+             "ctrl": "control, DMA,\nskew, requantisation"}
+    try:
+        tiny = ImageFont.truetype("DejaVuSans-Bold.ttf", W // 110)
+    except OSError:
+        tiny = small
     for line in (OUT / "regions.txt").read_text().split("\n"):
         if not line.strip():
             continue
@@ -282,6 +289,11 @@ def label(png):
         text = names.get(name, name)
         cxp, cyp = (ax + bx) / 2, (ay + by) / 2
         f = font if bx - ax > W / 6 else small
+        if re.fullmatch(r"u\d\d", name):
+            # One of the neural engine's 64 units: row and column, cells.
+            draw.text((cxp, cyp), f"unit {name[1]},{name[2]}\n{n} cells", font=tiny, fill=(255, 255, 255),
+                      anchor="mm", align="center", stroke_width=2, stroke_fill=(0, 0, 0))
+            continue
         if name == "bus":
             # A narrow strip: its name runs down it.
             t = Image.new("RGBA", (int(by - ay), int((bx - ax))), (0, 0, 0, 0))
@@ -310,8 +322,9 @@ def grab(pattern, text, default="?"):
 
 def report(a):
     text = (OUT / "layout.log").read_text()
-    what = "The second chip's layout, the CPU and the GPU (make chip2-layout)" if CHIP == "chip2" \
-        else "The chip's layout (make chip-layout)"
+    what = {"chip2": "The second chip's layout, the CPU and the GPU (make chip2-layout)",
+            "npu": "The neural engine's layout, 8 x 8 units, memories of 1 KiB (make npu-chip-layout)"}.get(
+        CHIP, "The chip's layout (make chip-layout)")
     lines = [what + ": GF180MCU (gf180mcuC), "
              "gf180mcu_fd_sc_mcu7t5v0, OpenROAD " + grab(r"^OpenROAD (\S+)", text, "2.0")]
     m = re.search(r"Design area (\d+) u\^2 (\d+)% utilization", text)
@@ -342,19 +355,22 @@ def report(a):
     route = OUT / "route_drc.rpt"
     nroute = route.read_text().count("violation type") if route.exists() else 0
     lines.append(f"Router's own design-rule violations: {nroute}")
-    drc = (OUT / "drc/drc_summary.txt").read_text().splitlines()
-    lines += drc[:1] + drc[1:12]
+    if (OUT / "drc/drc_summary.txt").exists():
+        drc = (OUT / "drc/drc_summary.txt").read_text().splitlines()
+        lines += drc[:1] + drc[1:12]
+    else:
+        lines.append("Design-rule check (KLayout): not run on this layout")
     ant = (OUT / "antenna.rpt").read_text() if (OUT / "antenna.rpt").exists() else text
     lines.append("Antenna (OpenROAD): " + grab(r"(Found \d+ net violations\.?)", ant,
                                                 grab(r"\[INFO ANT-0002\] (.*)", text, "see antenna.rpt")))
-    lvs = (OUT / "lvs/compare.log").read_text()
+    lvs = (OUT / "lvs/compare.log").read_text() if (OUT / "lvs/compare.log").exists() else "lvs_compare: not run on this layout"
     lines.append("LVS (KLayout: the GF180MCU deck's extraction, bodies tied to the supplies): " +
                  [l for l in lvs.splitlines() if l.startswith("lvs_compare:")][-1].replace("lvs_compare: ", ""))
     sims = OUT / "sims.txt"
     if sims.exists():
         lines += sims.read_text().splitlines()
-    if CHIP == "chip2":
-        lines += ["Regions (asic/regions2.tcl; database units, 2000 a micron): name, box, cells of the netlist in it"]
+    if CHIP in ("chip2", "npu"):
+        lines += [f"Regions (asic/{'regions_npu' if CHIP == 'npu' else 'regions2'}.tcl; database units, 2000 a micron): name, box, cells of the netlist in it"]
         lines += ["  " + l for l in (OUT / "regions.txt").read_text().splitlines()]
         lines += [l.replace("chip-layout: ", "  ") for l in text.splitlines() if l.startswith("chip-layout: placed ")]
     lines.append(f"Pictures: {OUT.relative_to(ROOT)}/{CHIP}-layout.png, {CHIP}-closeup.png (make {CHIP}-pictures writes the same into docs/); "
