@@ -97,7 +97,10 @@ static void uart_tick_(void) {
         if (nharts > 1)
             idle = user_steps == 0 && key_head == key_tail && emscripten_get_now() - last_out > QUIET_MS;
         user_steps = 0;
-        emscripten_sleep(idle ? 16 : 0);
+        /* One hart: a frame's time. Several: the idle loops go on executing,
+         * so a longer rest, or the page would keep a processor busy for
+         * nothing (a slice takes some tens of milliseconds). */
+        emscripten_sleep(idle ? (nharts > 1 ? 100 : 16) : 0);
         slice_time = mtime64();
     }
     uart_tick_void();

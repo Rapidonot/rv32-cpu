@@ -46,7 +46,7 @@ EMCC_FLAGS = [
 # (PROGRESS.md, fifty-ninth run): the page quotes it as that and no more.
 LINUX4_HARTS = 4
 LINUX4_BOOT = 138_800_000
-LINUX4_SECONDS = 0
+LINUX4_SECONDS = 38
 OS_TRY = """Click the terminal and type. Try <code>ls /bin</code>, <code>cat /home/poem.txt</code>,
     <code>edit notes.txt</code> (control-S saves, control-Q leaves), or <code>exit</code> to shut down.
     Nothing typed here leaves the page; the disk lives in memory and is lost on reload."""
@@ -100,7 +100,7 @@ OS_LINK = """<div class="box buttons" id="links">
 LINUX4_LINK = """<p><a id="b-linux4" href="linux4.html">Boot Linux on four cores</a>: a third page, the same
     model with four processors taking turns, an instruction each, booting a Linux built for four. It executes
     @MILLIONS@ million instructions before the shell's prompt, which took @SECONDS@ s in headless Chromium on
-    the machine that tested it (about a tenth of that for one core); a bar shows how far the boot is.</p>"""
+    the machine that tested it (8 s for one core); a bar shows how far the boot is.</p>"""
 LINUX4_TRY = """<strong>Four cores.</strong> The model runs four processors in turns, one instruction each, and
     Linux (built for four) brings them all up. The boot executes about @MILLIONS@ million instructions before
     the shell's prompt: @SECONDS@ s in headless Chromium on the machine that tested this page; the bar under
@@ -112,7 +112,7 @@ LINUX4_TRY = """<strong>Four cores.</strong> The model runs four processors in t
     after another; that figure was measured there, not on this page). Nothing typed here leaves the page."""
 LINUX4_BACK = """<div class="box buttons" id="links">
     <p><a id="b-os" href="index.html">Back to this project's own operating system</a>, or
-    <a id="b-linux" href="linux.html">Linux on one core</a> (a tenth of the wait).</p>
+    <a id="b-linux" href="linux.html">Linux on one core</a> (a fifth of the wait).</p>
   </div>"""
 LINUX_LINK = """<div class="box buttons" id="links">
     <p><a id="b-os" href="index.html">Back to this project's own operating system</a>, on the same
