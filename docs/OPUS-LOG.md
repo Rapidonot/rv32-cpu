@@ -68,7 +68,11 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
      ctrl=1.6"` (`npu_regions.py --room`: those regions larger than
      their share; `npu_layout8`, the same 5 iterations): **overflow
      4,031**, now mostly in the units (2,706; Metal3), W 817, control
-     274, A 15.
+     274, A 15. And with the core at 25% as well (`--util 25`, `npu_layout9`):
+     **overflow 891** after the 5 passes (units 733, control 61, W 29;
+     usage 55%). These are now chip_layout.py's settings for the engine
+     (`NPU_UTIL`, `NPU_ROOM`). Not yet run with the router's full
+     iterations.
   5. For comparison, **flat, no regions** (`--no-regions`, `npu_layout5`):
      global route done in about 5 minutes (139 antenna violations, 253
      diodes); **detailed routing ended with 0 violations** (14,135 after
@@ -90,23 +94,26 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
      iteration 560 (the same failure as 1). Stopped.
 - **Not done:** no routed layout with regions, so no picture, no
   transistor count, no DRC/LVS; nothing merged; N2 not ticked.
-- **Next** (from 2026-12-18T09:00Z, a new machine: `scripts/setup.sh`,
+- **Next** (the next run, tonight before 02:00Z or from 2026-12-18T09:00Z;
+  on a new machine `scripts/setup.sh`,
   `make npu-chip`, then the layout trials need `python3
   scripts/chip_tools.py; python3 scripts/chip_pdk.py --signoff`):
-  (1) `NPU_ROOM="wmem=1.7 amem=1.7 omem=1.4 ctrl=1.6" python3
-  scripts/chip_layout.py --chip npu --util 25 run --threads 4` (more
-  room for the units too), first with the verbose `GRT_OPTS` above to
-  check the overflow (about 15 minutes to the report), then without; if
-  the global route finishes, let the flow run to the end (DRC and LVS
-  take about an hour each on chip2's size: run them in parallel with
-  `chip_layout.py --chip npu check` split, or one per run). (2) Then fix
-  the chosen settings in `chip_layout.py` (UTIL and the room for npu) and
-  `make npu-chip-layout` (it runs the routed netlist's 21 cases), make
-  `npu-pictures`, count the transistors (`chip_transistors.py --chip
-  npu`, needs the LVS extraction), finish docs/CHIP.md's section and the
-  README's row, gate, merge, tick, by 2026-12-20T00:00Z. (3) If no
-  region layout routes by 2026-12-19, the roadmap's fallback: coarse
-  regions (grid, memories, control), or set N2 aside with what was seen.
+  (1) `make npu-chip-layout` (synthesis and its 21 cases, then the
+  layout with the settings above, its routed netlist's 21 cases, the
+  report, the transistors): first see that the global route ends; if it
+  still struggles, `GRT_OPTS="-verbose -allow_congestion
+  -overflow_iterations 5"` and `congestion.rpt` against `regions.txt`, as
+  above, then more room or `--util 22`. DRC and LVS take about an hour
+  each at chip2's size and `run` does them one after the other: a run may
+  need to start them in parallel by hand (`scripts/chip_drc.py`,
+  `scripts/chip_lvs.py --comparer netgen`, as `check()` calls them).
+  (2) `make npu-pictures` (check the labels), the transistor count
+  (`chip_transistors.py --chip npu`, needs the LVS extraction), finish
+  docs/CHIP.md's section and the README's row, gate, merge, tick, by
+  2026-12-20T00:00Z. (3) If no layout with regions routes by 2026-12-19,
+  the roadmap's fallback (coarse regions: grid, memories, control), or
+  the flat layout with the groups coloured, or set N2 aside with what was
+  seen.
 - **Blocked:** nothing.
 
 ## 2026-12-15, nineteenth backup run (11:44 UTC): X7a's corrected words merged; L2 done (Lua, SLIP networking, boot time); W2 begun

@@ -56,6 +56,14 @@ OPENROAD = BUILD / "eda/env/bin/openroad"
 PERIOD = 40.0       # ns: the clock the layout is built for (25 MHz)
 CHIP2_PERIOD = 50.0 # ns: the same for the second chip (20 MHz)
 NPU_PERIOD = 50.0   # ns: the neural engine (20 MHz, as the second chip)
+# The neural engine's core at 25% and its memories' and control's regions
+# larger than their share of the cells (scripts/npu_regions.py --room): at
+# 30% and by share, the global router's overflow after five passes was
+# 13,763, mostly in the memories and control; with these 891, mostly in
+# the units (twentieth backup run, docs/OPUS-LOG.md). NPU_ROOM in the
+# environment overrides the room.
+NPU_UTIL = 25
+NPU_ROOM = "wmem=1.7 amem=1.7 omem=1.4 ctrl=1.6"
 CHIP3_PERIOD = 72.0 # ns: the second chip in a pad ring (13.89 MHz, where chip2 met timing)
 CHIP3_DIE = 4130    # um: chip2's core (3,288 um at UTIL) and 420 um each side for the pads
 CHIP3_MARGIN = 420  # um from the die's edge to the core: pads 350 deep, then room to route
@@ -87,7 +95,7 @@ def chip_env():
         subprocess.run([sys.executable, str(ROOT / "scripts/npu_regions.py"),
                         "--netlist", str(BUILD / "npu_chip/npu_synth.v"), "--out", str(OUT)]
                        + (["--grid-only"] if GRID_ONLY else [])
-                       + [x for r in os.environ.get("NPU_ROOM", "").split() for x in ("--room", r)], check=True)
+                       + [x for r in os.environ.get("NPU_ROOM", NPU_ROOM).split() for x in ("--room", r)], check=True)
         if NO_REGIONS:
             return dict(NETLIST=str(BUILD / "npu_chip/npu_synth.v"), TOP="npu_chip")
         return dict(NETLIST=str(BUILD / "npu_chip/npu_synth.v"), TOP="npu_chip",
@@ -424,6 +432,7 @@ def main():
     if CHIP == "npu":
         OUT = BUILD / "npu_layout"
         PERIOD = NPU_PERIOD
+        UTIL = NPU_UTIL
     if CHIP == "chip3":
         OUT = BUILD / "chip3_layout"
         PERIOD = CHIP3_PERIOD
