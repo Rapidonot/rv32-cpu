@@ -50,6 +50,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LIB = ROOT / "build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib"
 N = 8
 READOUT = True      # each row's readout in a region beside its row (see assign)
+ROOM = {}           # --room G=F: group G's region F times its share of the cells' area
 GRID_ONLY = False   # --grid-only: regions for the 64 units only (a trial)
 
 
@@ -207,9 +208,14 @@ def main():
     ap.add_argument("--netlist", type=Path, default=ROOT / "build/npu_chip/npu_synth.v")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--grid-only", action="store_true", help="regions for the 64 units only (a trial)")
+    ap.add_argument("--room", action="append", default=[], metavar="G=F",
+                    help="group G's region F times its share (e.g. wmem=1.6); a trial")
     a = ap.parse_args()
     global GRID_ONLY
     GRID_ONLY = a.grid_only
+    for r in a.room:
+        g, f = r.split("=")
+        ROOM[g] = float(f)
     area_of, outs, seq = read_lib(LIB)
     insts = read_netlist(a.netlist)
     if not insts:
@@ -225,7 +231,9 @@ def main():
     units = [g for g in count if g.startswith("u")]
     if len(units) != N * N:
         sys.exit(f"npu_regions: {len(units)} units found in the netlist, not {N * N}")
-    regs = floorplan(area)
+    # Room by weight: the memories and the control get more of the core
+    # than their cells' share (--room), as their wiring is denser.
+    regs = floorplan({g: v * ROOM.get(g, 1.0) for g, v in area.items()})
     a.out.mkdir(parents=True, exist_ok=True)
     with open(a.out / "regions_npu_data.tcl", "w") as f:
         f.write("# Written by scripts/npu_regions.py: the neural engine's regions\n"

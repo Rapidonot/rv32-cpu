@@ -86,7 +86,8 @@ def chip_env():
         # scripts/npu_regions.py, run on the netlist here.
         subprocess.run([sys.executable, str(ROOT / "scripts/npu_regions.py"),
                         "--netlist", str(BUILD / "npu_chip/npu_synth.v"), "--out", str(OUT)]
-                       + (["--grid-only"] if GRID_ONLY else []), check=True)
+                       + (["--grid-only"] if GRID_ONLY else [])
+                       + [x for r in os.environ.get("NPU_ROOM", "").split() for x in ("--room", r)], check=True)
         if NO_REGIONS:
             return dict(NETLIST=str(BUILD / "npu_chip/npu_synth.v"), TOP="npu_chip")
         return dict(NETLIST=str(BUILD / "npu_chip/npu_synth.v"), TOP="npu_chip",
