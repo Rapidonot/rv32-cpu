@@ -51,10 +51,15 @@ OS_BUTTONS = """<div class="box buttons" id="buttons">
     <h2>One click</h2>
     <button id="b-game" type="button">Play the game, drawn by the GPU</button>
     <button id="b-pictures" type="button">Show the GPU's and the framebuffer's pictures</button>
+    <button id="b-compile" type="button">Compile a C program and run it</button>
     <span id="doing"></span>
-    <p>A button types a command at the console below, as you could: <code>lamps -g</code> for the game;
-    <code>gputest draw</code> and <code>fbtest paint</code> for the pictures. The system boots when the
-    page loads; a click made before the shell's prompt waits for it.</p>
+    <p>A button types commands at the console below, as you could: <code>lamps -g</code> for the game;
+    <code>gputest draw</code> and <code>fbtest paint</code> for the pictures. The third shows
+    <code>/home/fib.c</code>, compiles it with <code>rcc</code> (this project's C compiler, itself compiled
+    by itself, running inside this system), turns the assembly into a program with <code>as</code> (the
+    system's assembler, which also links it with the C library in <code>/lib</code>), and runs
+    <code>./fib</code>. Change the program with <code>edit fib.c</code> and click again. The system boots
+    when the page loads; a click made before the shell's prompt waits for it.</p>
   </div>"""
 RAM = 4 << 20           # what the OS sessions boot with (scripts/run_os.py, DEFAULT_RAM)
 DISK_BLOCKS = 2048      # ... and their disk (scripts/os_session.py)
@@ -70,6 +75,14 @@ def build(out):
     diskdir = run_os.OS / "tests/disk"
     extra = {"/" + str(p.relative_to(diskdir)): None if p.is_dir() else p.read_bytes()
              for p in sorted(diskdir.rglob("*"))}
+    # ROADMAP W3, part 2: what compiling C inside the system needs (rcc, the
+    # library for os/bin/as.c to link with, the headers), and an example.
+    import os_cc  # noqa: E402
+    rcc = BUILD / "cc/rcc"
+    if not rcc.exists():
+        sys.exit(f"error: {rcc} (rcc for the host) is not built: make {rcc.relative_to(ROOT)}")
+    extra.update(os_cc.disk_files(run_os, rcc, hexf.parent, hexf.parent / "cc"))
+    extra["/home/fib.c"] = (ROOT / "web/fib.c").read_bytes()
     disk = run_os.build_disk(hexf, DISK_BLOCKS, extra, tests=False)
     shutil.copyfile(hexf, out / "os.hex")
     shutil.copyfile(disk, out / "disk.img")

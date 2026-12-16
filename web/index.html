@@ -131,6 +131,8 @@ const QUIET_MS = 400, PICTURE_MS = 1500;
 const SCRIPTS = {
   "b-game": { steps: [{ cmd: "lamps -g" }], keys: true },
   "b-pictures": { steps: [{ cmd: "gputest draw" }, { key: " " }, { cmd: "fbtest paint" }, { key: " " }, { key: " " }] },
+  "b-compile": { steps: [{ cmd: "cd /home" }, { cmd: "cat fib.c" }, { cmd: "rcc -I/include -o fib.s fib.c" },
+                         { cmd: "as -l /lib/libc.elf /lib/libc.sym -o fib fib.s" }, { cmd: "./fib" }] },
 };
 const doingEl = document.getElementById("doing");
 let script = null, lastByteAt = 0, typedMarks = 0;

@@ -1,0 +1,147 @@
+# Deliberate bugs in os/bin/as.c, the system's assembler and linker for
+# rcc's output (ROADMAP W3, part 2), used to prove that its tests can fail.
+# `make as-mutants` (scripts/as_mutants.py) puts each into a copy of as.c
+# and requires the test to fail with it: scripts/as_test.py on the host (the
+# bytes against the GNU assembler's), or, for a bug marked "@os", its half
+# inside the operating system in the short form (scripts/as_test.py --os
+# --short: programs built there must run), with the copy as /bin/as. The
+# bugs marked "@os" are those the host's half cannot see: it assembles
+# without the library. A mutant nobody catches is a hole in the tests: add a
+# test, never delete the mutant.
+#
+# Format as tests/cc_mutants.txt: "== name: what", then -/+ pairs; each -
+# fragment must occur exactly once in os/bin/as.c.
+
+# ------------------------------------------------------------ encodings
+
+== srai_as_srli: an arithmetic shift right by a constant encoded as a logical one
+-    { "slli", SH, 1, 0 }, { "srli", SH, 5, 0 }, { "srai", SH, 5, 0x20 },
++    { "slli", SH, 1, 0 }, { "srli", SH, 5, 0 }, { "srai", SH, 5, 0 },
+
+== sub_as_add: sub without its function bit
+-    { "add", R, 0, 0 }, { "sub", R, 0, 0x20 }, { "sll", R, 1, 0 }, { "slt", R, 2, 0 }, { "sltu", R, 3, 0 },
++    { "add", R, 0, 0 }, { "sub", R, 0, 0 }, { "sll", R, 1, 0 }, { "slt", R, 2, 0 }, { "sltu", R, 3, 0 },
+
+== lbu_as_lb: a byte loaded with its sign
+-    { "lb", LD, 0, 0 }, { "lh", LD, 1, 0 }, { "lw", LD, 2, 0 }, { "lbu", LD, 4, 0 }, { "lhu", LD, 5, 0 },
++    { "lb", LD, 0, 0 }, { "lh", LD, 1, 0 }, { "lw", LD, 2, 0 }, { "lbu", LD, 0, 0 }, { "lhu", LD, 5, 0 },
+
+== store_offset_bit4_lost: a store's offset without bit 4
+-    return (imm >> 5 & 0x7f) << 25 | (uint32_t)rs2 << 20 | (uint32_t)rs1 << 15 | f3 << 12 | (imm & 0x1f) << 7 | 0x23;
++    return (imm >> 5 & 0x7f) << 25 | (uint32_t)rs2 << 20 | (uint32_t)rs1 << 15 | f3 << 12 | (imm & 0xf) << 7 | 0x23;
+
+== jump_bit11_from_bit12: a jump's offset bit 11 taken from bit 12
+-    return (off >> 20 & 1) << 31 | (off >> 1 & 0x3ff) << 21 | (off >> 11 & 1) << 20 | (off >> 12 & 0xff) << 12 |
++    return (off >> 20 & 1) << 31 | (off >> 1 & 0x3ff) << 21 | (off >> 12 & 1) << 20 | (off >> 12 & 0xff) << 12 |
+
+== branch_bit11_lost: a branch's offset without bit 11
+-           (off >> 1 & 0xf) << 8 | (off >> 11 & 1) << 7 | 0x63;
++           (off >> 1 & 0xf) << 8 | 0x63;
+
+== bgt_not_swapped: bgt, ble, bgtu, bleu with their operands in the order written
+-        case BRS: need(n, 3, name); branch(o->a, reg(a[1]), reg(a[0]), a[2]); return;
++        case BRS: need(n, 3, name); branch(o->a, reg(a[0]), reg(a[1]), a[2]); return;
+
+== blez_as_bgez: blez and bgtz with the register first
+-            if (o->b) branch(o->a, 0, reg(a[0]), a[1]);
++            if (0) branch(o->a, 0, reg(a[0]), a[1]);
+
+== li_upper_not_rounded: li of a large constant whose low twelve bits are negative
+-        put32((v + 0x800) >> 12 << 12 | (uint32_t)rd << 7 | 0x37);                 /* lui */
++        put32(v >> 12 << 12 | (uint32_t)rd << 7 | 0x37);                 /* lui */
+
+== li_low_part_always: li of a multiple of 4096 followed by an addi of zero
+-        if (v & 0xfff) put32(itype(v, rd, 0, rd, 0x13));
++        put32(itype(v, rd, 0, rd, 0x13));
+
+== far_upper_not_rounded: la and call to a place whose low twelve bits are negative
+-    put32((off + 0x800) >> 12 << 12 | (uint32_t)rd << 7 | 0x17);                 /* auipc */
++    put32(off >> 12 << 12 | (uint32_t)rd << 7 | 0x17);                 /* auipc */
+
+== seqz_as_snez_form: seqz compares with zero instead of one
+-        put32(itype(1, reg(a[1]), 3, reg(a[0]), 0x13));
++        put32(itype(0, reg(a[1]), 3, reg(a[0]), 0x13));
+
+# --------------------------------------------------- branches out of reach
+
+== long_branch_not_inverted: the branch over the jump is not the opposite one
+-        put32(btype(8, rs2, rs1, f3 ^ 1));
++        put32(btype(8, rs2, rs1, f3));
+
+== long_branch_reach_doubled: a branch 4 to 8 KiB away is left as one instruction
+-    if (!longbr[bri] && !((int32_t)off >= -4096 && (int32_t)off <= 4094)) {
++    if (!longbr[bri] && !((int32_t)off >= -8192 && (int32_t)off <= 8190)) {
+
+# ------------------------------------------------------ labels and operands
+
+== backward_label_first_not_last: 1b is the first 1: of the file, not the nearest behind
+-            for (int i = numi - 1; i >= 0; i--)
++            for (int i = 0; i < numi; i++)
+
+== forward_label_skips_one: 1f is the second 1: ahead
+-                for (int i = numi; i < nnums; i++)
++                for (int i = numi + 1; i < nnums; i++)
+
+== symbol_offset_dropped: symbol+number is the symbol
+-    return (y->sec < 0 ? 0 : base[y->sec]) + y->value + add;
++    return (y->sec < 0 ? 0 : base[y->sec]) + y->value;
+
+== minus_ignored: a negative number is its magnitude
+-    return neg ? 0u - v : v;
++    return neg ? v : v;
+
+# ---------------------------------------------- sections and their places
+
+== balign_ignored: .balign does nothing
+-    while (size[sec] % n) {
++    while (0 && size[sec] % n) {
+
+== constants_right_behind_code: the constants not on a page of their own
+-    base[RODATA] = up(base[TEXT] + size[TEXT], PAGE);
++    base[RODATA] = base[TEXT] + size[TEXT];
+
+== bss_not_aligned: the zeroed data begins where the data ends, whatever its alignment
+-    base[BSS] = up(base[DATA] + size[DATA], align[BSS]);
++    base[BSS] = base[DATA] + size[DATA];
+
+== bss_not_in_memory_size: the data segment's size in memory without the zeroed data
+-        uint32_t mem = size[i] + (i == DATA ? base[BSS] - (base[DATA] + size[DATA]) + size[BSS] : 0);
++        uint32_t mem = size[i];
+
+== data_read_only: the data segment without the right to write
+-    static const uint32_t flags[3] = { 5, 4, 6 };
++    static const uint32_t flags[3] = { 5, 4, 4 };
+
+# ------------------------- the library (seen only inside the system: @os)
+
+== no_jump_to_main: the program begins with its first function, not with a jump to main
+@os
+-    strcpy(whole, lib ? "\t.text\n\tj main\n" : "");
++    strcpy(whole, lib ? "\t.text\n\tnop\n" : "");
+
+== library_names_four_too_high: every name of the library 4 bytes too high
+@os
+-                y->value = addr;
++                y->value = addr + 4;
+
+== library_segment_shifted: the library's segments copied from 4 bytes too far in its file
+@os
+-        const uint8_t *from = i < first ? libbytes + ph[i].paddr : bytes[ph[i].paddr];
++        const uint8_t *from = i < first ? libbytes + ph[i].paddr + 4 : bytes[ph[i].paddr];
+
+== entry_not_the_librarys: the program is entered at its own first instruction, not at the library's crt0
+@os
+-        eh.entry = le->entry;
++        eh.entry = BASE;
+
+== library_segment_left_out: the library's last segment is not in the program
+@os
+-            nph++;
+-        }
+-    }
+-    int first = nph;
++            nph++;
++        }
++        nph--;
++    }
++    int first = nph;
