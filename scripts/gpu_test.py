@@ -889,6 +889,71 @@ def scene_alone(checks):
     return c
 
 
+def scene_queues(checks):
+    """For several rasterisers (gpu/rtl/gpu_mc.v), and a scene like any
+    other for one: what the dispatcher's slots and the cores' queues must
+    stand. A list with more words of triangles than a queue holds, drawn
+    slowly, with commands for core 0 alone in between; lists stopped while
+    the slots are full and their set-up units at work, and a list ended by
+    an error while the front is reading ahead, each followed at once by a
+    list whose first commands are not triangles by their corners (so a
+    set-up unit left running by the list before would write into them)."""
+    c = Case("queues")
+    last = BASE + 4 * MEM_WORDS
+    zt = T_ZTEST | T_ZWRITE
+    rnd = random.Random(77)
+
+    def big(i):
+        return [(rnd.uniform(-20, 60), rnd.uniform(-20, 40), 3000 * i + 500, i % 15 + 1, 0, 0),
+                (rnd.uniform(100, 180), rnd.uniform(-10, 60), 60000 - 2500 * i, i % 15 + 1, 0, 0),
+                (rnd.uniform(20, 140), rnd.uniform(80, 140), 20000 + 900 * i, i % 15 + 1, 0, 0)]
+    # 24 triangles set up already (26 words each: five fill a queue), most of the screen each.
+    many = []
+    for i in range(24):
+        many += tri(big(i), zt if i % 3 else T_GOURAUD, colour=i % 15 + 1)
+        if i in (9, 17):
+            many += fill(30 + i, 20, 90 + i, 70, i - 4) + copy(10, 10, 14, 12, 120, 90)
+    c.step(clear(0) + many, picture="many")
+    # The same by their corners: the slots stay full while the queues are.
+    c.step(clear(0) + [w for i in range(24) for w in tri_verts(big(i), zt if i % 2 else 0, colour=i % 15 + 1)] +
+           fill(3, 3, 30, 9, 2))
+    small = [(40, 30, 100, 3, 0, 0), (120, 40, 100, 9, 0, 0), (70, 100, 100, 14, 0, 0)]
+    tex = checker_texture(c, 3, 3, 12, 8, cell=2)
+    after = clear(1) + fill(8, 8, 150, 20, 5) + fill(8, 30, 150, 50, 6) + fill(8, 60, 150, 80, 7) + \
+        tri(small, T_GOURAUD) + copy(0, 0, 3, 2, 150, 110) + tri_verts(small, zt, colour=11) + fill(100, 90, 150, 110, 13)
+    slow = [w for i in range(10) for w in tri_verts(big(i), zt, colour=i + 1)]
+    stops = (45, 100, 200, 700, 1300, 1420, 1460, 1500, 1560, 2500, 2905)
+    for stop in stops:                  # the slots filling, full, the first set-ups ending, the queues being filled
+        c.step(slow, stop=stop)
+        c.step(after)
+    first = len(c.steps)
+    # An error in a triangle core 0 draws alone (no texel there) while the
+    # front reads on and the set-up units have begun; then a word that is
+    # no command and the end of memory behind triangles being set up.
+    tiny = [(50, 50, 0, 0, 0, 0), (60, 50, 0, 0, 8, 0), (50, 60, 0, 0, 0, 8)]
+    c.step(tri(tiny, T_TEX, tex=0x7fff_fff0, lw=3, lh=3) + slow)
+    c.step(after)
+    c.step(tri_verts(tiny, T_TEX, tex=tex, lw=3, lh=3) + tri_verts(tiny, T_TEX, tex=last - 8, lw=3, lh=3) + slow)
+    c.step(after)
+    bad_op = c.step(slow[:45] + [0x77], end=False)
+    c.step(after)
+    words = tri_verts(big(1), 0, 9) * 3 + tri_verts(big(2), 0, 10)[:9]
+    c.put(words, at=MEM_WORDS - len(words))
+    c.steps.append((last - 4 * len(words), 0))
+    c.step(after)
+
+    def ends(reps):
+        n = 2 + 2 * len(stops)
+        return "ctrl=0 " in reps[0][0] and "ctrl=0 " in reps[1][0] and \
+            [r[0].split()[-1] for r in reps[2:n:2]] == ["stopped"] * len(stops) and \
+            all(r[1] == reps[3][1] and "ctrl=0 " in r[0] for r in reps[3:n:2] + reps[first + 1::2]) and \
+            all("ctrl=2 " in r[0] for r in reps[first::2]) and \
+            f"pc={bad_op + 4 * 46:08x}" in reps[first + 4][0] and f"pc={last:08x}" in reps[first + 6][0] and \
+            reps[3][1][12][20] == 5 and reps[3][1][40][20] == 6 and reps[3][1][100][140] == 13
+    checks.append(("queues", None, ends, "a list after a stopped or failed one is not drawn as it is alone, or an error is not reported"))
+    return c
+
+
 def scene_persp_errors(checks):
     """TRI_PERSP where lists go wrong, and stopped in its set-up and in a pixel's division."""
     c = Case("persp_errors")
@@ -934,7 +999,7 @@ def scene_persp_errors(checks):
     return c
 
 
-V2_SCENES = [scene_verts, scene_verts_errors, scene_persp, scene_persp_errors, scene_texcache, scene_alone]
+V2_SCENES = [scene_verts, scene_verts_errors, scene_persp, scene_persp_errors, scene_texcache, scene_alone, scene_queues]
 
 SCENES = [scene_fills, scene_tris, scene_depth, scene_shade, scene_texture, scene_copy, scene_blit, scene_errors,
           scene_stop, scene_cube]

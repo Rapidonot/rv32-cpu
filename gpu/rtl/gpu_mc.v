@@ -130,6 +130,11 @@ module gpu #(
     reg  [1:0]  ap, cp;                 // the slot being filled, the oldest
     reg  [2:0]  s_n;                    // slots in use
     reg  [3:0]  s_done, s_empty, s_persp;
+    // The slot's set-up unit is at work on this list's triangle. A unit is
+    // not stopped with the list (it begins again at its next triangle), so
+    // one left running by a list that was stopped or ended in an error
+    // goes on into the next list: what it says then is not the slot's.
+    reg  [3:0]  s_live;
     reg  [1:0]  s_kind [0:3];
     reg  [7:0]  s_op   [0:3];
     wire [29*32*N-1:0] s_words;         // each slot's 29 words
@@ -499,7 +504,7 @@ module gpu #(
                 if (corn && vidx == 5'd14)
                     w[25] <= m_rdata;
                 // The set-up's: 1 to 23, and 26 to 28 for q's plane.
-                if (u_we)
+                if (u_we && s_live[sg])
                     w[u_idx] <= u_data;
             end
             for (sk = 0; sk < 29; sk = sk + 1) begin : word
@@ -528,6 +533,7 @@ module gpu #(
             ap      <= 2'd0;
             cp      <= 2'd0;
             s_n     <= 3'd0;
+            s_live  <= 4'd0;
         end else begin
             if (reg_sel && reg_addr == 2'd1) begin
                 if (reg_wstrb[0]) list[7:0]   <= {reg_wdata[7:2], 2'b00};
@@ -578,10 +584,13 @@ module gpu #(
             if (halting && !f_req)
                 f_run <= 1'b0;
             for (k = 0; k < N; k = k + 1)
-                if (su_done[k]) begin
+                if (su_done[k] && s_live[k]) begin
                     s_done[k]  <= 1'b1;
                     s_empty[k] <= su_empty[k];
+                    s_live[k]  <= 1'b0;
                 end
+            if (f_word && widx != 5'd0 && f_corners && vidx == 5'd14)
+                s_live[ap] <= 1'b1;     // the unit begins, with the command's last word
             if (do_alloc)
                 ap <= (ap + 2'd1) & CMASK;
             if (do_free)
@@ -685,6 +694,7 @@ module gpu #(
                 ap      <= 2'd0;
                 cp      <= 2'd0;
                 s_n     <= 3'd0;
+                s_live  <= 4'd0;
             end
             if (do_stop) begin
                 wstate  <= W_IDLE;
