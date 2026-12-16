@@ -314,7 +314,7 @@ nothing else**:
    the host) and through the GNU assembler and linker placing the
    sections the same way: the code, the constants and the data must be
    the same bytes and the zeroed data must end at the same address. **53
-   of 53, 497,215 bytes compared.** `directed.s` is written by hand for
+   of 53, 499,069 bytes compared.** `directed.s` is written by hand for
    what rcc's assembly of this repository does not show (below), and the
    test refuses it if it does not use every instruction, directive and
    section name `as.c` knows.
