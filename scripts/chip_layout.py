@@ -48,6 +48,7 @@ BUILD = ROOT / "build"
 OUT = BUILD / "chip_layout"
 CHIP = "chip"
 KEEP_LIST = False
+NO_REGIONS = False  # --no-regions: the neural engine placed flat (a trial, to compare)
 ROUNDS = 3          # --rounds: chip3's antenna rounds at most (each is the whole flow again)
 PDK = BUILD / "pdk/gf180mcuC"
 OPENROAD = BUILD / "eda/env/bin/openroad"
@@ -84,6 +85,8 @@ def chip_env():
         # scripts/npu_regions.py, run on the netlist here.
         subprocess.run([sys.executable, str(ROOT / "scripts/npu_regions.py"),
                         "--netlist", str(BUILD / "npu_chip/npu_synth.v"), "--out", str(OUT)], check=True)
+        if NO_REGIONS:
+            return dict(NETLIST=str(BUILD / "npu_chip/npu_synth.v"), TOP="npu_chip")
         return dict(NETLIST=str(BUILD / "npu_chip/npu_synth.v"), TOP="npu_chip",
                     REGIONS=str(ROOT / "asic/regions_npu.tcl"),
                     REGION_DATA=str(OUT / "regions_npu_data.tcl"), PL_DENSITY="0.5")
@@ -389,6 +392,7 @@ def main():
     ap.add_argument("what", choices=["run", "check", "pictures", "report", "sta"])
     ap.add_argument("--period", type=float, help="sta: the clock period in ns")
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--no-regions", action="store_true", help="npu: no regions (a trial, to compare)")
     ap.add_argument("--util", type=int, help="the core's utilisation in percent (default 30)")
     ap.add_argument("--out", type=Path, help="another directory for the layout than build/<chip>_layout (a trial beside it)")
     ap.add_argument("--chip", choices=["chip", "chip2", "chip3", "npu"], default="chip")
@@ -401,7 +405,8 @@ def main():
                     help="chip3: start from this antenna list (e.g. asic/chip3_antenna.txt, which an earlier "
                          "run's check wrote): its diodes from the first pass, as with --keep-list")
     a = ap.parse_args()
-    global OUT, CHIP, PERIOD, ROUNDS, KEEP_LIST, UTIL
+    global OUT, CHIP, PERIOD, ROUNDS, KEEP_LIST, UTIL, NO_REGIONS
+    NO_REGIONS = a.no_regions
     CHIP = a.chip
     ROUNDS = 0 if a.no_diodes else a.rounds
     KEEP_LIST = a.keep_list
