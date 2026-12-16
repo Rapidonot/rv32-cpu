@@ -636,7 +636,7 @@ the main builder, when it comes to 5, takes them from the last list back.
 Each names the list it is starting in its log and pushes that first.
 Survivors go to the main builder through `REQUESTS.md`.
 
-N2 stays the second builder's, from 2026-12-18T09:00Z. Whatever of W2 and W3
+N2 stays the second builder's (begun earlier than planned, see N2). Whatever of W2 and W3
 is not merged by then stays with the main builder; the second builder does
 not touch it.
 
@@ -865,7 +865,7 @@ unchanged.
   and G2b goes to "Set aside" with what was seen, its branch listed as a
   closed experiment (rule 5).
 
-### N2, added by the owner (2026-12-15): second builder, first on 2026-12-18
+### N2, added by the owner (2026-12-15): second builder, its first item
 
 - [ ] **N2 - A die shot of the neural engine.** Lay out the 8 x 8 engine of
   N1 (`npu/npu.v`, read only, `N=8`) as a block of its own on GF180, with
@@ -873,9 +873,11 @@ unchanged.
   1 KiB in all, say which sizes: they become flip-flops here), so that the
   64 multiply-accumulate units are seen as the grid they are.
   *Condition dropped (owner, 2026-12-16):* it was to wait for W3, which is
-  now the main builder's. The second builder begins N2 with its first run
-  after 2026-12-18T09:00Z; not begun by 2026-12-19T06:30Z, it goes to "Set
-  aside" with the reason.
+  now the main builder's. *Start moved forward (owner, 2026-12-16):*
+  the second builder works on N2 in the night of 2026-12-16, until
+  2026-12-17T02:42Z, is then paused again, and goes on from
+  2026-12-18T09:00Z. Not begun by 2026-12-19T06:30Z, it goes to "Set aside"
+  with the reason.
   1. **Size first:** synthesize for the PDK's cells as `asic/synth2.ys`
      does. Over 120,000 cells (the second chip was 97,537): smaller
      memories, then `N=4`; say which was laid out and why.
