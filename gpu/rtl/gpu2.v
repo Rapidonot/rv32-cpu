@@ -295,16 +295,20 @@ module gpu #(
     wire        wr_ok    = fb_gnt;
     assign px_o = px;
     assign py_o = py;
-`else
-    wire        in_tile  = 1'b1;
-    wire        wr_ok    = 1'b1;
 `endif
-    // (G1's line stays as it is, in a scope of its own: scripts/gpu2_same.py
-    // and G1's injected bugs name it. The same is done twice below.)
+    // (G1's line stays as it is: scripts/gpu2_same.py and G1's injected
+    // bugs name it. With GPU_MC it is in a scope of its own and the name
+    // is given to what a core needs; without, the text is the single
+    // rasteriser's, word for word, and so is what yosys makes of it. The
+    // same is done twice below.)
+`ifdef GPU_MC
     generate if (1) begin : g1c
+`endif
     wire covered = !(acc[0][31] || acc[1][31] || acc[2][31]);
+`ifdef GPU_MC
     end endgenerate
     wire covered = g1c.covered && in_tile;
+`endif
     wire [15:0] z = acc[3][31:16];
 
     // Shade: a colour number with four bits of fraction, which the dither
@@ -385,10 +389,14 @@ module gpu #(
     reg  [15:0] zmem [0:FB_W*FB_H-1];
     reg  [15:0] zq;
 `endif
+`ifdef GPU_MC
     generate if (1) begin : g1z
+`endif
     wire        z_we    = (state == S_FILL && f9) || (state == S_TRI_WR && t_zwrite);
+`ifdef GPU_MC
     end endgenerate
     wire        z_we    = g1z.z_we && !(state == S_TRI_WR && !wr_ok);    // GPU_MC: when the pixel is written
+`endif
     wire [15:0] z_wdata = state == S_FILL ? cw[3][31:16] : z;
 `ifdef GPU_MC
     assign z_we_o    = z_we;
@@ -473,14 +481,18 @@ module gpu #(
     // ------------------------------------------------------ state machine
     // "Next pixel" for each kind of walk; the walk's last pixel goes back
     // to fetching.
+`ifdef GPU_MC
     generate if (1) begin : g1b
+`endif
     wire box_step  = state == S_FILL ||
                      (state == S_TRI_PIX && !covered) ||
                      (state == S_TRI_Z && t_ztest && !(z < zq)) ||
                      (state == S_TRI_TEX && m_ok && t_key && m_nib == tex_key) ||
                      state == S_TRI_WR;
+`ifdef GPU_MC
     end endgenerate
     wire box_step  = g1b.box_step && !(state == S_TRI_WR && !wr_ok);     // GPU_MC: the pixel's turn to be written
+`endif
     wire rect_step = (state == S_COPY_RD && !(src_on && dst_on)) ||
                      state == S_COPY_WR ||
                      (state == S_BLIT && (!dst_on || m_ok));
