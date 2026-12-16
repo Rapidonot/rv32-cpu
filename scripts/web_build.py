@@ -60,6 +60,19 @@ OS_BUTTONS = """<div class="box buttons" id="buttons">
     system's assembler, which also links it with the C library in <code>/lib</code>), and runs
     <code>./fib</code>. Change the program with <code>edit fib.c</code> and click again. The system boots
     when the page loads; a click made before the shell's prompt waits for it.</p>
+    <h2 style="margin-top: 14px">Draw a digit</h2>
+    <canvas id="pad" width="192" height="192" aria-label="drawing box"></canvas>
+    <button id="b-read" type="button">Read my digit with the neural engine</button>
+    <button id="b-clear" type="button">Clear</button>
+    <p>Draw one digit, 0 to 9, in the black box, as large as you like. The button brings the drawing to
+    16 x 16 pixels, centred, as the network's training pictures were, and types <code>digits -d</code>
+    with the picture at the console; the program hands it to the system's neural engine (an 8 x 8 grid
+    of multipliers beside the processor) and prints the picture, the digit read, and the second guess.
+    <strong>It can be wrong.</strong> The network (256 inputs, 32 hidden, 10 outputs) learned from
+    digits printed in fonts, not from handwriting: it reads 94.95% of held-out drawings in its training
+    fonts and 91.10% in fonts it never saw, and nothing was measured for digits drawn with a mouse. On
+    the Verilog, in simulation, the engine ran this network 46.5 times as fast as the processor alone;
+    that figure was measured there, not on this page, which counts instructions and not time.</p>
   </div>"""
 RAM = 4 << 20           # what the OS sessions boot with (scripts/run_os.py, DEFAULT_RAM)
 DISK_BLOCKS = 2048      # ... and their disk (scripts/os_session.py)
