@@ -1710,14 +1710,14 @@ what it needs changed there goes in `REQUESTS.md`.
   docs/LINUX.md "Networking"); the pipeline's RTL now types at the
   board's rate (`+uart_pause=2300`; at the testbench's faster rate a
   byte was lost once Lua was in the image).
-- [ ] **W2 - Linux in the browser.** Add to the browser demo (S6) a second
+- [x] **W2 - Linux in the browser.** Add to the browser demo (S6) a second
   page, or a switch on the first, that boots the L1 Linux image (OpenSBI,
   Linux, BusyBox) on the reference model compiled to WebAssembly, with a
   terminal to type into. The model unchanged; a headless browser test in
   the gate types a short session and compares it with the command line's.
   State the boot time in a common browser. Nothing is published anywhere:
   the page is built by `make web`, as now.
-  *Begun 2026-12-15 (backup run, Opus, nineteenth), not done:*
+  *Begun 2026-12-15 (backup run, Opus, nineteenth), finished by the main builder:*
   `scripts/web_build.py --linux` writes `build/web/linux.html`, the same
   page and model (`web/index.html` now has its title, heading and hints as
   parts) with the L1 image (with Lua and SLIP, 3.7 MB) and 32 MiB of RAM.
@@ -1732,3 +1732,19 @@ what it needs changed there goes in `REQUESTS.md`.
   after loading, beside the quick gate). Left: the test in the gate and
   shown to fail on an injected fault, `make web` building the page, the
   boot time measured on an idle machine, docs (web/README.md).
+  *Done 2026-12-16 (main builder, fifty-seventh run; merged as `dbc12bc`,
+  quick gate passed on it):* `make web` writes `build/web/linux.html`
+  beside the first page; `make web-linux-test` is in `make check-long`
+  (piece 5, after `linux-boot`); shown to fail on a key lost after every
+  space and on a page built with 16 MiB of RAM. **Boot time in headless
+  Chromium 158 on the idle cloud machine: 7.6 and 8.1 s** from loading
+  the page to the first prompt. **The owner's quick win is in:**
+  `CONFIG_LEGACY_PTYS=n`, to the first prompt 62,774,667 -> 32,753,109
+  instructions (15.3 and 16.5 s -> 7.6 and 8.1 s in the browser); with it
+  `make linux-boot` (71,261,567 instructions, 227,496,555 cycles), `make
+  linux-smp` (580,151,929 instructions; four pipelines 206,064,600
+  cycles, speed-up 3.48) and the browser's test pass, no expected output
+  changed. Not run again: Linux on out-of-order cores (their figures are
+  the earlier image's and say so). The long gate has not run with
+  `web-linux-test` in it; the target passed by hand. docs/LINUX.md, "In
+  the browser" and "Boot time".
