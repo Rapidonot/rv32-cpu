@@ -1648,12 +1648,11 @@
 -        if (gap > 0 && gap < 1150 && apart > -420 && apart < 420 && me.v > rival[r].v - 60)
 +        if (gap > 0 && gap < 1150 && apart > -4200 && apart < 4200 && me.v > rival[r].v - 60)
 
-# Its mirror, "a rival pushed to the right by a curve does not steer back"
-# (the line with d < -40 taken out), survived (sixty-sixth run) and is not
-# in the list: a left-hand curve pushes a car to the right, the first one
-# is 400 m from the grid, and by then the demo's car has passed the rivals
-# and the sessions by hand have ended. No picture shows a rival there. A
-# session that follows a rival through the S would catch it; there is none.
+== g_racer_rivals_drift_right: a rival pushed to the right by a curve does not steer back to its lane
+@os/bin/racer3d.c
+-        if (d < -40) { c->side += -d > reach ? -reach : d; c->steer = -1; }
++        (void)reach;
+
 == g_racer_rivals_drift: a rival pushed to the left by a curve does not steer back to its lane
 @os/bin/racer3d.c
 -        if (d > 40) { c->side += d > reach ? reach : d; c->steer = 1; }

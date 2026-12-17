@@ -112,7 +112,7 @@ def run_gfx(name, hexf, disk, on, update=False, verbose=False, png=None, gfx=Non
         old.unlink()
     typed = os_session.typed_text((gfx / f"{name}.txt").read_text())
     dout = out / f"gfx.{name}.{on}.img"
-    result, output = run_os.run(hexf, on, typed, os_session.MAX_CYCLES * CYCLES_FACTOR, run_os.DEFAULT_RAM, disk, dout, idle=IDLE,
+    result, output = run_os.run(hexf, on, typed, os_session.MAX_CYCLES * CYCLES_FACTOR, run_os.DEFAULT_RAM, disk, dout, idle=IDLE * CYCLES_FACTOR,
                                 prompts="$\f", idle_unasked=os_session.IDLE_UNASKED, frames=prefix,
                                 video=not (gfx / f"{name}.novideo").exists(),
                                 gpu2=(gfx / f"{name}.gpu2").exists())

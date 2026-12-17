@@ -767,6 +767,7 @@ recording one whole frame can take two.
 | `racer` | the racer (`racer3d`) on a machine with GPU v2 (`racer.gpu2`), short enough for the RTL: the first picture, gas twice, the wheel by a letter and by an arrow key, `p`, `c`, the brake, `q`; then the console has the screen back. 9 pictures, all stored, on the model and on the RTL. `racer3d --demo` is not run on the RTL here: it does not wait between pictures, and the testbench needs a whole frame after each |
 | `racer_keys` | every key, reference model only (it is long for the RTL: a million idle clock cycles a key beside the drawing): gas over the line; the wheel both ways by letters and by arrow keys; `p` and back; `c` and back; a key that is none; the brake; `r`; into the lane of the rival ahead and gas until the player is held behind it; `q`; then `racer3d --demo 12`, and two wrong command lines. 80 pictures, every one hashed and twelve kept whole |
 | `racer_grass` | by hand, reference model only: to full speed, on to the grass until it has slowed the car and the car is as far out as it gets (twelve metres: the last keys to the right move it no further), back across the road, the brake to a stop. 103 pictures, every one hashed, eight kept whole |
+| `racer_rival` | by hand, reference model only: into the left lane behind the blue rival and held at its speed, then gas alone; the first curve carries the player out to the left-hand grass, and from there the rivals are in view, a few pixels each, through the left-hand curve 400 m from the grid. It is there for one injected bug (a rival pushed to the right that does not steer back), which it catches at picture 119 and no other session sees. 134 pictures, every one hashed, six kept whole |
 | `racer_lap` | `racer3d --demo 600`, reference model only: three laps among the rivals, from fourth place to first, the finish, both switches twice, both arches. 600 pictures, every one hashed, eight kept whole |
 | `racer_g1` | the racer on G1's machine: one line saying that it needs GPU v2, no picture |
 | `novideo` | the reference model without the device (`+video=0`): `/etc/fbcon`, `fbcon`, `fbtest` and `gputest` say so and nothing breaks. Not run on the RTL, whose testbench always has the device |
@@ -787,14 +788,12 @@ because someone read them, not because a second implementation agrees.
 The RTL and the model agreeing says the kernel computes the same on both,
 not that the font is pretty. Mutants whose names start with `g_`
 (`tests/os_mutants.txt`) are judged by these sessions, on the reference
-model: 97 of them, 15 in the GPU's driver (`g_gpu_`), 11 in what it does for
+model: 98 of them, 15 in the GPU's driver (`g_gpu_`), 11 in what it does for
 GPU v2's triangles (`g_gpu2_`), 6 in the game's
-drawing with the GPU (`g_lampsgpu_`) and 27 in the racer (`g_racer_`: its
+drawing with the GPU (`g_lampsgpu_`) and 28 in the racer (`g_racer_`: its
 cuts, the order of drawing, back faces, the textures' mode, the physics,
 the keys, the question to the kernel, the rivals, the player's place,
-arches, trees, mountains). One more is in the file as a comment with its
-reason and not counted: a rival that does not steer back from the right
-of its lane, which no session's picture shows. The reference
+arches, trees, mountains). The reference
 model's GPU is never busy, so a driver that does not wait for it is not
 among them; that bug was put in by hand once and the session on the RTL
 caught it (PROGRESS.md, fourteenth run).
