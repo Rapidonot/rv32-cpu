@@ -5,6 +5,57 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-17, twenty-eighth backup run (19:44 to 22:05 UTC): N2's timing done: the engine laid out again with hold met at every corner, every corner met at 17.39 MHz; not gated, not merged
+
+- **Lock:** OPUSLOCK taken 19:44Z; `claude/dev` merged in (`8143a48`;
+  one conflict, `OPUSLOCK` deleted there, kept here). The injected bugs
+  are all judged (`docs/OOO.md`'s table; `rtl_ooo/` unchanged since), so
+  this run took the last run's "Next" 1: N2's timing for the engine.
+- **New machine:** `scripts/setup.sh`, then `chip_tools.py` (OpenROAD,
+  53 packages) and `chip_pdk.py --signoff`, as approved for N2.
+  `make npu-chip`: 21 of 21 on the netlist (4 min 57 s).
+- **The change:** instead of a larger margin before routing (8,324 hold
+  buffers that did not route in 45 minutes, last run), a second hold
+  repair right after the first global route, with its wires in the
+  delays: `chip_layout.py --hold-grt-margin` (`asic/layout.tcl`,
+  `HOLD_GRT_MARGIN`; unset, the flow is unchanged). With 0.15 ns it found
+  **1 endpoint and inserted 1 buffer**. Layout 19:52 to 20:54Z: router
+  67,335 after the first pass, **0** after the eighteenth.
+- **Timing, fresh session:** at 50 ns typical +19.870, slow −7.044
+  (17.5 MHz at most), fast +24.390 ns; **hold +0.256, +0.843, +0.003 ns:
+  met at every corner**. At **57.5 ns (17.39 MHz) every corner met**
+  (slow +0.456 ns).
+- **One net's extraction in pieces:** `sta` refused the layout: OpenRCX's
+  SPEF joins `net672`'s driver to 1 of its 15 loads. Its DEF wires are
+  one piece reaching all 16 pins (checked by a script) and LVS matches,
+  so the fault is the extraction's. Added `sta --partial-net NET`: it
+  clears such a net only if its DEF wires are one piece and, at every
+  corner, the setup slack through it less 5 x R x C (0.637 ns) is above
+  the design's worst (+8.548 against −7.044 at slow). **Both rules shown
+  to fail:** one wire taken out of a copy of the DEF gave "2 pieces, NOT
+  cleared" and the run failed; `net41` (on the slow corner's worst path)
+  "NOT cleared". Without the option the run fails as before.
+- **Checks on the new layout:** routed netlist **21 of 21** (`npu_test.py
+  --netlist`); **DRC 0** in 53 rule tables (KLayout, 21:03 to 21:52, three
+  threads); **LVS: netlists match** (Netgen 725 s, run beside DRC); 1,023
+  antenna nets (was 1,032); **2,350,104 MOS transistors**, 13,640 diodes
+  (`chip_transistors.py --chip npu`; the two counts agree); new
+  `docs/npu-layout.png` and `npu-closeup.png`. So it replaces the
+  published layout: `docs/CHIP.md` (state, figures table, the reasons,
+  the clock line), the README's chip row, a note under ROADMAP's "N2's
+  timing". `make npu-chip-layout` now passes `--hold-grt-margin 0.15
+  --partial-net net672`. `make chip-layout-selftest` passes.
+- **Not done:** the gate and the merge (the quick gate is about an hour
+  and did not fit after the layout and its checks; the main builder's
+  seventieth run holds RUNLOCK for its long gate). Not re-run: the whole
+  `make npu-chip-layout` in one go (its steps were run one by one, above,
+  on the same commit's scripts, with DRC and LVS beside each other).
+- **Measured:** above. **Blocked:** nothing.
+- **Next:** (1) merge `claude/dev` in, `scripts/gate.sh` on that commit,
+  and if it passes merge into `claude/dev` with a PROGRESS entry, **by
+  2026-12-20T00:00Z** (ROADMAP: N2's timing merged by then or left out).
+  (2) Then upkeep in my territory; `make os-mutants`.
+
 ## 2026-12-17, twenty-seventh backup run (16:44 to 19:30 UTC): `make linux-smp-ooo` passes with `poweroff -f` (79,742,068 cycles, 3.25); REQUESTS 6 done; quick gate passed on `6f90702`; merged into `claude/dev` (`fe732f9`)
 
 - **Lock:** OPUSLOCK taken 16:44Z (`1cc1c55`); `claude/dev` merged in
