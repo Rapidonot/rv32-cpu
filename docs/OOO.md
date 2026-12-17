@@ -2455,8 +2455,12 @@ it, whose `rtl_ooo/` is today's.
   its one other effect is the order of a refill's reads, whose answers
   are told apart by their word. Judged no fault by the main builder by
   reading (PROGRESS.md, sixty-fourth run, 4; `REQUESTS.md` 5); the bug
-  that was meant, `fl_parked_in_wake_cycle`, is on the branch
-  `claude/wip-fl-parked`, not in this file.
+  that was meant, `fl_parked_in_wake_cycle`, is in the file in its place
+  since the sixty-fifth run and is caught by `directed` (`REQUESTS.md`,
+  "Done", item 5). The file's 285 names now have it where
+  `fl_parked_forever` was (kept there as a comment), so of the 285 in
+  the file today 284 are caught and one, `bt_stack_behind_call`, is the
+  explained survivor below; this table's row `fl_` is the old name's.
 - `bt_stack_behind_call` (`b811bf9`): costs only time, and only when a
   trap or interrupt drops everything just behind an instruction renamed
   behind a call in the call's group; a return is then predicted wrong

@@ -44,7 +44,7 @@ P1O="isa isa-iverilog directed random coverage stall|mulslow norvc|ooo-mp"
 P2O="smode"
 P3O="ooo-rob64|ooo-small|ooo-late|ooo-mulp|ooo-nomdp|ooo-noload2|ooo-nost2|ooo-memlat|ooo-smode-memlat|ooo-l2|ooo-l2s|soc-test|ooo-bench|ooo-os|npu-soc-test"
 P4="isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test pe"
-P5="os-check web-test linux-boot web-linux-test linux-smp board-demo chip chip-layout-selftest chip-padring-check cc-test cc-rtl npu-test npu-soc-test"
+P5="os-check web-test linux-boot web-linux-test linux-smp board-demo chip chip-layout-selftest chip-padring-check cc-test cc-rtl npu-test npu-soc-test racer-bench"
 # The quick gate's four (make check).
 Q1="lint mutants-apply isa-ref mp-ref q-core q-smode q-soc q-board q-formal q-gpu npu-test q-npu-soc"
 Q2="q-os q-web q-cc q-mp q-pe"

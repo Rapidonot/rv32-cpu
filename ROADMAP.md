@@ -615,7 +615,10 @@ builder's track is done and the second builder is paused until
 5. **G2c** (below; owner, 2026-12-17), merged by 2026-12-18T12:00Z. The long
    gate and the list of injected bugs that the sixty-fourth run has begun may
    end first; no other list is begun before G2c is merged or set aside.
-6. **The final sweep,** straight after G2c:
+   **Then G2d** (below; owner, 2026-12-17): three faults of the racer, found
+   when the owner played it, merged by 2026-12-18T18:00Z and before the long
+   gate that counts.
+6. **The final sweep,** straight after G2d:
    - **All 285 bugs of `tests/ooo_mutants.txt` judged on the core as it is at
      the end** (`rtl_ooo/` has changed since many were tried): the untried
      ones first, then those whose last verdict is from an older core. Shared
@@ -954,7 +957,7 @@ unchanged.
 *(Changed by the owner the same day: the demo is a game, `racer3d`, in place
 of the turning object `scene3d` first asked for here.)*
 
-- [ ] **G2c - A playable 3D arcade racer (`racer3d`) on GPU v2, in the OS and
+- [x] **G2c - A playable 3D arcade racer (`racer3d`) on GPU v2, in the OS and
   in the browser playground.** GPU v2 is finished but nothing that a visitor
   can start uses it. Original work: track, cars, name and pictures are this
   project's own, none taken from an existing game. Five steps, each whole by
@@ -1004,15 +1007,22 @@ of the turning object `scene3d` first asked for here.)*
      page's model has GPU v2 switched on; the buttons and pictures that are
      there stay as they are. No frames a second are shown as if measured (W3,
      "What the page may say").
-  4. *(Written and tested on the model, not gated, 2026-12-17:
-     `claude/wip-racer-world`; PROGRESS, sixty-sixth run, item 6.)*
+  4. *(Done 2026-12-17, sixty-seventh run: merged with step 5 as `96634a5`,
+     one quick gate on that commit for both. Three rivals, two arches, 32
+     trees, 32 pylons, sixteen mountains; 28 injected bugs `g_racer_`, all
+     caught. Cars side by side pass through each other: the only contact
+     is from behind.)*
      **The rest of the world:** three rival cars or more with the player's
      position counted among them, overhead arches at the start and at a
      checkpoint, trees and pylons beside the road, mountains on the horizon.
      Sixteen colours and 160 x 120 pixels are what there is: what cannot be
      told apart at that size is left out, and said.
-  5. *(Begun, not gated, same branch: the recording and the measuring
-     script; no figures yet.)*
+  5. *(Done 2026-12-17, sixty-seventh run: merged as `96634a5`. `make
+     racer-bench` in `make check-long`, twelve pictures of it in the quick
+     gate; `docs/racer-bench.md`, `docs/GPU.md`, the README. Three faults
+     shown to fail it. The optional key for a race that runs by itself was
+     not begun: the game moves one step a key, and the README says so.
+     `make check-long` has not been run with G2c in it: the final sweep's.)*
      **Figures and recording:** `racer3d --demo` on the RTL: cycles and
      frames a second at 27 MHz for `gpu2.v` and for 1, 2 and 4 cores
      (`gpu_mc.v`), with how much of a frame is the processor's (geometry, the
@@ -1047,6 +1057,70 @@ of the turning object `scene3d` first asked for here.)*
   *Dates:* merged by 2026-12-18T12:00Z. If it is not whole by then, the
   steps that are merged are ticked under their own words (rule 4), the rest
   goes to "Set aside", and the final sweep begins.
+
+### G2d, added by the owner (2026-12-17): Fable track, before the final long gate - the racer as a person plays it
+
+- [ ] **G2d - Three faults of `racer3d`, found when the owner played it** (the
+  page built from `0d3002b`). The owner's words: the race freezes when the
+  key is let go, "dont do this"; after a while of holding W "it just stops";
+  "a green flash between frames". Seen again and traced the same day, in
+  the app's own browser:
+  1. **Holding W ends the game.** With W sent 30 times a second the three
+     laps were over after about 57 s; the picture said "FINISHED: A KEY",
+     and the next W of the held key was that key: `racer3d` left and the
+     shell got the rest (`wwww...` at its prompt). *To do:* after the finish
+     only `r` (again) and `q` (leave) count, every other key is thrown away,
+     and the picture says so.
+  2. **The green flash.** `web/index.html`'s `drawScreen()` copies the
+     framebuffer whenever it is called, also while the list is being drawn:
+     the sky's and the grass's `gpu_fill` are there and the road is not yet.
+     In 402 of 768 samples taken while W was held, the row y = 112 was grass
+     from edge to edge. *To do:* the page shows only whole pictures of this
+     game (it prints a form feed after each; a copy of `fb_pix` taken then,
+     in `web/ref_web.c`, would do). What draws without form feeds (the
+     console on the framebuffer, `fbtest`, the first game if it has none)
+     must look as it does now. **No RTL for this:** on the board the same
+     half-drawn picture can be seen, because there is one framebuffer; write
+     that as a known limit in `docs/GPU.md`.
+  3. **The race runs by itself.** `racer3d` without options waits on the
+     grid for the first key and then moves one step for each picture it
+     draws, as fast as the machine draws them, whether or not a key came.
+     This needs a way to ask the console whether a byte is waiting (a small
+     `consctl` request is enough; its refusals tested like the others').
+     The controls: a terminal sends no "key let go", so gas, brake and wheel
+     hold for a short time after their last byte, long enough to bridge the
+     keyboard's first repeat (about half a second), the wheel shorter than
+     the gas if that drives better. On the page the browser does know when a
+     key is let go: it may tell the game (a byte of its own for it, sent
+     only while the racer has the terminal), so that steering is exact
+     there. Choose what drives well, and write which.
+     **Today's game, a step for each key, stays as `racer3d --step`:** the
+     stored sessions and pictures (model, RTL, `rcc`, the page's 13) use
+     that and need not change, because a race that runs by itself does not
+     meet its keys at the same picture on the RTL as on the model. `--demo`
+     stays as it is. The page's button types `racer3d`; the page's words, the keys under the
+     picture, `docs/OS.md`, `web/README.md` and the README no longer say
+     that it moves one step for each key.
+  *Done when:* on the page, in headless Chromium, the button's race moves
+  over many pictures with no key sent after the first, gas held for two
+  minutes neither ends the program nor types anything at the shell, `r`
+  starts again and `q` leaves; no picture the page shows in that time has
+  the grass from edge to edge at the bottom row while the car is on the
+  road; the `--step` sessions pass with their stored pictures; an injected
+  bug for each of the three is caught; the quick gate has passed on it and
+  it is merged. A person has not driven it: say so, the owner will.
+  *Order and dates:* parts 1 and 2 first, they are small; one gate may serve
+  all three. Merged by 2026-12-18T18:00Z. If part 3 is not whole by then,
+  parts 1 and 2 are merged and ticked alone and part 3 goes to "Set aside".
+  **G2d goes before the long gate (owner, 2026-12-17, 14:35Z: "dont run the
+  long tests now just run this first").** The long gate has to run after G2d
+  is merged in any case, so a run of it before that is time lost. If
+  `scripts/gate.sh --long` is running when you read this, stop it (yours
+  only), write in `PROGRESS.md` that it was stopped on the owner's word and
+  which pieces had ended with what result, and begin G2d at once. This goes
+  over "Next" 2 of the sixty-seventh run's entry. The long gate that counts
+  for "The last state" is the one after G2d's merge.
+  *Whose:* the main builder's, `web/` included. Branch `claude/wip-racer-live`.
 
 ### N2's timing, added by the owner (2026-12-17): second builder, if a run is free
 

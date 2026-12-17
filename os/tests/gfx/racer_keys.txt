@@ -3,7 +3,8 @@
 ## until the line is crossed, both ways round the wheel by letters and by
 ## arrow keys, the textures affine and back, the bumper camera and back, a
 ## key that is none (the car rolls), the brake by an arrow and by a
-## letter, to the right for a while, r, and q. Then it drives itself for
+## letter, to the right for a while, r; then into the lane of the rival
+## ahead and gas until the player's car is held behind it; and q. Then it drives itself for
 ## twelve pictures, and two wrong command lines. The console has its
 ## screen back afterwards.
 fbcon on
@@ -39,6 +40,40 @@ d^.
 w^.
 w^.
 r^.
+w^.
+w^.
+w^.
+a^.
+a^.
+a^.
+a^.
+a^.
+a^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
 w^.
 q^.
 racer3d --demo 12

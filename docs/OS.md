@@ -556,9 +556,9 @@ brake, `a` `d` or left and right to steer, `p` the textures affine or
 perspective-correct, `c` the camera behind the car or on its bumper, `r`
 from the start again, `q` leaves; any other key lets the car roll.
 `racer3d --demo <n>` drives itself for n pictures, always the same way,
-and reads no key. The top line of the picture has speed, lap, position
-(1/1: there are no rivals yet) and the two modes; the console gets a line
-at the end with how far the car came.
+and reads no key. The top line of the picture has speed, lap, the
+player's place among the four cars and the two modes; the console gets a
+line at the end with how far the car came and in which place.
 
 Everything is integers. The circuit is a closed Catmull-Rom spline through
 16 points with a height at each (1,141 m, 256 pieces of 3.1 to 6.6 m, no
@@ -569,6 +569,15 @@ its speed, grass beyond the curbs slows it to 56 km/h, and it gets no
 further out than 12 m. So a lap is a lap whatever is steered. Three laps
 and the race is finished.
 
+**Three rivals** start ahead of the player on the grid. Each keeps to a
+lane of its own (3 m to the left or right of the middle) and to a top
+speed below the player's 180 km/h (129, 141 and 152), is pushed about by
+the curves as the player is and steers back. They see neither each other
+nor the player. A rival less than 4.5 m ahead in the player's lane holds
+the player to a little under its speed: that is all there is of contact,
+and cars side by side pass through each other's paint. The player's place
+is counted from how far each car has come since the line.
+
 A picture is the 34 pieces of road ahead of the camera, the farthest
 first (no depth buffer), each as grass, curb, asphalt, curb, grass; the
 nearest 14 have the asphalt's texture (64 x 64: grain, edge lines, a
@@ -578,15 +587,27 @@ near plane (0.75 m) and at a guard band three times the distance to
 either side and up and down, so that no corner leaves the sixteen bits
 the GPU takes, and sends what is left as triangles by their corners:
 `TRI_VERTS`, or `TRI_PERSP` for the textures while `p` says so. The GPU
-does the set-up and the pixels. The car is two boxes with lights and a
-shadow, back faces left out.
+does the set-up and the pixels. A car is two boxes with lights and a
+shadow, back faces left out; the cars in a piece are drawn after it, the
+farthest first.
+
+**The world beside the road** (the roadmap's step 4): an arch over the
+line (red) and one half way round (yellow); 32 trees (a trunk and a
+pyramid, 10 or 11 m from the road's middle, left and right in turn) and
+between them 32 pylons with a red cap, 8 m out; and sixteen mountains on
+the horizon at the points of the compass, infinitely far: they turn with
+the camera and never come nearer. All of it is boxes and triangles
+through the same cuts as the road, drawn with the piece it stands at.
+Sixteen colours and 160 x 120 pixels are what there is, so there are no
+wheels, no drivers, no crowd, no clouds, no shadows of trees; a rival
+far ahead is two or three pixels. The horizon stays a straight line: the
+camera does not tilt, and hills show in the road.
 
 The web page has a button that starts it (`web/README.md`, "The racer's
 button").
 
-What is not there: rivals, arches, trees, mountains (the roadmap's step
-4); figures on the RTL (step 5). The horizon
-is a straight line: hills show in the road, not in the land. Where the
+What is not there: figures on the RTL (the roadmap's step 5); collisions
+other than the one above. Where the
 road bends sharply close to the camera a sliver of curb can show at the
 picture's edge. There is no clock: nothing moves without a key.
 
@@ -744,8 +765,10 @@ recording one whole frame can take two.
 | `gpu` | the GPU through the kernel's driver (`gputest`). **Drawn and read back by the program**, which computes what it can: a picture of 100 x 50 from heap pages that were touched in reverse order, so that neighbours are not neighbours in physical memory, starting five bytes before a page ends; one of 300 x 20 of which 50 columns are on the screen; one whose rows below the screen are past the end of the heap; arrows with a key colour, from read-only memory and from a copy that a page boundary cuts in a row; two shaded triangles with depth that pass through each other, and one whose texture's texels are compared one by one; a copy; 400 fills in one list, more than a page of the kernel's; twelve whole-screen copies, more than a time slice. The numbers of pixels the GPU reports are in the expected output. One picture, on the model and on the RTL. **Refused**, each leaving the screen as it was: pictures and textures in the kernel, at the kernel's address for a device, nowhere, past the end of the stack, in the video device's pages, at the top of the address space; a texture across two pages and one of two pages; commands 5 and 255; a `FILL` of three words and a `TRI` of 25; lists in the kernel, nowhere, past the stack, of 65,537 words, of 2^32 - 1. **G1's machine:** `gputest v2` and `gputest refuse2` each say in one line that this GPU has no triangles by their corners: the kernel answered -2 to a fill of the whole screen followed by such a triangle, and the screen is as it was. Then `free`: no page is lost |
 | `gpu2` | the same driver on a machine with GPU v2 (the file `gpu2.gpu2`: the model with `+gpu2=1`, the RTL with `gpu/rtl/gpu2.v`). `gputest v2`: one scene three times, by `TRI`, by `TRI_VERTS` and by `TRI_PERSP` with a w of 1: two shaded triangles through each other (one with a corner below the screen), two textured ones (a whole page of texture, and 32 x 32 texels from an odd byte in the middle of a page), 257 small flat triangles between pixels (3,855 words by their corners: four of the kernel's pages); **the three pictures must be the same and the GPU must count the same pixels**, and the textures' texels are compared one by one with what the program computes. Then a floor in perspective, two triangles whose near corners are 40 pixels off the screen to either side and 16 below it: one stored picture, the model's, which the RTL's must equal. `gputest refuse2`, each leaving the screen as it was: for both commands a texture in the kernel, across two pages, of two pages, nowhere, in the video device; command 7 after a fill of the screen (refused by the kernel with the fill not drawn, not by the GPU's error bit after it); `TRI_VERTS` in 14 words, `TRI_PERSP` in 17 and in 15; and, not refused, both without a texture's flag and with any address. `gputest refuse`: G1's refusals hold here too |
 | `racer` | the racer (`racer3d`) on a machine with GPU v2 (`racer.gpu2`), short enough for the RTL: the first picture, gas twice, the wheel by a letter and by an arrow key, `p`, `c`, the brake, `q`; then the console has the screen back. 9 pictures, all stored, on the model and on the RTL. `racer3d --demo` is not run on the RTL here: it does not wait between pictures, and the testbench needs a whole frame after each |
-| `racer_keys` | every key, reference model only (it is long for the RTL: a million idle clock cycles a key beside the drawing): gas over the line; the wheel both ways by letters and by arrow keys; `p` and back; `c` and back; a key that is none; the brake; `r`; `q`; then `racer3d --demo 12`, and two wrong command lines. 46 pictures, every one hashed and nine kept whole |
-| `racer_lap` | the racer for longer, reference model only: by hand to full speed, on to the grass until it has slowed the car and the car is as far out as it gets (twelve metres: the last keys to the right move it no further), back across the road, the brake to a stop (103 pictures); then `racer3d --demo 640`: three laps, the finish, both switches twice. 743 pictures, every one hashed, 15 kept whole |
+| `racer_keys` | every key, reference model only (it is long for the RTL: a million idle clock cycles a key beside the drawing): gas over the line; the wheel both ways by letters and by arrow keys; `p` and back; `c` and back; a key that is none; the brake; `r`; into the lane of the rival ahead and gas until the player is held behind it; `q`; then `racer3d --demo 12`, and two wrong command lines. 80 pictures, every one hashed and twelve kept whole |
+| `racer_grass` | by hand, reference model only: to full speed, on to the grass until it has slowed the car and the car is as far out as it gets (twelve metres: the last keys to the right move it no further), back across the road, the brake to a stop. 103 pictures, every one hashed, eight kept whole |
+| `racer_rival` | by hand, reference model only: into the left lane behind the blue rival and held at its speed, then gas alone; the first curve carries the player out to the left-hand grass, and from there the rivals are in view, a few pixels each, through the left-hand curve 400 m from the grid. It is there for one injected bug (a rival pushed to the right that does not steer back), which it catches at picture 119 and no other session sees. 134 pictures, every one hashed, six kept whole |
+| `racer_lap` | `racer3d --demo 600`, reference model only: three laps among the rivals, from fourth place to first, the finish, both switches twice, both arches. 600 pictures, every one hashed, eight kept whole |
 | `racer_g1` | the racer on G1's machine: one line saying that it needs GPU v2, no picture |
 | `novideo` | the reference model without the device (`+video=0`): `/etc/fbcon`, `fbcon`, `fbtest` and `gputest` say so and nothing breaks. Not run on the RTL, whose testbench always has the device |
 
@@ -765,13 +788,12 @@ because someone read them, not because a second implementation agrees.
 The RTL and the model agreeing says the kernel computes the same on both,
 not that the font is pretty. Mutants whose names start with `g_`
 (`tests/os_mutants.txt`) are judged by these sessions, on the reference
-model: 84 of them, 15 in the GPU's driver (`g_gpu_`), 11 in what it does for
+model: 98 of them, 15 in the GPU's driver (`g_gpu_`), 11 in what it does for
 GPU v2's triangles (`g_gpu2_`), 6 in the game's
-drawing with the GPU (`g_lampsgpu_`) and 14 in the racer (`g_racer_`: its
-cuts, the order of drawing, the textures' mode, the physics, the keys,
-the question to the kernel; a fifteenth, back faces drawn too, changes no
-pixel while the only car is seen from behind and is kept in the file as a
-comment, not counted). The reference
+drawing with the GPU (`g_lampsgpu_`) and 28 in the racer (`g_racer_`: its
+cuts, the order of drawing, back faces, the textures' mode, the physics,
+the keys, the question to the kernel, the rivals, the player's place,
+arches, trees, mountains). The reference
 model's GPU is never busy, so a driver that does not wait for it is not
 among them; that bug was put in by hand once and the session on the RTL
 caught it (PROGRESS.md, fourteenth run).

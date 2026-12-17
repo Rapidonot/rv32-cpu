@@ -22,6 +22,12 @@
  * outwards with its speed, the grass slows it. So a lap is a lap whatever
  * is steered, and the camera looks along the road.
  *
+ * Three rivals start ahead on the grid, each with a lane and a top speed
+ * below the player's; the player's place among the four is shown, and a
+ * rival close ahead in the player's lane holds the player back. Arches
+ * stand over the line and half way round, trees and pylons on the grass,
+ * and mountains on the horizon turn with the camera.
+ *
  * A picture: the pieces from the one the camera is over to DRAW further
  * on, the farthest first (the GPU's depth buffer is not used: what is
  * nearer is drawn later), each as five strips of two triangles: grass,
@@ -79,6 +85,7 @@ static int tx[NSEG], tz[NSEG];              /* the road's direction there, lengt
 static int seglen[NSEG];                    /* from point i to point i + 1 */
 static int curve[NSEG];                     /* how far the direction turns at point i: its sine << 14, left positive */
 static int track_len;
+static int cum[NSEG];                       /* along the road from the line to point i */
 
 #define HALF   (5 * M)              /* the asphalt's half width */
 #define CURB   (HALF + M)           /* the curb's outer edge */
@@ -115,6 +122,7 @@ static void track_build(void) {
         int n = (i + 1) % NSEG, b = (i + NSEG - 1) % NSEG;
         int dx = px[n] - px[i], dz = pz[n] - pz[i];
         seglen[i] = (int)isqrt((unsigned)(dx * dx + dz * dz));
+        cum[i] = track_len;
         track_len += seglen[i];
         dx = px[n] - px[b]; dz = pz[n] - pz[b];
         int len = (int)isqrt((unsigned)(dx * dx + dz * dz));
@@ -143,16 +151,41 @@ struct car {
     int steer;                      /* -1, 0, 1: what the last key did, for the picture */
 };
 
-static struct car me;
+/* The rivals: each keeps to a lane and to a speed of its own, below the
+ * player's best, and is pushed about by the curves as the player is. They
+ * do not see each other or the player. */
+#define NRIVAL 3
+#define NCAR   (NRIVAL + 1)
+static const short rival_lane[NRIVAL] = { -760, 760, -760 };
+static const short rival_top[NRIVAL] = { 1150, 1250, 1350 };
+
+static struct car me, rival[NRIVAL];
 static int steps, finished;
 static int persp = 1, bumper;
 
 static void restart(void) {
     memset(&me, 0, sizeof me);
-    me.seg = NSEG - 3;              /* three pieces before the line */
+    me.seg = NSEG - 5;              /* the last on the grid, five pieces before the line */
     me.lap = -1;                    /* crossing it the first time begins lap 1 */
+    for (int r = 0; r < NRIVAL; r++) {
+        memset(&rival[r], 0, sizeof rival[r]);
+        rival[r].seg = NSEG - 4 + r;
+        rival[r].side = rival_lane[r];
+        rival[r].lap = -1;
+    }
     steps = 0;
     finished = 0;
+}
+
+/* How far a car has come since the line was first crossed (less than 0
+ * before that), and the player's place among the four. */
+static int progress(const struct car *c) { return c->lap * track_len + cum[c->seg] + c->off; }
+
+static int place_now(void) {
+    int p = 1;
+    for (int r = 0; r < NRIVAL; r++)
+        if (progress(&rival[r]) > progress(&me)) p++;
+    return p;
 }
 
 /* One step for a car: forward by its speed, outwards in the curves. */
@@ -183,7 +216,26 @@ static void step(int key) {
     }
     if (me.v > VMAX) me.v = VMAX;
     if (me.v < 0) me.v = 0;
+    for (int r = 0; r < NRIVAL; r++) {
+        struct car *c = &rival[r];
+        c->v += 90;
+        if (c->v > rival_top[r]) c->v = rival_top[r];
+        /* Back to its lane, with the wheel the player has. */
+        int d = rival_lane[r] - c->side, reach = 60 + c->v / 12;
+        c->steer = 0;
+        if (d > 40) { c->side += d > reach ? reach : d; c->steer = 1; }
+        if (d < -40) { c->side += -d > reach ? -reach : d; c->steer = -1; }
+        car_move(c);
+    }
     car_move(&me);
+    /* Close behind a rival (4.5 m from middle to middle; a car is 3.6 m
+     * long and 1.6 wide): no faster than it, and a little less. The
+     * fastest the player closes on a rival is 1.8 m a step. */
+    for (int r = 0; r < NRIVAL; r++) {
+        int gap = progress(&rival[r]) - progress(&me), apart = rival[r].side - me.side;
+        if (gap > 0 && gap < 1150 && apart > -420 && apart < 420 && me.v > rival[r].v - 60)
+            me.v = rival[r].v > 60 ? rival[r].v - 60 : 0;
+    }
     steps++;
     if (me.lap >= LAPS) finished = 1;
 }
@@ -217,7 +269,7 @@ static void pictures(void) {
 /* ------------------------------------------------------------------ */
 /* From the world to the GPU's list. */
 
-#define LIST_WORDS 12000
+#define LIST_WORDS 20000
 static uint32_t list_words[LIST_WORDS];
 static gpu_list list = { list_words, 0, LIST_WORDS };
 static int      list_full;
@@ -383,11 +435,12 @@ static void box(int wx, int wy, int wz, int fx, int fz, int slope, int x0, int y
         int lx = i & 1 ? x1 : x0, ly = i & 2 ? y1 : y0, lz = i & 4 ? z1 : z0;
         to_camera(wx + ((lx * fz + lz * fx) >> 14), wy + ly + ((lz * slope) >> 14), wz + ((-lx * fx + lz * fz) >> 14), &c[i]);
     }
-    /* Each face clockwise seen from outside: front, left, right, top, back. */
-    static const unsigned char face[5][4] = {
-        { 7, 6, 4, 5 }, { 6, 2, 0, 4 }, { 3, 7, 5, 1 }, { 6, 7, 3, 2 }, { 2, 3, 1, 0 },
+    /* Each face clockwise seen from outside: front, left, right, top,
+     * back, and the underside (of a car never seen, of an arch's beam it is). */
+    static const unsigned char face[6][4] = {
+        { 7, 6, 4, 5 }, { 6, 2, 0, 4 }, { 3, 7, 5, 1 }, { 6, 7, 3, 2 }, { 2, 3, 1, 0 }, { 0, 1, 5, 4 },
     };
-    for (int k = 0; k < 5; k++) {
+    for (int k = 0; k < 6; k++) {
         for (int i = 0; i < 4; i++) f[i] = c[face[k][i]];
         polygon(f, 4, k == 3 ? top : k == 4 ? back : flank, 0, 1);
     }
@@ -414,6 +467,87 @@ static void car_draw(const struct car *c, int body, int dark) {
     box(x, y, z, fx, fz, slope, 110, 120, -466, 190, 160, -460, C_RED, C_RED, C_RED);
 }
 
+/* The cars whose back end is in piece i, the farthest first. */
+static const unsigned char car_body[NCAR] = { C_CAR, C_RIVAL, C_WHITE, C_YELLOW };
+static const unsigned char car_dark[NCAR] = { C_CAR2, C_RIVAL2, C_GREY, C_CAR2 };
+static void cars_draw(int i) {
+    int drawn = 0;
+    for (;;) {
+        int best = -1, far = -1;
+        for (int n = 0; n < NCAR; n++) {
+            const struct car *c = n ? &rival[n - 1] : &me;
+            if (((drawn >> n) & 1) || (n == 0 && bumper)) continue;
+            if ((c->off < 470 ? (c->seg + NSEG - 1) % NSEG : c->seg) != i) continue;
+            int d = c->seg == i ? c->off : seglen[i] + c->off;
+            if (d > far) { far = d; best = n; }
+        }
+        if (best < 0) return;
+        drawn |= 1 << best;
+        car_draw(best ? &rival[best - 1] : &me, car_body[best], car_dark[best]);
+    }
+}
+
+/* What stands at point i of the track: an arch over the road at the line
+ * and half way round, a tree or a pylon on the grass at some others.
+ * Everything is boxes along the road's direction there, and a tree's crown
+ * a pyramid. `side` is to the right of the road's middle. */
+static void pyramid(int wx, int wy, int wz, int fx, int fz, int half, int y0, int y1, int light, int dark) {
+    struct vtx b[4], apex, f[3];
+    for (int k = 0; k < 4; k++) {
+        int lx = k == 1 || k == 2 ? half : -half, lz = k >= 2 ? half : -half;
+        to_camera(wx + ((lx * fz + lz * fx) >> 14), wy + y0, wz + ((-lx * fx + lz * fz) >> 14), &b[k]);
+    }
+    to_camera(wx, wy + y1, wz, &apex);
+    for (int k = 0; k < 4; k++) {
+        f[0] = b[(k + 1) & 3]; f[1] = b[k]; f[2] = apex;      /* clockwise seen from outside */
+        polygon(f, 3, k & 1 ? light : dark, 0, 1);
+    }
+}
+
+static void scenery(int i) {
+    int fx = tx[i], fz = tz[i], m = i & 15;
+    if (i == 0 || i == NSEG / 2) {
+        int beam = i == 0 ? C_RED : C_YELLOW;
+        box(px[i], py[i], pz[i], fx, fz, 0, -CURB - 130, 0, -50, -CURB - 50, 1300, 50, C_GREY, C_GREY, C_WHITE);
+        box(px[i], py[i], pz[i], fx, fz, 0, CURB + 50, 0, -50, CURB + 130, 1300, 50, C_GREY, C_GREY, C_WHITE);
+        box(px[i], py[i], pz[i], fx, fz, 0, -CURB - 130, 1100, -50, CURB + 130, 1300, 50, C_WHITE, beam, C_BLACK);
+    }
+    if (m != 2 && m != 6 && m != 10 && m != 14) return;
+    int side = m == 2 ? -10 * M : m == 10 ? 11 * M : m == 6 ? 8 * M : -8 * M;
+    int x = px[i] + ((side * fz) >> 14), z = pz[i] - ((side * fx) >> 14), y = py[i] - M / 8;
+    if (m == 2 || m == 10) {
+        box(x, y, z, fx, fz, 0, -50, 0, -50, 50, 400, 50, C_CAR2, C_CAR2, C_BLACK);
+        pyramid(x, y, z, fx, fz, 330, 330, 1250, C_GRASS2, C_TREE);
+    } else {
+        box(x, y, z, fx, fz, 0, -40, 0, -40, 40, 1500, 40, C_GREY, C_GREY, C_WHITE);
+        box(x, y, z, fx, fz, 0, -70, 1500, -70, 70, 1620, 70, C_RED, C_RED, C_RED);
+    }
+}
+
+/* Mountains on the horizon: sixteen peaks at the points of the compass,
+ * infinitely far (they turn with the camera and do not come nearer), each
+ * a triangle from its neighbours' feet to its top, so that they make a
+ * range. A direction in the camera's space takes the place of a corner. */
+static const short compass[16][2] = {
+    { 16384, 0 }, { 15137, 6270 }, { 11585, 11585 }, { 6270, 15137 }, { 0, 16384 }, { -6270, 15137 },
+    { -11585, 11585 }, { -15137, 6270 }, { -16384, 0 }, { -15137, -6270 }, { -11585, -11585 }, { -6270, -15137 },
+    { 0, -16384 }, { 6270, -15137 }, { 11585, -11585 }, { 15137, -6270 },
+};
+static const unsigned char peak[16] = { 9, 14, 7, 12, 16, 8, 11, 15, 6, 13, 10, 17, 8, 12, 15, 7 };  /* height, % of the distance */
+static void mountains(void) {
+    for (int k = 0; k < 16; k++) {
+        struct vtx t[3];
+        for (int j = 0; j < 3; j++) {
+            const short *d = compass[(k + 15 + j) & 15];
+            t[j].x = (d[0] * cam_tz - d[1] * cam_tx) >> 14;
+            t[j].z = (d[0] * cam_tx + d[1] * cam_tz) >> 14;
+            t[j].y = j == 1 ? 164 * peak[k] : 0;
+            t[j].u = t[j].v = 0;
+        }
+        polygon(t, 3, k & 1 ? C_TREE : C_HILL, 0, 0);
+    }
+}
+
 static void text(int x, int y, const char *s) {
     for (; *s && x + 3 <= W; s++, x += FONT_W)
         if (*s > 32 && *s < 127) list_full |= !gpu_blit(&list, (uint32_t)letter[*s - 32], (unsigned)x, (unsigned)y, 3, 5, 0);
@@ -437,6 +571,7 @@ static void picture(void) {
     /* The sky, and the land as far as the eye reaches. */
     gpu_fill(&list, GPU_FILL_COLOUR, 0, 0, W - 1, (unsigned)cy - 1, C_SKY, 0);
     gpu_fill(&list, GPU_FILL_COLOUR, 0, (unsigned)cy, W - 1, H - 1, C_GRASS, 0);
+    mountains();
 
     /* The road, the farthest piece first. */
     struct vtx far[6], near[6], quad[4];
@@ -456,8 +591,10 @@ static void picture(void) {
                 polygon(quad, 4, j == 1 || j == 3 ? (i & 1 ? C_RED : C_WHITE) : ((i >> 1) & 1 ? C_GRASS2 : C_GRASS), 0, 0);
             }
         }
-        /* After the piece its back end is in: a nearer piece, drawn later, would cover it. */
-        if (!bumper && i == (me.off < 470 ? (me.seg + NSEG - 1) % NSEG : me.seg)) car_draw(&me, C_CAR, C_CAR2);
+        /* A car after the piece its back end is in: a nearer piece, drawn
+         * later, would cover it. Then what stands at the piece's near end. */
+        cars_draw(i);
+        scenery(i);
         memcpy(far, near, sizeof far);
     }
 
@@ -465,8 +602,8 @@ static void picture(void) {
     char line[48];
     int lap = me.lap < 0 ? 1 : me.lap >= LAPS ? LAPS : me.lap + 1;
     gpu_fill(&list, GPU_FILL_COLOUR, 0, 0, W - 1, 6, C_BLACK, 0);
-    snprintf(line, sizeof line, "%3dKM/H LAP %d/%d POS 1/1 %s %s", me.v * 9 / 80, lap, LAPS, persp ? "PERSP" : "AFFINE",
-             bumper ? "BUMPER" : "CHASE");
+    snprintf(line, sizeof line, "%3dKM/H LAP %d/%d POS %d/%d %s %s", me.v * 9 / 80, lap, LAPS, place_now(), NCAR,
+             persp ? "PERSP" : "AFFINE", bumper ? "BUMPER" : "CHASE");
     text(1, 1, line);
     if (finished) text(46, 30, "FINISHED: A KEY");
     gpu_end(&list);
@@ -547,7 +684,8 @@ int main(int argc, char **argv) {
     }
     leave();
     int lap = me.lap < 0 ? 0 : me.lap;
-    if (finished) printf("racer3d: %d laps of %d m in %d steps\n", LAPS, track_len / M, steps);
-    else printf("racer3d: %d m in %d steps, %d lap%s of %d done\n", me.dist / M, steps, lap, lap == 1 ? "" : "s", LAPS);
+    if (finished) printf("racer3d: %d laps of %d m in %d steps, place %d of %d\n", LAPS, track_len / M, steps, place_now(), NCAR);
+    else printf("racer3d: %d m in %d steps, %d lap%s of %d done, place %d of %d\n", me.dist / M, steps, lap,
+                lap == 1 ? "" : "s", LAPS, place_now(), NCAR);
     return 0;
 }
