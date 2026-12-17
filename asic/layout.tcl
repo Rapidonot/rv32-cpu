@@ -168,7 +168,12 @@ estimate_parasitics -placement
 # own flow scripts do after CTS).
 repair_clock_nets
 repair_design
-repair_timing -setup -hold -hold_margin 0.1
+# HOLD_MARGIN (ns, default 0.1): the hold slack the repair aims for, above
+# what it estimates from the placement. The neural engine's routed wires
+# left the fast corner's hold at -0.136 ns with 0.1 (ROADMAP, "N2's
+# timing"); scripts/chip_layout.py --hold-margin sets it for a trial.
+set hold_margin [expr {[info exists ::env(HOLD_MARGIN)] ? $::env(HOLD_MARGIN) : 0.1}]
+repair_timing -setup -hold -hold_margin $hold_margin
 if {[info exists ::env(REGIONS)]} { adopt_new_cells }
 detailed_placement
 check_placement -verbose

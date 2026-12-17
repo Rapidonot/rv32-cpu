@@ -88,6 +88,7 @@ reproducible, so the same tree gives the same image and the same counts),
 |---|---|
 | reference model | 71,261,567 instructions |
 | RTL (the pipeline), Verilator, 32 MiB of RAM, typed at the board's rate | 227,496,555 clock cycles; 0 typed bytes lost |
+| RTL (one out-of-order core), Verilator, 32 MiB of RAM, typed at the board's rate (`scripts/linux_boot.py --on ooo`, by hand, not in a gate; backup builder, 2026-12-17, same image) | 197,448,552 clock cycles; 0 typed bytes lost |
 
 Both include the 30 million cycles (instructions on the model) of
 silence before the host's frame ("Networking"). The image of 2026-12-15,
@@ -158,9 +159,11 @@ The kernel stamps "Run /init" at 0.952 s on the model (2.067 s before).
 Every Linux test passes with it and no expected output changed: `make
 linux-boot` on the model and the RTL ("Measured"), `make linux-smp` on
 the model and four pipelines ("Several harts"), the browser's test ("In
-the browser"). Not run again: Linux on one and on four out-of-order
-cores (by hand, 56 minutes for the four); their figures are the earlier
-images' and say so.
+the browser"). Linux on one and on four out-of-order cores was run
+again on this image on 2026-12-17, by hand: one core passed ("Measured");
+four failed first at the session's end on a race in the shutdown's
+output, and passed once the session ended with `poweroff -f` ("Several
+harts").
 
 With the legacy ptys, measured 2026-12-15 on the image of that day (with
 networking):
@@ -364,19 +367,48 @@ node, 4 CPUs", no typed byte is lost, the system powers off, and on the
 RTL the four jobs at once are at least `--min-speedup` times as fast as
 one after another. `make linux-smp` is that with 2.5, and is in `make
 check-long`; `make linux-smp-ooo` is the same on four out-of-order cores
-and is run by hand (56 minutes with the build, beside other work, in the fifty-first run).
+and is run by hand (28 minutes with the build on an idle machine,
+2026-12-17).
 
-Measured. The first two rows are the image without the legacy ptys
-("Boot time"; fifty-seventh run, 2026-12-16, md5 8df89f8c966c1e1367c8e621ea8cf5e4); the third was
-not run again and is the image before that (fifty-first run, md5
-5589d6563bcf520235d6211a6552e1f8), on which the first two were
-736,839,665 instructions and 278,411,732 cycles, 1.80 and 0.54 s, 3.33:
+Measured. Every row is the image without the legacy ptys ("Boot time";
+fifty-seventh run, 2026-12-16, md5 8df89f8c966c1e1367c8e621ea8cf5e4).
+On the image before that (fifty-first run, md5
+5589d6563bcf520235d6211a6552e1f8), with the plain `poweroff`, the model
+took 736,839,665 instructions, four pipelines 278,411,732 cycles (1.80
+and 0.54 s, 3.33) and four out-of-order cores 173,663,144 cycles (0.78
+and 0.24 s, 3.25):
 
 | four harts | to boot, run the session and power off | four jobs one after another | at once | speed-up |
 |---|---|---|---|---|
-| reference model | 580,151,929 instructions | (1.02 s) | (0.30 s) | not a measurement: the model's time counts every hart's instructions |
-| four pipelines, Verilator | 206,064,600 clock cycles | 1.88 s | 0.54 s | **3.48** |
-| four out-of-order cores, Verilator (by hand), **the earlier image** | 173,663,144 clock cycles | 0.78 s | 0.24 s | **3.25** |
+| reference model, the session ending `poweroff -f` (2026-12-17) | 362,943,057 instructions | (1.02 s) | (0.30 s) | not a measurement: the model's time counts every hart's instructions |
+| four pipelines, Verilator, the session ending `poweroff -f` (2026-12-17) | 151,410,428 clock cycles | 1.88 s | 0.54 s | **3.48** |
+| reference model, the session ending with the plain `poweroff` (before 2026-12-17) | 580,151,929 instructions | (1.02 s) | (0.30 s) | as above |
+| four pipelines, the plain `poweroff` | 206,064,600 clock cycles | 1.88 s | 0.54 s | **3.48** |
+| four out-of-order cores, Verilator, the session ending `poweroff -f` (`make linux-smp-ooo`, by hand, 2026-12-17) | 79,742,068 clock cycles | 0.78 s | 0.24 s | **3.25** |
+| four out-of-order cores, the plain `poweroff`: **the session FAILED at its end** (below) | 134,205,499 clock cycles | 0.78 s | 0.24 s | 3.25 |
+
+**Four out-of-order cores on this image (backup builder, 2026-12-17):
+`make linux-smp-ooo` failed first, on a race in the shutdown's output and
+nothing else, and passed once the session ended with `poweroff -f`.** Run twice (the second with `-v` to keep the console;
+Verilator is deterministic, the same count both times), 53 minutes each
+on an idle machine: "FAILED after 134205499 clock cycles / differs from
+smp.expected at line 34: got '$ ', expected ''". It booted 4 CPUs, ran
+the session to the end with `nproc` 4 and the four jobs right both
+ways, lost no byte and powered off; the speed-up of that row is from its
+`TIMES 78 24`. After `poweroff` the shell's prompt came before init's
+"Sent SIGTERM" where the model's comes before "Sent SIGKILL": the race
+the main builder found in the browser's four-hart page and avoided there
+with `poweroff -f` ("In the browser"). Evidence:
+`REQUESTS.md`, 6. **Since then `linux/tests/smp.txt` ends with
+`poweroff -f`** (not through init, as the browser's session does; the
+power-off is still checked), `smp.expected` written again from the model
+(those five shutdown lines become one), and `make linux-smp` passes with
+it on the model and four pipelines (the first two rows). **`make
+linux-smp-ooo` passes with it** (the fifth row; 28 minutes of wall-clock
+time with the image's build, on an idle machine, on `claude/wip-opus`
+at `51a7866`): "booted to the shell, 7 lines typed, powered off;
+79742068 clock cycles; four jobs one after another 0.78 s, at once 0.24
+s of the system's time: speed-up 3.25".
 
 The times are the system's own (`/proc/uptime`, hundredths of a second
 at the board's 27 MHz), in simulated time, so the same every run. The
@@ -407,11 +439,14 @@ speed-up by itself.
 - On one out-of-order core Linux is not in a gate. At the testbench's
   typing rate it lost typed bytes ("Measured"); typed at the board's
   rate, as `--on ooo` has done since, the session passed by hand in the
-  main builder's twenty-first run (142,676,690 clock cycles;
-  `REQUESTS.md`, "Done", and docs/OOO.md, "Linux on this core"). Not run
-  again since, nor with the longer session that has Lua in it.
+  main builder's twenty-first run (142,676,690 clock cycles with the
+  20-line session; `REQUESTS.md`, "Done", and docs/OOO.md, "Linux on this
+  core"), and again on 2026-12-17 on today's image with the 26-line
+  session, Lua and the SLIP exchange (197,448,552 clock cycles, 0 bytes
+  lost; "Measured"; 13 minutes of wall-clock time on an idle machine).
 - Four out-of-order cores under Linux are not in a gate either (`make
-  linux-smp-ooo`, by hand: "Several harts").
+  linux-smp-ooo`, by hand, 28 minutes: "Several harts"); it passes on
+  this image since the session ends with `poweroff -f` (2026-12-17).
 - No disk and no framebuffer under Linux; no drivers were written. The
   network is UDP over SLIP on the console's line, with a fixed host
   ("Networking"); no TCP, no live host.

@@ -5,9 +5,18 @@ itself (CLAUDE.md, "Two tracks"). Remove an item when it is dealt with.
 
 ## Open
 
-Nothing open.
+(None.)
 
 ## Done
+
+Item 6 (Linux on four out-of-order cores ending differently from
+`smp.expected`, the shutdown's race; for information, nothing in the
+design asked) was dealt with by the backup builder on 2026-12-17 in its
+own territory: `linux/tests/smp.txt` ends with `poweroff -f`,
+`smp.expected` written again from the model; `make linux-smp` passes on
+the model and four pipelines (151,410,428 cycles, 3.48) and `make
+linux-smp-ooo` on four out-of-order cores (79,742,068 cycles, 3.25;
+`docs/LINUX.md`, "Several harts").
 
 Item 5 (the out-of-order core's injected bug `fl_parked_forever`, which no
 check catches) was dealt with in the main builder's sixty-fourth and

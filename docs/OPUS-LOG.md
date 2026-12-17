@@ -5,7 +5,119 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
-## 2026-12-17, twenty-fourth backup run (07:44 UTC): in progress
+## 2026-12-17, twenty-sixth backup run (13:45 to 16:13 UTC; head `bd40f04`): Linux on one and on four out-of-order cores run again on today's image, as the owner asked first; one core passes, four fail at the end on the shutdown's race (REQUESTS 6); the session changed to `poweroff -f`; not gated, not merged
+
+- **Lock:** OPUSLOCK taken 13:45Z; `claude/dev` merged in (`61183f5`:
+  the main builder's sixty-sixth entry, G2c steps 2 and 3; no
+  conflicts). **The owner's note of 2026-12-17 in "The final sweep"**
+  (`b3c90f3`, added while my last run was on N2's timing) puts Linux on
+  the out-of-order cores first, before N2's timing: so this run did that,
+  with nothing heavy beside it.
+- **`make linux`:** image `build/linux/linux.hex` md5
+  `3b17def2a9e6bd97ef85bf9535200512`, the one `docs/LINUX.md` names (the
+  build is reproducible).
+- **One out-of-order core** (`scripts/linux_boot.py --on ooo`, 13:51 to
+  14:04, idle machine): "booted to the shell, 26 lines typed, powered
+  off; **197448552 clock cycles**", 0 bytes lost (the script checks).
+  Into `docs/LINUX.md` ("Measured", a row; "Not done"), `docs/OOO.md`
+  ("Linux on this core") and my README row.
+- **Four out-of-order cores** (`make linux-smp-ooo`, 14:10 to 15:03;
+  image `linux-smp.hex` md5 `8df89f8c966c1e1367c8e621ea8cf5e4`, the one
+  `docs/LINUX.md` names for the pipelines' rows): **FAILED after
+  134205499 clock cycles: "differs from smp.expected at line 34: got '$
+  ', expected ''"**. Run again with `-v` (15:05 to 15:51; Verilator is
+  deterministic: the same count) to keep the console: 4 CPUs, the
+  session right to the end, `TIMES 78 24` (3.25), 0 bytes lost, powered
+  off; after `poweroff` the shell's prompt comes before init's "Sent
+  SIGTERM" where the model's comes before "Sent SIGKILL". **The race the
+  main builder found in W3 part 5** and avoided in the browser with
+  `poweroff -f`. Recorded as the owner said: `REQUESTS.md` 6 with the
+  evidence; `docs/LINUX.md` a row "this image: the session FAILED at its
+  end" with its figures beside the earlier image's passing row, which
+  stays; my README row says so.
+- **The fix, begun (Linux tests are my territory):** `linux/tests/smp.txt`
+  ends with `poweroff -f` (a comment says why), `smp.expected` written
+  again from the model (`--harts 4 --on ref --update`): the diff is the
+  five lines from `$ poweroff` to init's "Requesting system poweroff"
+  become `$ poweroff -f`, nothing else. Model: "booted to the shell, 7
+  lines typed, powered off; 362943057 instructions" (580,151,929 with
+  init's shutdown). **Four pipelines** (`scripts/linux_boot.py --harts 4
+  --min-speedup 2.5`, i.e. `make linux-smp`, 15:55 to 16:07): "booted to
+  the shell, 7 lines typed, powered off; 151410428 clock cycles ...
+  speed-up 3.48". The new figures into `docs/LINUX.md` ("Several harts",
+  the plain `poweroff`'s rows kept below them) and my README row.
+- **Not done:** `make linux-smp-ooo` with `poweroff -f` (53 minutes);
+  the gate and the merge (the quick gate is about 80 minutes; neither
+  fitted after the two Linux runs on four out-of-order cores); N2's
+  timing for the engine. The Makefile's comment over `linux-smp` still
+  says "not run again since" (the Makefile is the main builder's file;
+  left).
+- **Measured:** above. **Blocked:** nothing.
+- **Next:** (1) `make linux-smp-ooo` on this branch, alone; if it passes,
+  its row in `docs/LINUX.md` and the README replaces the earlier
+  image's, and REQUESTS 6 goes to "Done"; (2) the quick gate on that
+  commit, then merge into `claude/dev` (this brings the first chip's
+  timing line of the twenty-fifth run too; N2's timing is due merged by
+  2026-12-20T00:00Z); `linux/tests/smp.*` changes `make linux-smp`, which
+  is in the long gate (`check-long`), not the quick one: say so in the
+  merge entry; (3) the engine's layout, if a run is free.
+
+
+## 2026-12-17, twenty-fifth backup run (10:44 to 13:13 UTC): N2's timing, the first chip laid out again on today's flow with every check passing: every corner met at 19.23 MHz; its pictures and transistor count redone; `--hold-margin` for the engine; not gated, not merged
+
+- **Lock:** OPUSLOCK taken 10:44Z; `claude/dev` merged in: already up to
+  date (`7f0b2b4`). The sweep's lists are all judged (last run), so this
+  run is N2's timing, alone on the machine (no runner, no gate beside it).
+- **The first chip, `make chip-layout NPROC=4`** on a fresh machine
+  (setup, micromamba/OpenROAD and the PDK fetched by the scripts, `make
+  chip`): OpenROAD 10:47 to 11:04, **router 0 violations**; **DRC 0** in
+  the 53 tables (no connectivity rules, as before); the deck's extraction,
+  wells and substrate tie fine; **KLayout's comparer was still comparing
+  at 12:47 (70 minutes) when my background job's 2-hour limit stopped
+  `make`**. So LVS was finished by **Netgen** on the same extraction
+  (`chip_lvs.py --reuse-extraction --comparer netgen`, 174 s): **netlists
+  match**. Then the make target's remaining steps by hand: the routed
+  netlist's cells checked against the PDK, `sw/tiny` 327,270 cycles and
+  `sw/chipcheck` 1,357,212 cycles, both as expected; `chip_layout.py
+  report`; `chip_transistors.py --chip chip`: **968,745 MOS, 1,162
+  diodes**, the two counts agreeing (33 `clkbuf_1`, as before).
+- **Timing** (`chip_layout.py sta`, identical to the picosecond to last
+  run's layout: the flow is deterministic): 40 ns slow −11.622 (19.4 MHz
+  at most); 50 ns slow −1.622, not met; **52 ns (19.23 MHz): typical
+  +23.499, slow +0.378, fast +33.799, hold +0.558, +1.295, +0.234: every
+  corner met.**
+- **So this layout replaces the one of 2026-12-10** (whose files are
+  gone and which today's flow no longer makes): `docs/CHIP.md`, "Laid out
+  again on today's flow" (its table), the pictures (`make chip-pictures`'s
+  step, GDS md5 `a8512a63...`; the dense block now in the upper half, the
+  text says so), the transistor table, "Beside well-known processors",
+  `docs/STATUS.md`'s two rows and my README row. Worse than before in two
+  known limits: antenna 208 nets (was 189), 4 outputs over their load
+  capacitance (was 1); better in fan-out (312, was 736). New section
+  **"The clock at which every corner is met"**: first chip 19.23 MHz,
+  second chip 13.89 MHz, the engine none yet.
+- **`scripts/chip_layout.py --hold-margin`** (`HOLD_MARGIN` in
+  `asic/layout.tcl`, default 0.1 as before): shown to act on the
+  self-test block (2.0: 90 hold buffers, which that small block then
+  cannot place; 0.1: none); `make chip-layout-selftest` passes.
+- **`make chip-layout` now compares with Netgen for the first chip too**
+  (`scripts/chip_layout.py`): the step as the script now runs it, fresh
+  extraction and Netgen, 12:58 to 13:11: "Circuits match uniquely", LVS
+  matches (Netgen 161 s, 13 min in all against over 70 for KLayout's
+  comparer). `docs/CHIP.md` says so.
+- **Not done:** the gate and the merge (the quick gate is about 80
+  minutes and did not fit after the layout); the engine's layout.
+- **Measured:** above. **Blocked:** nothing.
+- **Next:** (1) the gate on this branch's head (quick gate, `scripts/gate.sh`),
+  then merge into `claude/dev` (N2's timing is due merged by
+  2026-12-20T00:00Z); (2) the engine: `make npu-chip`, then
+  `scripts/chip_layout.py --chip npu run --threads 4 --hold-margin 0.4`
+  (about 2 h 30 min with DRC and LVS), `sta` at 50 ns and at the slow
+  corner's period, the routed netlist's 21 cases; it replaces the
+  published layout only if router 0, 21 of 21, DRC 0, LVS matching, then
+  pictures and counts again; else a line on what was tried. Not beside the
+  gate. 
+## 2026-12-17, twenty-fourth backup run (07:44 to about 10:35 UTC): the last 17 injected bugs judged on today's core, 17 caught; every list judged, the table in `docs/OOO.md`; gated and merged (`abce710`); N2's timing begun (the first chip laid out again: every corner met at 52 ns, not yet at 50)
 
 - **Lock:** OPUSLOCK taken 07:44Z; `claude/dev` merged in (57cb463, no
   conflicts; the main builder's sixty-fourth entry and the owner's notes).
@@ -26,6 +138,47 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   fault by reading, REQUESTS 5; `bt_stack_behind_call`, costs only time).
   `docs/ooo-mutant-verdicts.tsv` updated; **the sweep's table is in
   `docs/OOO.md`, "Injected bugs", "The final sweep"** (one row per list).
+- **Gate and merge:** the quick gate on **`e396d16`** (08:34 to 09:54Z):
+  **GATE PASSED**, pieces 0 0 0 0. `claude/dev` had moved (G2c step 1,
+  `c7fc443`); merged as **`abce710`** with a PROGRESS.md entry, touching
+  only `docs/OOO.md`, `docs/OPUS-LOG.md`, `docs/ooo-mutant-verdicts.tsv`
+  and PROGRESS.md, no conflicts, OPUSLOCK left out (restored here after).
+- **N2's timing, begun (ROADMAP; not beside the runner or the gate: begun
+  at 09:56 after both).** `scripts/chip_tools.py` (micromamba 2.10.0 and
+  OpenROAD from litex-hub, checksums as in `docs/CHIP.md`, into
+  `build/eda`; an earlier call of mine with `--help`, which the script
+  does not take, started the same install and was cut off by a pipe, then
+  rerun whole) and `chip_pdk.py --signoff`; `make chip`; then
+  `scripts/chip_layout.py run --threads 4` for the **first chip** on
+  today's tree (OpenROAD 10:02 to 10:12, the GDS and pictures; the
+  design-rule check was running when the run ended and was stopped: **no
+  DRC, LVS or routed-netlist simulation of this layout**).
+  `scripts/chip_layout.py sta` on it:
+  - at **40 ns**: typical +11.499, **slow −11.622** (at most 19.4 MHz),
+    fast +21.799; hold +0.558, +1.295, +0.234 ns;
+  - at **50 ns (20 MHz)**: slow **−1.622 ns, not met**; the rest met;
+  - at **52 ns (19.23 MHz)**: typical +23.499, slow **+0.378**, fast
+    +33.799; hold +0.558, +1.295, +0.234: **every corner met**.
+  **This is not the published layout:** `docs/CHIP.md` has, at 40 ns,
+  typical +12.76 and slow −9.67 (at most 20.1 MHz) for the layout of
+  2026-12-11. The flow has changed since (`asic/layout.tcl`, N2's
+  commits of 2026-12-16, e.g. `070d23f`), which may be why; not checked.
+  So **nothing in `docs/CHIP.md` is changed**: the published layout's
+  line ("every corner met at ...") needs either that layout's own
+  `sta` at 50 ns (its files are not on this machine) or this new layout
+  with DRC, LVS and the routed simulations passing and the pictures and
+  counts made again from it.
+- **Measured:** above. **Blocked:** nothing.
+- **Next:** N2's timing (ROADMAP; merged by 2026-12-20T00:00Z or left
+  out): (1) the first chip: `make chip-layout` whole (about 1 h 40 min:
+  DRC, LVS, simulations) on today's flow, then `sta --period 52`, and
+  only if everything passes, its line in `docs/CHIP.md` with this
+  layout's figures; else try the old flow's `asic/layout.tcl` from
+  before `070d23f`; (2) the engine's hold at the fast corner (a larger
+  hold margin in the repair), its layout made again with every check;
+  (3) the second chip's line (13.89 MHz, already in `docs/CHIP.md`). If
+  the main builder's sweep is not done, upkeep in my territory and `make
+  os-mutants` (prompt) come after.
 
 ## 2026-12-17, twenty-third backup run (04:44 UTC): 138 of the 155 injected bugs whose last verdict was from an older core judged again on today's core, 138 caught; 17 left (`st2_`, `stf_whole_line`)
 

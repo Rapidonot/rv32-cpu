@@ -2,9 +2,14 @@
 ## --harts 4 (ROADMAP X10), as linux/tests/session.txt is on one. No typed
 ## line that runs for long has the prompt's character in it: the workload
 ## is a script in the initramfs (linux/rootfs-smp/bin/par).
+## It ends with poweroff -f, which does not go through init, as web4.txt
+## does: with the plain poweroff, where the shell's prompt falls among
+## init's shutdown lines is timing among four harts (four out-of-order
+## cores print it before "Sent SIGTERM", the model before "Sent SIGKILL";
+## REQUESTS.md 6, 2026-12-17). The power-off is checked by RESULT EXIT.
 nproc
 grep -c '^^processor' /proc/cpuinfo
 cat /sys/devices/system/cpu/online
 par 200
 seq 1 100 | awk '{ s += $1 } END { print "sum", s }'
-poweroff
+poweroff -f
