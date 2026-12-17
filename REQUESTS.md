@@ -5,29 +5,23 @@ itself (CLAUDE.md, "Two tracks"). Remove an item when it is dealt with.
 
 ## Open
 
-### 5. An injected bug of the out-of-order core that no check catches: `fl_parked_forever` (backup builder, 2026-12-17)
-
-- **What:** `tests/ooo_mutants.txt`, `fl_parked_forever` ("a load is set
-  aside in the cycle the last thing that would wake it happens"):
-  `m_park` in `rtl_ooo/rv32_core.v` without its `&& !rf_wake`. It
-  survives every check of `scripts/run_mutants.py --ooo` (official tests,
-  directed, random with and without wait states, the other builds, the
-  supervisor build, the SoC programs, the benchmarks' budgets).
-- **Evidence:** twice. Sixteenth backup run (2026-12-14, core at
-  `9012195`); again on `2601f19` (the core as on `claude/dev` at
-  `7e33e56`): `scripts/run_mutants.py --ooo --first --beside -j 2 --match
-  '^fl_parked_forever$'`, baseline line "the unchanged RTL passes every
-  check here", then "SURVIVED fl_parked_forever" (`docs/OPUS-LOG.md`,
-  twenty-second run).
-- **The failing test:** that runner command; it must report the mutant
-  caught. Either a test that parks a load in the very cycle its refill's
-  wake comes (it should then wait for ever and time out), or, if
-  something else always wakes such a load later, a note that the mutant
-  costs only cycles and a budget or a directed test that sees those, or a
-  reasoned "equivalent" and the mutant replaced (as the other lists do).
-  Not looked into further by me: the design is not mine to change.
+Nothing open.
 
 ## Done
+
+Item 5 (the out-of-order core's injected bug `fl_parked_forever`, which no
+check catches) was dealt with in the main builder's sixty-fourth and
+sixty-fifth runs (2026-12-17). By reading, it is not the bug its name
+says: it takes `&& !rf_wake` from `m_park`, but the queue's own line
+(`q_pk <= (q_pk || (m_park && ...)) && !rf_wake`) has the term a second
+time, so no load is set aside in the cycle of a wake with or without it;
+what is left changes the order of a refill's reads and no result. It is
+kept in `tests/ooo_mutants.txt` as a comment with that reason, and the
+bug the name meant, `fl_parked_in_wake_cycle` (the term out of both
+lines), is in its place: `scripts/run_mutants.py --ooo --first --beside
+-j 2 --match '^fl_parked_in_wake_cycle$'` gives "CAUGHT ... by directed",
+the baseline passing ("1 of 1 caught"; `PROGRESS.md`, sixty-fifth run,
+item 5). The reasoning about the old one is by reading alone.
 
 Item 4 (the neural engine on the SoC, in the model and in the OS; roadmap
 X14) was dealt with in the main builder's forty-sixth and forty-seventh
