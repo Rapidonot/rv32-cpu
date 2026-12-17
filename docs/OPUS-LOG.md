@@ -5,6 +5,17 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-17, twenty-fourth backup run (07:44 UTC): in progress
+
+- **Lock:** OPUSLOCK taken 07:44Z; `claude/dev` merged in (57cb463, no
+  conflicts; the main builder's sixty-fourth entry and the owner's notes).
+- **The list this run does:** the last 17 whose verdict is from an older
+  core (`908b43f`): `st2_` 16 and `stf_whole_line`. The main builder's
+  sixty-fourth entry judges none and is judging none of the sweep's lists
+  (it has `fl_parked_in_wake_cycle` only). Runner: `scripts/run_mutants.py
+  --ooo --first --beside --match '^(st2_.*|stf_whole_line)$'` in a
+  worktree of `57cb463`.
+
 ## 2026-12-17, twenty-third backup run (04:44 UTC): 138 of the 155 injected bugs whose last verdict was from an older core judged again on today's core, 138 caught; 17 left (`st2_`, `stf_whole_line`)
 
 - **Lock:** OPUSLOCK taken 04:44Z (0b30216); `claude/dev` merged in
