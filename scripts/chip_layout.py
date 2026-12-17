@@ -243,8 +243,11 @@ def check(a):
                     "--threads", str(a.threads)]
                    # KLayout's comparer did not finish the second chip's top
                    # level in 2 h 20 min; Netgen compares the same netlists
-                   # (scripts/chip_lvs.py, docs/CHIP.md).
-                   + (["--comparer", "netgen"] if CHIP in ("chip2", "chip3", "npu") else [])
+                   # (scripts/chip_lvs.py, docs/CHIP.md). On the first chip
+                   # it took about 45 minutes on 2026-12-10 and was still
+                   # comparing after 70 on 2026-12-17, where Netgen matched
+                   # the same extraction in 174 s: Netgen for every chip.
+                   + ["--comparer", "netgen"]
                    + (["--io"] if CHIP == "chip3" else []), check=True)
 
 

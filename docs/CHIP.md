@@ -303,7 +303,7 @@ passed, and these are now its figures and its pictures.
 | Electrical rules (OpenROAD, as before) | no slew over its limit; 312 outputs drive more than 10 inputs (was 736); 4 over their load capacitance (was 1): known limits, not repaired |
 | Antenna (OpenROAD's check after routing) | 208 nets over the ratios (was 189): a known limit, as before |
 | Design rules (KLayout, the PDK's deck, variant C, without its connectivity rules) | **0 violations** in the 53 rule tables |
-| LVS | **netlists match** (the deck's extraction, wells and substrate tie checked by `scripts/chip_lvs.py`; then Netgen, 174 s, on the extracted netlist with `--reuse-extraction --comparer netgen`). KLayout's comparer, which `make chip-layout` uses for this chip, was still comparing after 70 minutes when the run's time limit stopped it; Netgen is the comparer of the second chip and of the engine and is in the gate's self-test |
+| LVS | **netlists match** (the deck's extraction, wells and substrate tie checked by `scripts/chip_lvs.py`; then Netgen, 174 s, on the extracted netlist with `--reuse-extraction --comparer netgen`). KLayout's comparer, which `make chip-layout` used for this chip until then, was still comparing after 70 minutes when the run's time limit stopped it; `make chip-layout` now uses Netgen for this chip too, as for the second chip and the engine (its faults are caught in the gate's self-test) |
 | The routed netlist in simulation | `sw/tiny` (327,270 cycles) and `sw/chipcheck` (1,357,212 cycles) through the bootloader: as expected, the same cycle counts as before |
 | Transistors (`scripts/chip_transistors.py --chip chip`) | **968,745 MOS** as drawn, 1,162 diodes (the two counts agree; "How many transistors" below) |
 

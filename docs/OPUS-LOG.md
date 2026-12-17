@@ -5,7 +5,7 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
-## 2026-12-17, twenty-fifth backup run (10:44 to about 13:05 UTC): N2's timing, the first chip laid out again on today's flow with every check passing: every corner met at 19.23 MHz; its pictures and transistor count redone; `--hold-margin` for the engine; not gated, not merged
+## 2026-12-17, twenty-fifth backup run (10:44 to 13:13 UTC): N2's timing, the first chip laid out again on today's flow with every check passing: every corner met at 19.23 MHz; its pictures and transistor count redone; `--hold-margin` for the engine; not gated, not merged
 
 - **Lock:** OPUSLOCK taken 10:44Z; `claude/dev` merged in: already up to
   date (`7f0b2b4`). The sweep's lists are all judged (last run), so this
@@ -42,6 +42,11 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   `asic/layout.tcl`, default 0.1 as before): shown to act on the
   self-test block (2.0: 90 hold buffers, which that small block then
   cannot place; 0.1: none); `make chip-layout-selftest` passes.
+- **`make chip-layout` now compares with Netgen for the first chip too**
+  (`scripts/chip_layout.py`): the step as the script now runs it, fresh
+  extraction and Netgen, 12:58 to 13:11: "Circuits match uniquely", LVS
+  matches (Netgen 161 s, 13 min in all against over 70 for KLayout's
+  comparer). `docs/CHIP.md` says so.
 - **Not done:** the gate and the merge (the quick gate is about 80
   minutes and did not fit after the layout); the engine's layout.
 - **Measured:** above. **Blocked:** nothing.
@@ -53,9 +58,7 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   corner's period, the routed netlist's 21 cases; it replaces the
   published layout only if router 0, 21 of 21, DRC 0, LVS matching, then
   pictures and counts again; else a line on what was tried. Not beside the
-  gate. (3) If KLayout's comparer is to stay `make chip-layout`'s for the
-  first chip, note that it takes over 70 minutes now; Netgen took 3.
-
+  gate. 
 ## 2026-12-17, twenty-fourth backup run (07:44 to about 10:35 UTC): the last 17 injected bugs judged on today's core, 17 caught; every list judged, the table in `docs/OOO.md`; gated and merged (`abce710`); N2's timing begun (the first chip laid out again: every corner met at 52 ns, not yet at 50)
 
 - **Lock:** OPUSLOCK taken 07:44Z; `claude/dev` merged in (57cb463, no
