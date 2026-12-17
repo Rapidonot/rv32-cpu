@@ -9,14 +9,36 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
 - **Lock:** OPUSLOCK taken 04:44Z (0b30216); `claude/dev` merged in
   (5a073b1: the owner's ROADMAP notes of 2026-12-17, no conflicts).
-- **The list this run starts on** (ROADMAP, "The final sweep" and "The
-  injected bugs, shared without overlap"): the untried names of
-  `tests/ooo_mutants.txt` from `bt_stack_behind_call` on, in the file's
-  order: `bt_` 5, `mp_` 15, `md_` 12 (32; the last run's "bt_ 7" was a
-  miscount). The `ld2_` names are left to the main builder, whose
-  sixty-fourth run takes them from the last back and then `md_` from its
-  last back; if we meet in `md_`, whatever its entries name as judged is
-  not run again here.
+- **The list this run starts on, first named wrongly:** the 32 names
+  from `bt_stack_behind_call` to `md_guess_past_sc`, taken from the last
+  run's "untried". **They are not untried:** my fourteenth run judged
+  `bt_` 5 and `mp_` 9 (worktree `b811bf9`), my fifteenth `mp_` 6 and
+  `md_` 10 (`f371760`), the main builder's fiftieth and fifty-first runs
+  every `ld2_`, `md_never_guess` and `md_guess_past_sc` (`3f8a909`,
+  `abe6e5e`), all through the runner and all on today's core (`git diff
+  --stat <those> 9012195 -- rtl_ooo/` empty; since `9012195` `rtl_ooo/`
+  has only gained `ooo_l2s.v`, `ooo_memlat2.v` and 28 lines under ``ifdef
+  OOO_L2S``). My twenty-first and twenty-second runs lost track of my
+  fourteenth and fifteenth; ten names judged in the twenty-second were
+  judged twice. The runner on the 32 was stopped after 5 minutes, before
+  its baseline.
+- **`docs/ooo-mutant-verdicts.tsv`** (new): for each of the 285 names its
+  last runner verdict, run, date, commit and where it is written,
+  compiled from `PROGRESS.md`, `docs/OOO.md` and this log (by a helper
+  that only read them; rows for the main builder's thirty-fifth and
+  thirty-sixth runs infer which names were in each pass from the counts,
+  and say so). **130 have their last verdict on today's core, 155 on an
+  older one** (commits `d9eb2b7`, `4132946`, `adce252`, `3ddad82`,
+  `0592c2d`, `e99731e`, `908b43f`), none by hand only, none never.
+- **The list this run does (the final sweep's "then those whose last
+  verdict is from an older core"):** those 155, in the file's order from
+  `o_rat_not_updated` on (`o_` 48, `o_` prediction/wide/group/alu2 27,
+  `g_` 6, `f_` 9, `d_` 14, `st_` 6, `ml_` 6, `sb_` 13, `rf_` 7,
+  `fp_kills_one`, `s_ld2_other_page`, `st2_` 16, `stf_whole_line`). The
+  main builder, if it comes to them, takes them from the last back
+  (`stf_whole_line`, `st2_`...). Runner: `scripts/run_mutants.py --ooo
+  --first --beside -j 3 --match <the 155>` in a worktree of `5a073b1`,
+  from 04:52Z.
 
 ## 2026-12-16/17, twenty-second backup run (23:44 UTC): N2 gated and merged; 21 of the out-of-order core's untried injected bugs judged, 20 caught, `fl_parked_forever` survives again (REQUESTS 5)
 
