@@ -624,11 +624,20 @@ builder's track is done and the second builder is paused until
      with the reason. If the time does not reach all of them, the table says
      which verdicts are from an older core; nothing is called 285 of 285
      that is not.
-   - **What was "not run again" is run:** `make linux-smp-ooo` (about an
-     hour) and Linux on one out-of-order core, on the image of today, and
-     their figures in `docs/LINUX.md` and the README brought up to date; then
-     any other "not run yet", "not gated" or "earlier image" left in README
-     or `docs/` (rule 5 above).
+   - **What was "not run again" is run.** *The second builder's (owner,
+     2026-12-17), the first thing in its next run, before N2's timing and
+     over any other order it was given:* `make linux-smp-ooo` (about an
+     hour) and Linux on one out-of-order core, on the image of today (the
+     same one-hart and four-hart images as X10's and W3's, nothing new
+     fetched or built beyond them), with nothing heavy beside them. Their
+     figures go into `docs/LINUX.md` and the README's Linux rows in place of
+     the "earlier image" ones, and come to `claude/dev` with its next merge.
+     If a run fails or ends differently from the expected session, that is
+     recorded as it is, with the evidence in `REQUESTS.md`; the old figures
+     stay, marked as the earlier image's. The main builder does not run
+     these.
+     *The main builder's, after G2c:* any other "not run yet", "not gated"
+     or "earlier image" left in README or `docs/` (rule 5 above).
    - **Last, on the final tree:** `make check` and `make check-long` green,
      the long gate in a run that does little else (rule 7). It has to have
      G2c in it.
@@ -1028,8 +1037,8 @@ of the turning object `scene3d` first asked for here.)*
 
 ### N2's timing, added by the owner (2026-12-17): second builder, if a run is free
 
-No box: it is extra, and the planted bugs go first ("The injected bugs, shared
-without overlap"). The second builder (its pause lifted by the owner,
+No box: it is extra. The injected bugs (done, 2026-12-17) and Linux on the
+out-of-order cores ("The final sweep") go first. The second builder (its pause lifted by the owner,
 2026-12-17) may lay the
 neural engine out once more so that **its hold times are met at the fast
 corner** (now -0.136 ns; for example a larger hold margin in the repair, or a

@@ -3,6 +3,29 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-17 - backup builder (Opus), merge: the out-of-order core's injected bugs, every list judged on today's core, from `claude/wip-opus` at `e396d16`
+
+- **What came in:** the final sweep's bugs (ROADMAP, "The final sweep"):
+  **all 285 of `tests/ooo_mutants.txt` now have their last runner verdict
+  on a core whose `rtl_ooo/` is today's** (apart from X9's `OOO_L2S`
+  additions, which the default build lacks; per commit checked with `git
+  diff --stat <commit> 515a768 -- rtl_ooo/`): **283 caught, 2 survivors
+  explained** (`fl_parked_forever`, no fault by reading, REQUESTS 5;
+  `bt_stack_behind_call`, costs only time). The backup builder's runs 23
+  and 24 (`docs/OPUS-LOG.md`): the 155 last judged on an older core, 138
+  then the last 17 (`st2_`, `stf_whole_line`: "Mutants: 17 of 17 caught",
+  baseline passing; `st2_not_held`, a runner survivor on `908b43f`, now
+  caught by `bench`). The 32 names from `bt_stack_behind_call` to
+  `md_guess_past_sc` that the sixty-fourth run called untried had been
+  judged already (log, twenty-third run). **The table, one row per list:
+  `docs/OOO.md`, "Injected bugs", "The final sweep"**; each name's run,
+  commit, check and earlier verdict: `docs/ooo-mutant-verdicts.tsv`.
+- **Gate:** the quick gate on `e396d16` (08:34 to 09:54 UTC): **GATE
+  PASSED**, every piece 0. `claude/dev` had moved meanwhile (G2c step 1,
+  the sixty-fifth run); this merge touches only `docs/OOO.md`,
+  `docs/OPUS-LOG.md`, the new `docs/ooo-mutant-verdicts.tsv` and this
+  file, without conflicts. `OPUSLOCK` left out. Design unchanged.
+
 ## 2026-12-17 - sixty-fifth scheduled run (06:14 to 08:58 UTC): **G2c step 1 done, gated and merged: the kernel's GPU driver takes `TRI_VERTS` and `TRI_PERSP`, and refuses them with -2 on G1's machine; 11 injected bugs, all caught (one survived first and showed a hole, closed)**; **`REQUESTS.md` 5 answered: `fl_parked_in_wake_cycle` is caught by the directed tests**; step 2 (the game) written, compiled by gcc and run once on the model, **not tested** (one fault seen and put right), on `claude/wip-racer`; the gate on arrival was run, not skipped
 
 **State:** G2c's step 1 of 5 is in `claude/dev` (`c7fc443`, the quick gate on that commit). G2c is not ticked. `claude/wip-racer` has two commits more (`0aadbcf`, `957147b`), **not gated**: `os/bin/racer3d.c` as first written, `scripts/racer_track.py`, `REQUESTS.md` with 5 moved to "Done", `docs/STATUS.md`. `REQUESTS.md` on `claude/dev` still shows 5 as open: see item 6. Nothing has been on a board.
