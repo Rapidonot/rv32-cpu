@@ -954,7 +954,7 @@ unchanged.
 *(Changed by the owner the same day: the demo is a game, `racer3d`, in place
 of the turning object `scene3d` first asked for here.)*
 
-- [ ] **G2c - A playable 3D arcade racer (`racer3d`) on GPU v2, in the OS and
+- [x] **G2c - A playable 3D arcade racer (`racer3d`) on GPU v2, in the OS and
   in the browser playground.** GPU v2 is finished but nothing that a visitor
   can start uses it. Original work: track, cars, name and pictures are this
   project's own, none taken from an existing game. Five steps, each whole by
@@ -1004,15 +1004,22 @@ of the turning object `scene3d` first asked for here.)*
      page's model has GPU v2 switched on; the buttons and pictures that are
      there stay as they are. No frames a second are shown as if measured (W3,
      "What the page may say").
-  4. *(Written and tested on the model, not gated, 2026-12-17:
-     `claude/wip-racer-world`; PROGRESS, sixty-sixth run, item 6.)*
+  4. *(Done 2026-12-17, sixty-seventh run: merged with step 5 as `96634a5`,
+     one quick gate on that commit for both. Three rivals, two arches, 32
+     trees, 32 pylons, sixteen mountains; 28 injected bugs `g_racer_`, all
+     caught. Cars side by side pass through each other: the only contact
+     is from behind.)*
      **The rest of the world:** three rival cars or more with the player's
      position counted among them, overhead arches at the start and at a
      checkpoint, trees and pylons beside the road, mountains on the horizon.
      Sixteen colours and 160 x 120 pixels are what there is: what cannot be
      told apart at that size is left out, and said.
-  5. *(Begun, not gated, same branch: the recording and the measuring
-     script; no figures yet.)*
+  5. *(Done 2026-12-17, sixty-seventh run: merged as `96634a5`. `make
+     racer-bench` in `make check-long`, twelve pictures of it in the quick
+     gate; `docs/racer-bench.md`, `docs/GPU.md`, the README. Three faults
+     shown to fail it. The optional key for a race that runs by itself was
+     not begun: the game moves one step a key, and the README says so.
+     `make check-long` has not been run with G2c in it: the final sweep's.)*
      **Figures and recording:** `racer3d --demo` on the RTL: cycles and
      frames a second at 27 MHz for `gpu2.v` and for 1, 2 and 4 cores
      (`gpu_mc.v`), with how much of a frame is the processor's (geometry, the
