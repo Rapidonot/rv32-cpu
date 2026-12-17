@@ -47,9 +47,8 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   (bench), `bt_unchecked`, `bt_jump_not_checked` (isa), `bt_cut_in_two`,
   `bt_recut_asks_again` (directed). Stopped at 01:39 to make room for the
   gate. **55 still untried**, from `bt_stack_behind_call` on in the list
-  above (`bt_` 7 more, `mp_` 15, `md_` 12, `ld2_` 21; the names in
-  `/tmp/claude-0/rest.txt` are this entry's list minus the 20 caught: the
-  next run rebuilds it from this entry). Rate: baseline 39 minutes, then
+  above (`bt_` 7 more, `mp_` 15, `md_` 12, `ld2_` 21: this entry's starting list minus
+  the 21 judged, in the file's order). Rate: baseline 39 minutes, then
   20 bugs in 22 minutes with two jobs.
 - **Upkeep:** docs/CHIP.md: the LVS row of the engine no longer says "not
   yet shown"; two stale "not yet run" notes on the second chip put right.
