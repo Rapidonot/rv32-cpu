@@ -3,6 +3,11 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-17 - sixty-fourth scheduled run (02:14 UTC, under way): the long gate on `bb247ed`; the injected bugs' list named
+
+- **The long gate** (`scripts/gate.sh --long`) was started at 02:16:17 on `bb247ed` (the head of `claude/dev` with this run's lock), before anything else, with nothing beside it but reading and the editing of these files. Gate on arrival: not skipped; this is it.
+- **The out-of-order core's injected bugs, the list this builder starts on** (ROADMAP, "The injected bugs, shared without overlap"): the second builder's 55 still untried (`docs/OPUS-LOG.md` on `claude/wip-opus`, twenty-second run: `bt_` 7 from `bt_stack_behind_call`, `mp_` 15, `md_` 12, `ld2_` 21, in the file's order) **taken from the end: the list `ld2_` ("a second load a cycle", `tests/ooo_mutants.txt`), from `ld2_shown_twice` back in the file's order, then `md_` from its last back**, until the two meet. Not begun while the gate runs.
+
 ## 2026-12-17 - sixty-third scheduled run (2026-12-16 23:14 to 2026-12-17 02:00 UTC): **G2b done, gated, merged and ticked: GPU v2 with 1, 2 or 4 rasterisers on tiles, the model's picture pixel for pixel, 191.2, 268.8 and 328.8 frames a second for 139.6**; **a real fault found by a new scene and fixed (a set-up unit left running by a stopped list wrote into the next list's commands)**; **37 of 37 injected bugs caught with four cores, 36 of 36 with two**; gate on arrival taken from `282c0db`
 
 **State:** G2b ticked (merged as `5c79c27`; quick gate on `a44f189`; on the merge all of it but `q-gpu`). The first unfinished thing is now the final sweep (ROADMAP, "From here on", 5). `REQUESTS.md` empty. **The long gate has not run on the tree with G2a or G2b in it** (it last passed on `51cda4e`). Nothing has been on a board.
