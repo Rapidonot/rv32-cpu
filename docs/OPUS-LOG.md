@@ -5,7 +5,7 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
-## 2026-12-16/17, twenty-second backup run (23:44 UTC): N2 gated and merged; the out-of-order core's untried injected bugs begun (in progress)
+## 2026-12-16/17, twenty-second backup run (23:44 UTC): N2 gated and merged; 21 of the out-of-order core's untried injected bugs judged, 20 caught, `fl_parked_forever` survives again (REQUESTS 5)
 
 - **Lock:** OPUSLOCK taken 23:44Z; `claude/dev` merged in (ea60dd7, no
   conflicts).
@@ -19,6 +19,42 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   my sixteenth run and was never passed on). The main builder takes from
   the last list back. Runner: `scripts/run_mutants.py --ooo --first
   --beside -j 2 --match <these>` in a worktree of `2601f19`.
+- **N2 gated and merged:** `chip_lvs.py`'s joining of two ports by an
+  assign moved into `assign_nets()` and tested in
+  `scripts/lvs_prepare_test.py` (one pin `a|b` matched by Netgen; the two
+  ports apart in the layout not matched; with the naming removed three
+  checks FAIL, put back): the "not yet shown to fail" of the last run is
+  closed. `make chip-layout-selftest` passed (6 min). The quick gate
+  (`scripts/gate.sh`) on **`2601f19`**, 23:47 to 00:35: **GATE PASSED**
+  (a first start on `ea60dd7` was stopped after 5 minutes to gate the
+  commit with the test instead). Merged into `claude/dev` as **`7e33e56`**
+  with the PROGRESS.md entry, OPUSLOCK left out (and restored on this
+  branch after merging `claude/dev` back, c434b71).
+- **The machine's worker restarted at about 00:36** and took the runner
+  and my shell with it (the gate had ended). Restarted the runner at
+  00:38 from the same worktree.
+- **The runner** (`scripts/run_mutants.py --ooo --first --beside -j 2`,
+  worktree of `2601f19`, 00:38 to 01:39, nothing else heavy beside it):
+  baseline "the unchanged RTL passes every check here" (at about 01:17).
+  **21 judged, 20 caught, 1 survived.** `fl_parked_forever` **SURVIVED**
+  again (now `REQUESTS.md` 5). Caught, by the first check that failed:
+  `fl_one` (bench), `d_evicted_write_lands` (directed), `pf_never`
+  (bench), `pf_loads_one_word` (bench), `s_pf_virtual_page` (smode),
+  `l2_write_missed`, `l2_old_answer_kept`, `l2_answer_in_write_cycle`,
+  `l2_fetch_in_write_cycle`, `l2_line_keeps_others_words`,
+  `l2_error_kept`, `l2_overtakes`, `l2_hit_at_once`,
+  `l2_answers_unasked`, `l2_never` (all l2), `l2_core_never_asks`
+  (bench), `bt_unchecked`, `bt_jump_not_checked` (isa), `bt_cut_in_two`,
+  `bt_recut_asks_again` (directed). Stopped at 01:39 to make room for the
+  gate. **55 still untried**, from `bt_stack_behind_call` on in the list
+  above (`bt_` 7 more, `mp_` 15, `md_` 12, `ld2_` 21; the names in
+  `/tmp/claude-0/rest.txt` are this entry's list minus the 20 caught: the
+  next run rebuilds it from this entry). Rate: baseline 39 minutes, then
+  20 bugs in 22 minutes with two jobs.
+- **Upkeep:** docs/CHIP.md: the LVS row of the engine no longer says "not
+  yet shown"; two stale "not yet run" notes on the second chip put right.
+- **Then:** REQUESTS 5 and these documents to `claude/dev`: the quick gate
+  on this branch's commit (below).
 
 ## 2026-12-16, twenty-first backup run (20:44 UTC): N2 laid out with its 64 units as a grid: router 0, routed netlist 21 of 21, DRC 0, LVS matching, 2,350,094 transistors; not merged yet
 
