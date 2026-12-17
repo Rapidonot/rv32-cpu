@@ -2021,7 +2021,13 @@ forty-fourth run's, `PROGRESS.md`).
 - **The second level with memory after ten cycles** (`OOO_L2=1`,
   `MEM_LAT` 9), 2 and 4 cores, the same 228 runs, **before the caches
   compared addresses (below)**: all passed but `starve` on four cores,
-  every mix, for the reason above. Not run again since.
+  every mix, for the reason above. **Run again on the core as it is
+  (2026-12-17, sixty-eighth run, `7fb184b`, by hand at the lowest
+  priority):** `scripts/run_mp.py --sim verilator --harts 2,4 --seeds 0:6
+  --random 0:60 --ooo` on a build with `-DOOO_MEM_LAT=9 -DOOO_L2=1`: "9
+  programs and 120 random ones, 366 runs, 1 programs failed", the one
+  being `starve` on four cores ("RESULT FAIL testnum=1", unmixed and six
+  mixes), as before and for the same reason; everything else passed.
 - **The SoC with several of this core** (`SOC_MP` with `OOO=1`; `make
   OOO=1 BUILD=build/ooo mp-soc`'s Verilator half): `sw/mpsoc` "harts
   1,2,4: 26 runs, 0 failed (1: 42271 cycles; 2: 84811 cycles; 4: 169657
@@ -2030,7 +2036,12 @@ forty-fourth run's, `PROGRESS.md`).
   with 4 cores ("21 tests ok", 14,231,071 and 14,281,632 clock cycles),
   the short session with both, and the seven sessions at the shell with
   2 and with 4 (all "as expected"). These ran before the caches compared
-  addresses and were not run again after; the workload below was.
+  addresses. **The sessions at the shell were run again on the core as it
+  is (2026-12-17, sixty-eighth run, `7fb184b`, by hand at the lowest
+  priority):** `OS_HARTS=2` and `OS_HARTS=4` with `scripts/os_session.py
+  --on verilator` on the out-of-order SoC of several cores: all eight
+  sessions "as expected" with 2 and with 4 cores. The kernel's tests and
+  the short session on 2 and 4 are `make ooo-mp`'s, in the long gate.
 
 ### FENCE
 

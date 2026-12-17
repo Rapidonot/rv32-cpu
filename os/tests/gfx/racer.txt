@@ -4,7 +4,7 @@
 ## stored. The self-driving racer3d --demo is not here: it does not wait
 ## between pictures, and the testbench records a whole frame after each.
 fbcon on
-racer3d
+racer3d --step
 w^.
 w^.
 a^.

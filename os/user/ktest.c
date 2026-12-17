@@ -547,6 +547,8 @@ static int t_groups(void) {
     CHECK(consctl(CONS_GETMODE, 0) == CONS_RAW && consctl(CONS_SETMODE, 0) == 0 && consctl(CONS_GETMODE, 0) == 0);
     CHECK(consctl(CONS_GETFG, 0) == 0 && consctl(CONS_SETFG, me) == 0 && consctl(CONS_GETFG, 0) == me);
     CHECK(consctl(CONS_SETFG, 0) == 0 && consctl(CONS_INTR, 0) == 0 && consctl(99, 0) == -1);
+    /* Nothing is typed at these tests: no byte is waiting. An argument is refused. */
+    CHECK(consctl(CONS_AVAIL, 0) == 0 && consctl(CONS_AVAIL, 1) == -1 && consctl(CONS_AVAIL, (int)0x80000000) == -1);
     return 0;
 }
 

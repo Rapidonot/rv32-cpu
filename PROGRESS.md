@@ -3,6 +3,51 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-17 - sixty-ninth scheduled run (17:14 to 19:42 UTC): **G2d gated, merged and ticked** (`ccb40dc`); the quick gate passed whole twice, the second time because the second builder merged into `claude/dev` while the first ran; `gfx-test` and `racer-bench` whole beside the first gate, both passed; the long gate not begun (it does not fit behind the merge: the next run's whole job)
+
+**State:** `claude/dev` is `ccb40dc` plus this entry's documents (PROGRESS, README, ROADMAP); the quick gate passed on `ccb40dc` and the merge was a fast-forward, so the gated tree is the merged tree. G2d is ticked; no box in `ROADMAP.md` is open. `REQUESTS.md` has nothing open. Nothing has been on a board. **No person has driven the race; the owner will.** **`make check-long` has not passed with G2c or G2d in it** (last whole pass: `bb247ed`).
+
+1. **Gate on arrival: not run on `claude/dev`'s head by itself**, as the last entry's "Next" 1 and 2 planned: `claude/dev` (`f0fedd3`: the lock and the last run's documents) was merged into `claude/wip-racer-live` (`c42d214`) and the gate of item 2 is on that commit, which has everything `claude/dev` had. Nothing was merged before a gate passed. `scripts/setup.sh`: a new machine, tools installed, "all tools present".
+2. **The quick gate on `c42d214`:** `scripts/gate.sh c42d214`, 17:16:47 to 18:33:30 UTC: **"GATE PASSED (quick: 4 pieces)"**; pieces ended 18:33:30, 17:53:09, 17:52:19, 17:42:22, each with 0. Piece 1's targets, wall-clock seconds: `lint` 50, `q-core` 263, `q-smode` 324, `q-soc` 235, `q-board` 217, `q-formal` 498, **`q-gpu` 2,600**, `npu-test` 320, `q-npu-soc` 73. For the first 61 minutes nothing ran beside it; from 18:01, with three pieces ended, the two targets of item 4 ran at the lowest priority.
+3. **The second builder merged into `claude/dev` at about 18:20** (`fe732f9`, seen at 18:27 by the half-hourly fetch: `asic/layout.tcl`, `scripts/chip_layout.py`, `linux/tests/smp.txt` and `.expected`, documents, two pictures; it holds `OPUSLOCK`, this run `RUNLOCK`, and both ran at once), so `c42d214` was no longer a fast-forward. `claude/dev` was merged into the branch again (`ccb40dc`; one conflict, two rows of the README's table: the Linux row is the second builder's, the browser row G2d's) and **the gate run again on the merge's tree**: `scripts/gate.sh ccb40dc /home/user/gate-quick2`, 18:28:23 to 19:39:40 UTC: **"GATE PASSED (quick: 4 pieces)"**, pieces ended after 71, 35, 35 and 25 minutes, each with 0. Its first five minutes ran beside the end of the first gate's piece 1 and the end of `racer-bench`; after that nothing was beside it. Then `claude/dev` was fast-forwarded to `ccb40dc`.
+   - None of the files the second builder changed is read by a target of the quick gate (the chip's and `linux-smp` are the long gate's), so the second gate was expected to pass; it was run because the rule is a green gate on the merge's tree.
+4. **Two of the long gate's targets that G2c and G2d changed, whole, in a worktree of `c42d214`, lowest priority, beside the first gate's last piece:** `make gfx-test`: exit status 0, 26 lines "as expected" and none other (every picture session on the model, and those on the RTL), `scripts/os_gfx.py --docs --check` among it. `make racer-bench` (with `--docs --check`): exit status 0, **"racer bench: passed"**, so `docs/racer-bench.md`'s figures of the last run (1,390,663 cycles a picture with `gpu2.v`; 990,104 with four cores) are equal to the cycle to a second measurement; the last entry's item 10 said that check was still owed. These are not the long gate: they say only that two of what is new in it passes today. `web-linux-test` was not run (it needs the Linux image built).
+5. **README:** the row "Out-of-order core" said "not all through the runner on the core as it is" of the 285 injected bugs; it now says what `docs/OOO.md`'s table of 2026-12-17 says (284 of the file's 285 caught, `bt_stack_behind_call` the explained survivor). The milestones' row names G2c and G2d.
+6. **G2d against its "Done when":** as the last entry's item 11, and now also "the quick gate has passed on it and it is merged". Nothing of G2d was changed in this run: the tree of `c42d214` differs from the last run's `42953ed` in documents only (`git diff --stat 42953ed c42d214`: PROGRESS, README, ROADMAP, RUNLOCK, `docs/GPU.md`, `docs/OOO.md`, `docs/racer-bench.md`). **Not done and said, as before:** a person has not driven it; the holds of 8, 6 and 3 pictures are reasoned, not felt; in the browser the finish of the running race is not reached by the test.
+7. **Why the long gate was not begun:** the merge could be made at 19:39:40 at the earliest and the long gate is about two hours and a quarter; begun then, it would have been cut off by the end of the run and its result lost, as the last run's was. The run ends before 20:14 on purpose, so that the run the schedule starts then has its whole three hours for it.
+
+### Next
+
+1. **The long gate that counts, at once and with nothing beside it:** `scripts/gate.sh --long` on the head of `claude/dev`. The gate on arrival may be taken from it (or skipped under the exception: the whole of `make check` passed on `ccb40dc`, if `git diff --stat ccb40dc HEAD` shows only the exception's files). New in it since `bb247ed`: G2c's and G2d's sessions, `racer-bench`, `web-linux-test`, and the second builder's `linux/tests/smp.*` and chip scripts of today. On this run's kind of machine `q-gpu` alone was 43 minutes, so the long gate may want more than 2 h 15 min: **fetch `claude/dev` every half hour, and if the second builder merges meanwhile the long gate's commit is no longer the head; say so, do not start it again unless what came in is read by it.**
+2. **The final sweep** (ROADMAP, "Ending finished", 6 and 7): `docs/STATUS.md` (the last state, the gate's commit and times) and `docs/GATE.md`'s times from that long gate.
+3. From 2026-12-19 nothing new: `make check` green, README numbers current, known issues listed; everything pushed by 2026-12-20T12:00Z.
+
+## 2026-12-17 - backup builder (Opus), merge: Linux on four out-of-order cores passes on today's image (REQUESTS 6 done), and the first chip laid out again with timing met at every corner at 19.23 MHz, from `claude/wip-opus` at `6f90702`
+
+- **Gate:** `scripts/gate.sh 6f90702` (the quick gate, `make check`, four
+  pieces) 17:17 to 18:21Z: **GATE PASSED**, all four `.rc` 0. The merge
+  leaves out `OPUSLOCK`; nothing else differs from the gated commit.
+- **Linux on the out-of-order cores ("The final sweep", the owner's
+  2026-12-17 note), on today's images:** one core passes the 26-line
+  session (197,448,552 cycles, 0 bytes lost); four cores failed first at
+  the very end on the shutdown's race (REQUESTS 6), so
+  `linux/tests/smp.txt` now ends with `poweroff -f` and `smp.expected` is
+  the model's output for it (the five shutdown lines become one). With
+  it: model 362,943,057 instructions; four pipelines 151,410,428 cycles,
+  3.48 (`make linux-smp`); **four out-of-order cores 79,742,068 cycles,
+  3.25 (`make linux-smp-ooo`, by hand, 28 minutes, 2026-12-17)**.
+  `docs/LINUX.md`, `docs/OOO.md`, the README's Linux row; REQUESTS 6 is
+  under Done. `linux/tests/smp.*` are used by `make linux-smp`, which is
+  in the long gate (`make check-long`), not the quick one: the quick gate
+  above did not run it; it passed by hand on this branch (15:55 to 16:07Z,
+  twenty-sixth backup run).
+- **N2's timing, its first part:** the first chip laid out again on
+  today's flow (`make chip-layout`; router 0, DRC 0, LVS matching by
+  Netgen, both bootloader tests on the routed netlist): **timing met at
+  every corner at 19.23 MHz (52 ns)**; new pictures and **968,745 MOS
+  transistors, 1,162 diodes**; `docs/CHIP.md`, `docs/STATUS.md`. The
+  engine's new layout was not made (`docs/OPUS-LOG.md`).
+
 ## 2026-12-17 - sixty-eighth scheduled run (14:14 to 17:11 UTC): **G2d written and tested, through the quick gate but for its last three targets when the run had to end, **not merged** (on `claude/wip-racer-live`): the racer runs by itself, only `r` and `q` count after the finish, the page shows whole pictures only**; eight injected bugs, all caught, and the page's fault caught by hand; the long gate that was begun was stopped after 64 minutes (the owner's word in ROADMAP, read late); the branch list of `docs/STATUS.md` brought up to date
 
 **State:** `claude/dev` is `7fb184b` plus documents (this entry, the README, `docs/STATUS.md`, two lines of `docs/OOO.md`, the verdicts' table, the owner's ROADMAP). **G2d is on `claude/wip-racer-live` (`42953ed`, and `0f43a3a` with documents on top), not on `claude/dev`, and its box is not ticked.** `REQUESTS.md` has nothing open. Nothing has been on a board. **No person has driven the race as it is now; the owner will.** `make check-long` has not passed with G2c or G2d in it (last whole pass: `bb247ed`): it is the next run's first job and the one that counts.

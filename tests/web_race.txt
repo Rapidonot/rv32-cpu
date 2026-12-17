@@ -1,16 +1,16 @@
-## The button "Race in 3D (GPU v2)" of the web page (ROADMAP G2c, step 3;
+## The racer on the web page, a step for each key (ROADMAP G2c, step 3;
 ## scripts/web_test.py, make web-test), in the notation of
-## tests/web_game.txt. The click types racer3d; then keys, one at a time:
-## gas, the wheel by a letter and by an arrow key, the textures affine, the
-## bumper camera, the brake. Every picture must be the model's on the
-## command line with GPU v2 (+gpu2=1). Then the pictures' button is clicked
-## while the racer has the terminal ("@press"): nothing of it may be typed
-## at the racer. A key more, q, and only then, at the shell's prompt, that
-## button types (the pictures of G1's commands, on the machine with GPU
-## v2); then exit. The racer's keys must be under the picture at the end,
-## and the first game's not.
-@click b-race
-@types racer3d
+## tests/web_game.txt. `racer3d --step` is typed (the page's button starts
+## the race that runs by itself, whose pictures depend on the browser's
+## speed: scripts/web_race_live.js tests that one; ROADMAP G2d); then keys,
+## one at a time: gas, the wheel by a letter and by an arrow key, the
+## textures affine, the bumper camera, the brake. Every picture must be the
+## model's on the command line with GPU v2 (+gpu2=1). Then the pictures'
+## button is clicked while the racer has the terminal ("@press"): nothing of
+## it may be typed at the racer. A key more, q, and only then, at the
+## shell's prompt, that button types (the pictures of G1's commands, on the
+## machine with GPU v2); then exit.
+racer3d --step
 w^.
 w^.
 w^.

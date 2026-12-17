@@ -1,18 +1,37 @@
 /* racer3d - a 3D arcade racer drawn by GPU v2 (ROADMAP G2c, docs/OS.md
  * "The racer").
  *
- *   racer3d                 play: one key, one step of the physics (an
- *                           eighth of a second), one picture, one form
- *                           feed ("this picture is complete"), as lamps
+ *   racer3d                 play: the race waits on the grid for the first
+ *                           key and then runs by itself, one step of the
+ *                           physics (an eighth of a second of the race)
+ *                           for each picture, as fast as the machine
+ *                           draws them, whether a key comes or not
+ *   racer3d --step          one key, one step, one picture, as lamps: the
+ *                           race stands still between two keys. This is
+ *                           what the stored sessions type (a race that runs
+ *                           by itself meets its keys at a picture that
+ *                           depends on how long a picture takes)
  *   racer3d --demo <n>      it drives itself for n pictures, always the
  *                           same way, and reads no key
+ * After each picture a form feed is sent ("this picture is complete").
  *
  *   w, up     gas               a, left    steer left
  *   s, down   brake             d, right   steer right
  *   p         textures affine or perspective-correct
  *   c         the camera behind the car or on its bumper
  *   r         start again       q          leave
- *   any other key lets the car roll for a step.
+ * With --step any other key lets the car roll for a step. After the finish
+ * only r and q count; every other key is thrown away.
+ *
+ * A terminal sends no "key let go", so in the race that runs by itself a
+ * key holds for a few pictures after its last byte (HOLD_GAS, HOLD_BRAKE,
+ * HOLD_WHEEL): the gas long enough to bridge the pause before a keyboard
+ * begins to repeat, the wheel shorter, so that a tap is a nudge. Who does
+ * know when a key is let go (the web page) may say so with the key's
+ * capital letter (W, S, A, D): the key then counts for one picture more
+ * and no longer. So that it knows whom to tell, the program sends ESC [ ? 7 7 h
+ * when it begins to take keys this way and ESC [ ? 7 7 l when it leaves (a
+ * terminal ignores a private mode it does not know).
  *
  * Everything is integers. The world is in 1/256 m, x east, y up, z north.
  * The track is a closed curve through TRACK's points (a Catmull-Rom
@@ -205,13 +224,14 @@ static void car_move(struct car *c) {
     if (out > CURB && c->v > VGRASS) c->v -= (c->v - VGRASS) / 4 + 1;
 }
 
-static void step(int key) {
+/* key: w (gas), s (brake) or anything else (roll); wheel: a, d or anything else. */
+static void step(int key, int wheel) {
     me.steer = 0;
     if (key == 'w') me.v += 100;
     else if (key == 's') me.v -= 250;
     else me.v -= me.v / 40;
-    if (key == 'a' || key == 'd') {
-        me.steer = key == 'a' ? -1 : 1;
+    if (wheel == 'a' || wheel == 'd') {
+        me.steer = wheel == 'a' ? -1 : 1;
         if (me.v) me.side += me.steer * (60 + me.v / 12);
     }
     if (me.v > VMAX) me.v = VMAX;
@@ -605,7 +625,10 @@ static void picture(void) {
     snprintf(line, sizeof line, "%3dKM/H LAP %d/%d POS %d/%d %s %s", me.v * 9 / 80, lap, LAPS, place_now(), NCAR,
              persp ? "PERSP" : "AFFINE", bumper ? "BUMPER" : "CHASE");
     text(1, 1, line);
-    if (finished) text(46, 30, "FINISHED: A KEY");
+    if (finished) {
+        gpu_fill(&list, GPU_FILL_COLOUR, 26, 28, 135, 36, C_BLACK, 0);
+        text(30, 30, "FINISHED: R AGAIN, Q LEAVE");
+    }
     gpu_end(&list);
 }
 
@@ -646,10 +669,64 @@ static int demo_key(int n, int all) {
     return 'w';
 }
 
+/* The race that runs by itself (ROADMAP G2d). How many pictures a key
+ * holds after its last byte; at the ten to twenty pictures a second this
+ * machine draws, the gas bridges the half second before a keyboard begins
+ * to repeat. */
+#define HOLD_GAS   8
+#define HOLD_BRAKE 6
+#define HOLD_WHEEL 3
+static int hold_gas, hold_brake, hold_wheel, wheel_way;
+
+/* One key of the running race. Returns 'q' or 'r' for those, else 0. */
+static int live_key(int c) {
+    switch (c) {
+    case 'w': hold_gas = HOLD_GAS; hold_brake = 0; break;
+    case 's': hold_brake = HOLD_BRAKE; hold_gas = 0; break;
+    case 'a': case 'd': wheel_way = c; hold_wheel = HOLD_WHEEL; break;
+    /* Let go: the key counts for the next picture and no longer. */
+    case 'W': if (hold_gas) hold_gas = 1; break;
+    case 'S': if (hold_brake) hold_brake = 1; break;
+    case 'A': case 'D': if (hold_wheel && wheel_way == (c | 32)) hold_wheel = 1; break;
+    case 'p': persp = !persp; break;
+    case 'c': bumper = !bumper; break;
+    case 'q': case 'r': return c;
+    }
+    return 0;
+}
+
+static int live(void) {
+    printf("\033[?77h");
+    for (;;) {
+        restart();
+        hold_gas = hold_brake = hold_wheel = 0;
+        show();
+        /* On the grid until the first key; then a step for every picture,
+         * with the keys that have come since the last one. */
+        int c = live_key(key());
+        while (!c) {
+            if (finished) {
+                /* Only r and q count now: anything else is thrown away. */
+                do c = key(); while (c != 'r' && c != 'q');
+                break;
+            }
+            step(hold_gas ? 'w' : hold_brake ? 's' : 0, hold_wheel ? wheel_way : 0);
+            if (hold_gas) hold_gas--;
+            if (hold_brake) hold_brake--;
+            if (hold_wheel) hold_wheel--;
+            show();
+            while (!c && consctl(CONS_AVAIL, 0) > 0) c = live_key(key());
+        }
+        if (c != 'r') break;
+    }
+    printf("\033[?77l");
+    return 0;
+}
+
 int main(int argc, char **argv) {
-    int demo = 0;
+    int demo = 0, by_step = argc == 2 && strcmp(argv[1], "--step") == 0;
     if (argc == 3 && strcmp(argv[1], "--demo") == 0) demo = atoi(argv[2]);
-    if (argc != 1 && demo <= 0) { fprintf(stderr, "usage: racer3d [--demo <pictures>]\n"); return 2; }
+    if (argc != 1 && !by_step && demo <= 0) { fprintf(stderr, "usage: racer3d [--step | --demo <pictures>]\n"); return 2; }
     volatile unsigned *pix = fbmap();
     if (pix == (void *)-1) { fprintf(stderr, "racer3d: this machine has no video device\n"); return 1; }
     if (!demo && !isatty(0)) { fprintf(stderr, "racer3d: needs the console\n"); return 1; }
@@ -669,18 +746,23 @@ int main(int argc, char **argv) {
     consctl(CONS_SETMODE, CONS_RAW);
     for (int i = 0; i < 16; i++) reg[16 + i] = palette[i];
 
-    restart();
-    show();
-    for (int n = 1; !demo || n < demo; n++) {
-        int c = demo ? demo_key(n, demo) : key();
-        if (c == 'q' || (finished && !demo)) break;
-        if (c == 'r') restart();
-        else {
-            if (c == 'p') persp = !persp;
-            if (c == 'c') bumper = !bumper;
-            if (!finished) step(c);
-        }
+    if (!demo && !by_step) live();
+    else {
+        restart();
         show();
+        for (int n = 1; !demo || n < demo; n++) {
+            int c = demo ? demo_key(n, demo) : key();
+            if (c == 'q') break;
+            if (c == 'r') restart();
+            else if (!finished) {
+                if (c == 'p') persp = !persp;
+                if (c == 'c') bumper = !bumper;
+                step(c, c);
+            }
+            /* After the finish a key that is neither r nor q is thrown away
+             * (the picture is sent again: one key, one form feed). */
+            show();
+        }
     }
     leave();
     int lap = me.lap < 0 ? 0 : me.lap;

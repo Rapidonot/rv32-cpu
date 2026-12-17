@@ -1102,10 +1102,10 @@ alone and asks only that the game ends as on the model).
 
 | GPU | clock cycles a picture | of them the GPU's | the processor's | pictures a second at 27 MHz |
 |---|---|---|---|---|
-| GPU v2 (`gpu2.v`) | 1,390,624 | 614,103 (44%) | 776,521 (56%) | 19.4 |
-| `gpu_mc.v`, 1 core | 1,347,323 | 570,796 (42%) | 776,527 (58%) | 20.0 |
-| `gpu_mc.v`, 2 cores | 1,098,278 | 321,745 (29%) | 776,534 (71%) | 24.6 |
-| `gpu_mc.v`, 4 cores | 990,065 | 213,528 (22%) | 776,537 (78%) | 27.3 |
+| GPU v2 (`gpu2.v`) | 1,390,663 | 614,103 (44%) | 776,560 (56%) | 19.4 |
+| `gpu_mc.v`, 1 core | 1,347,362 | 570,796 (42%) | 776,566 (58%) | 20.0 |
+| `gpu_mc.v`, 2 cores | 1,098,317 | 321,745 (29%) | 776,573 (71%) | 24.6 |
+| `gpu_mc.v`, 4 cores | 990,104 | 213,528 (22%) | 776,576 (78%) | 27.3 |
 
 - **The processor's part is the larger one, and no GPU changes it:**
   776.5 thousand clock cycles a picture, 56% of the picture with `gpu2.v`
@@ -1116,9 +1116,18 @@ alone and asks only that the game ends as on the model).
   SoC's clock on the board is 27 MHz; that `gpu2.v` or `gpu_mc.v` meets it
   in an FPGA has not been shown (they were never placed and routed), and
   neither fits the Tang Nano 9K. Nothing here has been on a board.
-- **The game does not run at that pace by itself.** It moves one step for
-  each key (`--demo` presses its own); the figures say how long a step
-  takes to draw, not how the game feels.
+- **Since G2d (2026-12-17) the game runs by itself at that pace**, a step
+  for each picture (`racer3d`; `--step` is one step a key, `--demo`
+  presses its own keys). The figures say how long a picture takes, and so
+  how fast the race would go on such a machine; nobody has driven it.
+- **Known limit: a half-drawn picture can be seen.** There is one
+  framebuffer and the GPU draws into what the video output shows: the
+  racer's sky and grass are there before its road, for about half of a
+  picture's time. The web page hides this by showing only the copy it
+  takes at each form feed (`web/README.md`, "Whole pictures only"); the
+  RTL, and so a board, has nothing of the kind. A second framebuffer to
+  draw into and a switch at the vertical blank would be the cure; it was
+  not built.
 - One run of 200 pictures, one circuit, 160 x 120 pixels. The counts are
   clock cycles of a simulation and do not depend on the machine.
 - **Shown to fail** by a bug put into `gpu_mc.v` by hand and taken out

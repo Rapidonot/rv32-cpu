@@ -1,6 +1,6 @@
 # The system in a web page (ROADMAP S6, W2, W3)
 
-`make web` writes `build/web/index.html`: one file, 755 KiB (with the C compiler on its disk and the racer; 541 KiB before the compiler), that
+`make web` writes `build/web/index.html`: one file, 770 KiB (with the C compiler on its disk and the racer; 541 KiB before the compiler), that
 boots this project's operating system in a browser, with a terminal on the
 UART and the framebuffer drawn on a canvas. It needs no other file and no
 network, so it can be opened from disk or put on any static host. It is not
@@ -123,20 +123,70 @@ buttons and pictures that were there are tested as before, now against
 the model on the command line with `+gpu2=1` and, for the typed session,
 against the RTL of the SoC with `gpu/rtl/gpu2.v` (`build/os2`).
 
-The race moves one step for each key (a held key repeats); the page says
-so, and shows no frames a second: what it draws is the reference model's
-GPU, which takes no time, and how fast the pictures follow is the
-browser's affair.
+**The race runs by itself (ROADMAP G2d, 2026-12-17)**: it waits on the
+grid for the first key and then moves a step for each picture, as fast as
+the browser runs the model. The page shows no frames a second: what it
+draws is the reference model's GPU, which takes no time, and how fast the
+pictures follow is the browser's affair (in headless Chromium beside
+other work here, three to nine pictures a second).
 
-**Tested in `make web-test`** (`tests/web_race.txt`): headless Chromium
-clicks the button as soon as the page is loaded, presses eight keys (gas,
+**Whole pictures only.** The page used to copy the framebuffer whenever
+it drew its screen, also while a picture was being drawn: the racer fills
+the sky and the grass first, so in about half of the page's draws the
+road was missing (the owner's "green flash"). `web/ref_web.c` now keeps a
+copy of the framebuffer and the palette at each form feed (the system's
+"this picture is complete"), and the page shows that copy while the form
+feed is the last byte the machine sent and is less than two seconds old;
+otherwise the framebuffer as it is. So the console drawn on the
+framebuffer, `fbtest`, and anything that prints after its form feed look
+as they did, and the first game is seen in whole pictures too. **This is
+the page's doing, not the machine's:** there is one framebuffer, and on a
+board the half-drawn picture can be seen (`docs/GPU.md`).
+
+**Keys held and let go.** While the racer has the terminal (it says so:
+`ESC [ ? 7 7 h`, which `web/term.js` reads; `ESC [ ? 7 7 l` when it
+leaves), the page sends the byte of a held `w` `a` `s` `d` or arrow key
+every 40 ms itself, leaves out the keyboard's own repeats, and sends the
+key's capital letter when it is let go (also when the console loses the
+focus). So gas and wheel count from key down to key up. For every other
+program keys are typed as the keyboard sends them.
+
+**Tested in `make web-test`, the race as a person plays it**
+(`scripts/web_race_live.js`, judged by `scripts/web_test.py`, "live"):
+headless Chromium clicks the button; for three seconds no key, and no
+picture may come after the grid's; `w` down and up, then no key until 40
+more pictures have come; the up arrow held for two minutes, in which the
+console may get nothing but form feeds (no prompt, no `w` at a shell),
+and every time the page draws its screen in those two minutes, the
+screen must be, pixel for pixel, the picture at the last form feed (so no
+picture is shown while it is drawn; the owner's sign of the fault, the
+row y = 112 grass from edge to edge, would not do as the test: with the
+gas alone the car ends far out on the grass, where a whole picture has
+that row all grass too); `r`, then the grid's picture and no
+more; `q`, and the racer's last line must be "0 m in 0 steps"; `exit`. No
+picture is compared: which picture a key meets depends on the browser's
+speed. Whether the two minutes reach the finish depends on it too (here
+they do not); the finish with keys coming after it is tested on the model
+(`os/tests/gfx/racer_live_finish`, docs/OS.md).
+
+Deliberate fault, tried by hand and put back (2026-12-17): the page
+showing the framebuffer as it is (`whole_shown()` in `web/ref_web.c`
+always 0), with the gas held 20 s: "in 196 of the 640 times the page drew
+its screen while the gas was held, the screen was not the picture at the
+last form feed: a half-drawn picture was shown", "web test: FAILED".
+Without the fault: 0 of 1,010 in 30 s. (The first form of the check,
+the row y = 112 of one colour, caught the fault too, 71 of 263, and then
+failed without it, 2,391 of 3,863 in two minutes, for the reason above.)
+
+**A step for each key, tested as before** (`tests/web_race.txt`): headless
+Chromium types `racer3d --step`, presses eight keys (gas,
 the wheel by a letter and by an arrow key, `p`, `c`, the brake), clicks
 the pictures' button while the racer has the terminal, presses one key
 more and `q`, waits for that button to type its commands at the shell,
 and types `exit`. The console must equal the model's and each of the 13
-pictures the model's at the same form feed; the racer's keys must be
-under the picture at the end and the first game's not (and the other way
-round after the first game's button).
+pictures the model's at the same form feed. That the racer's keys are
+under the picture after the click on its button is now asked by the live
+test, and that the first game's are not shown by this one.
 
 Deliberate faults, each tried by hand and put back (2026-12-17):
 

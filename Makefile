@@ -250,7 +250,7 @@ q-gpu: gpu-test gpu-soc-test
 # shell's sessions on the model, one session at the shell and one with
 # pictures on the RTL. Left to check-long: the filesystem and the other
 # sessions on the RTL, the graphics sessions on the model, Lua.
-Q_GFX ?= console,gpu,gpu2,racer,racer_keys,racer_grass,racer_rival,racer_g1
+Q_GFX ?= console,gpu,gpu2,racer,racer_keys,racer_grass,racer_rival,racer_g1,racer_live
 # The filesystem's power cuts: 6 with a restart and 12 checked on the
 # host (check-long: 24 and 40; the first quick gate spent most of q-os's
 # 24 minutes in them).

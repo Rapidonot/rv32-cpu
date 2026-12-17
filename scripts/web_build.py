@@ -66,8 +66,9 @@ OS_BUTTONS = """<div class="box buttons" id="buttons">
     <span id="doing"></span>
     <p>A button types commands at the console below, as you could: <code>lamps -g</code> for the game;
     <code>racer3d</code> for the race, three laps of a circuit with hills, drawn as textured triangles by
-    this machine's second GPU (its keys appear under the picture; it moves one step for each key, and how
-    fast that looks is your browser's affair and no measurement of the Verilog);
+    this machine's second GPU (its keys appear under the picture; it waits for your first key and then runs by
+    itself, a step for each picture, and how fast that is is your browser's affair and no measurement
+    of the Verilog; <code>racer3d --step</code> moves one step for each key);
     <code>gputest draw</code> and <code>fbtest paint</code> for the pictures. The third shows
     <code>/home/fib.c</code>, compiles it with <code>rcc</code> (this project's C compiler, itself compiled
     by itself, running inside this system), turns the assembly into a program with <code>as</code> (the

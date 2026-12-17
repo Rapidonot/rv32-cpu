@@ -1060,8 +1060,19 @@ of the turning object `scene3d` first asked for here.)*
 
 ### G2d, added by the owner (2026-12-17): Fable track, before the final long gate - the racer as a person plays it
 
-- [ ] **G2d - Three faults of `racer3d`, found when the owner played it** (the
-  page built from `0d3002b`). The owner's words: the race freezes when the
+- [x] **G2d - Three faults of `racer3d`, found when the owner played it** (the
+  page built from `0d3002b`).
+  *(Done 2026-12-17, sixty-eighth and sixty-ninth runs: merged as `ccb40dc`,
+  the quick gate whole on that commit and before it on `c42d214`. After the
+  finish only `r` and `q` count; the page shows whole pictures only; the
+  race runs by itself, `racer3d --step` is the game as it was. In headless
+  Chromium (`make web-test`, "live"): 40 pictures with no key after one
+  tap, the gas held two minutes, every screen drawn a whole picture, `r`,
+  `q`. Nine injected bugs caught: eight in `tests/os_mutants.txt`, the
+  page's by hand. **A person has not driven it; the holds of 8, 6 and 3
+  pictures are reasoned, not felt; the browser's test does not reach the
+  finish of the running race** (the model's session `racer_live_finish`
+  does). PROGRESS.md, sixty-eighth run, 4 to 11.)* The owner's words: the race freezes when the
   key is let go, "dont do this"; after a while of holding W "it just stops";
   "a green flash between frames". Seen again and traced the same day, in
   the app's own browser:

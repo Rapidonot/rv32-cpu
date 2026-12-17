@@ -1,0 +1,73 @@
+## The race that runs by itself (ROADMAP G2d, 3): `racer3d` without options.
+## Reference model only, and typed 100,000 clock cycles after each form
+## feed (racer_live.idle), so each line below is one picture's keys, typed
+## while the next picture is drawn and read before the one after; "^."
+## alone is a picture without a key. On the grid nothing moves until the
+## first key. Then: gas once and twelve pictures with no key (the gas
+## holds for eight, then the car rolls: the race goes on by itself); gas
+## for ten pictures; the wheel once (it holds three pictures); a key and
+## its letting go in one line (D after d, W after w: one picture each);
+## the brake; p and c; r puts the car on the grid, where it waits again;
+## gas, two pictures, q.
+racer3d
+w^.
+^.
+^.
+^.
+^.
+^.
+^.
+^.
+^.
+^.
+^.
+^.
+^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+w^.
+a^.
+^.
+^.
+^.
+^.
+dD^.
+^.
+^.
+wW^.
+^.
+^.
+w^.
+w^.
+W^.
+^.
+^.
+^[[D^.
+^.
+s^.
+^.
+^.
+^.
+^.
+^.
+^.
+^.
+p^.
+c^.
+^.
+^.
+^.
+r^.
+w^.
+^.
+^.
+q^.
+echo done
+exit

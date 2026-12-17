@@ -184,7 +184,7 @@ repair.
 | `setpgid(pid, pgid)` | puts the caller (`pid` 0) or one of its children into group `pgid` (0: a group of its own, named after its pid) |
 | `killpg(pgid, sig)` | `kill` for every process of a group; fails if nobody is in it |
 | `sigign(mask)` | the signals the caller refuses from now on, a bit each; only SIGINT and SIGTERM can be; returns the old mask |
-| `consctl(op, arg)` | the console as a terminal: `CONS_GETMODE`, `CONS_SETMODE` (0 or `CONS_RAW`), `CONS_SETFG` and `CONS_GETFG` (the group control-C goes to), `CONS_INTR` (was control-C typed since this was last asked: for a shell's own loops), `CONS_ISATTY` (is this file descriptor the console) |
+| `consctl(op, arg)` | the console as a terminal: `CONS_GETMODE`, `CONS_SETMODE` (0 or `CONS_RAW`), `CONS_SETFG` and `CONS_GETFG` (the group control-C goes to), `CONS_INTR` (was control-C typed since this was last asked: for a shell's own loops), `CONS_ISATTY` (is this file descriptor the console), `CONS_AVAIL` (how many bytes a read would get now without waiting, for a program that must not wait for a key; its argument must be 0, anything else is refused with -1) |
 | `procinfo(slot, &info)` | one entry of the process table, for `ps`: pid, parent, group, state, pages, name |
 | `cpu(op, a, b)` | the machine's processors (`docs/MP.md`, "Fast cores and small cores"): `CPU_INFO` copies out, for at most `a` of them at one moment, whether each is a fast core and the pid running on it, and returns how many there are; `CPU_KINDS` makes the scheduler heed the two kinds of core (`a` = 1) or not (0), returns what it was, and fails in a machine of one kind |
 | `fbmap()` | the video device in the caller's address space: returns `FB_UVA` (`0x7800_0000`), where the pixels are, one word each; the registers and the palette are at `FB_UVA + 0x2_0000`, as in physical memory (`docs/SOC.md`). -1 on a machine without the device. A child made by `fork` has it too; `exec` takes it away |
@@ -550,11 +550,41 @@ its own. It needs a machine whose GPU is GPU v2 (the model with
 `+gpu2=1`, the RTL with `gpu/rtl/gpu2.v`); on any other it says so in one
 line and ends, having asked the kernel with one triangle without area.
 
-**It moves one step a key.** A key is one step of the physics, one
-picture and one form feed, as `lamps`: `w` `s` or up and down for gas and
-brake, `a` `d` or left and right to steer, `p` the textures affine or
+**The race runs by itself (ROADMAP G2d, 2026-12-17).** `racer3d` waits on
+the grid for the first key and then moves one step of the physics (an
+eighth of a second of the race) for each picture it draws, as fast as the
+machine draws them, whether a key comes or not; after each picture it
+asks the console whether bytes are waiting (`consctl(CONS_AVAIL, 0)`) and
+takes those that are. The keys: `w` `s` or up and down for gas and brake,
+`a` `d` or left and right to steer, `p` the textures affine or
 perspective-correct, `c` the camera behind the car or on its bumper, `r`
-from the start again, `q` leaves; any other key lets the car roll.
+from the start again (on the grid, waiting again), `q` leaves. **After
+the finish only `r` and `q` count; every other key is thrown away**, and
+the picture says "FINISHED: R AGAIN, Q LEAVE". (Before, any key after the
+finish left the game: the gas held down ended it and typed the rest at
+the shell, which is what the owner met.)
+
+A terminal sends no "key let go". So a key holds for a few pictures after
+its last byte: the gas 8, the brake 6, the wheel 3 (`HOLD_GAS`,
+`HOLD_BRAKE`, `HOLD_WHEEL`). At ten to twenty pictures a second eight
+pictures bridge the half second before a keyboard begins to repeat; the
+wheel is shorter so that a tap is a nudge, and a held wheel therefore
+steers, pauses and steers on when the repeats begin. These are counts of
+pictures, not times: on a faster machine they are shorter. Who does know
+when a key is let go may say so with the key's capital letter (`W`, `S`,
+`A`, `D`): the key then counts for one picture more and no longer. The
+program sends `ESC [ ? 7 7 h` when it begins to take keys this way and
+`ESC [ ? 7 7 l` when it leaves, so that such a sender knows whom to tell;
+the web page does (`web/README.md`, "The racer's button"), and there the
+steering is exact. Gas and wheel work together here, which a step for
+each key cannot do. **No person has driven it** as it is now: the choice
+of 8, 6 and 3 is by reasoning from the pictures a second measured
+(`docs/GPU.md`, "The racer on the RTL"), not by feel.
+
+`racer3d --step` is the game as it was: one key, one step, one picture,
+one form feed, as `lamps`; any other key lets the car roll. The stored
+sessions and pictures type that (and after the finish it too throws away
+all keys but `r` and `q`, answering each with the same picture).
 `racer3d --demo <n>` drives itself for n pictures, always the same way,
 and reads no key. The top line of the picture has speed, lap, the
 player's place among the four cars and the two modes; the console gets a
@@ -770,6 +800,9 @@ recording one whole frame can take two.
 | `racer_rival` | by hand, reference model only: into the left lane behind the blue rival and held at its speed, then gas alone; the first curve carries the player out to the left-hand grass, and from there the rivals are in view, a few pixels each, through the left-hand curve 400 m from the grid. It is there for one injected bug (a rival pushed to the right that does not steer back), which it catches at picture 119 and no other session sees. 134 pictures, every one hashed, six kept whole |
 | `racer_lap` | `racer3d --demo 600`, reference model only: three laps among the rivals, from fourth place to first, the finish, both switches twice, both arches. 600 pictures, every one hashed, eight kept whole |
 | `racer_g1` | the racer on G1's machine: one line saying that it needs GPU v2, no picture |
+| `racer_finish` | G2d: `racer3d --step` with the 565 keys the demo presses (the finish is at the 562nd), then `x`, the space bar, the up arrow and `w`, each answered by the same picture; `r`, the grid again; gas twice, `q`. Reference model only, 573 pictures |
+| `racer_live` | G2d: `racer3d` running by itself. Typed 100,000 clock cycles after each form feed (`racer_live.idle`; `scripts/os_gfx.py` says why each line then meets the same picture whatever a picture costs: the same 60 pictures came with 40,000 and with 300,000): nothing moves on the grid; gas once and twelve pictures with no key; the wheel's hold; a key and its letting go in one line; brake, `p`, `c`; `r` and the grid waits again; `q`. Reference model only: the testbench records a picture from the video signal in the frame after the form feed, when this program is already drawing the next |
+| `racer_live_finish` | G2d: the race running by itself to its finish (558 pictures, a key for each, captured once from a driver built in for the purpose and not in the program), then `www`, `x` and the up arrow with no picture asking for them, which must be thrown away; `r`, gas, `q`. Reference model only, 564 pictures |
 | `novideo` | the reference model without the device (`+video=0`): `/etc/fbcon`, `fbcon`, `fbtest` and `gputest` say so and nothing breaks. Not run on the RTL, whose testbench always has the device |
 
 The game's sessions have too many pictures to store: every picture's
@@ -788,12 +821,17 @@ because someone read them, not because a second implementation agrees.
 The RTL and the model agreeing says the kernel computes the same on both,
 not that the font is pretty. Mutants whose names start with `g_`
 (`tests/os_mutants.txt`) are judged by these sessions, on the reference
-model: 98 of them, 15 in the GPU's driver (`g_gpu_`), 11 in what it does for
+model: 105 of them, 15 in the GPU's driver (`g_gpu_`), 11 in what it does for
 GPU v2's triangles (`g_gpu2_`), 6 in the game's
-drawing with the GPU (`g_lampsgpu_`) and 28 in the racer (`g_racer_`: its
+drawing with the GPU (`g_lampsgpu_`) and 34 in the racer (`g_racer_`: its
 cuts, the order of drawing, back faces, the textures' mode, the physics,
 the keys, the question to the kernel, the rivals, the player's place,
-arches, trees, mountains). The reference
+arches, trees, mountains; and G2d's six: a key after the finish leaving
+the game, with a step for each key and in the race that runs by itself,
+the race waiting for keys, the gas never let go, the capital letter
+ignored, no wait on the grid), and one in the console's `CONS_AVAIL`
+(`g_cons_avail_none`; its refusal, `cons_avail_any_arg`, is judged by the
+kernel's tests). The reference
 model's GPU is never busy, so a driver that does not wait for it is not
 among them; that bug was put in by hand once and the session on the RTL
 caught it (PROGRESS.md, fourteenth run).
