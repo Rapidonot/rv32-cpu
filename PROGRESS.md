@@ -3,7 +3,7 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
-## 2026-12-17 - sixty-seventh scheduled run (12:14 to 14:10 UTC): **G2c steps 4 and 5 done, gated together and merged; G2c ticked.** The racer's world (rivals, arches, trees, pylons, mountains) with 28 of 28 injected bugs caught, the figures on the RTL with four GPUs (`make racer-bench`) in the README and `docs/GPU.md`; gate on arrival not run by itself (the merge's gate served, as the last entry's "Next" 1 planned)
+## 2026-12-17 - sixty-seventh scheduled run (12:14 to 14:01 UTC): **G2c steps 4 and 5 done, gated together and merged; G2c ticked.** The racer's world (rivals, arches, trees, pylons, mountains) with 28 of 28 injected bugs caught, the figures on the RTL with four GPUs (`make racer-bench`) in the README and `docs/GPU.md`; gate on arrival not run by itself (the merge's gate served, as the last entry's "Next" 1 planned)
 
 **State:** `claude/dev` is `96634a5` plus this entry's documents; the quick gate passed on `96634a5` and the merge was a fast-forward, so the gated tree is the merged tree. G2c is ticked in `ROADMAP.md`. **`make check-long` has not been run with G2c in it** (last whole pass: `bb247ed`). `REQUESTS.md` has nothing open. Nothing has been on a board. The run ended an hour early on purpose: what is next is the long gate, about two hours, which did not fit before 15:12 and gets a whole run from 14:14.
 
