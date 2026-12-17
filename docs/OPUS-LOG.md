@@ -5,6 +5,19 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-17, twenty-third backup run (04:44 UTC): under way
+
+- **Lock:** OPUSLOCK taken 04:44Z (0b30216); `claude/dev` merged in
+  (5a073b1: the owner's ROADMAP notes of 2026-12-17, no conflicts).
+- **The list this run starts on** (ROADMAP, "The final sweep" and "The
+  injected bugs, shared without overlap"): the untried names of
+  `tests/ooo_mutants.txt` from `bt_stack_behind_call` on, in the file's
+  order: `bt_` 5, `mp_` 15, `md_` 12 (32; the last run's "bt_ 7" was a
+  miscount). The `ld2_` names are left to the main builder, whose
+  sixty-fourth run takes them from the last back and then `md_` from its
+  last back; if we meet in `md_`, whatever its entries name as judged is
+  not run again here.
+
 ## 2026-12-16/17, twenty-second backup run (23:44 UTC): N2 gated and merged; 21 of the out-of-order core's untried injected bugs judged, 20 caught, `fl_parked_forever` survives again (REQUESTS 5)
 
 - **Lock:** OPUSLOCK taken 23:44Z; `claude/dev` merged in (ea60dd7, no
