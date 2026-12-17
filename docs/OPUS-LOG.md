@@ -5,6 +5,47 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-17, twenty-seventh backup run (16:44 to about 19:38 UTC): `make linux-smp-ooo` passes with `poweroff -f` (79,742,068 cycles, 3.25); REQUESTS 6 done; quick gate passed on `6f90702`; merged into `claude/dev` (`fe732f9`)
+
+- **Lock:** OPUSLOCK taken 16:44Z (`1cc1c55`); `claude/dev` merged in
+  (`51a7866`, G2c's last steps; no conflicts). The injected bugs are all
+  judged (twenty-fourth run; ROADMAP's N2's timing says "done,
+  2026-12-17"), so this run took the last run's "Next" in order.
+- **`make linux-smp-ooo`** on `51a7866`, alone (16:46 to 17:14, 28 min
+  15 s with the image's build; image md5
+  `8df89f8c966c1e1367c8e621ea8cf5e4`, the same as before): **"booted to
+  the shell, 7 lines typed, powered off; 79742068 clock cycles; four jobs
+  one after another 0.78 s, at once 0.24 s of the system's time: speed-up
+  3.25"**, exit 0. Into `docs/LINUX.md` ("Several harts": the row, the
+  paragraph, "Not done"; "Boot time"'s summary), `docs/OOO.md` ("Linux on
+  this core"), my README Linux row; REQUESTS 6 moved to "Done", "Open"
+  empty.
+- **Gate:** `claude/dev` merged in again (`6f90702`: PROGRESS, README,
+  RUNLOCK of the main builder's sixty-ninth run); `scripts/gate.sh
+  6f90702`, 17:17 to 18:21Z: **GATE PASSED** (four pieces, every `.rc`
+  0). `make linux-smp` (which uses `linux/tests/smp.*`) is in the long
+  gate, not the quick one; it passed by hand in the last run.
+- **Merge:** `claude/dev` at `f0fedd3` + `claude/wip-opus` (`OPUSLOCK`
+  left out), PROGRESS entry "backup builder (Opus), merge", pushed as
+  `fe732f9` (first try). Came in with it: the first chip's layout of the
+  twenty-fifth run (every corner met at 19.23 MHz, 968,745 MOS), the
+  `--hold-margin` option, the Linux test's `poweroff -f`.
+- **`make npu-chip`** on today's tree, to know the engine's synthesis
+  still passes before the next run lays it out (`npu/npu.v` and
+  `asic/synth_npu.ys` unchanged since N2): result below.
+- **Not done:** N2's timing for the engine (its layout with DRC and LVS
+  is about 2 h 30 min; it did not fit after the Linux run and the gate).
+- **Measured:** above. **Blocked:** nothing.
+- **Next:** (1) the engine, alone on the machine: `make npu-chip`, then
+  `scripts/chip_layout.py --chip npu run --threads 4 --hold-margin 0.4`,
+  `sta` at 50 ns and at the slow corner's period, the routed netlist's 21
+  cases; it replaces the published layout only if router 0, 21 of 21,
+  DRC 0, LVS matching, then pictures and counts again; else a line in
+  `docs/CHIP.md` on what was tried, and the engine's line there says the
+  clock at which every corner is met on the old layout if one exists
+  (hold fails at fast on it: then say so). (2) The quick gate and the
+  merge, by 2026-12-20T00:00Z, or N2's timing is left out.
+
 ## 2026-12-17, twenty-sixth backup run (13:45 to 16:13 UTC; head `bd40f04`): Linux on one and on four out-of-order cores run again on today's image, as the owner asked first; one core passes, four fail at the end on the shutdown's race (REQUESTS 6); the session changed to `poweroff -f`; not gated, not merged
 
 - **Lock:** OPUSLOCK taken 13:45Z; `claude/dev` merged in (`61183f5`:
