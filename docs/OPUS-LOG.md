@@ -5,6 +5,64 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-17, twenty-sixth backup run (13:45 to about 16:40 UTC): Linux on one and on four out-of-order cores run again on today's image, as the owner asked first; one core passes, four fail at the end on the shutdown's race (REQUESTS 6); the session changed to `poweroff -f`; not gated, not merged
+
+- **Lock:** OPUSLOCK taken 13:45Z; `claude/dev` merged in (`61183f5`:
+  the main builder's sixty-sixth entry, G2c steps 2 and 3; no
+  conflicts). **The owner's note of 2026-12-17 in "The final sweep"**
+  (`b3c90f3`, added while my last run was on N2's timing) puts Linux on
+  the out-of-order cores first, before N2's timing: so this run did that,
+  with nothing heavy beside it.
+- **`make linux`:** image `build/linux/linux.hex` md5
+  `3b17def2a9e6bd97ef85bf9535200512`, the one `docs/LINUX.md` names (the
+  build is reproducible).
+- **One out-of-order core** (`scripts/linux_boot.py --on ooo`, 13:51 to
+  14:04, idle machine): "booted to the shell, 26 lines typed, powered
+  off; **197448552 clock cycles**", 0 bytes lost (the script checks).
+  Into `docs/LINUX.md` ("Measured", a row; "Not done"), `docs/OOO.md`
+  ("Linux on this core") and my README row.
+- **Four out-of-order cores** (`make linux-smp-ooo`, 14:10 to 15:03;
+  image `linux-smp.hex` md5 `8df89f8c966c1e1367c8e621ea8cf5e4`, the one
+  `docs/LINUX.md` names for the pipelines' rows): **FAILED after
+  134205499 clock cycles: "differs from smp.expected at line 34: got '$
+  ', expected ''"**. Run again with `-v` (15:05 to 15:51; Verilator is
+  deterministic: the same count) to keep the console: 4 CPUs, the
+  session right to the end, `TIMES 78 24` (3.25), 0 bytes lost, powered
+  off; after `poweroff` the shell's prompt comes before init's "Sent
+  SIGTERM" where the model's comes before "Sent SIGKILL". **The race the
+  main builder found in W3 part 5** and avoided in the browser with
+  `poweroff -f`. Recorded as the owner said: `REQUESTS.md` 6 with the
+  evidence; `docs/LINUX.md` a row "this image: the session FAILED at its
+  end" with its figures beside the earlier image's passing row, which
+  stays; my README row says so.
+- **The fix, begun (Linux tests are my territory):** `linux/tests/smp.txt`
+  ends with `poweroff -f` (a comment says why), `smp.expected` written
+  again from the model (`--harts 4 --on ref --update`): the diff is the
+  five lines from `$ poweroff` to init's "Requesting system poweroff"
+  become `$ poweroff -f`, nothing else. Model: "booted to the shell, 7
+  lines typed, powered off; 362943057 instructions" (580,151,929 with
+  init's shutdown). **Four pipelines** (`scripts/linux_boot.py --harts 4
+  --min-speedup 2.5`, i.e. `make linux-smp`, 15:55 to 16:07): "booted to
+  the shell, 7 lines typed, powered off; 151410428 clock cycles ...
+  speed-up 3.48". The new figures into `docs/LINUX.md` ("Several harts",
+  the plain `poweroff`'s rows kept below them) and my README row.
+- **Not done:** `make linux-smp-ooo` with `poweroff -f` (53 minutes);
+  the gate and the merge (the quick gate is about 80 minutes; neither
+  fitted after the two Linux runs on four out-of-order cores); N2's
+  timing for the engine. The Makefile's comment over `linux-smp` still
+  says "not run again since" (the Makefile is the main builder's file;
+  left).
+- **Measured:** above. **Blocked:** nothing.
+- **Next:** (1) `make linux-smp-ooo` on this branch, alone; if it passes,
+  its row in `docs/LINUX.md` and the README replaces the earlier
+  image's, and REQUESTS 6 goes to "Done"; (2) the quick gate on that
+  commit, then merge into `claude/dev` (this brings the first chip's
+  timing line of the twenty-fifth run too; N2's timing is due merged by
+  2026-12-20T00:00Z); `linux/tests/smp.*` changes `make linux-smp`, which
+  is in the long gate (`check-long`), not the quick one: say so in the
+  merge entry; (3) the engine's layout, if a run is free.
+
+
 ## 2026-12-17, twenty-fifth backup run (10:44 to 13:13 UTC): N2's timing, the first chip laid out again on today's flow with every check passing: every corner met at 19.23 MHz; its pictures and transistor count redone; `--hold-margin` for the engine; not gated, not merged
 
 - **Lock:** OPUSLOCK taken 10:44Z; `claude/dev` merged in: already up to

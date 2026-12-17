@@ -37,8 +37,10 @@ image; a run that ends differently is recorded here with the evidence).
   browser's four-hart session with `poweroff -f`.
 - **A test that fails without the fix:** `make linux-smp-ooo` as it
   stands.
-- **The fix, in the backup builder's territory (`linux/tests`), which I
-  will make in my next run unless you have:** `poweroff -f` as the last
+- **The fix, in the backup builder's territory (`linux/tests`), made
+  on `claude/wip-opus` the same day; `make linux-smp` passes with it on
+  the model (362,943,057 instructions) and four pipelines (151,410,428
+  cycles, 3.48); `make linux-smp-ooo` with it is owed by my next run:** `poweroff -f` as the last
   line of `linux/tests/smp.txt` (as `linux/tests/web4.txt` has), the
   expected output written again from the model (`scripts/linux_boot.py
   --harts 4 --on ref --update`, the init's three shutdown lines and the
