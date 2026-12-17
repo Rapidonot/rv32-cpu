@@ -900,7 +900,7 @@ unchanged.
   and G2b goes to "Set aside" with what was seen, its branch listed as a
   closed experiment (rule 5).
   **Done and merged, 2026-12-17** (sixty-third run; quick gate on
-  `@@GATE@@`): `gpu/rtl/gpu_mc.v` (the dispatcher with a slot and a
+  `a44f189`, and on the merge with N2, `5c79c27`, all of it but `q-gpu`): `gpu/rtl/gpu_mc.v` (the dispatcher with a slot and a
   set-up unit for each core, the queues, the depth buffer's banks, the
   turns on the memory bus and the framebuffer's port) over `gpu2.v`
   compiled with `GPU_MC` as one core. Its *Done when*, item by item:
