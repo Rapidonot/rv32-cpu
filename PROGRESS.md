@@ -3,7 +3,7 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
-## 2026-12-17 - sixty-sixth scheduled run (09:14 to 12:06 UTC): **G2c steps 2 and 3 done, gated together and merged: the racer `racer3d` tested (four sessions on the model, one on the RTL, its track checked, 14 injected bugs caught, the same pictures built by `rcc`), and the page's button "Race in 3D (GPU v2)" on a page whose machine has GPU v2**; step 4 (rivals, arches, trees, pylons, mountains) written and tested on the model with 27 of 27 injected bugs caught, and step 5 begun (the recording, the measuring script), both **not gated**, on `claude/wip-racer-world`; gate on arrival taken from `c7fc443`
+## 2026-12-17 - sixty-sixth scheduled run (09:14 to 12:03 UTC): **G2c steps 2 and 3 done, gated together and merged: the racer `racer3d` tested (four sessions on the model, one on the RTL, its track checked, 14 injected bugs caught, the same pictures built by `rcc`), and the page's button "Race in 3D (GPU v2)" on a page whose machine has GPU v2**; step 4 (rivals, arches, trees, pylons, mountains) written and tested on the model with 27 of 27 injected bugs caught, and step 5 begun (the recording, the measuring script), both **not gated**, on `claude/wip-racer-world`; gate on arrival taken from `c7fc443`
 
 **State:** G2c's steps 1 to 3 of 5 are in `claude/dev` (`adc12d4`, the quick gate on that commit). G2c is not ticked. `claude/wip-racer-world` (`999a518`) has steps 4 and 5 as far as they are, **not gated**; see items 6 and 7. `REQUESTS.md` has nothing open (5 is under "Done", merged with step 2). Nothing has been on a board.
 
