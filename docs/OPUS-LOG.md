@@ -5,7 +5,7 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
-## 2026-12-17, twenty-sixth backup run (13:45 to about 16:40 UTC): Linux on one and on four out-of-order cores run again on today's image, as the owner asked first; one core passes, four fail at the end on the shutdown's race (REQUESTS 6); the session changed to `poweroff -f`; not gated, not merged
+## 2026-12-17, twenty-sixth backup run (13:45 to 16:13 UTC; head `bd40f04`): Linux on one and on four out-of-order cores run again on today's image, as the owner asked first; one core passes, four fail at the end on the shutdown's race (REQUESTS 6); the session changed to `poweroff -f`; not gated, not merged
 
 - **Lock:** OPUSLOCK taken 13:45Z; `claude/dev` merged in (`61183f5`:
   the main builder's sixty-sixth entry, G2c steps 2 and 3; no
