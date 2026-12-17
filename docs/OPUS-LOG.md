@@ -52,8 +52,21 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   20 bugs in 22 minutes with two jobs.
 - **Upkeep:** docs/CHIP.md: the LVS row of the engine no longer says "not
   yet shown"; two stale "not yet run" notes on the second chip put right.
-- **Then:** REQUESTS 5 and these documents to `claude/dev`: the quick gate
-  on this branch's commit (below).
+- **Second merge:** the quick gate on `e79540c` (01:40 to 02:16): **GATE
+  PASSED**; `claude/dev` had moved (main builder's runs 63 and 64, design
+  files among them), my side touched only `REQUESTS.md` and two of my
+  documents, no conflicts: merged as **`0716cdf`** with a PROGRESS entry.
+- **Measured:** above. **Blocked:** nothing.
+- **Next** (from 2026-12-18T09:00Z, new machine): the runner over the 55
+  untried, from `bt_stack_behind_call` on in `tests/ooo_mutants.txt`'s
+  order through the `bt_`, `mp_` and `md_` names (34); **leave the `ld2_`
+  ones to the main builder**, whose sixty-fourth run takes them from the
+  last back (its PROGRESS, `bb6586f`); read its newest entries first for
+  what it has judged. Command: `scripts/run_mutants.py --ooo --first
+  --beside -j 2 --match '^(bt_stack_behind_call|...)$'` in a worktree of
+  `claude/dev` with `build/{formal/riscv-formal,fpga-venv,eda}` linked
+  (baseline about 39 minutes). Survivors to `REQUESTS.md`. Then `make
+  os-mutants`. Watch for the main builder's answer to REQUESTS 5.
 
 ## 2026-12-16, twenty-first backup run (20:44 UTC): N2 laid out with its 64 units as a grid: router 0, routed netlist 21 of 21, DRC 0, LVS matching, 2,350,094 transistors; not merged yet
 
