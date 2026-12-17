@@ -5,6 +5,100 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-17, twenty-fourth backup run (07:44 UTC): in progress
+
+- **Lock:** OPUSLOCK taken 07:44Z; `claude/dev` merged in (57cb463, no
+  conflicts; the main builder's sixty-fourth entry and the owner's notes).
+- **The list this run does:** the last 17 whose verdict is from an older
+  core (`908b43f`): `st2_` 16 and `stf_whole_line`. The main builder's
+  sixty-fourth entry judges none and is judging none of the sweep's lists
+  (it has `fl_parked_in_wake_cycle` only). Runner: `scripts/run_mutants.py
+  --ooo --first --beside --match '^(st2_.*|stf_whole_line)$'` in a
+  worktree of `515a768` (`rtl_ooo/` as `5a073b1`), 07:47 to 08:33Z, `-j 3`.
+- **Result:** baseline "the unchanged RTL passes every check here";
+  **"Mutants: 17 of 17 caught, 0 survived, 0 broken"**. By the first
+  check: directed 8, bench 3 (`st2_never`, `st2_not_held`,
+  `stf_whole_line`), stall 3, isa 3. **`st2_not_held`, which survived the
+  runner on `908b43f`, is caught by the runner now** (bench).
+- **So all 285 have a runner verdict on a core whose `rtl_ooo/` is
+  today's** (apart from the `OOO_L2S` additions, which the default build
+  lacks): 283 caught, 2 survivors explained (`fl_parked_forever`, no
+  fault by reading, REQUESTS 5; `bt_stack_behind_call`, costs only time).
+  `docs/ooo-mutant-verdicts.tsv` updated; **the sweep's table is in
+  `docs/OOO.md`, "Injected bugs", "The final sweep"** (one row per list).
+
+## 2026-12-17, twenty-third backup run (04:44 UTC): 138 of the 155 injected bugs whose last verdict was from an older core judged again on today's core, 138 caught; 17 left (`st2_`, `stf_whole_line`)
+
+- **Lock:** OPUSLOCK taken 04:44Z (0b30216); `claude/dev` merged in
+  (5a073b1: the owner's ROADMAP notes of 2026-12-17, no conflicts).
+- **The list this run starts on, first named wrongly:** the 32 names
+  from `bt_stack_behind_call` to `md_guess_past_sc`, taken from the last
+  run's "untried". **They are not untried:** my fourteenth run judged
+  `bt_` 5 and `mp_` 9 (worktree `b811bf9`), my fifteenth `mp_` 6 and
+  `md_` 10 (`f371760`), the main builder's fiftieth and fifty-first runs
+  every `ld2_`, `md_never_guess` and `md_guess_past_sc` (`3f8a909`,
+  `abe6e5e`), all through the runner and all on today's core (`git diff
+  --stat <those> 9012195 -- rtl_ooo/` empty; since `9012195` `rtl_ooo/`
+  has only gained `ooo_l2s.v`, `ooo_memlat2.v` and 28 lines under ``ifdef
+  OOO_L2S``). My twenty-first and twenty-second runs lost track of my
+  fourteenth and fifteenth; ten names judged in the twenty-second were
+  judged twice. The runner on the 32 was stopped after 5 minutes, before
+  its baseline.
+- **`docs/ooo-mutant-verdicts.tsv`** (new): for each of the 285 names its
+  last runner verdict, run, date, commit and where it is written,
+  compiled from `PROGRESS.md`, `docs/OOO.md` and this log (by a helper
+  that only read them; rows for the main builder's thirty-fifth and
+  thirty-sixth runs infer which names were in each pass from the counts,
+  and say so). **130 have their last verdict on today's core, 155 on an
+  older one** (commits `d9eb2b7`, `4132946`, `adce252`, `3ddad82`,
+  `0592c2d`, `e99731e`, `908b43f`), none by hand only, none never.
+- **The list this run does (the final sweep's "then those whose last
+  verdict is from an older core"):** those 155, in the file's order from
+  `o_rat_not_updated` on (`o_` 48, `o_` prediction/wide/group/alu2 27,
+  `g_` 6, `f_` 9, `d_` 14, `st_` 6, `ml_` 6, `sb_` 13, `rf_` 7,
+  `fp_kills_one`, `s_ld2_other_page`, `st2_` 16, `stf_whole_line`). The
+  main builder, if it comes to them, takes them from the last back
+  (`stf_whole_line`, `st2_`...). Runner: `scripts/run_mutants.py --ooo
+  --first --beside -j 3 --match <the 155>` in a worktree of `5a073b1`,
+  from 04:52Z.
+
+- **The runner** (04:52 to 07:27, `-j 3`, nothing else heavy beside it):
+  baseline "the unchanged RTL passes every check here" (about 05:40).
+  **138 judged, 138 caught, none survived**, by the first check that
+  failed: isa 69, directed 28, bench 12, memlat 10, stall 9, smode 6,
+  random 3, rob64 1. Caught only by the budgets (`bench`):
+  `o_history_not_restored`, `o_trained_backwards`,
+  `o_return_stack_not_restored`, `o_wide_store_sent_for_wrong`,
+  `o_alu2_stays_queued`, `g_two_branches`, `g_never_past_branch`,
+  `f_jump_word_not_kept`, `st_address_waits_for_data`,
+  `sb_sent_ahead_too`, `sb_never`, `rf_asked_twice`. Worth noting:
+  `sb_fencei_does_not_wait`, last judged on its text before `b40c45d`
+  rewrote it, is now caught on its present text (directed); the six `s_`
+  ones by the supervisor build. Each name's row in
+  `docs/ooo-mutant-verdicts.tsv` now says so (run, commit `5a073b1`, the
+  check, and the verdict it had before). Stopped at 07:27 for the end of
+  the run.
+- **Left (17, older core):** `st2_` 16 (from `st2_never` in the file's
+  order) and `stf_whole_line`, last judged on `908b43f`; `st2_not_held`
+  then survived the runner and was caught by hand by a budget. **With
+  them done, all 285 have a verdict on today's core** but
+  `fl_parked_forever` (survives; REQUESTS 5; the main builder judged it no
+  bug by reading on `claude/wip-fl-parked`, not merged) and
+  `bt_stack_behind_call` (survived on `b811bf9`, costs only time).
+- **Not merged:** the gate (an hour) did not fit beside the runner.
+  Merging matters this time: the main builder's sixty-fourth run named
+  the `ld2_` and `md_` lists as untried, and they are not (above).
+- **Also:** at the start of this run a push notification with no content
+  of use was sent by mistake.
+- **Measured:** above. **Blocked:** nothing.
+- **Next:** the runner over the 17 (`--match
+  '^(st2_.*|stf_whole_line)$'`, worktree of the head, baseline about 50
+  minutes beside `-j 3`); then the quick gate on this branch with
+  `claude/dev` merged in, and the merge with a PROGRESS entry that says
+  the lists are judged and where the table is; then the table for
+  `docs/OOO.md` (ROADMAP, "The final sweep") from the TSV, if the main
+  builder has not written it; then N2's timing.
+
 ## 2026-12-16/17, twenty-second backup run (23:44 UTC): N2 gated and merged; 21 of the out-of-order core's untried injected bugs judged, 20 caught, `fl_parked_forever` survives again (REQUESTS 5)
 
 - **Lock:** OPUSLOCK taken 23:44Z; `claude/dev` merged in (ea60dd7, no
@@ -52,8 +146,21 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   20 bugs in 22 minutes with two jobs.
 - **Upkeep:** docs/CHIP.md: the LVS row of the engine no longer says "not
   yet shown"; two stale "not yet run" notes on the second chip put right.
-- **Then:** REQUESTS 5 and these documents to `claude/dev`: the quick gate
-  on this branch's commit (below).
+- **Second merge:** the quick gate on `e79540c` (01:40 to 02:16): **GATE
+  PASSED**; `claude/dev` had moved (main builder's runs 63 and 64, design
+  files among them), my side touched only `REQUESTS.md` and two of my
+  documents, no conflicts: merged as **`0716cdf`** with a PROGRESS entry.
+- **Measured:** above. **Blocked:** nothing.
+- **Next** (from 2026-12-18T09:00Z, new machine): the runner over the 55
+  untried, from `bt_stack_behind_call` on in `tests/ooo_mutants.txt`'s
+  order through the `bt_`, `mp_` and `md_` names (34); **leave the `ld2_`
+  ones to the main builder**, whose sixty-fourth run takes them from the
+  last back (its PROGRESS, `bb6586f`); read its newest entries first for
+  what it has judged. Command: `scripts/run_mutants.py --ooo --first
+  --beside -j 2 --match '^(bt_stack_behind_call|...)$'` in a worktree of
+  `claude/dev` with `build/{formal/riscv-formal,fpga-venv,eda}` linked
+  (baseline about 39 minutes). Survivors to `REQUESTS.md`. Then `make
+  os-mutants`. Watch for the main builder's answer to REQUESTS 5.
 
 ## 2026-12-16, twenty-first backup run (20:44 UTC): N2 laid out with its 64 units as a grid: router 0, routed netlist 21 of 21, DRC 0, LVS matching, 2,350,094 transistors; not merged yet
 
