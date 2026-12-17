@@ -1715,6 +1715,11 @@
 -            if (c == 'q') break;
 +            if (c == 'q' || (finished && !demo)) break;
 
+== g_racer_live_finish_any_key: in the race that runs by itself, any key after the finish leaves (the held gas ends the game and the rest goes to the shell)
+@os/bin/racer3d.c
+-                do c = key(); while (c != 'r' && c != 'q');
++                c = key() == 'r' ? 'r' : 'q';
+
 == g_racer_waits_for_keys: the race moves a step only when a key comes
 @os/bin/racer3d.c
 -            while (!c && consctl(CONS_AVAIL, 0) > 0) c = live_key(key());
