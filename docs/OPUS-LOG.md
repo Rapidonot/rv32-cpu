@@ -14,7 +14,18 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   sixty-fourth entry judges none and is judging none of the sweep's lists
   (it has `fl_parked_in_wake_cycle` only). Runner: `scripts/run_mutants.py
   --ooo --first --beside --match '^(st2_.*|stf_whole_line)$'` in a
-  worktree of `57cb463`.
+  worktree of `515a768` (`rtl_ooo/` as `5a073b1`), 07:47 to 08:33Z, `-j 3`.
+- **Result:** baseline "the unchanged RTL passes every check here";
+  **"Mutants: 17 of 17 caught, 0 survived, 0 broken"**. By the first
+  check: directed 8, bench 3 (`st2_never`, `st2_not_held`,
+  `stf_whole_line`), stall 3, isa 3. **`st2_not_held`, which survived the
+  runner on `908b43f`, is caught by the runner now** (bench).
+- **So all 285 have a runner verdict on a core whose `rtl_ooo/` is
+  today's** (apart from the `OOO_L2S` additions, which the default build
+  lacks): 283 caught, 2 survivors explained (`fl_parked_forever`, no
+  fault by reading, REQUESTS 5; `bt_stack_behind_call`, costs only time).
+  `docs/ooo-mutant-verdicts.tsv` updated; **the sweep's table is in
+  `docs/OOO.md`, "Injected bugs", "The final sweep"** (one row per list).
 
 ## 2026-12-17, twenty-third backup run (04:44 UTC): 138 of the 155 injected bugs whose last verdict was from an older core judged again on today's core, 138 caught; 17 left (`st2_`, `stf_whole_line`)
 

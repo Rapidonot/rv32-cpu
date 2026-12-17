@@ -2406,6 +2406,68 @@ against that on this workload. So the core keeps `OOO_L2`, and
 
 ### Injected bugs
 
+### The final sweep (2026-12-17): every list's last verdict
+
+All 285 bugs of `tests/ooo_mutants.txt`, each by its last verdict through
+`scripts/run_mutants.py --ooo` (with the baseline passing in the same
+run). For each name, its run, date, commit, the check that caught it and
+its verdict before: `docs/ooo-mutant-verdicts.tsv`. A list here is the
+names' prefix. **Every commit named has `rtl_ooo/` as it is today** apart
+from `ooo_l2s.v`, `ooo_memlat2.v` and 28 lines under `` `ifdef OOO_L2S ``,
+which X9 added later and the default build does not have (`git diff
+--stat <commit> 515a768 -- rtl_ooo/`: empty for `2601f19`, `a88f4b4`,
+`2e8bc3f`, `3f8a909`, `abe6e5e`, `5a073b1`, `claude/wip-ooo-l2s`; those
+three files only for `9012195`, `b811bf9`, `f371760`). The `l2s_` list
+is judged on the build with `OOO_L2S`, as the branch it was run on had
+it, whose `rtl_ooo/` is today's.
+
+| list | bugs | last judged on (commit: how many) | caught | survived |
+|---|---|---|---|---|
+| `o_` | 71 | `5a073b1`: 71 | 71 | 0 |
+| `s_` | 8 | `5a073b1`: 5, `9012195`: 2, `2601f19`: 1 | 8 | 0 |
+| `g_` | 6 | `5a073b1`: 6 | 6 | 0 |
+| `f_` | 9 | `5a073b1`: 9 | 9 | 0 |
+| `d_` | 15 | `5a073b1`: 14, `2601f19`: 1 | 15 | 0 |
+| `st_` | 6 | `5a073b1`: 6 | 6 | 0 |
+| `ml_` | 6 | `5a073b1`: 6 | 6 | 0 |
+| `sb_` | 13 | `5a073b1`: 13 | 13 | 0 |
+| `rf_` | 7 | `5a073b1`: 7 | 7 | 0 |
+| `fp_` | 5 | `5a073b1`: 1, `9012195`: 4 | 5 | 0 |
+| `fl_` | 10 | `9012195`: 8, `2601f19`: 2 | 9 | 1 (`fl_parked_forever`) |
+| `pf_` | 2 | `2601f19`: 2 | 2 | 0 |
+| `l2_` | 15 | `2601f19`: 11, `a88f4b4`: 4 | 15 | 0 |
+| `bt_` | 9 | `2601f19`: 4, `b811bf9`: 5 | 8 | 1 (`bt_stack_behind_call`) |
+| `mp_` | 15 | `b811bf9`: 9, `f371760`: 6 | 15 | 0 |
+| `md_` | 12 | `f371760`: 10, `3f8a909`: 2 | 12 | 0 |
+| `ld2_` | 22 | `3f8a909`: 21, `abe6e5e`: 1 | 22 | 0 |
+| `st2_` | 16 | `515a768`: 16 | 16 | 0 |
+| `stf_` | 1 | `515a768`: 1 | 1 | 0 |
+| `xmp_` | 13 | `a88f4b4`: 12, `2e8bc3f`: 1 | 13 | 0 |
+| `l2s_` | 24 | `claude/wip-ooo-l2s`: 24 | 24 | 0 |
+| all | 285 | | 283 | 2 |
+
+**The two survivors, explained (neither changes a result):**
+
+- `fl_parked_forever` (twice through the runner, 2026-12-14 and
+  `2601f19`): it takes `&& !rf_wake` from `m_park`, but the queue's line
+  sets a load aside under `(m_park && ...) && !rf_wake`, the same term
+  again, so no load is set aside in a cycle of a wake with or without it;
+  its one other effect is the order of a refill's reads, whose answers
+  are told apart by their word. Judged no fault by the main builder by
+  reading (PROGRESS.md, sixty-fourth run, 4; `REQUESTS.md` 5); the bug
+  that was meant, `fl_parked_in_wake_cycle`, is on the branch
+  `claude/wip-fl-parked`, not in this file.
+- `bt_stack_behind_call` (`b811bf9`): costs only time, and only when a
+  trap or interrupt drops everything just behind an instruction renamed
+  behind a call in the call's group; a return is then predicted wrong
+  once. No benchmark with interrupts has a budget (the twenty-fifth run's
+  table below).
+
+Judged no fault and taken out of the file are written there as comments
+with the reason. `st2_not_held`, which survived the runner on `908b43f`
+and was caught by hand by a budget, is caught through the runner on
+`515a768` by `bench`.
+
 In `tests/ooo_mutants.txt`: thirteen in the core and the data cache
 (names `xmp_`; the runner tries them on `make mp-verilator` with
 `OOO=1`, then on `make ooo-mp-lat`) and four in the second level
