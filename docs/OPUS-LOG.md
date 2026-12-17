@@ -5,6 +5,168 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-16, twenty-first backup run (20:44 UTC): N2 laid out with its 64 units as a grid: router 0, routed netlist 21 of 21, DRC 0, LVS matching, 2,350,094 transistors; not merged yet
+
+- **Lock:** OPUSLOCK taken 20:44Z (9510c35); `claude/dev` merged in
+  (a1116c3; conflict only in `Makefile`'s `.PHONY` line: theirs plus my
+  `npu-chip npu-chip-layout npu-pictures`). New machine: setup, PDK and
+  OpenROAD fetched again (same checksums).
+- **Synthesis and netlist:** `make npu-chip` again: 21 of 21 cases.
+- **The layout with regions routes** (`chip_layout.py --chip npu run
+  --threads 3`, the settings the last run left: 25% utilisation, the
+  memories' and control's regions larger, flat global placement then each
+  group moved into its region by rank): global route about 18 minutes,
+  1,733 antenna violations and 6,820 diodes; detailed router 66,256 ->
+  23,459 -> 21,600 -> 2,995 -> ... -> 37 -> 2 (six passes) -> **0** after
+  the seventeenth optimisation pass (21:37 to 22:03). A trial beside it at
+  22% (1 thread, `build/npu_layout_u22`) was stopped when this one
+  finished (18,998 after its second pass).
+- **Figures** (docs/CHIP.md, "The neural engine"): die 8.963 mm²,
+  cells 3.157 mm² (36%), 93,911 logic cells; timing at 50 ns: typical
+  +20.20 (33.6 MHz), slow -6.42 (17.7 MHz, not met), fast +24.37; hold
+  not met at the fast corner (-0.136 ns): known limits (the flat trial met
+  all). Antenna: 1,032 nets. **Routed netlist: 21 of 21 cases**.
+  **DRC: 0 violations**, 53 tables, 3,349 s on 3 threads. **LVS: netlists
+  match** (Netgen 713 s). **Transistors: 2,350,094 MOS + 13,640 diodes**
+  (1,121,710 without the fill capacitors), layout and netlist counts
+  agreeing. Pictures `docs/npu-layout.png`, `docs/npu-closeup.png`: the
+  8 x 8 grid with names and cell counts.
+- **Found on the way: `chip_lvs.py` refused the netlist** ("ports
+  m_addr[1] and m_addr[0] are joined by an assign": both 0, from one tie
+  cell). Changed: such ports are one net, named as the deck's extraction
+  names it (`m_addr[0]|m_addr[1]`, one pin; seen in the extracted
+  netlist). First tried listing the net twice: would not have matched the
+  extraction's single pin (stopped before Netgen ended). **Not yet shown to fail:** a copy of the prepared schematic with `m_addr[1]` a pin of its own (on no net) was given to `netgen_run` by hand (`build/npu_layout/lvs/netgen_fault`, script in the scratchpad); it returned "not matched" but wrote no report and no result lines, so Netgen probably stopped on an error, which proves nothing. To do next run, before the merge: run it again and read Netgen's output; better, a case in `scripts/lvs_prepare_test.py` or `chip_lvs.py --netgen-selftest` with two joined ports.
+  `lvs_prepare_test.py` passes. Note: the first LVS started by hand died
+  on that refusal, and `chip_layout.py run` (whose own LVS in the same
+  directory would have overwritten the files) was stopped after its DRC.
+- **N2 ticked** on this branch (ROADMAP.md), README's chip row and
+  docs/CHIP.md updated. **Not merged:** the gate did not fit in this run.
+- **Next** (the next run, tonight from 23:44Z to 02:42Z at the latest, or
+  from 2026-12-18T09:00Z): merge `origin/claude/dev` in, run the whole
+  gate (`scripts/gate.sh` or `make check`) on that commit, and if every
+  target passes merge `claude/wip-opus` into `claude/dev` with the
+  PROGRESS.md entry "backup builder (Opus), merge" (N2, the
+  `chip_lvs.py` change). `make npu-chip-layout` is not in the gate (about
+  2 h 30 min: synthesis 10 min, layout 70, DRC 56, LVS 35; on a new
+  machine first `python3 scripts/chip_tools.py; python3
+  scripts/chip_pdk.py --signoff`); it reproduces the figures above (the
+  flow is deterministic). After the merge: upkeep, then the out-of-order
+  core's injected bugs not yet judged (ROADMAP "The injected bugs, shared
+  without overlap"), then `make os-mutants`.
+- **Blocked:** nothing.
+
+## 2026-12-16, twentieth backup run (17:44 UTC): N2 begun: synthesized, the netlist tested, the units found; placement with regions not yet routable
+
+- **Lock:** OPUSLOCK taken 17:44Z (f697d81); `claude/dev` merged in
+  (6842861, no conflicts). New machine: setup, PDK, OpenROAD fetched again
+  (same checksums as recorded in docs/CHIP.md).
+- **Paused next:** the owner pauses this builder from 2026-12-17T02:00Z to
+  2026-12-18T09:00Z; tonight's runs end by 02:42Z.
+- **N2, size:** `asic/synth_npu.ys` (npu/npu.v unchanged, `chparam`):
+  N = 8, memories A 32 x 8 B (`AW_A=5`), W 64 x 8 B (`AW_W=6`), O 8 x
+  32 B (`AW_O=3`), 1 KiB in all, as flip-flops. **82,306 cells, 2.205 mm²,
+  13,207 flip-flops** (under the 120,000 limit: N = 8 kept). Synthesis 2
+  minutes.
+- **N2, the netlist tested:** `scripts/npu_test.py --netlist V --cells V
+  --aw 5 6 3` runs the engine's own cases on a gate netlist (through
+  `tb/npu_chip_shim.v`, Verilator with `--x-initial 0`, since
+  `npu/tb_npu.v` clears the RTL's memories by name): the directed cases,
+  12 shape cases made to fit the small memories (one tile of columns,
+  biases loaded again per row tile, numpy checks kept), 6 random; each at
+  stall 0 and 7. **21 of 21 pass on the synthesized netlist.** Shown to
+  fail: `acc[29]` bit 5's flip-flop made to hold its value (D tied to Q)
+  in a copy of the netlist: 5 of 17 cases fail. `make npu-test` (the RTL)
+  still 41 + 41 + 27 cases and 34 of 34 mutants. New targets: `make
+  npu-chip` (synthesis + netlist test, about 10 min), `make
+  npu-chip-layout`, `make npu-pictures` (not run to the end yet).
+- **N2, the units found:** `scripts/npu_regions.py`: flip-flops grouped by
+  their Q nets (`pa[k]`, `pb[k]`, `acc[k]` -> unit k; `amem`/`a_rdata`
+  etc. -> the memories; the rest control), logic cells by the backward
+  cones of the flip-flops' inputs (one group only -> that group, else
+  control), then each row's readout (column multiplexer and
+  requantisation, cells reached forward from one row's units only) as
+  r0..r7. Result: 64 units of 610 to 664 cells (40,339 in all), readouts
+  692 to 713 each, A 6,548, W 12,951, O 5,932, control 10,886.
+- **N2, placement: what was tried** (all on 4 cores, beside each other):
+  1. Every group a region given to the global placer as a power domain
+     (chip2's way): the 64 units converged; the memories and control (at
+     the core's edges) stayed at overflow 0.9999 (control 1.2) for 3,500
+     iterations. Stopped.
+  2. The same with every cell first scattered at random in its region,
+     the placer's first placement skipped: the edge groups came down to
+     0.6 by iteration 500, then went back to 0.9999 (their nets pull them
+     to the grid). Stopped.
+  3. **Flat global placement (converges in 520 iterations, under a
+     minute), then each group's cells moved into its region** (box scaled
+     onto box), the regions made only for detailed placement: detailed
+     placement and CTS fine, but **global routing was still maze routing
+     (gdb: `FastRouteCore::mazeRouteMSMD`) after 45 minutes** with control
+     in the corner (2,048 wires of the sums crossing to it). Stopped.
+  4. As 3 with the readouts beside their rows (trial `npu_layout2`), and
+     at 20% utilisation (`npu_layout3`), and with each group spread by
+     rank instead of by box (`npu_layout4`, displacement 6 um on average
+     instead of 19): the first two stopped in global routing after 40
+     and 45 minutes; `npu_layout4` was still in it after 47 minutes when
+     the run ended. Then the same as `npu_layout4` with `GRT_OPTS="-verbose
+     -allow_congestion -overflow_iterations 5"` (`npu_layout7`), to see
+     where: overflow 13,763 after 5 iterations (wire 22.8 m), of which
+     memory W 4,432, control 4,011, A 2,904, all 64 units 1,915, the
+     readouts 500 (`congestion.rpt` against `regions.txt`). **So the
+     memories and control are too dense in regions sized by their cell
+     area** (their multiplexer trees are wire-heavy; placed flat they are
+     spread among the grid). With `NPU_ROOM="wmem=1.7 amem=1.7 omem=1.4
+     ctrl=1.6"` (`npu_regions.py --room`: those regions larger than
+     their share; `npu_layout8`, the same 5 iterations): **overflow
+     4,031**, now mostly in the units (2,706; Metal3), W 817, control
+     274, A 15. And with the core at 25% as well (`--util 25`, `npu_layout9`):
+     **overflow 891** after the 5 passes (units 733, control 61, W 29;
+     usage 55%). These are now chip_layout.py's settings for the engine
+     (`NPU_UTIL`, `NPU_ROOM`). Not yet run with the router's full
+     iterations.
+  5. For comparison, **flat, no regions** (`--no-regions`, `npu_layout5`):
+     global route done in about 5 minutes (139 antenna violations, 253
+     diodes); **detailed routing ended with 0 violations** (14,135 after
+     its first pass, 96, then 0), about 40 minutes after the start on
+     one thread beside the others. So the netlist itself routes; it is
+     the regions that make it congested. (Its later steps were not
+     waited for; the picture step needs regions.txt, which a flat run
+     does not write.) Its timing after routing at 50 ns: typical +22.481
+     ns (36.3 MHz at most), slow +1.076 ns (20.4 MHz), fast +25.040 ns;
+     hold met at all three: **20 MHz met at every corner**, flat. Its
+     routed netlist (`chip_layout.v`, cell models checked against the
+     PDK's) passes the engine's **21 of 21 cases** (`npu_test.py
+     --netlist`), so the test of the routed netlist works. A
+     possible fallback picture if regions fail: this flat layout with each
+     group's cells coloured (the groups are known from
+     `npu_regions.py`), showing where the placer put the units.
+  6. Regions for the 64 units only, as power domains, the rest free
+     (`--grid-only`): the free cells' domain stuck at overflow 1.02 by
+     iteration 560 (the same failure as 1). Stopped.
+- **Not done:** no routed layout with regions, so no picture, no
+  transistor count, no DRC/LVS; nothing merged; N2 not ticked.
+- **Next** (the next run, tonight before 02:00Z or from 2026-12-18T09:00Z;
+  on a new machine `scripts/setup.sh`,
+  `make npu-chip`, then the layout trials need `python3
+  scripts/chip_tools.py; python3 scripts/chip_pdk.py --signoff`):
+  (1) `make npu-chip-layout` (synthesis and its 21 cases, then the
+  layout with the settings above, its routed netlist's 21 cases, the
+  report, the transistors): first see that the global route ends; if it
+  still struggles, `GRT_OPTS="-verbose -allow_congestion
+  -overflow_iterations 5"` and `congestion.rpt` against `regions.txt`, as
+  above, then more room or `--util 22`. DRC and LVS take about an hour
+  each at chip2's size and `run` does them one after the other: a run may
+  need to start them in parallel by hand (`scripts/chip_drc.py`,
+  `scripts/chip_lvs.py --comparer netgen`, as `check()` calls them).
+  (2) `make npu-pictures` (check the labels), the transistor count
+  (`chip_transistors.py --chip npu`, needs the LVS extraction), finish
+  docs/CHIP.md's section and the README's row, gate, merge, tick, by
+  2026-12-20T00:00Z. (3) If no layout with regions routes by 2026-12-19,
+  the roadmap's fallback (coarse regions: grid, memories, control), or
+  the flat layout with the groups coloured, or set N2 aside with what was
+  seen.
+- **Blocked:** nothing.
+
 ## 2026-12-15, nineteenth backup run (11:44 UTC): X7a's corrected words merged; L2 done (Lua, SLIP networking, boot time); W2 begun
 
 - **Lock:** OPUSLOCK taken 11:44Z (b2f68a3); `claude/dev` merged in

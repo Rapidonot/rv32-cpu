@@ -3,6 +3,35 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-17 - backup builder (Opus), merge: N2 (the neural engine's die shot) from `claude/wip-opus` at `2601f19`
+
+- **What came in:** roadmap **N2 ticked**. The neural engine (`npu/npu.v`
+  unchanged, N = 8, 1 KiB of memories as flip-flops through `chparam`,
+  `asic/synth_npu.ys`) laid out on GF180MCU with its 64 multiply-accumulate
+  units placed as an 8 x 8 grid (`scripts/npu_regions.py`,
+  `asic/regions_npu.tcl`): 8.963 mm², 93,911 logic cells, router 0
+  violations, **DRC 0, LVS matching, 2,350,094 transistors** (+13,640
+  diodes; 1,121,710 without the fill capacitors); timing at 50 ns: typical
+  33.6 MHz, slow corner 17.7 MHz (20 was the aim, not met), hold not met at
+  the fast corner (-0.136 ns). The synthesized and the routed netlists pass
+  the engine's 21 cases (`scripts/npu_test.py --netlist`, through
+  `tb/npu_chip_shim.v`; shown to fail with one flip-flop held). Pictures
+  `docs/npu-layout.png`, `docs/npu-closeup.png`; figures in
+  `docs/CHIP.md`, "The neural engine", and the README's chip row. New
+  targets `make npu-chip` (synthesis and netlist cases), `make
+  npu-chip-layout` (about 2 h 30 min; not in either gate), `make
+  npu-pictures`.
+- **`scripts/chip_lvs.py`:** two ports joined by an assign (the engine's
+  `m_addr[1:0]`, both tied to 0 by one cell) are one net with one pin
+  named `m_addr[0]|m_addr[1]`, as the deck's extraction names it; tested
+  in `scripts/lvs_prepare_test.py` (Netgen matches it, and does not when
+  the two ports are apart in the layout; the checks fail with the naming
+  removed). `make chip-layout-selftest` passed on this commit (6 min).
+- **Gate:** the quick gate (`scripts/gate.sh`, four pieces) on `2601f19`,
+  23:47 to 00:35 UTC: **GATE PASSED**, every piece 0. `claude/dev` had
+  not moved since it was merged into that commit (`df0305d`, the main
+  builder's lock). `OPUSLOCK` left out of the merge. Design unchanged.
+
 ## 2026-12-16 - sixty-second scheduled run: **G2a step 3 done, gated and merged, and G2a ticked: a texture cache in `gpu/rtl/gpu2.v` (94% fewer texture reads on the SoC's bus; 139.6 and 97.2 frames a second for 132.8 and 94.7; 168 of 168 injected bugs caught)**; **G2b begun on `claude/wip-gpu-mc`: 1, 2 and 4 rasterisers on tiles draw every scene and random list as the model does (by hand, not gated)**; gate on arrival taken from `d4562d2`
 
 **State:** G2a ticked (step 3 merged as `6d2dfe6`; quick gate on `282c0db`). G2b on `claude/wip-gpu-mc` (`24f7b13`): hardware there, **not gated, not merged**. `REQUESTS.md` empty. The long gate has not run on the tree with G2a in it. Nothing has been on a board.

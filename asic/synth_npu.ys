@@ -1,0 +1,31 @@
+# synth_npu.ys - synthesis of the neural engine (npu/npu.v, roadmap N2) to
+# GF180MCU standard cells, for its layout as a block of its own (make
+# npu-chip, docs/CHIP.md, "The neural engine"). The 8 x 8 grid of N1 with
+# its memories made small by its parameters: A 32 words of 8 bytes, W 64
+# words of 8 bytes, O 8 words of 8 x 32 bits (256 + 512 + 256 bytes, 1 KiB
+# in all), all of it flip-flops here, as the RAM of the other chips is.
+# The steps are asic/synth2.ys's, with its round trip through the generic
+# netlist (synth2.ys says why), and the design flattened: the units of the
+# grid are found again from the flip-flops' names (scripts/npu_regions.py).
+read_verilog -defer npu/npu.v
+chparam -set N 8 -set AW_A 5 -set AW_W 6 -set AW_O 3 npu
+read_liberty -lib build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib
+hierarchy -top npu
+rename -top npu_chip
+synth -top npu_chip -flatten
+write_verilog -noattr build/npu_chip/npu_generic.v
+design -reset
+read_verilog build/npu_chip/npu_generic.v
+read_liberty -lib build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib
+hierarchy -top npu_chip
+proc
+techmap
+opt_clean
+dfflibmap -liberty build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib -dont_use *sdff* -dont_use *icgt*
+abc -D 20000 -liberty build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib -dont_use *sdff* -dont_use *icgt* -script asic/abc.script
+opt_clean -purge
+hilomap -singleton -hicell gf180mcu_fd_sc_mcu7t5v0__tieh Z -locell gf180mcu_fd_sc_mcu7t5v0__tiel ZN
+opt_clean
+check -assert
+tee -o build/npu_chip/stat.txt stat -liberty build/pdk/gf180mcuC/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib
+write_verilog -noattr -noexpr build/npu_chip/npu_synth.v

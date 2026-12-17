@@ -170,7 +170,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: gpu-verts-test gpu-persp-test npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants as-test as-os-test as-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures board-demo web web-test web-linux-test linux linux-boot linux-smp linux-smp-ooo ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-par ooo-mp-table ooo-l2s q-ooo-l2s ooo-mp-table-l2s ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu2-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp q-pe pe-soc pe pe-synth-stat sim-pe-soc sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean chip-padring-check
+.PHONY: gpu-verts-test gpu-persp-test npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants as-test as-os-test as-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures npu-chip npu-chip-layout npu-pictures board-demo web web-test web-linux-test linux linux-boot linux-smp linux-smp-ooo ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-par ooo-mp-table ooo-l2s q-ooo-l2s ooo-mp-table-l2s ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu2-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp q-pe pe-soc pe pe-synth-stat sim-pe-soc sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean chip-padring-check
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -1819,6 +1819,36 @@ chip-layout: chip
 	cat $(BUILD)/chip_layout/sim1.txt $(BUILD)/chip_layout/sim2.txt > $(BUILD)/chip_layout/sims.txt
 	python3 scripts/chip_layout.py report
 	python3 scripts/chip_transistors.py --chip chip
+
+# The neural engine as a chip of its own (roadmap N2, docs/CHIP.md, "The
+# neural engine"): npu/npu.v at N=8 with memories of 1 KiB (A 32 x 8 bytes,
+# W 64 x 8, O 8 x 32), synthesized to GF180MCU cells (asic/synth_npu.ys);
+# the netlist runs the engine's own cases (scripts/npu_test.py --netlist:
+# directed, shapes made to fit, random; the bus granting at once and
+# refusing about half). About 10 minutes.
+NPU_CHIP_AW := 5 6 3
+npu-chip:
+	python3 scripts/chip_pdk.py
+	@mkdir -p $(BUILD)/npu_chip
+	$(BUILD)/fpga-venv/bin/yowasp-yosys -q -l $(BUILD)/npu_chip/yosys.log asic/synth_npu.ys > $(BUILD)/npu_chip/yosys.out 2>&1 || (tail -20 $(BUILD)/npu_chip/yosys.log; exit 1)
+	python3 scripts/chip_cells.py --lib $(CHIP_LIB)/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib --netlist $(BUILD)/npu_chip/npu_synth.v --out $(BUILD)/npu_chip/cells.v --check $(CHIP_LIB)/verilog
+	python3 scripts/npu_test.py --netlist $(BUILD)/npu_chip/npu_synth.v --cells $(BUILD)/npu_chip/cells.v --aw $(NPU_CHIP_AW) --random 6 --build $(BUILD)/npu_chip/sim
+
+# Its layout: as chip2-layout, with each of the 64 units, the three
+# memories and the control in a region of its own (scripts/npu_regions.py,
+# asic/regions_npu.tcl); the routed netlist runs the same cases;
+# docs/npu-layout.png (make npu-pictures) names the regions.
+npu-pictures:
+	python3 scripts/chip_layout.py --chip npu pictures
+
+npu-chip-layout: npu-chip
+	python3 scripts/chip_tools.py
+	python3 scripts/chip_pdk.py --signoff
+	python3 scripts/chip_layout.py --chip npu run --threads $(NPROC)
+	python3 scripts/chip_cells.py --lib $(CHIP_LIB)/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib --netlist $(BUILD)/npu_layout/chip_layout.v --out $(BUILD)/npu_layout/cells.v --check $(CHIP_LIB)/verilog
+	python3 scripts/npu_test.py --netlist $(BUILD)/npu_layout/chip_layout.v --cells $(BUILD)/npu_layout/cells.v --aw $(NPU_CHIP_AW) --random 6 --build $(BUILD)/npu_layout/sim > $(BUILD)/npu_layout/sims.txt || (cat $(BUILD)/npu_layout/sims.txt; exit 1)
+	python3 scripts/chip_layout.py --chip npu report
+	python3 scripts/chip_transistors.py --chip npu
 
 # The second chip's layout (roadmap X6, docs/CHIP.md, "The second chip"):
 # as chip-layout, on the netlist of make chip2, with each block placed in

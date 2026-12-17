@@ -148,6 +148,40 @@ def parse_cdl_pins(path):
     return pins, empty
 
 
+def assign_nets(ports, joins):
+    """Nets joined by assigns are one net, named after a port if one is among
+    them. Two ports joined so (the neural engine's m_addr[1:0], both tied
+    to 0 by one cell) are one net with two pins: one pin of the subcircuit,
+    named as the deck's extraction names it, the ports' names joined by "|"
+    (e.g. "m_addr[0]|m_addr[1]"). Returns (the net of a name, the nets of
+    the ports in order, each once)."""
+    rep = {}
+
+    def find(n):
+        while rep.get(n, n) != n:
+            n = rep[n]
+        return n
+    pset = set(ports)
+    for x, y in joins:
+        x, y = find(x), find(y)
+        if x == y:
+            continue
+        if x in pset and y in pset:
+            print(f"chip_lvs: ports {x} and {y} are joined by an assign: one net, two pins")
+            x, y = min(x, y), max(x, y)
+        elif y in pset:
+            x, y = y, x
+        rep[y] = x
+    groups = {}
+    for p in ports:
+        groups.setdefault(find(p), []).append(p)
+    alias = {r: "|".join(sorted(g)) for r, g in groups.items() if len(g) > 1}
+
+    def net(n):
+        return alias.get(find(n), find(n))
+    return net, list(dict.fromkeys(net(p) for p in ports))
+
+
 def spice_name(n):
     return n.replace("\\", "")
 
@@ -191,26 +225,8 @@ def main():
     cdl = cells
     pins, empty = parse_cdl_pins(cdl)
     top, ports, insts, joins = parse_verilog(a.verilog)
-    # Nets joined by assigns are one net, named after a port if one is among
-    # them. Two ports joined so would be one net with two pins, which a
-    # SPICE subcircuit cannot say: refused (the chip has none).
-    rep = {}
-
-    def find(n):
-        while rep.get(n, n) != n:
-            n = rep[n]
-        return n
-    pset = set(ports)
-    for x, y in joins:
-        x, y = find(x), find(y)
-        if x == y:
-            continue
-        if x in pset and y in pset:
-            sys.exit(f"chip_lvs: ports {x} and {y} are joined by an assign")
-        if y in pset:
-            x, y = y, x
-        rep[y] = x
-    insts = [(c, i, {p: (find(n) if n else n) for p, n in conns.items()})
+    net, port_nets = assign_nets(ports, joins)
+    insts = [(c, i, {p: (net(n) if n else n) for p, n in conns.items()})
              for c, i, conns in insts]
     logical = {i for _, i, _ in insts}
     phys = [(i, c) for i, c in parse_def_components(a.def_) if i not in logical]
@@ -227,7 +243,7 @@ def main():
     power = {"VDD": "VDD", "VNW": "VDD", "VSS": "VSS", "VPW": a.sub, "DVDD": "VDD", "DVSS": "VSS"}
     lines = [f"* {top}: {a.verilog} and the physical cells of {a.def_}",
              f".INCLUDE \"{cdl}\"",
-             f".SUBCKT {top} " + " ".join(spice_name(p) for p in ports) + f" VDD VSS {a.sub}"]
+             f".SUBCKT {top} " + " ".join(spice_name(n) for n in port_nets) + f" VDD VSS {a.sub}"]
     nc = 0
     # Cells without devices (end caps, fillers, well taps) leave nothing in
     # the extracted netlist: they are left out of the schematic too.

@@ -3,6 +3,15 @@
 
 Usage: scripts/npu_test.py [--sim verilator|iverilog|both] [--random N] [--n N]
                            [--mutants [--match REGEX]] [--keep]
+       scripts/npu_test.py --netlist V --cells V --aw A W O [--random N]
+
+--netlist runs the cases on a gate-level netlist of the engine instead of
+npu/npu.v (roadmap N2: the netlist of asic/synth_npu.ys, or the routed one
+of its layout), with the cells' models of scripts/chip_cells.py, under
+Verilator, through tb/npu_chip_shim.v; --aw gives the address bits of its
+memories A, W and O, which the reference model and the testbench then
+use. With memories that small the shape cases are made to fit them (one
+tile of columns, fewer inputs).
 
 Each case is a script of register writes and commands for npu/tb_npu.v and
 a main memory. The script runs on the RTL (with the bus granting every
@@ -133,8 +142,8 @@ class Engine:
 
 
 class Case:
-    def __init__(self, name, n):
-        self.name, self.n = name, n
+    def __init__(self, name, n, aw=(10, 11, 6)):
+        self.name, self.n, self.aw = name, n, aw
         self.mem = [0] * MEM_WORDS
         self.steps = []           # (op, a, b)
         self.ops = 0
@@ -188,10 +197,10 @@ def pack_bytes(vals):
     return [sum((vals[i + b] & 0xff) << (8 * b) for b in range(4)) for i in range(0, len(vals), 4)]
 
 
-def random_case(seed, n):
+def random_case(seed, n, aw=(10, 11, 6)):
     """Commands with random operands: bases anywhere (wrapping), every flag."""
     rng = random.Random(seed)
-    c = Case(f"random{seed}", n)
+    c = Case(f"random{seed}", n, aw)
     c.mem = [rng.getrandbits(32) for _ in range(MEM_WORDS)]
     if rng.random() < 0.5:
         # Small values too, so that saturation is not everything.
@@ -221,13 +230,21 @@ def random_case(seed, n):
     return c
 
 
-def shape_case(seed, n, two_layers=False):
-    """Y = X W + b for random shapes, tiled as a driver does; checked with numpy."""
+def shape_case(seed, n, two_layers=False, aw=(10, 11, 6)):
+    """Y = X W + b for random shapes, tiled as a driver does; checked with numpy.
+    With small memories (aw, --netlist): one tile of columns, and no more
+    inputs than A and W hold (A: 3 + kin words; W: 8 + kin); the outputs at
+    O's word 8 then wrap onto the biases, which the tile has read first and
+    which are loaded again for the next tile of rows."""
     rng = random.Random(seed)
     m = rng.randrange(1, 3 * n + 1)
     kin = rng.randrange(1, 70)
     cols = rng.randrange(1, 3 * n + 1)
-    c = Case(f"{'net' if two_layers else 'shape'}{seed}_{m}x{kin}x{cols}", n)
+    small = aw != (10, 11, 6)
+    if small:
+        kin = 1 + kin % min((1 << aw[0]) - 3, (1 << aw[1]) - 8)
+        cols = 1 + cols % n
+    c = Case(f"{'net' if two_layers else 'shape'}{seed}_{m}x{kin}x{cols}", n, aw)
     nr = np.random.default_rng(seed)
     X = nr.integers(-128, 128, (m, kin))
     W = nr.integers(-128, 128, (kin, cols))
@@ -263,6 +280,9 @@ def shape_case(seed, n, two_layers=False):
         c.command(cmd=LOAD_W, maddr=0x3000, laddr=w2base * n, len=nt2 * nt * n * n // 4)
         shift = rng.randrange(6, 16)
     for r in range(mt):
+        if small and r:
+            # O holds one tile's outputs only, written over the biases.
+            c.command(cmd=LOAD_O, maddr=0x4000, laddr=2 * n, len=nt * n)
         c.command(cmd=LOAD_A, maddr=0x6000 + r * kin * n, laddr=abase * n, len=kin * n // 4)
         flags = BIAS | RAW
         if two_layers:
@@ -295,10 +315,10 @@ def shape_case(seed, n, two_layers=False):
     return c
 
 
-def directed_cases(n):
+def directed_cases(n, aw=(10, 11, 6)):
     cs = []
     # Every product of the extremes, one tile.
-    c = Case("extremes", n)
+    c = Case("extremes", n, aw)
     vals = [-128, 127, -1, 1, 0, -128, 127, 64]
     put_words(c, 0x100, pack_bytes([vals[(i + k) % 8] for k in range(4) for i in range(n)]))
     put_words(c, 0x200, pack_bytes([vals[(3 * j + k) % 8] for k in range(4) for j in range(n)]))
@@ -315,7 +335,7 @@ def directed_cases(n):
     c.read(CYCLES)
     cs.append(c)
     # Sums that wrap at 32 bits: a bias near the limit.
-    c = Case("wrap", n)
+    c = Case("wrap", n, aw)
     put_words(c, 0x100, pack_bytes([127] * (n * 4)))
     put_words(c, 0x200, [0x7fffff00 + j for j in range(n)])
     c.command(cmd=LOAD_A, maddr=0x100, laddr=0, len=n)
@@ -325,7 +345,7 @@ def directed_cases(n):
     c.command(cmd=STORE_O, maddr=0x800, laddr=n, len=n * n)
     cs.append(c)
     # The output written over the input (allowed: tiles in order).
-    c = Case("inplace", n)
+    c = Case("inplace", n, aw)
     put_words(c, 0x100, pack_bytes([(i * 7 + 3) % 11 - 5 for i in range(n * 3 * n)]))
     c.command(cmd=LOAD_A, maddr=0x100, laddr=0, len=3 * n * n // 4)
     c.command(cmd=LOAD_W, maddr=0x100, laddr=0, len=3 * n * n // 4)
@@ -339,8 +359,20 @@ def sh(cmd, **kw):
     return subprocess.run(cmd, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
 
 
-def build_sim(sim, rtl, build, n):
+def build_sim(sim, rtl, build, n, netlist=None):
     build.mkdir(parents=True, exist_ok=True)
+    if netlist:
+        # A gate-level netlist (--netlist): the cells' models, the shim that
+        # gives it npu's name and parameters, Verilator only.
+        d = build / "obj"
+        aw = netlist[2]
+        r = sh(["verilator", "--cc", "--exe", "-O2", "-Wno-fatal", "-Wno-lint", "-Wno-style", "--x-initial", "0",
+                f"-GN={n}", f"-GAW_A={aw[0]}", f"-GAW_W={aw[1]}", f"-GAW_O={aw[2]}", "--top-module", "tb_npu",
+                "-Mdir", str(d), "-o", "Vtb_npu", "npu/tb_npu.v", "tb/npu_chip_shim.v", str(netlist[0]),
+                str(netlist[1]), str(ROOT / "npu/sim_npu.cpp")])
+        if r.returncode == 0:
+            r = sh(["make", "-s", "-C", str(d), "-f", "Vtb_npu.mk", "-j", "4"])
+        return ([str(d / "Vtb_npu")], None) if r.returncode == 0 else (None, r.stdout)
     if sim == "iverilog":
         r = sh(["iverilog", "-g2005", f"-Ptb_npu_iverilog.N={n}", "-s", "tb_npu_iverilog", "-o", str(build / "tb.vvp"),
                 "npu/tb_npu_iverilog.v", "npu/tb_npu.v", str(rtl)])
@@ -357,7 +389,7 @@ def run_case(c, sim_cmd, build, stalls, quiet=False):
     """None if the case passes, else what went wrong."""
     d = build / "cases" / c.name
     c.save(d)
-    want, mem = c.expect(Engine(c.n))
+    want, mem = c.expect(Engine(c.n, *c.aw))
     for w, words, what in c.checks:
         got = np.array(mem[w:w + len(words)], dtype=np.int64)
         bad = np.nonzero((words != -1) & (got != words))[0]
@@ -403,16 +435,19 @@ def run_case(c, sim_cmd, build, stalls, quiet=False):
     return None
 
 
-def cases_for(n, nrandom):
-    cs = directed_cases(n)
-    cs += [shape_case(s, n) for s in range(12)]
-    cs += [shape_case(100 + s, n, two_layers=True) for s in range(6)]
-    cs += [random_case(s, n) for s in range(nrandom)]
+def cases_for(n, nrandom, aw=(10, 11, 6)):
+    cs = directed_cases(n, aw)
+    cs += [shape_case(s, n, aw=aw) for s in range(12)]
+    if aw == (10, 11, 6):
+        # Two layers need a second block of weights and outputs of several
+        # tiles: not with the netlist's small memories.
+        cs += [shape_case(100 + s, n, two_layers=True) for s in range(6)]
+    cs += [random_case(s, n, aw) for s in range(nrandom)]
     return cs
 
 
-def run_all(sim, rtl, build, n, cases, stalls=(0, 7), quiet=False):
-    cmd, err = build_sim(sim, rtl, build, n)
+def run_all(sim, rtl, build, n, cases, stalls=(0, 7), quiet=False, netlist=None):
+    cmd, err = build_sim(sim, rtl, build, n, netlist)
     if cmd is None:
         return None, err
     fails = []
@@ -444,9 +479,30 @@ def main():
     ap.add_argument("--n", type=int, default=8, help="the grid's size")
     ap.add_argument("--mutants", action="store_true")
     ap.add_argument("--match", default="")
+    ap.add_argument("--netlist", type=Path, help="a gate-level netlist of the engine (roadmap N2)")
+    ap.add_argument("--cells", type=Path, help="with --netlist: the cells' models")
+    ap.add_argument("--aw", type=int, nargs=3, metavar=("A", "W", "O"), default=[10, 11, 6],
+                    help="the memories' address bits (the netlist's)")
+    ap.add_argument("--build", type=Path, help="with --netlist: where to build (default build/npu/netlist)")
     a = ap.parse_args()
     sims = ["verilator", "iverilog"] if a.sim == "both" else [a.sim]
-    cases = cases_for(a.n, a.random)
+    aw = tuple(a.aw)
+    cases = cases_for(a.n, a.random, aw)
+
+    if a.netlist:
+        if not a.cells:
+            sys.exit("npu_test: --netlist needs --cells")
+        fails, err = run_all("verilator", a.netlist, a.build or BUILD / "netlist", a.n, cases,
+                             netlist=(a.netlist, a.cells, aw))
+        if fails is None:
+            print(f"NPU netlist: does not build:\n{err[-3000:]}")
+            return 1
+        for f in fails:
+            print(f"NPU netlist ({a.netlist.name}) FAIL {f}")
+        print(f"NPU netlist ({a.netlist.name}, N={a.n}, memories {1 << aw[0]} x {a.n} B, {1 << aw[1]} x {a.n} B, "
+              f"{1 << aw[2]} x {4 * a.n} B): {len(cases) - len(fails)} of {len(cases)} cases pass, "
+              f"each with the bus granting at once and refusing about half")
+        return 1 if fails else 0
 
     if not a.mutants:
         bad = 0

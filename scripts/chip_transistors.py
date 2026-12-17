@@ -26,6 +26,7 @@ decoders and sense amplifiers (not modelled).
 
     chip_transistors.py --chip chip       (the first chip, roadmap X3)
     chip_transistors.py --chip chip2      (the second chip, roadmap X6)
+    chip_transistors.py --chip npu        (the neural engine, roadmap N2)
 
 Writes build/<chip>_layout/transistors.txt and prints the same.
 """
@@ -49,6 +50,11 @@ MEMS = {
     "chip2": [("RAM (256 words of 32 bits, soc/soc_ram_lut.v)", 256 * 32, None),
               ("framebuffer (32 x 16 pixels of 4 bits, soc/soc_video.v)", 32 * 16 * 4, None),
               ("depth buffer (32 x 16 of 16 bits, gpu/rtl/gpu.v)", 32 * 16 * 16, None)],
+    # The neural engine (asic/synth_npu.ys): its three memories and the
+    # registers they read into.
+    "npu": [("memory A (32 words of 8 x 8 bits, npu/npu.v amem)", 32 * 64, None),
+            ("memory W (64 words of 8 x 8 bits, npu/npu.v wmem)", 64 * 64, None),
+            ("memory O (8 words of 8 x 32 bits, npu/npu.v omem)", 8 * 256, None)],
 }
 
 
@@ -154,12 +160,12 @@ def fmt(c):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--chip", choices=["chip", "chip2"], default="chip")
+    ap.add_argument("--chip", choices=["chip", "chip2", "npu"], default="chip")
     ap.add_argument("--extracted", help="another extracted netlist instead of the layout's "
                     "(to show that a difference is caught)")
     a = ap.parse_args()
-    out = ROOT / "build" / ("chip2_layout" if a.chip == "chip2" else "chip_layout")
-    top = "chip2_top" if a.chip == "chip2" else "chip_top"
+    out = ROOT / "build" / {"chip2": "chip2_layout", "npu": "npu_layout"}.get(a.chip, "chip_layout")
+    top = {"chip2": "chip2_top", "npu": "npu_chip"}.get(a.chip, "chip_top")
     pdk = ROOT / "build/pdk/gf180mcuC"
     cdl = pdk / f"libs.ref/{LIB}/cdl/{LIB}.cdl"
     spice = pdk / f"libs.ref/{LIB}/spice/{LIB}.spice"
@@ -309,6 +315,7 @@ MEM_RX = {
     "chip2": {"RAM": r"^soc\.genblk1\.g_ram\.ram[./\\]+lane[0-3]\[",
               "framebuffer": r"^soc\.g_video\.video[./\\]+fb\[",
               "depth buffer": r"^soc\.gpu[./\\]+zmem\["},
+    "npu": {"memory A": r"^\\?amem\[", "memory W": r"^\\?wmem\[", "memory O": r"^\\?omem\["},
 }
 
 if __name__ == "__main__":
