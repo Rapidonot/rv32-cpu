@@ -1,9 +1,7 @@
 # rv32-cpu
 
 A RISC-V CPU built from scratch in Verilog, verified against the official
-RISC-V test suite, with a small operating system as the stretch goal. The work
-is done by an unattended AI agent (Claude) on a schedule; see `CLAUDE.md` for
-the rules it follows and `ROADMAP.md` for the plan.
+RISC-V test suite, with a small operating system as the stretch goal. The work is done through a scheduled claude agent through 2 tracks, Fable and Opus
 
 ## Status
 
