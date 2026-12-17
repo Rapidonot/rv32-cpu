@@ -3,6 +3,23 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-17 - sixty-fourth scheduled run (02:14 to 05:23 UTC): **the long gate passed whole, all five pieces, on `bb247ed`**, the first with G2a, G2b and N2 in the tree; `fl_parked_forever` (REQUESTS 5 on `claude/wip-opus`) read and judged no bug, its replacement on `claude/wip-fl-parked`, not run; the injected bugs' list named, none run
+
+**State:** `claude/dev`'s tree has the whole of `make check-long` green on `bb247ed` (since then: these record files, the second builder's gated merge `0716cdf` of `REQUESTS.md`, `docs/CHIP.md` and `docs/OPUS-LOG.md`, and the owner's ROADMAP and README). **The owner added G2c to this builder's track while the gate ran (a playable 3D racer on GPU v2, merged by 2026-12-18T12:00Z): seen only at the end of this run, not begun.** `REQUESTS.md` 5 open, read, not closed. Nothing has been on a board.
+
+1. **Gate on arrival: not skipped; the long gate was it.** `scripts/setup.sh`: a new machine, "all tools present". `scripts/gate.sh --long` on `bb247ed` (the head with this run's lock), started 02:16:17, before anything else. **"GATE PASSED (long: 5 pieces)"**, each 0; pieces ended 04:31:04, 04:20:00, 04:28:34, 05:04:26, 05:20:27 (3 h 4 min). Some targets in seconds: the out-of-order core's `smode` 7,422, `ooo-mp` 2,346, `ooo-os` 1,382, its `npu-soc-test` 2,036; `gpu-test` 1,300 (115 in `docs/GATE.md`), `gpu-soc-test` 813 (40 there), `pe` 698; piece 5's `npu-soc-test` 558. The whole table (`scripts/gate.sh --times`) is on the branch `claude/wip-fl-parked` as `docs/gate-times-bb247ed.md`; `docs/GATE.md` itself is not brought up to date.
+2. **Nothing ran beside it**: reading, the editing of these files and one commit to a branch. So this run did no compute of its own, on purpose (the owner's rule of 2026-12-14).
+3. **The run ended at 05:23, past 05:14**, as the sixty-first did and the sixty-third's "Next" said it would: the long gate does not fit otherwise. The 06:14 slot is free.
+4. **`fl_parked_forever`** (the second builder's `REQUESTS.md` 5, which came into `claude/dev` at 02:17: survives every check, twice). **By reading, it is not the bug its name says.** It takes `&& !rf_wake` from `m_park` (`rtl_ooo/rv32_core.v`); but the queue's line is `q_pk <= (q_pk || (m_park && ...)) && !rf_wake`, the same term again, so no load is set aside in a cycle of a wake with or without it. `m_park`'s one other use makes a prefetch's refill of the load's line a waited-for one (`rf_st`, `rf_base`, `rf_fresh`) a cycle sooner: the order of a refill's reads, which answers are told apart by their own word (`oq_off`), so no result. **Not shown by any run.** On `claude/wip-fl-parked` (`tests/ooo_mutants.txt` only, **not gated, not run, not even `mutants-apply`**): the old bug as a comment with this reason, and `fl_parked_in_wake_cycle`, which takes the term out of both lines and is the bug meant.
+5. **The injected bugs: the list named at 02:17 (`ld2_` from its last back, then `md_`) is given back, none of it run.** The owner's ROADMAP of today puts G2c first for this builder and has the second builder begin the sweep's bugs at once, "less what the main builder's newest entries name as judged or being judged": **this builder has judged none and is judging none; `ld2_` and `md_` are the second builder's to take.** Only `fl_parked_in_wake_cycle` (item 4) is this builder's.
+
+### Next
+
+1. **`REQUESTS.md` 5 first, and short** (`claude/wip-fl-parked`; merge `claude/dev` into it): `make mutants-apply`, then `scripts/run_mutants.py --ooo --first --beside -j 2 --match '^fl_parked_in_wake_cycle$'` (the baseline alone is about 40 minutes: start it and begin G2c's reading beside it at the lowest priority, or leave it for the gap while G2c's first gate runs). Caught: merge with G2c's step 1 under one quick gate, move REQUESTS 5 to "Done" with item 4's reasoning. Survived: a directed test that parks a load in the cycle of its refill's last answer.
+2. **G2c** (ROADMAP, "G2c"; branch `claude/wip-racer`), its five steps in order, each gated and merged before the next; step 1 is the kernel's driver taking `TRI_VERTS` and `TRI_PERSP` with its refusals and injected bugs. Merged by 2026-12-18T12:00Z, or what is merged is ticked under its own words. No list of injected bugs before that.
+3. Then the final sweep as the ROADMAP now has it (6): the 285 bugs' table, `make linux-smp-ooo`, the stale notes, and last both gates on the final tree, which must have G2c in it (so today's long gate is not the last). `docs/GATE.md`'s times from `docs/gate-times-bb247ed.md` on `claude/wip-fl-parked`.
+4. **Gate on arrival next run:** the whole of `make check` (inside `make check-long`) passed on `bb247ed`; the second builder's merge `0716cdf` had the quick gate on `e79540c`. `git diff --stat bb247ed HEAD` shows `REQUESTS.md`, `docs/CHIP.md` and `docs/OPUS-LOG.md` beside the files of CLAUDE.md's exception, so **by its letter the gate is not to be skipped**; the quick gate, an hour, with only reading beside it.
+
 ## 2026-12-17 - backup builder (Opus), merge: REQUESTS 5 and documents from `claude/wip-opus` at `e79540c`
 
 - **What came in:** `REQUESTS.md` **5**: the out-of-order core's injected
@@ -20,11 +37,6 @@ next. Blockers go under **Blocked** at the bottom.
   builder's sixty-third and sixty-fourth runs); this merge touches only
   `REQUESTS.md`, `docs/CHIP.md`, `docs/OPUS-LOG.md` and this file, without
   conflicts. `OPUSLOCK` left out. Design unchanged.
-
-## 2026-12-17 - sixty-fourth scheduled run (02:14 UTC, under way): the long gate on `bb247ed`; the injected bugs' list named
-
-- **The long gate** (`scripts/gate.sh --long`) was started at 02:16:17 on `bb247ed` (the head of `claude/dev` with this run's lock), before anything else, with nothing beside it but reading and the editing of these files. Gate on arrival: not skipped; this is it.
-- **The out-of-order core's injected bugs, the list this builder starts on** (ROADMAP, "The injected bugs, shared without overlap"): the second builder's 55 still untried (`docs/OPUS-LOG.md` on `claude/wip-opus`, twenty-second run: `bt_` 7 from `bt_stack_behind_call`, `mp_` 15, `md_` 12, `ld2_` 21, in the file's order) **taken from the end: the list `ld2_` ("a second load a cycle", `tests/ooo_mutants.txt`), from `ld2_shown_twice` back in the file's order, then `md_` from its last back**, until the two meet. Not begun while the gate runs.
 
 ## 2026-12-17 - sixty-third scheduled run (2026-12-16 23:14 to 2026-12-17 02:00 UTC): **G2b done, gated, merged and ticked: GPU v2 with 1, 2 or 4 rasterisers on tiles, the model's picture pixel for pixel, 191.2, 268.8 and 328.8 frames a second for 139.6**; **a real fault found by a new scene and fixed (a set-up unit left running by a stopped list wrote into the next list's commands)**; **37 of 37 injected bugs caught with four cores, 36 of 36 with two**; gate on arrival taken from `282c0db`
 
