@@ -5,7 +5,7 @@
 ## in view, small, through the left-hand curve 400 m from the grid: the
 ## one place where a curve pushes them to the right and they must steer
 ## back. Hashes of all the pictures, a few kept whole.
-racer3d
+racer3d --step
 w^.
 w^.
 w^.

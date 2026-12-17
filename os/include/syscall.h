@@ -78,6 +78,9 @@
                                empty screen; 0: stop; 2: only ask. Returns what it was (0 or 1),
                                -1 if the machine has no video device */
 #define CONS_SIZE    7      /* returns lines << 8 | columns: 24 x 80, or the framebuffer's 20 x 40 */
+#define CONS_AVAIL   8      /* arg 0: how many bytes a read of the console would get now without
+                               waiting (0: none; in raw mode every byte typed and not yet read,
+                               otherwise only whole lines). -1 for any other arg */
 #define CONS_RAW     1      /* mode bit: every byte reaches the reader at once, no echo, no editing */
 
 /* fbmap(): the video device (docs/SOC.md) in the caller's address space.

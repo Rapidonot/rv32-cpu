@@ -44,6 +44,20 @@ If os/tests/gfx/NAME.gpu2 exists, the session is for a machine whose GPU
 is GPU v2: the reference model is run with +gpu2=1, and the RTL is the SoC
 built with gpu/rtl/gpu2.v (build/os2; `make gfx-test` builds it).
 
+A session with a file NAME.idle (a number) is typed that many clock cycles
+after a form feed or a prompt, not a million: for a program that does not
+wait for its keys (`racer3d` running by itself, which draws the next
+picture meanwhile). The number must be less than the time a picture takes,
+so that each line is typed while the picture after the form feed is being
+drawn and is read before the one after that: then every line meets the same
+picture whatever a picture costs ("^." alone is a line that types nothing:
+a picture without a key). Such a session is for the reference model only
+(NAME.refonly): the testbench records a picture from the video signal in
+the frame after the form feed, when this program is already drawing the next.
+
+A session with a file NAME.cycles (a number) may take that many clock
+cycles instead of 400 million (a session of many hundreds of pictures).
+
 A session with a file NAME.same (another session's name) stores no
 pictures: its pictures must be that session's, one for one.
 
@@ -112,7 +126,11 @@ def run_gfx(name, hexf, disk, on, update=False, verbose=False, png=None, gfx=Non
         old.unlink()
     typed = os_session.typed_text((gfx / f"{name}.txt").read_text())
     dout = out / f"gfx.{name}.{on}.img"
-    result, output = run_os.run(hexf, on, typed, os_session.MAX_CYCLES * CYCLES_FACTOR, run_os.DEFAULT_RAM, disk, dout, idle=IDLE * CYCLES_FACTOR,
+    idlef = gfx / f"{name}.idle"
+    idle = int(idlef.read_text().split()[0]) if idlef.exists() else IDLE
+    limitf = gfx / f"{name}.cycles"
+    limit = int(limitf.read_text().split()[0]) if limitf.exists() else os_session.MAX_CYCLES
+    result, output = run_os.run(hexf, on, typed, limit * CYCLES_FACTOR, run_os.DEFAULT_RAM, disk, dout, idle=idle * CYCLES_FACTOR,
                                 prompts="$\f", idle_unasked=os_session.IDLE_UNASKED, frames=prefix,
                                 video=not (gfx / f"{name}.novideo").exists(),
                                 gpu2=(gfx / f"{name}.gpu2").exists())

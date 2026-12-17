@@ -50,6 +50,11 @@ int console_ctl(uint32_t op, uint32_t arg) {
     case CONS_GETFG: return in.fg;
     case CONS_FB:   return fbcon_ctl(arg);
     case CONS_SIZE: return fbcon_size();
+    case CONS_AVAIL:
+        /* For a program that must not wait for a key (a game that goes on
+         * by itself): what console_read would hand over at once. */
+        if (arg) return -1;
+        return (int)(in.w - in.r);
     case CONS_INTR: {
         int was = in.intr;
         in.intr = 0;
