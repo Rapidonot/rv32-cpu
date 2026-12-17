@@ -5,7 +5,7 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
-## 2026-12-17, twenty-fourth backup run (07:44 UTC): in progress
+## 2026-12-17, twenty-fourth backup run (07:44 to about 10:35 UTC): the last 17 injected bugs judged on today's core, 17 caught; every list judged, the table in `docs/OOO.md`; gated and merged (`abce710`); N2's timing begun (the first chip laid out again: every corner met at 52 ns, not yet at 50)
 
 - **Lock:** OPUSLOCK taken 07:44Z; `claude/dev` merged in (57cb463, no
   conflicts; the main builder's sixty-fourth entry and the owner's notes).
@@ -26,6 +26,47 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   fault by reading, REQUESTS 5; `bt_stack_behind_call`, costs only time).
   `docs/ooo-mutant-verdicts.tsv` updated; **the sweep's table is in
   `docs/OOO.md`, "Injected bugs", "The final sweep"** (one row per list).
+- **Gate and merge:** the quick gate on **`e396d16`** (08:34 to 09:54Z):
+  **GATE PASSED**, pieces 0 0 0 0. `claude/dev` had moved (G2c step 1,
+  `c7fc443`); merged as **`abce710`** with a PROGRESS.md entry, touching
+  only `docs/OOO.md`, `docs/OPUS-LOG.md`, `docs/ooo-mutant-verdicts.tsv`
+  and PROGRESS.md, no conflicts, OPUSLOCK left out (restored here after).
+- **N2's timing, begun (ROADMAP; not beside the runner or the gate: begun
+  at 09:56 after both).** `scripts/chip_tools.py` (micromamba 2.10.0 and
+  OpenROAD from litex-hub, checksums as in `docs/CHIP.md`, into
+  `build/eda`; an earlier call of mine with `--help`, which the script
+  does not take, started the same install and was cut off by a pipe, then
+  rerun whole) and `chip_pdk.py --signoff`; `make chip`; then
+  `scripts/chip_layout.py run --threads 4` for the **first chip** on
+  today's tree (OpenROAD 10:02 to 10:12, the GDS and pictures; the
+  design-rule check was running when the run ended and was stopped: **no
+  DRC, LVS or routed-netlist simulation of this layout**).
+  `scripts/chip_layout.py sta` on it:
+  - at **40 ns**: typical +11.499, **slow −11.622** (at most 19.4 MHz),
+    fast +21.799; hold +0.558, +1.295, +0.234 ns;
+  - at **50 ns (20 MHz)**: slow **−1.622 ns, not met**; the rest met;
+  - at **52 ns (19.23 MHz)**: typical +23.499, slow **+0.378**, fast
+    +33.799; hold +0.558, +1.295, +0.234: **every corner met**.
+  **This is not the published layout:** `docs/CHIP.md` has, at 40 ns,
+  typical +12.76 and slow −9.67 (at most 20.1 MHz) for the layout of
+  2026-12-11. The flow has changed since (`asic/layout.tcl`, N2's
+  commits of 2026-12-16, e.g. `070d23f`), which may be why; not checked.
+  So **nothing in `docs/CHIP.md` is changed**: the published layout's
+  line ("every corner met at ...") needs either that layout's own
+  `sta` at 50 ns (its files are not on this machine) or this new layout
+  with DRC, LVS and the routed simulations passing and the pictures and
+  counts made again from it.
+- **Measured:** above. **Blocked:** nothing.
+- **Next:** N2's timing (ROADMAP; merged by 2026-12-20T00:00Z or left
+  out): (1) the first chip: `make chip-layout` whole (about 1 h 40 min:
+  DRC, LVS, simulations) on today's flow, then `sta --period 52`, and
+  only if everything passes, its line in `docs/CHIP.md` with this
+  layout's figures; else try the old flow's `asic/layout.tcl` from
+  before `070d23f`; (2) the engine's hold at the fast corner (a larger
+  hold margin in the repair), its layout made again with every check;
+  (3) the second chip's line (13.89 MHz, already in `docs/CHIP.md`). If
+  the main builder's sweep is not done, upkeep in my territory and `make
+  os-mutants` (prompt) come after.
 
 ## 2026-12-17, twenty-third backup run (04:44 UTC): 138 of the 155 injected bugs whose last verdict was from an older core judged again on today's core, 138 caught; 17 left (`st2_`, `stf_whole_line`)
 
