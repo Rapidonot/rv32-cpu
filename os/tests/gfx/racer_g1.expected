@@ -1,0 +1,10 @@
+rv32 kernel: 4096 KiB of RAM, <n> pages free
+disk: 2048 blocks, 256 inodes
+$ racer3d
+racer3d: this machine's GPU has no triangles by their corners (it needs GPU v2)
+$ racer3d --demo 5
+racer3d: this machine's GPU has no triangles by their corners (it needs GPU v2)
+$ echo done
+done
+$ exit
+init exited, status 0: stopping

@@ -1,0 +1,18 @@
+## The racer on a machine with GPU v2 (racer.gpu2), short enough for the
+## RTL: the first picture, gas, the wheel by a letter and by an arrow key,
+## the textures affine, the bumper camera, the brake, q. Every picture is
+## stored. The self-driving racer3d --demo is not here: it does not wait
+## between pictures, and the testbench records a whole frame after each.
+fbcon on
+racer3d
+w^.
+w^.
+a^.
+^[[C^.
+p^.
+c^.
+s^.
+q^.
+fbcon
+^L^.
+exit

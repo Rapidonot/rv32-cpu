@@ -605,6 +605,8 @@ gfx-test: ref
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
 	@# The same SoC with GPU v2 (gpu/rtl/gpu2.v), for the sessions with a file NAME.gpu2 (ROADMAP G2c).
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA)" GPU_RTL=gpu/rtl/gpu2.v sim-soc
+	@# The racer's circuit: the table in os/bin/racer3d.c is one a road can be laid on (ROADMAP G2c).
+	python3 scripts/racer_track.py
 	python3 scripts/os_gfx.py
 	python3 scripts/os_gfx.py --on verilator
 	python3 scripts/os_gfx.py --docs --check

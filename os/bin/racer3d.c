@@ -63,8 +63,10 @@ static const unsigned short palette[16] = {
  * along the start straight and up a hill, a long right-hander over its
  * top, down through an S into the valley, over a second rise with another
  * S, and back. No curve is tighter than 30 m (the grass's inner edge is 25
- * m from the middle: it must not fold); scratch check by a script of the
- * sixty-fifth run, to be put in the repository with the game's tests. */
+ * m from the middle: it must not fold), and no two stretches come
+ * within 60 m of each other (pieces are drawn in the road's order, without
+ * a depth buffer): scripts/racer_track.py checks this table, in `make
+ * gfx-test`. */
 static const short TRACK[NCTRL][3] = {
     {    0,    0,  0 }, {    0,   70,  1 }, {   11,  149,  6 }, {   78,  217, 11 },
     {  173,  225,  9 }, {  251,  170,  3 }, {  275,   79,  0 }, {  257,   27, -3 },
