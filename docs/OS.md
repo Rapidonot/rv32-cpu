@@ -581,8 +581,11 @@ the GPU takes, and sends what is left as triangles by their corners:
 does the set-up and the pixels. The car is two boxes with lights and a
 shadow, back faces left out.
 
+The web page has a button that starts it (`web/README.md`, "The racer's
+button").
+
 What is not there: rivals, arches, trees, mountains (the roadmap's step
-4); the page's button (step 3); figures on the RTL (step 5). The horizon
+4); figures on the RTL (step 5). The horizon
 is a straight line: hills show in the road, not in the land. Where the
 road bends sharply close to the camera a sliver of curb can show at the
 picture's edge. There is no clock: nothing moves without a key.

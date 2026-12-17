@@ -1,6 +1,6 @@
 # The system in a web page (ROADMAP S6, W2, W3)
 
-`make web` writes `build/web/index.html`: one file, 724 KiB (with the C compiler on its disk; 541 KiB before), that
+`make web` writes `build/web/index.html`: one file, 755 KiB (with the C compiler on its disk and the racer; 541 KiB before the compiler), that
 boots this project's operating system in a browser, with a terminal on the
 UART and the framebuffer drawn on a canvas. It needs no other file and no
 network, so it can be opened from disk or put on any static host. It is not
@@ -109,6 +109,41 @@ Deliberate faults, each tried by hand and put back (2026-12-16):
 | a third button that no session clicks | "the page's buttons are ['b-game', 'b-pictures', 'b-soon'], the sessions click ['b-game', 'b-pictures']" |
 | the pictures' button forgets its last key | timed out before `exit`; "got 'xpaint: read back ok ...'" |
 | a command typed without waiting for the prompt | first **passed**: with the click during the boot only, the console holds what is typed ahead and the shell echoes it when it reads, so nothing differs. The game's session now also clicks the other button while the game has the terminal; then: "gputest draw" is typed at the game, 31 pictures for 21, timed out |
+
+## The racer's button (ROADMAP G2c, step 3)
+
+**Race in 3D (GPU v2)** types `racer3d` (`os/bin/racer3d.c`; docs/OS.md,
+"The racer") and shows the racer's keys under the picture, from when the
+command is typed; the first game's keys are put away then, and the
+racer's when that game's button types. For it **the page's machine has
+GPU v2**: `web_start` in `web/ref_web.c` gives the model `+gpu2=1` on the
+operating system's page (`GPU2` in `web/index.html`; the Linux pages'
+machines are as they were). GPU v2 draws all that G1 draws, and the
+buttons and pictures that were there are tested as before, now against
+the model on the command line with `+gpu2=1` and, for the typed session,
+against the RTL of the SoC with `gpu/rtl/gpu2.v` (`build/os2`).
+
+The race moves one step for each key (a held key repeats); the page says
+so, and shows no frames a second: what it draws is the reference model's
+GPU, which takes no time, and how fast the pictures follow is the
+browser's affair.
+
+**Tested in `make web-test`** (`tests/web_race.txt`): headless Chromium
+clicks the button as soon as the page is loaded, presses eight keys (gas,
+the wheel by a letter and by an arrow key, `p`, `c`, the brake), clicks
+the pictures' button while the racer has the terminal, presses one key
+more and `q`, waits for that button to type its commands at the shell,
+and types `exit`. The console must equal the model's and each of the 13
+pictures the model's at the same form feed; the racer's keys must be
+under the picture at the end and the first game's not (and the other way
+round after the first game's button).
+
+Deliberate faults, each tried by hand and put back (2026-12-17):
+
+| fault | the test said |
+|---|---|
+| the page's machine without GPU v2 (`gpu2=0` in `scripts/web_build.py`) | "got "racer3d: this machine's GPU has no triangles by their corners (it needs GPU v2)", expected ''", "13 pictures, the page has 0", the run did not end |
+| the racer's button shows the first game's keys | "the game's keys are shown though its button was not the one clicked", "the racer's keys are not shown beside the picture after the click on its button" |
 
 ## The third button: compile a C program (ROADMAP W3, part 2)
 

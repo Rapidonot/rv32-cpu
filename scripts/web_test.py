@@ -2,7 +2,7 @@
 """The web page's test (`make web-test`): the page boots the system and works,
 and what it shows is what the reference model and the RTL show.
 
-Usage: scripts/web_test.py [--page FILE] [--no-rtl] [--only session|game|pictures|compile|digit] [-v]
+Usage: scripts/web_test.py [--page FILE] [--no-rtl] [--only session|game|race|pictures|compile|digit] [-v]
 
 1. Builds the page (scripts/web_build.py) unless --page names one.
 2. Loads it in headless Chromium (scripts/web_test.js) and types
@@ -49,14 +49,18 @@ import web_digit  # noqa: E402
 
 ROOT = web_build.ROOT
 OUT = web_build.BUILD / "web"
-# The page is loaded once for each: name, session, also on the RTL?, are the
-# game's keys shown at the end? The buttons' sessions (ROADMAP W3) are
+# The page is loaded once for each: name, session, also on the RTL?, whose
+# keys are shown under the picture at the end (the element's id: the
+# game's, the racer's, or None)? The buttons' sessions (ROADMAP W3) are
 # compared with the model only: what they run is on the RTL in make os-check.
-RUNS = [("session", "tests/web_session.txt", True, False),
-        ("game", "tests/web_game.txt", False, True),
-        ("pictures", "tests/web_pictures.txt", False, False),
-        ("compile", "tests/web_compile.txt", False, False),
-        ("digit", "tests/web_digit.txt", False, False)]
+# The page's machine has GPU v2 (ROADMAP G2c, step 3): so have the model on
+# the command line here (+gpu2=1) and the RTL (build/os2, gpu/rtl/gpu2.v).
+RUNS = [("session", "tests/web_session.txt", True, None),
+        ("game", "tests/web_game.txt", False, "keys"),
+        ("race", "tests/web_race.txt", False, "keys3d"),
+        ("pictures", "tests/web_pictures.txt", False, None),
+        ("compile", "tests/web_compile.txt", False, None),
+        ("digit", "tests/web_digit.txt", False, None)]
 IDLE = 200_000              # as scripts/os_session.py
 MAX_CYCLES = 400_000_000
 
@@ -174,9 +178,10 @@ def one(name, page, session, hexf, disk, rtl, keys, verbose):
             failed.append("the page does not say that it runs the reference model and not the Verilog")
         if "$ " not in shown:
             failed.append("the page never showed the shell's prompt")
-        if got.get("keys") != keys:
-            failed.append("the game's keys are " + ("not shown beside the picture after the click on its button"
-                                                    if keys else "shown though the game's button was not clicked"))
+        for box, what in (("keys", "the game's"), ("keys3d", "the racer's")):
+            if bool(got.get(box)) != (keys == box):
+                failed.append(f"{what} keys are " + ("not shown beside the picture after the click on its button"
+                                                     if keys == box else "shown though its button was not the one clicked"))
         # What the session says the console must hold ("@expect"): those
         # lines, one after another; "@then" between two groups: the second
         # somewhere after the first.
@@ -209,7 +214,7 @@ def one(name, page, session, hexf, disk, rtl, keys, verbose):
         typed = os_session.typed_text(command_line(session))
         prefix = tmp / "ref."
         result, output = run_os.run(hexf, "ref", typed, MAX_CYCLES, web_build.RAM, disk, tmp / "ref.img",
-                                    idle=IDLE, prompts="$\f", idle_unasked=IDLE, frames=prefix)
+                                    idle=IDLE, prompts="$\f", idle_unasked=IDLE, frames=prefix, gpu2=True)
         problems = run_os.compare(shown, output) if shown != output else []
         if not result.startswith("RESULT EXIT"):
             problems.append(f"it did not shut down: {result}")
@@ -229,7 +234,7 @@ def one(name, page, session, hexf, disk, rtl, keys, verbose):
 
         if rtl:
             result, output = run_os.run(hexf, "verilator", typed, MAX_CYCLES, web_build.RAM, disk,
-                                        tmp / "rtl.img", idle=IDLE, prompts="$\f", idle_unasked=IDLE)
+                                        tmp / "rtl.img", idle=IDLE, prompts="$\f", idle_unasked=IDLE, gpu2=True)
             problems = run_os.compare(shown, output) if shown != output else []
             if not result.startswith("RESULT EXIT"):
                 problems.append(f"it did not shut down: {result}")

@@ -570,6 +570,8 @@ web: $(BUILD)/cc/rcc
 # pictures against the model typed what they must type (tests/web_game.txt,
 # tests/web_pictures.txt).
 web-test: ref os-verilator $(BUILD)/cc/rcc
+	@# The page's machine has GPU v2 (ROADMAP G2c): the RTL its console is compared with has gpu/rtl/gpu2.v.
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA)" GPU_RTL=gpu/rtl/gpu2.v sim-soc
 	python3 scripts/web_test.py
 
 os-check: ref os-verilator

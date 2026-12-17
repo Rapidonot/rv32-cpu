@@ -117,12 +117,17 @@ static void uart_tick_(void) {
  * file system (this Emscripten cannot export main for callMain). With
  * Asyncify the call returns to the page at the first turn it gives the
  * browser; the run continues from there. */
-EMSCRIPTEN_KEEPALIVE void web_start(int ram, int harts) {
+EMSCRIPTEN_KEEPALIVE void web_start(int ram, int harts, int gpu2) {
     static char ram_arg[32], harts_arg[32];
     snprintf(ram_arg, sizeof ram_arg, "+ram=%d", ram);
     snprintf(harts_arg, sizeof harts_arg, "+harts=%d", harts);
     char *argv[] = { "rv32_ref", "+soc=1", "+smode=1", ram_arg, "+hex=/os.hex", "+disk=/disk.img",
-                     "+max_cycles=1000000000000000", harts_arg, NULL };
+                     "+max_cycles=1000000000000000", NULL, NULL, NULL };
+    int argc = 7;
+    if (harts > 1) argv[argc++] = harts_arg;
+    /* The operating system's page: the machine's GPU is GPU v2 (ROADMAP
+     * G2c; ref/rv32_ref.c, +gpu2=1), which draws all that G1 draws. */
+    if (gpu2) argv[argc++] = "+gpu2=1";
     last_out = emscripten_get_now();
-    ref_main(harts > 1 ? 8 : 7, argv);
+    ref_main(argc, argv);
 }
