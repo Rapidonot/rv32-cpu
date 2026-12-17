@@ -3,6 +3,24 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-17 - backup builder (Opus), merge: REQUESTS 5 and documents from `claude/wip-opus` at `e79540c`
+
+- **What came in:** `REQUESTS.md` **5**: the out-of-order core's injected
+  bug `fl_parked_forever` survives every check of `scripts/run_mutants.py
+  --ooo` (judged twice: 2026-12-14 and again tonight on the core as at
+  `7e33e56`). The runner's other results of tonight (`docs/OPUS-LOG.md`,
+  twenty-second run): **21 judged, 20 caught** (`fl_one` to
+  `bt_recut_asks_again` in `tests/ooo_mutants.txt`'s order); **55 still
+  untried** from `bt_stack_behind_call` on (`bt_` 7, `mp_` 15, `md_` 12,
+  `ld2_` 21; the main builder takes `ld2_` from its last back). docs/CHIP.md:
+  the engine's LVS naming now shown to fail; two stale "not yet run" notes
+  on the second chip put right.
+- **Gate:** the quick gate on `e79540c` (01:40 to 02:16 UTC): **GATE
+  PASSED**, every piece 0. `claude/dev` had moved meanwhile (the main
+  builder's sixty-third and sixty-fourth runs); this merge touches only
+  `REQUESTS.md`, `docs/CHIP.md`, `docs/OPUS-LOG.md` and this file, without
+  conflicts. `OPUSLOCK` left out. Design unchanged.
+
 ## 2026-12-17 - sixty-fourth scheduled run (02:14 UTC, under way): the long gate on `bb247ed`; the injected bugs' list named
 
 - **The long gate** (`scripts/gate.sh --long`) was started at 02:16:17 on `bb247ed` (the head of `claude/dev` with this run's lock), before anything else, with nothing beside it but reading and the editing of these files. Gate on arrival: not skipped; this is it.

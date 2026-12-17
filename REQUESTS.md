@@ -5,7 +5,27 @@ itself (CLAUDE.md, "Two tracks"). Remove an item when it is dealt with.
 
 ## Open
 
-Nothing.
+### 5. An injected bug of the out-of-order core that no check catches: `fl_parked_forever` (backup builder, 2026-12-17)
+
+- **What:** `tests/ooo_mutants.txt`, `fl_parked_forever` ("a load is set
+  aside in the cycle the last thing that would wake it happens"):
+  `m_park` in `rtl_ooo/rv32_core.v` without its `&& !rf_wake`. It
+  survives every check of `scripts/run_mutants.py --ooo` (official tests,
+  directed, random with and without wait states, the other builds, the
+  supervisor build, the SoC programs, the benchmarks' budgets).
+- **Evidence:** twice. Sixteenth backup run (2026-12-14, core at
+  `9012195`); again on `2601f19` (the core as on `claude/dev` at
+  `7e33e56`): `scripts/run_mutants.py --ooo --first --beside -j 2 --match
+  '^fl_parked_forever$'`, baseline line "the unchanged RTL passes every
+  check here", then "SURVIVED fl_parked_forever" (`docs/OPUS-LOG.md`,
+  twenty-second run).
+- **The failing test:** that runner command; it must report the mutant
+  caught. Either a test that parks a load in the very cycle its refill's
+  wake comes (it should then wait for ever and time out), or, if
+  something else always wakes such a load later, a note that the mutant
+  costs only cycles and a budget or a directed test that sees those, or a
+  reasoned "equivalent" and the mutant replaced (as the other lists do).
+  Not looked into further by me: the design is not mine to change.
 
 ## Done
 

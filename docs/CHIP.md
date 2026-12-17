@@ -371,7 +371,7 @@ run end to end in one piece (the machine restarted twice under the tenth
 run; its parts were run one after another).
 
     make chip2          # about 10 minutes; not in make check
-    make chip2-layout   # the layout: OpenROAD 49 minutes on two threads, then DRC and LVS (not yet run)
+    make chip2-layout   # the layout: OpenROAD 49 minutes on two threads, then DRC and LVS (both run since: DRC 0, LVS matching; below)
 
 ### What it is
 
@@ -588,7 +588,7 @@ or a clock of about 14 MHz; not tried yet.
 | Timing after routing, wires extracted, at 25 MHz | typical (25 °C, 5.0 V): slack +14.75 ns, **at most 39.6 MHz**; slow (125 °C, 4.5 V): **slack −6.22 ns, not met: at most 21.6 MHz**; fast (−40 °C, 5.5 V): +20.82 ns, at most 52.1 MHz. Hold: met at all three (+0.36, +1.14, +0.19 ns) |
 | Electrical rules (`report_check_types`) | 173 pins over the maximum slew, 2,109 over the fan-out limit of 10, 14 over their load capacitance |
 | Antenna (OpenROAD's check after routing) | 312 nets over the ratios |
-| Design rules, LVS | **not yet run** |
+| Design rules, LVS | not run on this first layout (it was replaced by the later ones, on which DRC is 0 and LVS matches; below) |
 | Routed netlist (Verilator, cell models checked against the PDK's) | `sw/tiny`: 327,270 cycles; **`sw/chip2gpu`: the model's picture, 2,880,664 cycles**, as before layout |
 
 OpenSTA reports no combinational loop on the routed design; the loops
@@ -685,7 +685,7 @@ at the slow corner (below).
 | Electrical rules (`report_check_types`) | 732 pins over the maximum slew, 691 over the fan-out limit of 10, 109 over their load capacitance |
 | Antenna (OpenROAD's check after routing) | 1,032 nets (1,393 pins) over the ratios: diodes inserted after global routing only, as for the second chip |
 | Design rules (KLayout, the GF180MCU deck, variant C, without its connectivity rules, as for the other chips) | **0 violations** in 53 rule tables (56 minutes on three threads) |
-| LVS | **netlists match** (`scripts/chip_lvs.py --comparer netgen`: the deck's extraction about 20 minutes on one thread, Netgen 713 s): 127 kinds of cell and the top cell; every transistor's body on its supply (2,350,094 checked), the substrate's 58,749 tap shapes all on VSS. The netlist has two output ports on one net (`m_addr[1:0]`, both 0, driven by one tie cell): the extraction names that net `m_addr[0]|m_addr[1]`, one pin, and `chip_lvs.py`, which refused such a netlist before, now names the schematic's net the same way (twenty-first backup run). That this naming can fail (a schematic with `m_addr[1]` as a pin of its own must not match) is **not yet shown**: the one try ended without a Netgen report (twenty-first backup run, `docs/OPUS-LOG.md`) |
+| LVS | **netlists match** (`scripts/chip_lvs.py --comparer netgen`: the deck's extraction about 20 minutes on one thread, Netgen 713 s): 127 kinds of cell and the top cell; every transistor's body on its supply (2,350,094 checked), the substrate's 58,749 tap shapes all on VSS. The netlist has two output ports on one net (`m_addr[1:0]`, both 0, driven by one tie cell): the extraction names that net `m_addr[0]|m_addr[1]`, one pin, and `chip_lvs.py`, which refused such a netlist before, now names the schematic's net the same way (twenty-first backup run). That this joining can fail is shown on a small netlist in `scripts/lvs_prepare_test.py` (`make chip-layout-selftest`): two output ports joined by an assign become one pin `a|b`, which Netgen matches against a layout with that pin and does not match against a layout with the two ports apart; with the naming removed from `chip_lvs.py` its checks fail (twenty-second backup run) |
 | Transistors | **2,350,094 MOS transistors** (1,172,988 n-channel, 1,177,106 p-channel) and 13,640 diodes, counted on the layout's extraction and agreeing with the routed netlist times the PDK's cell netlists (`scripts/chip_transistors.py --chip npu`; one clock buffer drawn with two devices merged). Of them 1,228,384 are decoupling capacitors (fillcap), so **1,121,710 that switch**: logic gates 564,258, flip-flops 344,230, buffers, inverters and clock tree 213,222. With the 1 KiB of memories as 6-transistor SRAM cells instead of flip-flops (an estimate): about 2,202,596 |
 | Routed netlist (`npu_test.py --netlist`, Verilator, cell models checked against the PDK's) | **21 of 21 cases pass**: the directed cases, 12 shape cases, 6 random, each with the bus granting at once and refusing about half |
 
