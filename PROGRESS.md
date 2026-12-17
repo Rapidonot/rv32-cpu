@@ -3,7 +3,7 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
-## 2026-12-17 - sixty-ninth scheduled run (17:14 to 19:48 UTC): **G2d gated, merged and ticked** (`ccb40dc`); the quick gate passed whole twice, the second time because the second builder merged into `claude/dev` while the first ran; `gfx-test` and `racer-bench` whole beside the first gate, both passed; the long gate not begun (it does not fit behind the merge: the next run's whole job)
+## 2026-12-17 - sixty-ninth scheduled run (17:14 to 19:42 UTC): **G2d gated, merged and ticked** (`ccb40dc`); the quick gate passed whole twice, the second time because the second builder merged into `claude/dev` while the first ran; `gfx-test` and `racer-bench` whole beside the first gate, both passed; the long gate not begun (it does not fit behind the merge: the next run's whole job)
 
 **State:** `claude/dev` is `ccb40dc` plus this entry's documents (PROGRESS, README, ROADMAP); the quick gate passed on `ccb40dc` and the merge was a fast-forward, so the gated tree is the merged tree. G2d is ticked; no box in `ROADMAP.md` is open. `REQUESTS.md` has nothing open. Nothing has been on a board. **No person has driven the race; the owner will.** **`make check-long` has not passed with G2c or G2d in it** (last whole pass: `bb247ed`).
 
