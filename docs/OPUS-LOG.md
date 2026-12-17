@@ -5,7 +5,7 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
-## 2026-12-17, twenty-seventh backup run (16:44 to about 19:38 UTC): `make linux-smp-ooo` passes with `poweroff -f` (79,742,068 cycles, 3.25); REQUESTS 6 done; quick gate passed on `6f90702`; merged into `claude/dev` (`fe732f9`)
+## 2026-12-17, twenty-seventh backup run (16:44 to 19:30 UTC): `make linux-smp-ooo` passes with `poweroff -f` (79,742,068 cycles, 3.25); REQUESTS 6 done; quick gate passed on `6f90702`; merged into `claude/dev` (`fe732f9`)
 
 - **Lock:** OPUSLOCK taken 16:44Z (`1cc1c55`); `claude/dev` merged in
   (`51a7866`, G2c's last steps; no conflicts). The injected bugs are all
@@ -32,9 +32,20 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   `--hold-margin` option, the Linux test's `poweroff -f`.
 - **`make npu-chip`** on today's tree, to know the engine's synthesis
   still passes before the next run lays it out (`npu/npu.v` and
-  `asic/synth_npu.ys` unchanged since N2): result below.
+  `asic/synth_npu.ys` unchanged since N2): **21 of 21 cases pass** on
+  the netlist (4 min 42 s; every cell model equals the PDK's).
+- **A trial of the engine's layout with `--hold-margin 0.4`** (OpenROAD
+  only, `chip_layout.py --chip npu run --threads 4`, 18:38Z, under a
+  time limit of 2,900 s so as to end the run on time): placement and
+  clock tree in 3 minutes; the repair after the clock tree **found 8,268
+  endpoints with hold violations and inserted 8,324 hold buffers**;
+  global routing from 18:41 still running (1,722 antenna violations
+  found) when the limit stopped it at about 19:26. No routed layout, so
+  nothing to time: whether 0.4 ns meets hold at the fast corner is not
+  known. The published layout stays.
 - **Not done:** N2's timing for the engine (its layout with DRC and LVS
-  is about 2 h 30 min; it did not fit after the Linux run and the gate).
+  is about 2 h 30 min, more with 8,324 extra buffers to route; it did not
+  fit after the Linux run and the gate).
 - **Measured:** above. **Blocked:** nothing.
 - **Next:** (1) the engine, alone on the machine: `make npu-chip`, then
   `scripts/chip_layout.py --chip npu run --threads 4 --hold-margin 0.4`,
