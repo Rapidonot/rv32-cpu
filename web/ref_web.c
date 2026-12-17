@@ -12,6 +12,15 @@
  *    receiver register and interrupt read), never over a byte that is
  *    waiting, and no sooner than KEY_GAP instructions after the last one,
  *    as a real UART paces bytes.
+ *  - A copy of the framebuffer and its palette is kept at each form feed
+ *    the machine sends (the system's "this picture is complete", where the
+ *    model's +frames takes its picture). The page shows that copy, not the
+ *    framebuffer as it is, while the form feed is the last byte sent and
+ *    less than WHOLE_MS old: a program that draws picture after picture
+ *    (the racer: sky and grass first, the road after) is then seen in whole
+ *    pictures only (ROADMAP G2d, 2). Whatever draws without form feeds, or
+ *    prints anything after one, is seen as it is. On a board there is one
+ *    framebuffer and the half-drawn picture can be seen (docs/GPU.md).
  *  - Every SLICE instructions the run gives the browser a turn (Asyncify:
  *    emscripten_sleep), so the page can draw the framebuffer and take keys.
  *
@@ -56,7 +65,8 @@ EM_JS(void, js_uart_out, (int c), { Module.onUartByte(c); });
 EM_JS(void, js_frame, (void), { Module.onSlice(); });
 
 static double   last_out;            /* the wall clock (ms) at the last byte sent */
-static void web_putchar(int c) { last_out = emscripten_get_now(); js_uart_out(c & 0xff); }
+static void whole_take(int c);
+static void web_putchar(int c) { last_out = emscripten_get_now(); whole_take(c & 0xff); js_uart_out(c & 0xff); }
 
 static unsigned char keys[4096];
 static unsigned key_head, key_tail;
@@ -70,8 +80,26 @@ static uint32_t user_steps;          /* steps in user mode in this slice */
 EMSCRIPTEN_KEEPALIVE void web_key(int c) {
     if (key_tail - key_head < sizeof keys) keys[key_tail++ % sizeof keys] = (unsigned char)c;
 }
-EMSCRIPTEN_KEEPALIVE uint8_t *web_fb(void) { return fb_pix; }
-EMSCRIPTEN_KEEPALIVE uint32_t *web_palette(void) { return fb_palette; }
+/* The whole picture: the framebuffer and the palette at the last form
+ * feed, shown in place of the framebuffer while nothing else has been
+ * sent since and it is not older than WHOLE_MS (a program that sends a
+ * form feed and then draws for ever without another is seen again after
+ * that long). */
+#define WHOLE_MS 2000.0
+static uint8_t  whole_pix[sizeof fb_pix];
+static uint32_t whole_palette[sizeof fb_palette / sizeof fb_palette[0]];
+static int      whole_fresh;
+static double   whole_at;
+static void whole_take(int c) {
+    whole_fresh = c == 12;
+    if (!whole_fresh) return;
+    memcpy(whole_pix, fb_pix, sizeof whole_pix);
+    memcpy(whole_palette, fb_palette, sizeof whole_palette);
+    whole_at = emscripten_get_now();
+}
+static int whole_shown(void) { return whole_fresh && emscripten_get_now() - whole_at < WHOLE_MS; }
+EMSCRIPTEN_KEEPALIVE uint8_t *web_fb(void) { return whole_shown() ? whole_pix : fb_pix; }
+EMSCRIPTEN_KEEPALIVE uint32_t *web_palette(void) { return whole_shown() ? whole_palette : fb_palette; }
 EMSCRIPTEN_KEEPALIVE double web_executed(void) { return (double)executed; }
 EMSCRIPTEN_KEEPALIVE double web_mtime(void) { return (double)mtime64(); }
 /* The page says when the system has booted (its shell's first prompt):

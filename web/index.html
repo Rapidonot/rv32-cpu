@@ -84,8 +84,9 @@
         <kbd>w</kbd> <kbd>s</kbd> or up and down are gas and brake; <kbd>a</kbd> <kbd>d</kbd> or left and
         right steer; <kbd>p</kbd> switches the textures between affine and perspective-correct;
         <kbd>c</kbd> the camera between behind the car and its bumper; <kbd>r</kbd> starts again;
-        <kbd>q</kbd> leaves. <strong>The race moves one step for each key</strong>: hold a key down and
-        it repeats. Three laps.</div>
+        <kbd>q</kbd> leaves. The race waits on the grid for your first key and then runs by itself,
+        a step for each picture this machine draws; a key counts for as long as it is held down.
+        Three laps; after the finish <kbd>r</kbd> or <kbd>q</kbd>.</div>
     </div>
   </div>
   <footer>Built by <code>make web</code> from commit @COMMIT@. Machine: RV32IMAC with
@@ -138,7 +139,14 @@ window.rv = {
   typedMarks: () => typedMarks,         // prompts and pictures shown when a button last typed
   boot: () => booted,                   // the first prompt: instructions and milliseconds from the start, or null
   bar: () => barSeen,                   // the bar's values while it was shown: the first, the last, how many differed
+  // The screen as the page showed it, each time it was drawn: how often,
+  // and in how many of those the row y = 112 was one colour from edge to
+  // edge (a half-drawn picture of the racer: the grass is there and the
+  // road is not yet; ROADMAP G2d, 2).
+  rows: () => ({ draws: rowDraws, flat: rowFlat }),
+  keysUp: () => term.keysUp === true,   // a program has asked to be told when a key is let go
 };
+let rowDraws = 0, rowFlat = 0;
 
 // The buttons (ROADMAP W3). A click does nothing a visitor could not do at
 // the keyboard: it types commands at the terminal, where they are seen. A
@@ -300,6 +308,10 @@ function drawScreen() {
     d[4 * i + 2] = (p & 15) * 17;
     d[4 * i + 3] = 255;
   }
+  let flat = true;
+  for (let x = 1; x < 160 && flat; x++) flat = fb[112 * 160 + x] === fb[112 * 160];
+  rowDraws++;
+  if (flat) rowFlat++;
   screen.putImageData(image, 0, 0);
 }
 
@@ -342,8 +354,33 @@ function slice() {
 
 const KEYS = { Enter: "\r", Backspace: "\x7f", Tab: "\t", Escape: "\x1b",
                ArrowUp: "\x1b[A", ArrowDown: "\x1b[B", ArrowRight: "\x1b[C", ArrowLeft: "\x1b[D" };
+// A program that has asked for it (ESC [ ? 7 7 h; the racer running by
+// itself) is told when one of its four keys is let go: the key's capital
+// letter. While such a key is down the page sends its byte every REPEAT_MS
+// itself and leaves out the keyboard's own repeats, which begin only after
+// a pause and at a rate the page cannot know; so a key counts from when it
+// goes down until it comes up. Nothing of this happens for any other
+// program: its keys are typed as the keyboard sends them.
+const HELD_KEYS = { w: "w", a: "a", s: "s", d: "d", ArrowUp: "w", ArrowDown: "s", ArrowLeft: "a", ArrowRight: "d" };
+const REPEAT_MS = 40;
+const held = new Set();
+function letGo(k) {
+  if (!held.delete(k)) return;
+  if (mod && term.keysUp && !held.has(k)) window.rv.type(k.toUpperCase());
+}
+setInterval(() => {
+  if (!mod || !held.size) return;
+  if (!term.keysUp) { held.clear(); return; }
+  for (const k of held) window.rv.type(k);
+}, REPEAT_MS);
+termEl.addEventListener("keyup", (e) => { if (HELD_KEYS[e.key]) letGo(HELD_KEYS[e.key]); });
 termEl.addEventListener("keydown", (e) => {
   if (!mod || e.metaKey) return;
+  if (term.keysUp && !e.ctrlKey && HELD_KEYS[e.key]) {
+    e.preventDefault();
+    if (!e.repeat) { held.add(HELD_KEYS[e.key]); window.rv.type(HELD_KEYS[e.key]); }
+    return;
+  }
   let s = null;
   if (e.ctrlKey && e.key.length === 1) {
     const k = e.key.toUpperCase().charCodeAt(0);
@@ -359,7 +396,10 @@ termEl.addEventListener("paste", (e) => {
   if (mod) window.rv.type(e.clipboardData.getData("text").replace(/\r?\n/g, "\r"));
 });
 termEl.addEventListener("focus", () => { focused = true; term.dirty = true; term.render(true); });
-termEl.addEventListener("blur", () => { focused = false; term.dirty = true; term.render(false); });
+termEl.addEventListener("blur", () => {
+  for (const k of [...held]) letGo(k);      // a key let go elsewhere would never be heard of
+  focused = false; term.dirty = true; term.render(false);
+});
 
 (async () => {
   const [hex, disk] = await Promise.all([gunzip(OS_HEX_GZ), gunzip(DISK_GZ)]);

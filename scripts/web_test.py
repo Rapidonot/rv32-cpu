@@ -57,7 +57,7 @@ OUT = web_build.BUILD / "web"
 # the command line here (+gpu2=1) and the RTL (build/os2, gpu/rtl/gpu2.v).
 RUNS = [("session", "tests/web_session.txt", True, None),
         ("game", "tests/web_game.txt", False, "keys"),
-        ("race", "tests/web_race.txt", False, "keys3d"),
+        ("race", "tests/web_race.txt", False, None),
         ("pictures", "tests/web_pictures.txt", False, None),
         ("compile", "tests/web_compile.txt", False, None),
         ("digit", "tests/web_digit.txt", False, None)]
@@ -244,11 +244,73 @@ def one(name, page, session, hexf, disk, rtl, keys, verbose):
     return [f"{name}: {f}" for f in failed], got.get("buttons") or []
 
 
+LIVE_HOLD_MS = 120_000      # the gas held for two minutes (ROADMAP G2d, "Done when")
+LIVE_END = "racer3d: 0 m in 0 steps, 0 laps of 3 done, place 4 of 4"
+
+
+def live(page, hold_ms=LIVE_HOLD_MS):
+    """The race as a person plays it (ROADMAP G2d; scripts/web_race_live.js
+    says what is done): the problems found. No picture is compared here: a
+    race that runs by itself meets its keys at pictures that depend on the
+    browser's speed. What is asked is what must hold at any speed."""
+    failed = []
+    with tempfile.TemporaryDirectory() as tmp:
+        outp = Path(tmp) / "live.json"
+        r = subprocess.run(["node", str(ROOT / "scripts/web_race_live.js"), str(page), str(outp), str(hold_ms)],
+                           capture_output=True, text=True, timeout=900)
+        try:
+            got = json.loads(outp.read_text())
+        except (OSError, ValueError):
+            sys.exit("web test: FAILED, the browser's race printed nothing usable\n" + r.stdout[-2000:] + r.stderr[-2000:])
+    if not got["ok"]:
+        failed.append(f"in the browser: {got['error']} {got['errors']}; last shown: {(got.get('shown') or '')[-200:]!r}")
+    grid, tap, hold, again = ((got.get(k) or {}) for k in ("grid", "tap", "hold", "again"))
+    if not got.get("keys3d"):
+        failed.append("the racer's keys are not shown beside the picture after the click on its button")
+    if grid and grid["after"] != grid["before"]:
+        failed.append(f"on the grid, before any key, {grid['after'] - grid['before']} pictures came: the race did not wait")
+    if tap and tap["after"] - tap["before"] < 40:
+        failed.append(f"after one tap of the gas and no key since, only {tap['after'] - tap['before']} pictures came in "
+                      f"{tap['ms']} ms: the race does not run by itself")
+    if hold:
+        # What the console got since the command: the request for the keys'
+        # letting go and form feeds, nothing else (no prompt, no w at a shell).
+        since = hold["since"].replace("\r", "")
+        if not since.startswith("racer3d\n\x1b[?77h") or since[len("racer3d\n\x1b[?77h"):].strip("\f"):
+            failed.append(f"with the gas held for {got['hold_ms']} ms the console shows more than pictures: {since[:40]!r} ... {since.strip(chr(12))[-120:]!r}")
+        if not hold["up"]:
+            failed.append("with the gas held the program no longer has the terminal")
+        if hold["draws"] < 100:
+            failed.append(f"the page drew its screen only {hold['draws']} times while the gas was held")
+        if hold["flat"]:
+            failed.append(f"in {hold['flat']} of the {hold['draws']} times the page drew its screen while the gas was held, "
+                          "the row y = 112 was one colour from edge to edge: a half-drawn picture was shown")
+    elif got["ok"]:
+        failed.append("no report of the two minutes of gas")
+    if again and (again["came"] < 1 or again["after"] != again["before"]):
+        failed.append(f"after r: {again['came']} pictures, then {again['after'] - again['before']} more with no key "
+                      "(wanted: the grid's picture, and then the race waits)")
+    after = (got.get("after") or "").replace("\r", "").replace("\f", "")
+    if got["ok"] and after != "racer3d\n\x1b[?77h\x1b[?77l" + LIVE_END + "\n$ ":
+        failed.append(f"after r and q the console holds {after[-150:]!r}, wanted the racer's last line {LIVE_END!r} and the prompt")
+    if got.get("up_after"):
+        failed.append("after q the page still takes the program to want the keys' letting go")
+    if got["ok"] and not (got.get("result") or "").startswith("RESULT EXIT"):
+        failed.append(f"the page's run did not end with RESULT EXIT: {got.get('result')}")
+    if hold and tap:
+        print(f"web page, live race: on the grid {grid.get('after')} picture(s) and no more in 3 s; one tap, then "
+              f"{tap['after'] - tap['before']} pictures in {tap['ms']} ms with no key; gas held {got['hold_ms'] // 1000} s: "
+              f"{hold['pictures']} pictures, the screen drawn {hold['draws']} times, {hold['flat']} of them half-drawn; "
+              f"r, q, exit; {got.get('status')}")
+    return [f"live: {f}" for f in failed]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--page", help="test this page instead of building one")
     ap.add_argument("--no-rtl", action="store_true", help="leave out the RTL")
-    ap.add_argument("--only", help="one of: " + ", ".join(n for n, *_ in RUNS))
+    ap.add_argument("--only", help="one of: " + ", ".join(n for n, *_ in RUNS) + ", live")
+    ap.add_argument("--hold-ms", type=int, default=LIVE_HOLD_MS, help="how long the live race's gas is held")
     ap.add_argument("-v", action="store_true")
     a = ap.parse_args()
     if a.page:
@@ -265,6 +327,10 @@ def main():
         f, buttons = one(name, page, session, hexf, disk, rtl and not a.no_rtl, keys, a.v)
         failed += f
         clicked |= {s["click"][1:] for s in steps_of(session) if isinstance(s, dict) and "click" in s}
+    # The race's button (ROADMAP G2d): the race as a person plays it.
+    if not a.only or a.only == "live":
+        failed += live(page, a.hold_ms)
+        clicked.add("b-race")
     # No button without its test (ROADMAP W3: a button is on the page only
     # when its part works).
     if not a.only and set(buttons) != clicked:

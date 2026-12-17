@@ -50,6 +50,10 @@ class Term {
     if (this.esc === 2) {
       if (/[0-9;?]/.test(ch)) { this.params += ch; return; }
       this.esc = 0;
+      // ESC [ ? 7 7 h and l: a program says that it wants to be told when a
+      // key is let go, and that it no longer does (os/bin/racer3d.c). Not a
+      // terminal's mode; the page reads it (web/index.html).
+      if (this.params === "?77" && (ch === "h" || ch === "l")) { this.keysUp = ch === "h"; return; }
       this.csi(ch, this.params.split(";").map((p) => parseInt(p, 10)));
       return;
     }

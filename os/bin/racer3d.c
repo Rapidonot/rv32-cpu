@@ -717,7 +717,7 @@ static int live(void) {
             show();
             while (!c && consctl(CONS_AVAIL, 0) > 0) c = live_key(key());
         }
-        if (c == 'q') break;
+        if (c != 'r') break;
     }
     printf("\033[?77l");
     return 0;

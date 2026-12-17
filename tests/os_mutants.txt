@@ -1704,3 +1704,43 @@
 @os/bin/racer3d.c
 -        if (c->v > rival_top[r]) c->v = rival_top[r];
 +        if (c->v > rival_top[2]) c->v = rival_top[2];
+
+# The racer as a person plays it (ROADMAP G2d, sixty-eighth run): after the
+# finish only r and q count (the session racer_finish), and the race runs by
+# itself (racer_live, typed 100,000 cycles after each picture). The console's
+# request CONS_AVAIL: its refusal by the kernel's tests, its answer by
+# racer_live.
+== g_racer_finish_any_key_leaves: after the finish any key leaves the game, and the next goes to the shell
+@os/bin/racer3d.c
+-            if (c == 'q') break;
++            if (c == 'q' || (finished && !demo)) break;
+
+== g_racer_waits_for_keys: the race moves a step only when a key comes
+@os/bin/racer3d.c
+-            while (!c && consctl(CONS_AVAIL, 0) > 0) c = live_key(key());
++            c = live_key(key());
+
+== g_racer_gas_never_lets_go: the gas holds for ever after one byte
+@os/bin/racer3d.c
+-            if (hold_gas) hold_gas--;
++            (void)hold_gas;
+
+== g_racer_let_go_ignored: the capital letter that says the gas was let go does nothing
+@os/bin/racer3d.c
+-    case 'W': if (hold_gas) hold_gas = 1; break;
++    case 'W': break;
+
+== g_racer_starts_at_once: the race does not wait on the grid for the first key
+@os/bin/racer3d.c
+-        int c = live_key(key());
++        int c = 0;
+
+== g_cons_avail_none: the console says no byte is waiting when one is
+@os/kernel/console.c
+-        return (int)(in.w - in.r);
++        return 0;
+
+== cons_avail_any_arg: CONS_AVAIL takes any argument
+@os/kernel/console.c
+-        if (arg) return -1;
++        (void)arg;
