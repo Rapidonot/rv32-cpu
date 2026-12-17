@@ -3,6 +3,30 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-17 - seventieth scheduled run (20:14 to 23:10 UTC): **the long gate on `2114f1a` did not pass: one target, `ooo-os`, failed** (the Makefile never built the GPU-v2 SoC for the out-of-order core); pieces 1, 2 and 4 passed, piece 5 had passed 13 of its 14 targets and was in the last when this was written; the fix is on `claude/wip-ooo-os-gpu2`, **not gated and not merged**
+
+**State:** `claude/dev` is as the last run left it plus this entry's documents and `docs/gate-times-2114f1a.md`; no file but documents changed on it. **`make check-long` has still not passed with G2c or G2d in it.** The fix (two lines of the Makefile's `ooo-os`) is the one commit of `claude/wip-ooo-os-gpu2` (`dadf778`). `REQUESTS.md` has nothing open. The second builder held `OPUSLOCK` (taken 19:44:54Z on `claude/wip-opus`) through this run and merged nothing into `claude/dev` (fetched every half hour).
+
+1. **Gate on arrival: skipped under the owner's exception**, taken from `ccb40dc` (the quick gate passed on it twice in the sixty-ninth run). `git diff --stat ccb40dc HEAD` at 20:15Z, after this run's lock:
+   ```
+    PROGRESS.md | 19 +++++++++++++++++++
+    README.md   |  6 +++---
+    ROADMAP.md  | 15 +++++++++++++--
+    RUNLOCK     |  2 +-
+    4 files changed, 36 insertions(+), 6 deletions(-)
+   ```
+   `scripts/setup.sh`: a new machine, "all tools present".
+2. **The long gate:** `scripts/gate.sh --long` on `2114f1a` (the head: `ccb40dc`, documents, the lock), started 20:15:59Z, nothing beside it until 21:45. Piece 1 ended 22:11:47Z with 0; piece 2 (`smode` on the out-of-order core) 21:53:19Z with 0; piece 4 22:40:34Z with 0; **piece 3 ended 21:37:21Z with 2, in `ooo-os`**, its fourteenth target of fifteen, the thirteen before it passed. Piece 5: 13 of its 14 targets passed (`os-check` to `npu-soc-test`); the last, `racer-bench`, was running at 23:04Z when this was written and its result is **not known** (the machine goes with the run; the sixty-ninth run passed that target by itself on `c42d214`). Every target's time is in `docs/gate-times-2114f1a.md` (written by `scripts/gate.sh --times`; piece 3's last line is the failed target, piece 5's list is as far as it had got).
+3. **The failure, exactly:** `make OOO=1 BUILD=build/ooo ooo-os` runs `scripts/os_gfx.py --on verilator`. Since G2a and G2c (2026-12-16 and 17) the sessions with a file `os/tests/gfx/NAME.gpu2` run on the SoC built with `gpu/rtl/gpu2.v`, `$(BUILD)/os2/sim_soc`; `gfx-test` and `web-test` build that, `ooo-os` did not, so the first such session (`gpu2`) ended in Python's `FileNotFoundError: .../build/ooo/os2/sim_soc/Vtb_soc`. The sessions before it (`boot`, `console`, `gpu`) were "as expected". It is a fault of the Makefile, not of either core or the GPU; the quick gate does not run `ooo-os`'s pictures, which is why two quick gates passed over it. The last whole long gate (`bb247ed`, 02:14Z on 2026-12-17) was before the first `.gpu2` session came in (`c7fc443`, 07:37Z).
+4. **The fix** (`claude/wip-ooo-os-gpu2`, `dadf778`): `ooo-os` builds `$(BUILD)/os2` with `GPU_RTL=gpu/rtl/gpu2.v` before the pictures, the line `gfx-test` has. **Tried by hand** in piece 3's worktree with the Makefile of the fix, at the lowest priority beside the gate's pieces 4 and 5: `make OOO=1 BUILD=build/ooo ooo-os`, 21:55:47 to 22:15:02Z, **exit status 0**: all eight picture sessions that run on the RTL "as expected" on the out-of-order core, among them `gpu2` (1 picture, 13,385,860 cycles) and `racer` (9 pictures, 22,672,720 cycles), the first time GPU v2's sessions have run on that core. Then the target the failure had kept piece 3 from, `make OOO=1 BUILD=build/ooo npu-soc-test`, 22:20:59 to 22:47:48Z: exit status 0. **This is not a gate:** it was by hand, beside other work, and the fix has not been through `make check`; that is why it is not merged.
+5. **Why not merged in this run:** the quick gate is about 75 minutes with nothing beside it, and the long gate's last pieces ran until the end of the run. The run ends before 23:14 so that the next has its whole time.
+
+### Next
+
+1. **Quick gate on `claude/wip-ooo-os-gpu2`** (merged with `claude/dev` first if that has moved): `scripts/gate.sh <commit>`; green, fast-forward `claude/dev` to it.
+2. **The long gate on that commit, whole** (`scripts/gate.sh --long`), nothing beside it: about 2 h 25 min on this kind of machine (piece 4 ended last here, after 145 minutes). The change is to one recipe, but the rule ("Ending finished", 7) is a green long gate on the last commit that changes more than documents, and this commit does. If the two gates do not fit one run, the quick gate and merge in one, the long gate in the next.
+3. Then the final sweep as the sixty-ninth run's "Next" 2 and 3: `docs/STATUS.md`, `docs/GATE.md`'s times, README; from 2026-12-19 nothing new; everything pushed by 2026-12-20T12:00Z.
+
 ## 2026-12-17 - sixty-ninth scheduled run (17:14 to 19:42 UTC): **G2d gated, merged and ticked** (`ccb40dc`); the quick gate passed whole twice, the second time because the second builder merged into `claude/dev` while the first ran; `gfx-test` and `racer-bench` whole beside the first gate, both passed; the long gate not begun (it does not fit behind the merge: the next run's whole job)
 
 **State:** `claude/dev` is `ccb40dc` plus this entry's documents (PROGRESS, README, ROADMAP); the quick gate passed on `ccb40dc` and the merge was a fast-forward, so the gated tree is the merged tree. G2d is ticked; no box in `ROADMAP.md` is open. `REQUESTS.md` has nothing open. Nothing has been on a board. **No person has driven the race; the owner will.** **`make check-long` has not passed with G2c or G2d in it** (last whole pass: `bb247ed`).
