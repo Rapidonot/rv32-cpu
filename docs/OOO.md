@@ -2774,6 +2774,15 @@ On the branch `claude/wip-uart-pause` (not through the gate): the
 testbench takes `+uart_pause=<n>`, and `scripts/linux_boot.py --on ooo`
 types with 2,300.
 
+**Run again on today's core and image (backup builder, 2026-12-17, by
+hand, not in a gate):** `scripts/linux_boot.py --on ooo` with the image
+of `docs/LINUX.md`, "Measured" (md5 `3b17def2...`, Lua, the SLIP
+exchange, no legacy ptys) and its 26-line session: booted to the shell,
+26 lines typed, the output the reference model gives, 0 bytes lost,
+powered off after **197,448,552 clock cycles** (the pipeline: 227,496,555
+on the same image; both include the 30 million cycles of silence before
+the host's frame).
+
 ## Injected bugs
 
 **Thirtieth run (2026-12-12): sixteen for the second store a cycle

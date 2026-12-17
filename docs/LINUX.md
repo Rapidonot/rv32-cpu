@@ -88,6 +88,7 @@ reproducible, so the same tree gives the same image and the same counts),
 |---|---|
 | reference model | 71,261,567 instructions |
 | RTL (the pipeline), Verilator, 32 MiB of RAM, typed at the board's rate | 227,496,555 clock cycles; 0 typed bytes lost |
+| RTL (one out-of-order core), Verilator, 32 MiB of RAM, typed at the board's rate (`scripts/linux_boot.py --on ooo`, by hand, not in a gate; backup builder, 2026-12-17, same image) | 197,448,552 clock cycles; 0 typed bytes lost |
 
 Both include the 30 million cycles (instructions on the model) of
 silence before the host's frame ("Networking"). The image of 2026-12-15,
@@ -407,9 +408,11 @@ speed-up by itself.
 - On one out-of-order core Linux is not in a gate. At the testbench's
   typing rate it lost typed bytes ("Measured"); typed at the board's
   rate, as `--on ooo` has done since, the session passed by hand in the
-  main builder's twenty-first run (142,676,690 clock cycles;
-  `REQUESTS.md`, "Done", and docs/OOO.md, "Linux on this core"). Not run
-  again since, nor with the longer session that has Lua in it.
+  main builder's twenty-first run (142,676,690 clock cycles with the
+  20-line session; `REQUESTS.md`, "Done", and docs/OOO.md, "Linux on this
+  core"), and again on 2026-12-17 on today's image with the 26-line
+  session, Lua and the SLIP exchange (197,448,552 clock cycles, 0 bytes
+  lost; "Measured"; 13 minutes of wall-clock time on an idle machine).
 - Four out-of-order cores under Linux are not in a gate either (`make
   linux-smp-ooo`, by hand: "Several harts").
 - No disk and no framebuffer under Linux; no drivers were written. The
