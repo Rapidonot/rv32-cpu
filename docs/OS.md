@@ -787,13 +787,14 @@ because someone read them, not because a second implementation agrees.
 The RTL and the model agreeing says the kernel computes the same on both,
 not that the font is pretty. Mutants whose names start with `g_`
 (`tests/os_mutants.txt`) are judged by these sessions, on the reference
-model: 84 of them, 15 in the GPU's driver (`g_gpu_`), 11 in what it does for
+model: 97 of them, 15 in the GPU's driver (`g_gpu_`), 11 in what it does for
 GPU v2's triangles (`g_gpu2_`), 6 in the game's
-drawing with the GPU (`g_lampsgpu_`) and 14 in the racer (`g_racer_`: its
-cuts, the order of drawing, the textures' mode, the physics, the keys,
-the question to the kernel; a fifteenth, back faces drawn too, changes no
-pixel while the only car is seen from behind and is kept in the file as a
-comment, not counted). The reference
+drawing with the GPU (`g_lampsgpu_`) and 27 in the racer (`g_racer_`: its
+cuts, the order of drawing, back faces, the textures' mode, the physics,
+the keys, the question to the kernel, the rivals, the player's place,
+arches, trees, mountains). One more is in the file as a comment with its
+reason and not counted: a rival that does not steer back from the right
+of its lane, which no session's picture shows. The reference
 model's GPU is never busy, so a driver that does not wait for it is not
 among them; that bug was put in by hand once and the session on the RTL
 caught it (PROGRESS.md, fourteenth run).
