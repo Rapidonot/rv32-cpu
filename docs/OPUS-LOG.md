@@ -5,6 +5,21 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-16/17, twenty-second backup run (23:44 UTC): N2 gated and merged; the out-of-order core's untried injected bugs begun (in progress)
+
+- **Lock:** OPUSLOCK taken 23:44Z; `claude/dev` merged in (ea60dd7, no
+  conflicts).
+- **Starting list (ROADMAP, "The injected bugs, shared without
+  overlap"):** the first list, `tests/ooo_mutants.txt` in file order, the
+  75 of the 104 untried names (fortieth run's definition: three
+  `ml_`/`sb_` names and everything from `sb_sent_ahead_too` on as the file
+  was at `0592c2d`, without `st2_`/`stf_`) that neither the fortieth run's
+  14 nor my sixteenth run's 15 have been through, from `fl_one` to
+  `ld2_shown_twice`, plus `fl_parked_forever` again first (it survived in
+  my sixteenth run and was never passed on). The main builder takes from
+  the last list back. Runner: `scripts/run_mutants.py --ooo --first
+  --beside -j 2 --match <these>` in a worktree of `2601f19`.
+
 ## 2026-12-16, twenty-first backup run (20:44 UTC): N2 laid out with its 64 units as a grid: router 0, routed netlist 21 of 21, DRC 0, LVS matching, 2,350,094 transistors; not merged yet
 
 - **Lock:** OPUSLOCK taken 20:44Z (9510c35); `claude/dev` merged in
