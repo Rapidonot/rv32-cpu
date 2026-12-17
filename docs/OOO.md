@@ -2787,6 +2787,12 @@ powered off after **197,448,552 clock cycles** (the pipeline: 227,496,555
 on the same image; both include the 30 million cycles of silence before
 the host's frame).
 
+**Four of these cores under Linux (backup builder, 2026-12-17, by hand,
+not in a gate):** `make linux-smp-ooo` on today's four-hart image, its
+session ending `poweroff -f`: 4 CPUs brought up, the session the model's,
+powered off after **79,742,068 clock cycles**, the four jobs at once 3.25
+times as fast as one after another (`docs/LINUX.md`, "Several harts").
+
 ## Injected bugs
 
 **Thirtieth run (2026-12-12): sixteen for the second store a cycle
