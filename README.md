@@ -81,11 +81,16 @@ full length, as it stood on 2026-12-14, in [docs/STATUS.md](docs/STATUS.md).
 ![The demo: a zoom into the Mandelbrot set, then a spinning cube](docs/demo.gif)
 ![The game in the operating system: lamps lighting a town](docs/os-lamps.gif)
 ![A scene drawn by the GPU](docs/gpu-bench.png)
+![The racer drawn by GPU v2: the grid, the first lap, and the textures going from perspective-correct to affine and back](docs/gpu2-racer.gif)
 ![The chip's layout: the whole die, routing layers only](docs/chip-layout.png)
 
 The demo recorded from the simulated video output (`make demo`); the
 operating system's game on the same framebuffer ([docs/OS.md](docs/OS.md),
 "Graphics"); a frame of the GPU's benchmark ([docs/GPU.md](docs/GPU.md));
+the racer `racer3d` driving itself, as the reference model's GPU v2 draws
+it (`scripts/os_gfx.py --docs`; the animation's pace is the game's own
+clock of an eighth of a second a step, not a measurement: the game moves
+one step a key; [docs/OS.md](docs/OS.md), "The racer");
 the SoC laid out on GF180MCU ([docs/CHIP.md](docs/CHIP.md)). All from
 simulation or from the tools: nothing has run on hardware, been seen on a
 monitor or been manufactured. More pictures are in `docs/`.
