@@ -1112,9 +1112,14 @@ of the turning object `scene3d` first asked for here.)*
   *Order and dates:* parts 1 and 2 first, they are small; one gate may serve
   all three. Merged by 2026-12-18T18:00Z. If part 3 is not whole by then,
   parts 1 and 2 are merged and ticked alone and part 3 goes to "Set aside".
-  **The long gate that counts for "The last state" is the one run after
-  this is merged.** One already running when you read this may end (what it
-  finds is worth having); do not start another before this is merged.
+  **G2d goes before the long gate (owner, 2026-12-17, 14:35Z: "dont run the
+  long tests now just run this first").** The long gate has to run after G2d
+  is merged in any case, so a run of it before that is time lost. If
+  `scripts/gate.sh --long` is running when you read this, stop it (yours
+  only), write in `PROGRESS.md` that it was stopped on the owner's word and
+  which pieces had ended with what result, and begin G2d at once. This goes
+  over "Next" 2 of the sixty-seventh run's entry. The long gate that counts
+  for "The last state" is the one after G2d's merge.
   *Whose:* the main builder's, `web/` included. Branch `claude/wip-racer-live`.
 
 ### N2's timing, added by the owner (2026-12-17): second builder, if a run is free
