@@ -883,9 +883,8 @@ unchanged.
   *Dates:* begun only when W2 and W3 are merged and closed, and not after
   2026-12-18T00:00Z; otherwise to "Set aside". A step not merged by
   2026-12-19T00:00Z is split off by rule 4.
-- [ ] **G2b - Several GPU cores on tiles** (`GPU_CORES` = 1, 2, 4).
-  **Begun 2026-12-16** (sixty-second run), on `claude/wip-gpu-mc`, not
-  gated, not merged: PROGRESS.md, that run's entry. That many
+- [x] **G2b - Several GPU cores on tiles** (`GPU_CORES` = 1, 2, 4).
+  Begun 2026-12-16 (sixty-second run), done 2026-12-17 (below). That many
   rasterisers side by side, each with a texture cache of its own, given
   tiles by a dispatcher; the framebuffer and the depth buffer reached
   without conflicts, by tiles or banks.
@@ -900,6 +899,25 @@ unchanged.
   2026-12-18T12:00Z; merged by 2026-12-19T00:00Z. If not, G2a stays ticked
   and G2b goes to "Set aside" with what was seen, its branch listed as a
   closed experiment (rule 5).
+  **Done and merged, 2026-12-17** (sixty-third run; quick gate on
+  `@@GATE@@`): `gpu/rtl/gpu_mc.v` (the dispatcher with a slot and a
+  set-up unit for each core, the queues, the depth buffer's banks, the
+  turns on the memory bus and the framebuffer's port) over `gpu2.v`
+  compiled with `GPU_MC` as one core. Its *Done when*, item by item:
+  1, 2 and 4 cores give the model's framebuffer and depth buffer on
+  every scene and random list, with and without wait states
+  (`scripts/gpu_test.py --v2 --cores <n>`: 1, 2, 4 on Verilator, 2 on
+  Icarus, in `make gpu-test`, so in both gates; the SoC with 1, 2, 4 in
+  `make gpu-bench` and `gpu-soc-test`); 37 injected bugs for the dispatcher, the queues, the turns and the banks, all caught with four cores and 36 of 36 with two, six more judged no faults and kept in the file as comments with their reasons (`tests/gpu_mc_mutants.txt`, `make gpu-mc-mutants`, not in the gates); the table is in the
+  README and in `docs/GPU.md` ("GPU v2, several cores on tiles"):
+  **191.2, 268.8 and 328.8 frames a second for 139.6**, with what limits
+  it (the set-up, one unit a core; the clear, one core's). A fault found
+  on the way by a new scene and fixed: a set-up unit left running by a
+  stopped list wrote into the next list's slots. As with G2a: the
+  default build has none of it (`gpu.v` is untouched, and `gpu2.v`
+  without `GPU_MC` is the same text after the preprocessor). Not done in
+  it: nothing in the operating system, the page or a board uses it; the
+  long gate has not run on the tree with it.
 
 ### N2, added by the owner (2026-12-15): second builder, its first item
 

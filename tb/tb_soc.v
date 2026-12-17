@@ -183,11 +183,13 @@ module tb_soc (
         if (!$value$plusargs("gpu_bus=%d", gpu_bus)) gpu_bus = 0;
     end
     always @(posedge clk) begin
+`ifndef GPU_MC      // several cores (gpu/rtl/gpu_mc.v): not counted
         if (!rst && soc.gpu.state == 4'd9) begin
             if (soc.gpu.m_ok)                  gb_texels <= gb_texels + 64'd1;
             if (soc.g_valid && soc.g_ready)    gb_req    <= gb_req + 64'd1;
             if (soc.g_valid && !soc.g_ready)   gb_wait   <= gb_wait + 64'd1;
         end
+`endif
     end
 `endif
 

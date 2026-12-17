@@ -170,7 +170,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: gpu-verts-test gpu-persp-test npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants as-test as-os-test as-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures npu-chip npu-chip-layout npu-pictures board-demo web web-test web-linux-test linux linux-boot linux-smp linux-smp-ooo ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-par ooo-mp-table ooo-l2s q-ooo-l2s ooo-mp-table-l2s ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu2-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp q-pe pe-soc pe pe-synth-stat sim-pe-soc sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean chip-padring-check
+.PHONY: gpu-verts-test gpu-persp-test npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants as-test as-os-test as-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures npu-chip npu-chip-layout npu-pictures board-demo web web-test web-linux-test linux linux-boot linux-smp linux-smp-ooo ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-par ooo-mp-table ooo-l2s q-ooo-l2s ooo-mp-table-l2s ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu2-mutants gpu-mc-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp q-pe pe-soc pe pe-synth-stat sim-pe-soc sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean chip-padring-check
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -438,6 +438,10 @@ lint: $(OOO_CSR) $(PE_GEN)/rv32_ecore.v
 	@# GPU v2 (ROADMAP G2a): a second file, which must stay gpu.v with things added.
 	verilator --lint-only -Wall --top-module gpu gpu/rtl/gpu2.v
 	verilator --lint-only -Wall -DGPU2_NO_TEX_CACHE --top-module gpu gpu/rtl/gpu2.v
+	@# Several rasterisers (ROADMAP G2b): gpu_mc.v has the module gpu, gpu2.v with GPU_MC is one core.
+	verilator --lint-only -Wall -DGPU_MC -DGPU_CORES=1 --top-module gpu gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v
+	verilator --lint-only -Wall -DGPU_MC -DGPU_CORES=2 --top-module gpu gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v
+	verilator --lint-only -Wall -DGPU_MC -DGPU_CORES=4 --top-module gpu gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v
 	python3 scripts/gpu2_same.py
 	verilator --lint-only -Wall -DSOC_GPU -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 --top-module rv32_soc $(RTL) $(SOC) $(GPU_RTL)
 	verilator --lint-only -Wall -DSOC_GPU -GPMP_ENTRIES=4 -GMUL_FAST=1 -GVIDEO=1 -GSUPERVISOR=1 -GDISK=1 --top-module rv32_soc $(RTL) $(SOC) $(GPU_RTL)
@@ -617,6 +621,10 @@ gfx-test: ref
 # Step 3, the texture cache: the testbench counts the requests for texture
 # words and writes memory between lists (the scene texcache); the same
 # cases once more on gpu2.v built without the cache.
+# Several rasterisers (ROADMAP G2b; docs/GPU.md, "GPU v2, several cores on
+# tiles"): the same cases with --cores 1, 2 and 4 (gpu2.v as that many of
+# gpu_mc.v's cores), 2 on Icarus too. gpu-mc-mutants (not in the gate):
+# tests/gpu_mc_mutants.txt.
 gpu-test: gpu-verts-test gpu-persp-test
 	python3 scripts/gpu_test.py --docs --check
 	python3 scripts/gpu_test.py --sim iverilog --random 4
@@ -624,6 +632,14 @@ gpu-test: gpu-verts-test gpu-persp-test
 	python3 scripts/gpu_test.py --v2 --random 12
 	python3 scripts/gpu_test.py --v2 --sim iverilog --random 2
 	python3 scripts/gpu_test.py --v2 --no-texcache --random 4
+	python3 scripts/gpu_test.py --v2 --cores 1 --random 6
+	python3 scripts/gpu_test.py --v2 --cores 2 --random 12
+	python3 scripts/gpu_test.py --v2 --cores 4 --random 12
+	python3 scripts/gpu_test.py --v2 --cores 2 --sim iverilog --random 1
+	@# Every injected bug still names a line that is there once (the runs themselves are gpu-mutants, gpu2-mutants, gpu-mc-mutants).
+	python3 scripts/gpu_test.py --mutants --check
+	python3 scripts/gpu_test.py --v2 --mutants --check
+	python3 scripts/gpu_test.py --v2 --cores 4 --mutants --check
 	python3 scripts/gpu_test.py --v2 --mutants --check
 
 # GPU v2 (ROADMAP G2a, step 1): the model's triangle setup (the command
@@ -652,6 +668,12 @@ gpu-mutants:
 
 gpu2-mutants:
 	python3 scripts/gpu_test.py --v2 --mutants --random 6
+
+# Several rasterisers (ROADMAP G2b): tests/gpu_mc_mutants.txt, with four
+# cores and with two (not in the gate, about ten minutes).
+gpu-mc-mutants:
+	python3 scripts/gpu_test.py --v2 --cores 4 --mutants --random 6
+	python3 scripts/gpu_test.py --v2 --cores 2 --mutants --random 6 --match '^(?!mc_slot_order$$)'
 
 # The neural engine (npu/, docs/NPU.md). Its unit tests on both simulators
 # against the reference model in scripts/npu_test.py (and numpy), every
@@ -712,6 +734,10 @@ gpu-soc-test: ref sim-soc
 	python3 scripts/gpu_bench.py --persp --docs --check
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2n VEXTRA="$(OS_VEXTRA) -DGPU2_NO_TEX_CACHE" GPU_RTL=gpu/rtl/gpu2.v sim-soc
 	python3 scripts/gpu_bench.py --texcache
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2c1 VEXTRA="$(OS_VEXTRA) -DGPU_MC -DGPU_CORES=1" GPU_RTL="gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v" sim-soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2c2 VEXTRA="$(OS_VEXTRA) -DGPU_MC -DGPU_CORES=2" GPU_RTL="gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v" sim-soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2c4 VEXTRA="$(OS_VEXTRA) -DGPU_MC -DGPU_CORES=4" GPU_RTL="gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v" sim-soc
+	python3 scripts/gpu_bench.py --cores
 
 # Not a check: yosys synth_gowin cell counts for the GPU alone, without
 # place and route (so no clock frequency, and the counts are before packing).
@@ -726,6 +752,12 @@ gpu-synth-stat:
 	yosys -q -p "read_verilog -DGPU2_NO_TEX_CACHE gpu/rtl/gpu2.v; synth_gowin -top gpu; tee -o $(BUILD)/synth/gpu2n_stat.txt stat" \
 		> $(BUILD)/synth/gpu2n_yosys.log 2>&1 || (tail -20 $(BUILD)/synth/gpu2n_yosys.log; exit 1)
 	@python3 scripts/synth_summary.py $(BUILD)/synth/gpu2n_stat.txt "GPU v2 without its texture cache (GPU2_NO_TEX_CACHE)"
+	@# Several rasterisers (ROADMAP G2b): the dispatcher with its set-up units, the cores, the depth buffer's banks.
+	@for n in 1 2 4; do \
+		yosys -q -p "read_verilog -DGPU_MC -DGPU_CORES=$$n gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v; synth_gowin -top gpu; tee -o $(BUILD)/synth/gpu_mc$${n}_stat.txt stat" \
+			> $(BUILD)/synth/gpu_mc$${n}_yosys.log 2>&1 || { tail -20 $(BUILD)/synth/gpu_mc$${n}_yosys.log; exit 1; }; \
+		python3 scripts/synth_summary.py $(BUILD)/synth/gpu_mc$${n}_stat.txt "GPU v2 with $$n rasterisers (gpu/rtl/gpu_mc.v, GPU_CORES=$$n)" || exit 1; \
+	done
 
 # The same scene by the GPU and by the processor alone, and the cycles each
 # takes (scripts/gpu_bench.py, sw/gpubench); also the last step of
@@ -738,6 +770,10 @@ gpu-bench: ref
 	python3 scripts/gpu_bench.py --persp --docs --check
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2n VEXTRA="$(OS_VEXTRA) -DGPU2_NO_TEX_CACHE" GPU_RTL=gpu/rtl/gpu2.v sim-soc
 	python3 scripts/gpu_bench.py --texcache
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2c1 VEXTRA="$(OS_VEXTRA) -DGPU_MC -DGPU_CORES=1" GPU_RTL="gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v" sim-soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2c2 VEXTRA="$(OS_VEXTRA) -DGPU_MC -DGPU_CORES=2" GPU_RTL="gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v" sim-soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2c4 VEXTRA="$(OS_VEXTRA) -DGPU_MC -DGPU_CORES=4" GPU_RTL="gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v" sim-soc
+	python3 scripts/gpu_bench.py --cores
 
 # The demo's cube (sw/demo) by the GPU, by the processor from the same
 # command list, and by the demo's own code (scripts/gpu_demo.py,

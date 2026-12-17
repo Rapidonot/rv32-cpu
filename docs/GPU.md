@@ -25,6 +25,7 @@ It has not been placed and routed.** What is here:
 | `scripts/gpu_test.py` | the cases for the GPU alone, the comparison, the pictures, the mutants (`make gpu-test`) |
 | `tests/gpu_mutants.txt` | deliberate bugs that those cases must catch (`make gpu-mutants`) |
 | `tests/gpu2_mutants.txt`, `sw/gpubench2`, `sw/gpubench3`, `gpu/model/gpu_verts_test.c`, `gpu/model/gpu_persp_test.c` | GPU v2 (the last two sections): its injected bugs, the benchmark with `TRI_VERTS` and with `TRI_PERSP`, the model's set-up against the driver's, the model's perspective against the exact texel |
+| `gpu/rtl/gpu_mc.v`, `tests/gpu_mc_mutants.txt` | GPU v2 with 1, 2 or 4 rasterisers on tiles ("GPU v2, several cores on tiles"), and its injected bugs (`make gpu-mc-mutants`) |
 | `sw/gputest` | a program that draws with it on the whole SoC |
 | `scripts/gpu_soc_test.py` | runs that on the RTL and on the reference model and compares (`make gpu-soc-test`) |
 | `sw/gpubench`, `scripts/gpu_bench.py` | one scene by the GPU and by the processor alone, compared and timed (`make gpu-bench`) |
@@ -837,7 +838,7 @@ or a few more, and most of a frame is the set-up and the pixels' other
 cycles (and, for `TRI_PERSP`, the divisions). What the cache is for is
 the bus: on this SoC the processor's own reads and writes go first and
 the GPU's request waits, so each request saved is a wait saved, and 94%
-fewer requests is what several rasterisers side by side (G2b) would
+fewer requests is what several rasterisers side by side (G2b, below)
 need, each asking the one memory.
 
 So, for one scene, the three ways and where the cycles go (`make
@@ -868,6 +869,204 @@ and its eight valid bits into flip-flops. That the whole has 80 LUT cells
 optimised apart); the fair reading is that the cache costs about nothing
 beside the rest. Without the cache the count is 9,290 where step 2's
 table has 9,273: the texel's path has one more multiplexer in the source.
+
+## GPU v2, several cores on tiles (`gpu/rtl/gpu_mc.v`, ROADMAP G2b)
+
+`GPU_CORES` = 1, 2 or 4 rasterisers side by side, each `gpu2.v`'s
+machine with a texture cache of its own, under a dispatcher that reads
+the command list. **The rule is the model's picture, pixel for pixel,
+whatever the number of cores**; the model (`gpu/model/`) does not change
+and knows nothing of cores. Simulation only, as all of GPU v2: built
+with `-DGPU_MC -DGPU_CORES=<n>` from `gpu2.v` (which is then one core,
+the module `gpu_core`) and `gpu_mc.v` (which has the module `gpu`, with
+`gpu.v`'s ports). Without `GPU_MC`, `gpu2.v` is the single rasteriser of
+the steps above, the same text after the preprocessor as before G2b.
+
+### How the order is kept
+
+- **Tiles.** The screen is tiles of 16 x 16 pixels in a chequerboard: a
+  tile's core is (its column + its row) modulo the number of cores. A
+  core draws a triangle's pixels in its own tiles only, and every core
+  gets its commands in the list's order. So at each pixel the commands
+  arrive in the list's order whatever the cores' speeds, and two cores
+  never want the same pixel.
+- **Set-up once, ahead of the cores.** The dispatcher has one slot for
+  each core, each with a set-up unit (`gpu_setup`). A `TRI_VERTS` or
+  `TRI_PERSP` is read into a slot and set up there while the list is
+  read on into the next; the slots are emptied in the list's order, each
+  triangle going, set up, into the queue (128 words) of every core that
+  has a tile its box touches. The cores have no set-up unit of their own.
+- **One at a time where order is not a pixel's own.** `FILL`, `COPY` and
+  `BLIT` are drawn by core 0 alone, on every tile, the others idle
+  before it begins and until it ends: a `COPY` reads pixels that other
+  cores' commands write, and a `BLIT` can end in an error half way.
+- **Errors exact.** A list that ends in an error must leave everything
+  before the error drawn and nothing after it. A textured triangle can
+  end so (a texel that is not in memory), so it goes to the cores side
+  by side only when the dispatcher has read its texture's first and
+  last word; otherwise core 0 draws it alone, and its error is the
+  model's. **This assumes that what can be read between two addresses
+  that can be read has no hole**, which is true of the SoC's memory and
+  of the testbench's, and is written at the top of the file.
+- **The depth buffer** is a bank for each core, holding the depths of
+  its tiles and nothing else; core 0 drawing alone is given every bank,
+  the pixel's own. **The framebuffer keeps its one port** (the SoC's
+  video is not changed): one pixel is written in a cycle and the cores
+  take turns. **The memory bus** is one too: the list's reads go first,
+  then the cores' texels, the lowest number first, a request staying on
+  the bus until it is answered.
+
+### How it is tested (`scripts/gpu_test.py --v2 --cores <n>`, in `make gpu-test`)
+
+The testbench and the cases are GPU v2's: every scene of G1 and of
+steps 1 to 3 and the random lists, each list's framebuffer, depth buffer
+(read out of the banks), `CTRL`, `PC` and `COUNT` against the model's,
+with and without wait states on the bus. In `make gpu-test`, so in both
+gates: 1 core (6 random cases), 2 and 4 cores (12 each) on Verilator
+and 2 cores on Icarus. Two scenes are for what several cores add:
+
+- **`alone`**: a textured triangle whose texture's last word is not in
+  memory, so that core 0 draws it alone with the depth test against
+  what the cores drew side by side, on every core's tiles and banks;
+  and one whose texels end part of the way down.
+- **`queues`** (the sixty-third run): 24 triangles of most of the screen
+  each, more words than a queue holds, with a `FILL` and a `COPY` in
+  between; lists stopped at 22 moments while the slots fill, are full
+  and are emptied, half of them lists of triangles with nothing to
+  draw; lists ended by an error while the dispatcher reads ahead (a
+  texel or a `BLIT`'s byte that is not there, a word that is no
+  command, the end of memory). After each, at once, a list whose first
+  commands are not triangles by their corners, which must be drawn as
+  it is drawn alone.
+
+**A fault the scene `queues` found, in the first hour it existed.** A
+set-up unit is not stopped with its list (it begins again at its next
+triangle). One left at work by a list that was stopped went on into the
+next list, wrote its words into the slot's command (a `FILL` with a
+triangle's box for its corners) and could say of it "nothing to draw".
+With 1, 2 and 4 cores the list after a stop was drawn wrong; no test
+before had a stop in the dispatcher's set-up followed by commands that
+are not triangles by their corners. Since then a slot knows whether its
+unit is at work on this list's triangle (`s_live`), and what a unit says
+otherwise is dropped.
+
+The testbench also ends a run in which the GPU asks the memory for
+anything while it says it is not busy (for G1 and `gpu2.v` too).
+
+**Injected bugs** (`tests/gpu_mc_mutants.txt`; `make gpu-mc-mutants`,
+not in the gates): 37 bugs, in the tiles, the commands for one core
+alone, the probe of a texture, the slots and the queues, the turns on
+the bus and the framebuffer, the banks, and a list after one that did
+not end. **All 37 caught with four cores and all 36 with two**
+(2026-12-17; the 37th, the slots emptied newest first, is no bug with
+two slots). The run with four cores was made in four pieces side by
+side, every bug on the final files; `make gpu-mc-mutants` as one
+command has not been run to its end. On the way:
+
+- Two of the first list of 30 were **holes in the tests**: core 0
+  drawing alone read every depth from its own bank, and from the bank
+  of the wrong cycle, and nothing saw it, no list having a triangle
+  drawn by core 0 alone *with the depth test* over other cores' tiles.
+  The scene `alone` is that list.
+- A third hole was in the new scene: a unit left running that says
+  "nothing to draw" was caught only once `queues` had stopped lists of
+  empty triangles.
+- **Six were tried, not caught, and judged no faults;** they stay in
+  the file as comments, each with its reason: a triangle wholly off the
+  screen sent to cores (they draw nothing); the texture found readable
+  remembered into the next list (what can be read does not change
+  between lists, in the testbench or the SoC); the depth written while
+  a core waits for its turn (the same depth to the same word); the
+  queues not emptied at a start (they are empty whenever a list ends
+  otherwise than by a stop); no wait for the front's request after a
+  core's error (the list's reads go before the cores', so the front
+  asks for nothing when a core's request is answered); a core between
+  two words of a command taken for idle (the dispatcher puts a word in
+  every cycle, so a queue is never empty in the middle of a command).
+  The last three lines guard against a dispatcher or a bus other than
+  this one, and nothing tests them.
+
+### How fast (`make gpu-bench`, `scripts/gpu_bench.py --cores`)
+
+The SoC's simulation is built with 1, 2 and 4 cores (`build/os2c1`,
+`os2c2`, `os2c4`) and runs step 3's two programs unchanged; each
+program's output must be as expected on every one (which includes its
+own finding that the screen equals the model's picture in every frame),
+and a frame must take the GPU fewer cycles with 2 cores than with 1 and
+with 4 than with 2. Clock cycles are the RTL's, in Verilator, the mean
+of four frames; 27 MHz is the board's oscillator and an assumption, as
+everywhere in this file.
+
+| Clock cycles per frame, mean of four | the processor builds the list | the GPU | frames a second at 27 MHz |
+|---|---:|---:|---:|
+| `sw/gpubench2` (84 `TRI_VERTS`), `gpu2.v` alone | 18,451 | 174,962 | 139.6 |
+| 1 core | 18,451 | 122,756 | **191.2** |
+| 2 cores | 18,451 | 82,001 | **268.8** |
+| 4 cores | 18,451 | 63,660 | **328.8** |
+| `sw/gpubench3` (floor as 12 `TRI_PERSP`), `gpu2.v` alone | 10,872 | 266,985 | 97.2 |
+| 1 core | 10,872 | 231,602 | **111.4** |
+| 2 cores | 10,872 | 146,589 | **171.5** |
+| 4 cores | 10,872 | 107,386 | **228.3** |
+
+In the GPU alone four cores are 1.93 times one core (`sw/gpubench2`) and
+2.16 times (`sw/gpubench3`); two cores 1.50 and 1.58 times.
+
+**What limits it** (the cycles are `sw/gpubench2`'s):
+
+- **One core under the dispatcher is already faster than `gpu2.v`
+  alone**, because the list is read and the next triangle set up while
+  the one before is drawn.
+- **The set-up.** A triangle by its corners that is drawn takes a
+  set-up unit 1,367 cycles more than a `TRI` (step 1), and there are as
+  many units as cores. The 66 triangles that reach the screen are about
+  90,000 cycles of set-up a frame: 45,000 a unit with two, 22,500 with
+  four, and a frame can take little less than that and the clear (below)
+  together, whatever the rasterisers do: 109,000, 64,000 and 42,000
+  cycles of the 122,756, 82,001 and 63,660 measured. (This is
+  arithmetic from step 1's figure, not a count from this run.) Before
+  the slots, with each core setting up every triangle it drew, four
+  cores took 139,437 cycles a frame.
+- **The clear.** `FILL` is core 0's alone and the framebuffer has one
+  port: 19,200 cycles a frame for the 160 x 120 pixels, the same with
+  any number of cores. It is 30% of a frame's 63,660 with four cores.
+- **The framebuffer's one port** for the triangles too: one pixel a
+  cycle between all cores. It matters little here, a pixel taking a core
+  several cycles (17 with a perspective-correct texel).
+- **The list** is read one word in two cycles, 15 or 18 words a
+  triangle: about 2,500 cycles a frame, nothing beside the rest.
+
+So four cores draw a frame in the GPU 1.93 times as fast as one, not
+four times: the set-up and the clear are two thirds of its frame, and only
+the set-up is shared. More set-up units than cores, or a clear by all cores on a
+framebuffer with a port for each, would be the next steps; neither is
+done.
+
+### How big (`make gpu-synth-stat`)
+
+| | LUT cells | wide-mux cells | carry cells | flip-flops | RAM16 cells | block RAMs |
+|---|---:|---:|---:|---:|---:|---:|
+| GPU v2 (`gpu2.v` alone) | 10,376 | 4,443 | 2,200 | 2,821 | 11 | 19 |
+| 1 core (`gpu_mc.v`, `GPU_CORES=1`) | 11,350 | 3,417 | 2,469 | 3,919 | 22 | 19 |
+| 2 cores | 21,689 | 6,270 | 4,776 | 7,640 | 32 | 20 |
+| 4 cores | 58,372 | 11,924 | 9,255 | 15,077 | 54 | 24 |
+
+yosys' cell counts before place and route, as in the tables above; no
+clock frequency. Four cores are 5.1 times one core's LUT cells and not
+four times: each slot's 29 words are read out through multiplexers that
+grow with the number of slots, and so do the queues' and the turns'.
+The depth buffer's banks are 19, 20 and 24 block RAMs (a bank is as
+wide as its core's tiles of a row, rounded up to whole tiles).
+
+**`gpu2.v` alone is 10,376 LUT cells in this table and 9,210 in step
+3's, and it is the same circuit.** With G2b the file has more lines
+(the parts under `GPU_MC`), and without `GPU_MC` what is left after the
+preprocessor is step 3's text, token for token (compared with `iverilog
+-E`, comments and line numbers apart); carry cells, flip-flops, RAM and
+block RAMs are equal, and yosys maps the rest to 1,166 more LUT cells
+and 1,137 more wide multiplexers. So a count of LUT cells from `make
+gpu-synth-stat` is good to about one part in eight, and the tables of
+steps 1 to 3 are left as they were measured, on the file as it was
+then. Without the cache the file gives 9,448 today (9,290 in step 3).
 
 ## What G1 leaves undone
 

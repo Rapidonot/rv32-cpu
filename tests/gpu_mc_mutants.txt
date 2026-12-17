@@ -1,0 +1,220 @@
+# Deliberate bugs in the GPU with several rasterisers (gpu/rtl/gpu_mc.v and
+# the GPU_MC parts of gpu/rtl/gpu2.v, ROADMAP G2b), to prove that
+# 'scripts/gpu_test.py --v2 --cores <n>' can fail.
+# 'scripts/gpu_test.py --v2 --cores 4 --mutants' applies each to a copy,
+# builds the testbench from the copy and requires at least one case to
+# differ from the reference model. A mutant nobody catches is a hole in the
+# tests: fix the tests, never delete the mutant.
+#
+# Format as tests/gpu_mutants.txt; a line "@file" names another file than
+# gpu/rtl/gpu_mc.v.
+
+# ---------------------------------------------------------------- tiles
+== mc_tile_all: a core draws the pixels of every tile
+@gpu/rtl/gpu2.v
+-wire        in_tile  = all_tiles || tile_own == CORE_ID;
++wire        in_tile  = 1'b1;
+
+== mc_tile_never_all: core 0 alone draws only its own tiles
+@gpu/rtl/gpu2.v
+-wire        in_tile  = all_tiles || tile_own == CORE_ID;
++wire        in_tile  = tile_own == CORE_ID;
+
+== mc_tile_rows_only: a tile's core is its row's number alone
+@gpu/rtl/gpu2.v
+-wire [15:0] tile_sum = (px >> TILE_LOG) + (py >> TILE_LOG);
++wire [15:0] tile_sum = (py >> TILE_LOG);
+
+== mc_targets_first_only: a triangle goes to the core of its box's first tile only
+-if (ti[15:0] <= t_span)
++if (ti == 0)
+
+== mc_targets_span_x: the tiles' rows are not counted in a box's span
+-wire [15:0] t_span = (t_x1 - t_x0) + (t_y1 - t_y0);
++wire [15:0] t_span = (t_x1 - t_x0);
+
+# (Tried, not caught, and no fault of what is drawn: a triangle whose box
+# is wholly right of or below the screen then goes to cores, which clamp
+# the box themselves and draw nothing. It costs their time only.)
+# == mc_targets_unclamped: the box's far corner is not clamped before its tiles are found
+# -wire        b_none = b_x0 > b_x1 || b_y0 > b_y1;
+# +wire        b_none = b_x0 > cmd2[15:0] || b_y0 > cmd2[31:16];
+
+# ------------------------------------------------------- one at a time
+== mc_serial_no_wait: a command for core 0 alone does not wait for the others
+-W_SWAIT: if (all_idle) begin
++W_SWAIT: if (1'b1) begin
+
+== mc_serial_ends_early: the list goes on while core 0 still draws alone
+-W_SRUN: if (c_idle[0]) begin
++W_SRUN: if (1'b1) begin
+
+== mc_fill_parallel: a FILL is taken for a triangle
+-wire        is_tri   = op == OP_TRI || op == OP_VERTS || op == OP_PERSP;
++wire        is_tri   = op == OP_TRI || op == OP_VERTS || op == OP_PERSP || op == 8'd1;
+
+== mc_end_no_drain: the list ends without waiting for the cores
+-W_DRAIN: if (all_idle) begin
++W_DRAIN: if (1'b1) begin
+
+# ---------------------------------------------------- textures and errors
+== mc_no_probe: a textured triangle goes to the cores without its texture being read
+-else if (!textured || tex_good) begin
++else if (1'b1) begin
+
+== mc_probe_first_only: the texture's last word is not read
+-wstate <= m_err ? W_SWAIT : W_PROBE1;
++wstate <= m_err ? W_SWAIT : W_OFFER;
+
+== mc_probe_error_ignored: a texture whose last word cannot be read is taken for readable
+-if (m_err) begin
++if (1'b0) begin
+
+== mc_good_size_ignored: a texture is taken for readable because a smaller one at its address was
+-wire        tex_good = good_v && good_at == tex_at && good_size == tex_size[7:0];
++wire        tex_good = good_v && good_at == tex_at;
+
+# (Tried, not caught, and no fault that the testbench or the SoC can show:
+# what can be read does not change between two lists in either, so a
+# texture found readable in one list is readable in the next. The line
+# stays, for a memory where that is not so.)
+# == mc_good_kept: the texture found readable is remembered into the next list
+# -good_v  <= 1'b0;        // a texture's place may hold another by now, or nothing
+# +good_v  <= good_v;
+
+== mc_error_pc_front: after a core's error pc is where the list was read to
+-pc     <= s_pc[cp];
++pc     <= pc;
+
+# ------------------------------------------------------ slots and queues
+# (With two cores this one is no bug, one less being one more modulo two:
+# 'make gpu-mc-mutants' leaves it out of the run with two.)
+== mc_slot_order: the slots are emptied newest first
+-cp <= (cp + 2'd1) & CMASK;
++cp <= (cp - 2'd1) & CMASK;
+
+== mc_slot_not_ready: a triangle leaves its slot before its set-up has ended
+-s_done[ap]  <= !(cur_op == OP_VERTS || cur_op == OP_PERSP);
++s_done[ap]  <= 1'b1;
+
+== mc_empty_drawn: a triangle with nothing to draw goes to the cores
+-end else if (!s_empty[cp]) begin
++end else if (1'b1) begin
+
+== mc_persp_as_tri: a TRI_PERSP reaches the cores as a TRI, q's plane left behind
+-wire [7:0]  push_op   = !is_tri ? op : c_persp ? 8'd7 : OP_TRI;
++wire [7:0]  push_op   = !is_tri ? op : OP_TRI;
+
+== mc_queue_no_room: a command is put into a queue that is full
+-else if ((pend & ~q_room) == {N{1'b0}})
++else if (1'b1)
+
+== mc_queue_last_early: a command's last word is marked one word early
+-wire [32:0]     push_w   = {pidx == cmd_last, pidx == 5'd0 ? {cmd_word[31:8], push_op} : cmd_word};
++wire [32:0]     push_w   = {pidx + 5'd1 == cmd_last, pidx == 5'd0 ? {cmd_word[31:8], push_op} : cmd_word};
+
+# ---------------------------------------------------------- the turns
+== mc_fb_two_writers: every core that asks is told its pixel is written
+-assign fb_gnt[g]  = fb_any && fb_c == g;
++assign fb_gnt[g]  = c_fb_we[g];
+
+== mc_fb_no_wait: a core does not wait for its turn to write
+@gpu/rtl/gpu2.v
+-wire        wr_ok    = fb_gnt;
++wire        wr_ok    = 1'b1;
+
+== mc_bus_no_lock: a request on the memory bus gives way to another before its answer
+-lock   <= m_valid && !m_ready;
++lock   <= 1'b0;
+
+== mc_bus_answer_all: every core that asks for a texel takes the bus' answer
+-assign c_ready[g] = c_fetching[g] ? !q_empty[g] : (sel_t && sel_c == g && m_ready);
++assign c_ready[g] = c_fetching[g] ? !q_empty[g] : m_ready;
+
+# ----------------------------------------------------------- the banks
+== mc_bank_own_only: core 0 alone is given its own bank for every pixel
+-wire        we  = serial ? (c_z_we[0] && own0 == g) : c_z_we[g];
++wire        we  = serial ? (c_z_we[0] && g == 0) : c_z_we[g];
+
+== mc_bank_read_own: core 0 alone reads every depth from its own bank
+-c_zq[15:0] = bank_q[16 * own0_q +: 16];
++c_zq[15:0] = bank_q[15:0];
+
+== mc_bank_owner_late: the bank that is read is the pixel's of this cycle, not of the address'
+-own0_q <= own0;
++own0_q <= owner(c_px[15:0] + 16'd16, c_py[15:0]);
+
+# (Tried, not caught, and no fault: while a core waits for its turn the
+# pixel, its address and its depth stand still, so the same depth is
+# written to the same word once a cycle until the turn comes.)
+# == mc_zwrite_before_turn: the depth is written before the pixel's turn has come
+# @gpu/rtl/gpu2.v
+# -wire        z_we    = g1z.z_we && !(state == S_TRI_WR && !wr_ok);    // GPU_MC: when the pixel is written
+# +wire        z_we    = g1z.z_we;
+# ------------------------------------- a list after one that did not end
+== mc_live_we: a set-up unit left running by the last list writes into this list's slot
+-if (u_we && s_live[sg])
++if (u_we)
+
+== mc_live_done: a set-up unit left running by the last list says this list's slot is ready
+-if (su_done[k] && s_live[k]) begin
++if (su_done[k]) begin
+
+== mc_live_kept: a start does not forget which units were at work
+-s_live  <= 4'd0;        // what a unit is still doing is the last list's
++s_live  <= s_live;
+
+# (Tried, not caught, and no fault: a queue is empty whenever a list ends
+# otherwise than by a stop. A list ends when every core is idle, or in a
+# core's error, and only core 0 drawing alone can end in one: the others
+# are idle by then and it has taken its command whole.)
+# == mc_queue_kept: the queues are not emptied when a list starts
+# -if (rst || do_start || do_stop) begin
+# +if (rst || do_stop) begin
+
+== mc_stop_cores_run: a stop does not stop the cores
+-.reg_sel(do_start || do_stop || wstate == W_STOP), .reg_addr(2'd0), .reg_wstrb(4'b0001),
++.reg_sel(do_start || wstate == W_STOP), .reg_addr(2'd0), .reg_wstrb(4'b0001),
+
+# (Tried, not caught, and no fault as the bus' turns are: the list's reads
+# go before the cores', so a core's request that ends in an error was put
+# on the bus when the front asked for nothing, every slot full, and no
+# slot is freed before the error is seen. W_HALT's wait is for a bus with
+# other turns. tb/tb_gpu.v ends a run in which a GPU that is not busy asks
+# the bus for anything, and the scene queues has the errors for it.)
+# == mc_halt_no_wait: after a core's error the front's request is left on the bus
+# -W_HALT: if (!f_run)
+# +W_HALT: if (1'b1)
+
+# ------------------------------------------------- the front and the back
+== mc_spc_before: the pc kept for a slot is of its command's last word, not after it
+-s_pc[ap]    <= pc + 32'd4;
++s_pc[ap]    <= pc;
+
+== mc_front_no_slot: the front reads on with no slot free
+-wire         f_req  = f_run && s_free;
++wire         f_req  = f_run;
+
+== mc_err_as_end: a list that cannot be read on ends without an error
+-end_err <= s_kind[cp] == K_ERR;
++end_err <= 1'b0;
+
+# (Tried, not caught, and no fault as the dispatcher is: it puts a
+# command's words into a queue one in every cycle and a core takes one in
+# a cycle at most, so a queue is not empty in the middle of a command.
+# c_mid is for a dispatcher that pauses.)
+# == mc_idle_mid: a core between two words of a command, its queue empty, is taken for idle
+# -assign c_idle[g]  = c_fetching[g] && c_valid[g] && !c_mid[g] && q_empty[g];
+# +assign c_idle[g]  = c_fetching[g] && c_valid[g] && q_empty[g];
+
+== mc_queue_count: a word put in and one taken out in the same cycle are counted as one put in
+-q_n <= q_n + {{Q_LOG{1'b0}}, put} - {{Q_LOG{1'b0}}, take};
++q_n <= q_n + {{Q_LOG{1'b0}}, put} - {{Q_LOG{1'b0}}, take && !put};
+
+== mc_queue_room_short: a queue with room for 20 words is offered a command of up to 29
+-assign q_room[g]  = q_n <= QN - 29;
++assign q_room[g]  = q_n <= QN - 20;
+
+== mc_lock_core: the core whose request is on the bus is forgotten when another asks
+-lock_c <= sel_c;
++lock_c <= pick_c;

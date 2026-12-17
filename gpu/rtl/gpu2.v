@@ -60,7 +60,19 @@
 
 // The module keeps G1's name in a file of another: see above.
 /* verilator lint_off DECLFILENAME */
+// GPU v2, several cores (ROADMAP G2b): with GPU_MC defined this machine is
+// one rasteriser of several, gpu_core, under gpu/rtl/gpu_mc.v, which has
+// the module gpu. What changes for it is marked "GPU_MC": it draws only
+// the pixels of its own tiles, waits for its turn to write a pixel, and
+// its depth buffer is a bank outside.
+`ifdef GPU_MC
+module gpu_core #(
+    parameter CORES    = 1,         // 1, 2 or 4
+    parameter CORE_ID  = 0,
+    parameter TILE_LOG = 4,         // a tile is 2**TILE_LOG pixels square
+`else
 module gpu #(
+`endif
     // GPU v2, step 3: the texture cache. TEX_CACHE = 0 leaves it out;
     // 2**TC_LOG words, TC_LOG at least 1. The two macros are for builds
     // that measure the GPU without it or with another size
@@ -81,6 +93,16 @@ module gpu #(
 ) (
     input  wire             clk,
     input  wire             rst,
+`ifdef GPU_MC
+    input  wire             all_tiles,  // this core draws every pixel (the others are idle)
+    input  wire             fb_gnt,     // a triangle's pixel is written in this cycle
+    output wire             fetching_o, // the request on m_* is for a word of a command
+    output wire [15:0]      px_o,       // the pixel the depth buffer is asked for
+    output wire [15:0]      py_o,
+    output wire             z_we_o,
+    output wire [15:0]      z_wdata_o,
+    input  wire [15:0]      zq_i,       // its depth, a cycle later
+`endif
     // Registers (word index): 0 CTRL, 1 LIST, 2 PC, 3 COUNT. A write takes
     // effect at the clock edge; reads are combinational. CTRL is written by
     // its low byte; LIST byte by byte.
@@ -120,6 +142,13 @@ module gpu #(
                      S_VFETCH  = 4'd11,  // GPU v2: reading the words of TRI_VERTS
                      S_VSETUP  = 4'd12,  // GPU v2: gpu_setup is making TRI's words
                      S_TRI_DIV = 4'd13;  // TRI_PERSP: the texel's column and row are being divided out
+    // GPU_MC: a core is given its triangles set up, and one that was a
+    // TRI_PERSP as command 7: TRI's 26 words and then the three of q's
+    // plane, read in this state.
+`ifdef GPU_MC
+    localparam [3:0] S_QFETCH  = 4'd14;
+    localparam [7:0] OP_TRIQ   = 8'd7;
+`endif
 
     reg [3:0]  state;
     reg        error, stopped;
@@ -160,6 +189,9 @@ module gpu #(
     // vidx is the word's number as TRI_VERTS counts (1 to 12 the corners,
     // 13 and 14 the texture), and 16 to 18 for the three q.
     reg         persp;                  // the command being fetched or drawn is a TRI_PERSP
+`ifdef GPU_MC
+    reg         triq;                   // the TRI being fetched is command 7
+`endif
     reg  [4:0]  p_map;
     always @(*) begin
         case (widx)
@@ -179,6 +211,20 @@ module gpu #(
     wire [4:0]  su_idx;
     wire [31:0] su_data;
     wire        v_word = v_fetch && m_ready && !m_err;
+`ifdef GPU_MC
+    // GPU_MC: a core has no set-up unit. The dispatcher's slots have them
+    // (gpu_mc.v), which hand a core every triangle set up, as a TRI or as
+    // command 7: no triangle reaches a core by its corners (one that did
+    // would wait for a set-up that is not there).
+    assign su_we    = 1'b0;
+    assign su_done  = 1'b0;
+    assign su_empty = 1'b0;
+    assign su_idx   = 5'd0;
+    assign su_data  = 32'd0;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire _unused_mc = &{1'b0, v_word, vidx, 1'b0};
+    /* verilator lint_on UNUSEDSIGNAL */
+`else
     gpu_setup #(.FB_W(FB_W), .FB_H(FB_H)) setup (
         .clk(clk),
         .persp(persp),
@@ -188,6 +234,7 @@ module gpu #(
         .c_we(su_we), .c_idx(su_idx), .c_data(su_data),
         .done(su_done), .empty(su_empty)
     );
+`endif
 
     // ------------------------------------------------------------ counters
     // FILL and TRI walk a box of the screen: (px, py) from (x0, y0) to
@@ -238,7 +285,30 @@ module gpu #(
     // value at the start of the row and at the pixel.
     reg [31:0] acc_row [0:6];
     reg [31:0] acc     [0:6];
+    // GPU_MC: tiles in a chequerboard, a tile's core the sum of its column
+    // and row modulo the number of cores. A pixel of another core's tile is
+    // not covered, whatever the edges say.
+`ifdef GPU_MC
+    wire [15:0] tile_sum = (px >> TILE_LOG) + (py >> TILE_LOG);
+    wire [15:0] tile_own = tile_sum & (CORES - 1);
+    wire        in_tile  = all_tiles || tile_own == CORE_ID;
+    wire        wr_ok    = fb_gnt;
+    assign px_o = px;
+    assign py_o = py;
+`endif
+    // (G1's line stays as it is: scripts/gpu2_same.py and G1's injected
+    // bugs name it. With GPU_MC it is in a scope of its own and the name
+    // is given to what a core needs; without, the text is the single
+    // rasteriser's, word for word, and so is what yosys makes of it. The
+    // same is done twice below.)
+`ifdef GPU_MC
+    generate if (1) begin : g1c
+`endif
     wire covered = !(acc[0][31] || acc[1][31] || acc[2][31]);
+`ifdef GPU_MC
+    end endgenerate
+    wire covered = g1c.covered && in_tile;
+`endif
     wire [15:0] z = acc[3][31:16];
 
     // Shade: a colour number with four bits of fraction, which the dither
@@ -313,21 +383,42 @@ module gpu #(
                          (state == S_TRI_Z && f9 && !(t_ztest && !(z < zq)));
 
     // ------------------------------------------------------- depth buffer
+`ifdef GPU_MC
+    wire [15:0] zq = zq_i;              // GPU_MC: the depth buffer is outside, in banks
+`else
     reg  [15:0] zmem [0:FB_W*FB_H-1];
     reg  [15:0] zq;
+`endif
+`ifdef GPU_MC
+    generate if (1) begin : g1z
+`endif
     wire        z_we    = (state == S_FILL && f9) || (state == S_TRI_WR && t_zwrite);
+`ifdef GPU_MC
+    end endgenerate
+    wire        z_we    = g1z.z_we && !(state == S_TRI_WR && !wr_ok);    // GPU_MC: when the pixel is written
+`endif
     wire [15:0] z_wdata = state == S_FILL ? cw[3][31:16] : z;
+`ifdef GPU_MC
+    assign z_we_o    = z_we;
+    assign z_wdata_o = z_wdata;
+`else
     always @(posedge clk) begin
         if (z_we)
             zmem[box_pix] <= z_wdata;
         zq <= zmem[box_pix];
     end
+`endif
 
     // ---------------------------------------------------------------- bus
     wire [31:0] blit_addr = cw[1] + {12'd0, bidx};
     wire [31:0] byte_addr = state == S_BLIT ? blit_addr : persp ? p_tex_addr : tex_addr;    // GPU v2: TRI_PERSP's texel
     wire        blit_go   = state == S_BLIT && dst_on;
+`ifdef GPU_MC
+    wire        fetching = state == S_FETCH || v_fetch || state == S_QFETCH;
+    assign fetching_o = fetching;
+`else
     wire        fetching = state == S_FETCH || v_fetch;     // GPU v2: TRI_VERTS' words too
+`endif
     assign m_valid = fetching || blit_go || (state == S_TRI_TEX && !tc_hit);     // texture cache: no request on a hit
     assign m_addr  = fetching ? pc : {byte_addr[31:2], 2'b00};
     wire [31:0] m_word = tc_hit ? tc_word : m_rdata;                // texture cache: the word kept
@@ -390,11 +481,18 @@ module gpu #(
     // ------------------------------------------------------ state machine
     // "Next pixel" for each kind of walk; the walk's last pixel goes back
     // to fetching.
+`ifdef GPU_MC
+    generate if (1) begin : g1b
+`endif
     wire box_step  = state == S_FILL ||
                      (state == S_TRI_PIX && !covered) ||
                      (state == S_TRI_Z && t_ztest && !(z < zq)) ||
                      (state == S_TRI_TEX && m_ok && t_key && m_nib == tex_key) ||
                      state == S_TRI_WR;
+`ifdef GPU_MC
+    end endgenerate
+    wire box_step  = g1b.box_step && !(state == S_TRI_WR && !wr_ok);     // GPU_MC: the pixel's turn to be written
+`endif
     wire rect_step = (state == S_COPY_RD && !(src_on && dst_on)) ||
                      state == S_COPY_WR ||
                      (state == S_BLIT && (!dst_on || m_ok));
@@ -557,6 +655,33 @@ module gpu #(
                 end
             end
 
+`ifdef GPU_MC
+            // GPU_MC: command 7. Its first word is taken as TRI's (S_FETCH
+            // above took it for no command), its words 1 to 25 are read as
+            // TRI's, and then three more.
+            if (state == S_FETCH && m_ready && widx == 5'd0) begin
+                triq <= new_op == OP_TRIQ;
+                if (new_op == OP_TRIQ) begin
+                    // (One space before "<=": the line of TRI_VERTS above
+                    // is named by an injected bug and must be the only one.)
+                    cw[0] <= {m_rdata[31:8], OP_TRI};
+                    widx   <= 5'd1;
+                    error  <= 1'b0;
+                    state  <= S_FETCH;
+                    persp  <= 1'b1;
+                end
+            end
+            if (state == S_FETCH && m_ready && widx == 5'd25 && triq) begin
+                widx  <= 5'd0;
+                state <= S_QFETCH;
+            end
+            if (state == S_QFETCH && m_ready) begin
+                cq[widx[1:0]] <= m_rdata;
+                widx          <= widx + 5'd1;
+                if (widx == 5'd2)
+                    state <= S_SETUP;
+            end
+`endif
             // TRI_PERSP: q walks the box as the seven others do.
             if (state == S_SETUP) begin
                 q_acc <= cq[0];
