@@ -576,9 +576,9 @@ no "not run yet". Fewer things, each whole:
    finished, do not weaken its *Done when*, and do not tick it as a whole:
    split it. The part that works is gated, merged and ticked under its own
    words; the rest goes to "Set aside" with the reason and what was seen.
-5. **From 2026-12-19T00:00Z only finishing** (W3's parts and N2
+5. **From 2026-12-19T00:00Z only finishing** (W3's parts, N2 and N2's timing
    excepted, by the dates they give; this goes over `CLAUDE.md`'s "stop
-   starting new features" for those two only): every injected bug judged and
+   starting new features" for those only): every injected bug judged and
    every survivor caught or explained; every `claude/wip-*` branch that is
    ahead of `claude/dev` either merged or listed in `docs/STATUS.md` as a
    closed experiment with its result (`wip-ooo-fill8`, `wip-ooo-hold` and
@@ -938,56 +938,111 @@ unchanged.
 
 ### G2c, added by the owner (2026-12-17): Fable track, after G2b, the last new item
 
-- [ ] **G2c - An interactive 3D demo on GPU v2, in the OS and in the browser
-  playground.** GPU v2 is finished but nothing that a visitor can start uses
-  it. Four parts:
+*(Changed by the owner the same day: the demo is a game, `racer3d`, in place
+of the turning object `scene3d` first asked for here.)*
+
+- [ ] **G2c - A playable 3D arcade racer (`racer3d`) on GPU v2, in the OS and
+  in the browser playground.** GPU v2 is finished but nothing that a visitor
+  can start uses it. Original work: track, cars, name and pictures are this
+  project's own, none taken from an existing game. Five steps, each whole by
+  itself: gated and merged before the next is begun.
   1. **The driver** (`os/kernel/gpu.c`) takes `TRI_VERTS` and `TRI_PERSP`.
-     Their texture's address is checked and translated as `TRI`'s is, with
-     the size and the place of the word that these commands have; a program
-     must not be able to make the GPU read memory that is not its own. On a
-     machine with G1 the two commands are refused and the program is told so
-     (for example by one trial command the first time a program uses them, so
-     that sessions with G1's commands alone run as before). G1 stays what the
+     Every field that can make the GPU read memory or hold it for long is
+     checked as `TRI`'s is: the texture's address (translated, in one page,
+     the caller's own), its size, the command's length, and the cost counted
+     for the time slice from the corners, wherever they lie. On a machine
+     with G1 the two commands are refused and the program is told so (for
+     example by one trial command the first time a program uses them, so that
+     sessions with G1's commands alone run as before). G1 stays what the
      machine has by default, in the RTL and in the model (`+gpu2=1`,
-     `build/os2`).
-  2. **The program,** `os/bin/scene3d.c`: a lit, textured object turning over
-     a textured floor that goes away from the viewer, drawn with `TRI_PERSP`
-     (light as texel plus shade, which the GPU has). Keys: turn and orbit;
-     one key that switches between affine and perspective-correct while it
-     runs, with the mode written on the picture; `q` leaves and gives the
-     console its screen back. For the tests the same keys must give the same
-     pictures, as in `lamps`: a picture a key, or a key that plays a fixed
-     number of pictures; if it also turns by itself between keys, that is a
-     mode the tests do not use. On a machine without GPU v2 it says so in one
-     line and ends.
-  3. **The page** (`web/`): a button that starts it, as W3's buttons do, its
-     keys shown under the picture; the page's model has GPU v2 switched on,
-     and the buttons and pictures that are there stay as they are. The page
-     shows no frames a second as if measured (W3, "What the page may say");
-     a figure from the RTL is quoted as that.
-  4. **The recording,** `docs/gpu2-demo.gif`, under 3 MB, from simulation
-     output by a script in the repository, in the README. It shows the switch
-     between affine and perspective-correct once, so that the difference is
-     seen.
+     `build/os2`). Injected bugs for these checks (`tests/os_mutants.txt`:
+     address, page, bounds, size, length), all caught.
+  2. **The game,** `os/bin/racer3d.c`, integers and fixed point only, built
+     by gcc and by `rcc` (`make cc-test`) with the same pictures. A closed
+     circuit with hills and sweeping curves; textured asphalt with a dashed
+     centre line and red and white curbs; grass shoulders; a chequered start
+     and finish line; the player's car; triangles cut at the near plane, so
+     that nothing wraps or tears when the road passes under the camera.
+     Keys: `w` `s` or up and down for gas and brake, `a` `d` or left and
+     right to steer, `p` switches the textures between affine and
+     perspective-correct while it runs, `c` between the chase and the bumper
+     camera, `r` restarts, `q` leaves and gives the console its screen back.
+     Speed, lap, position and the two modes are shown on the picture; a line
+     on the console at the end says how far you came.
+     **No clock in the tests' way of playing:** one key, one fixed step of
+     the physics, one picture, one form feed, as `lamps -g`; and
+     `racer3d --demo <frames>` drives itself, always the same way, for the
+     recording and the measurements. On a machine without GPU v2 it says so
+     in one line and ends.
+  3. **The page** (`web/`): a button **"Race in 3D (GPU v2)"** that starts it,
+     as W3's buttons do, with its keys under the 160 x 120 picture. The
+     page's model has GPU v2 switched on; the buttons and pictures that are
+     there stay as they are. No frames a second are shown as if measured (W3,
+     "What the page may say").
+  4. **The rest of the world:** three rival cars or more with the player's
+     position counted among them, overhead arches at the start and at a
+     checkpoint, trees and pylons beside the road, mountains on the horizon.
+     Sixteen colours and 160 x 120 pixels are what there is: what cannot be
+     told apart at that size is left out, and said.
+  5. **Figures and recording:** `racer3d --demo` on the RTL: cycles and
+     frames a second at 27 MHz for `gpu2.v` and for 1, 2 and 4 cores
+     (`gpu_mc.v`), with how much of a frame is the processor's (geometry, the
+     driver) and how much the GPU's, in `docs/GPU.md` and the README.
+     `docs/gpu2-racer.gif`, under 3 MB, from simulation output by a script in
+     the repository: hills, a turn, rivals, and the switch between affine and
+     perspective-correct once, so that the difference is seen.
+
+  *If there is time after the five, and not before:* a key that lets the race
+  run by itself at a steady pace, the last steering held until the next key,
+  so that it plays like a game and not a picture a key. It needs a read of
+  the console that does not wait; the kernel's change for that is small,
+  tested, and not used by the sessions above. Without it the README says that
+  the game moves one step a key.
 
   *Stays whole:* commands 0 to 4, `gpu/rtl/gpu.v`, `asic/` (`make chip2`
   still 97,537 cells), `lamps -g`, the January kit and every expected
   picture that is there now.
-  *Done when:* a typed session with the keys above gives the same console and
-  the same pictures on the model and on the RTL with `gpu2.v` (a short one in
-  `make gfx-test`, the whole in `make check-long`); headless Chromium clicks
-  the button, sends keys and its console and pictures equal the command-line
-  model's (`make web-test`); the driver's refusals are tested (a texture not
-  the caller's, one that crosses a page, a command cut off, G1's machine);
-  injected bugs for the driver's new checks and for the page are caught; the
-  quick gate has passed on it and it is merged; `docs/OS.md`, `docs/GPU.md`,
-  `web/README.md` and the README say what is there, with the demo's cycles and
-  frames a second on the RTL at 27 MHz.
+  *Done when:* a typed session (turns, `p`, `c`, `r`) gives the same console
+  and the same pictures on the model and on the RTL with `gpu2.v` (a short
+  one in `make gfx-test`, the whole in `make check-long`); headless Chromium
+  clicks the button, drives a fixed sequence with `p` and `c` in it, and its
+  console and every picture equal the command-line model's (`make
+  web-test`); the driver's refusals are tested (a texture not the caller's,
+  one that crosses a page, a command cut off, G1's machine); the injected
+  bugs for the driver and for the page are caught; step 5's figures and the
+  recording are in; the quick gate has passed on it and it is merged;
+  `docs/OS.md`, `docs/GPU.md`, `web/README.md` and the README say what is
+  there. Keep the new cases in the quick gate short: it takes an hour now.
   *Whose:* the main builder's, `web/` included; the second builder does not
-  work on it. Branch `claude/wip-gpu-demo` until it is gated.
-  *Dates:* merged by 2026-12-18T12:00Z. If it is not whole by then, the parts
-  that are gated are merged and ticked under their own words (rule 4), the
-  rest goes to "Set aside", and the final sweep begins.
+  work on it. Branch `claude/wip-racer` for what is not gated yet.
+  *Dates:* merged by 2026-12-18T12:00Z. If it is not whole by then, the
+  steps that are merged are ticked under their own words (rule 4), the rest
+  goes to "Set aside", and the final sweep begins.
+
+### N2's timing, added by the owner (2026-12-17): second builder, if a run is free
+
+No box: it is extra, and the planted bugs go first ("The injected bugs, shared
+without overlap"). From 2026-12-18T09:00Z the second builder may lay the
+neural engine out once more so that **its hold times are met at the fast
+corner** (now -0.136 ns; for example a larger hold margin in the repair, or a
+repair with the wires' extracted delays before the router ends), `npu/npu.v`
+and the 8 x 8 grid unchanged. Not beside the mutant runner or the gate.
+
+- Hold does not depend on the clock, the slow corner's setup does: 20 MHz is
+  not met there (17.7 MHz at most). So give each of the three laid-out
+  designs (first chip, second chip, neural engine) one line in
+  `docs/CHIP.md`: the clock at which setup and hold are met at **every**
+  corner, from `scripts/chip_layout.py sta` at that period. The second chip
+  has it at 13.89 MHz; the first should have it at about 20 MHz, to be
+  shown; the engine at what the new layout gives.
+- The new layout replaces the old one only when it is as good in everything
+  else: router 0, the routed netlist 21 of 21, design rules 0, LVS matching,
+  the pictures and the counts made again from it. Otherwise the old one
+  stays, with a line on what was tried.
+- "Timing met at every corner at that clock" is all it may be called: the
+  antenna, fan-out and slew limits listed there stay known limits.
+- Merged by 2026-12-20T00:00Z, or left out. The tools are those approved for
+  N2, for this and nothing else.
 
 ### N2, added by the owner (2026-12-15): second builder, its first item
 
