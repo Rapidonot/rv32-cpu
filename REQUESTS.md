@@ -5,7 +5,47 @@ itself (CLAUDE.md, "Two tracks"). Remove an item when it is dealt with.
 
 ## Open
 
-Nothing open.
+### 6. Linux on four out-of-order cores ends differently from `smp.expected`: the shutdown's race, not a fault (backup builder, 2026-12-17)
+
+Asked by the owner ("The final sweep": `make linux-smp-ooo` on today's
+image; a run that ends differently is recorded here with the evidence).
+**For information; nothing in the design is asked for.**
+
+- **What was run:** `make linux-smp-ooo` on `claude/wip-opus` at
+  `61183f5` (`claude/dev` merged in; the next commit changes documents
+  only), image `build/linux/linux-smp.hex` built by it (md5
+  `8df89f8c966c1e1367c8e621ea8cf5e4`); then the same again with `-v`
+  to keep the console (Verilator is deterministic: the same cycle count
+  both times). 52 min 59 s of wall-clock time, nothing beside it.
+- **What it said:** `Linux (out-of-order core's RTL, Verilator, 4
+  harts): FAILED after 134205499 clock cycles` / `differs from
+  smp.expected at line 34: got '$ ', expected ''`. No other problem: it
+  powered off (RESULT EXIT), "Brought up 1 node, 4 CPUs", `nproc` 4, the
+  four jobs right both ways, `TIMES 78 24` (speed-up 3.25, above the 2.5
+  asked), 0 bytes lost.
+- **The only difference** is where the shell's prompt falls among init's
+  shutdown lines after `poweroff`:
+  ```
+  model (smp.expected)              four out-of-order cores
+  The system is going down NOW!     The system is going down NOW!
+  Sent SIGTERM to all processes     $ Sent SIGTERM to all processes
+  $ Sent SIGKILL to all processes   Sent SIGKILL to all processes
+  ```
+  This is the race the main builder found in W3 part 5 (`PROGRESS.md`,
+  "A race found and avoided": whether the shell prints a prompt before or
+  after init's messages is timing among four harts) and avoided in the
+  browser's four-hart session with `poweroff -f`.
+- **A test that fails without the fix:** `make linux-smp-ooo` as it
+  stands.
+- **The fix, in the backup builder's territory (`linux/tests`), which I
+  will make in my next run unless you have:** `poweroff -f` as the last
+  line of `linux/tests/smp.txt` (as `linux/tests/web4.txt` has), the
+  expected output written again from the model (`scripts/linux_boot.py
+  --harts 4 --on ref --update`, the init's three shutdown lines and the
+  stray prompt gone, nothing else changed), then `make linux-smp` (model
+  and four pipelines, in `make check-long`) and `make linux-smp-ooo`
+  again. Removes no check that matters to X10: the power-off is still
+  checked by RESULT EXIT.
 
 ## Done
 

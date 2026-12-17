@@ -159,9 +159,11 @@ The kernel stamps "Run /init" at 0.952 s on the model (2.067 s before).
 Every Linux test passes with it and no expected output changed: `make
 linux-boot` on the model and the RTL ("Measured"), `make linux-smp` on
 the model and four pipelines ("Several harts"), the browser's test ("In
-the browser"). Not run again: Linux on one and on four out-of-order
-cores (by hand, 56 minutes for the four); their figures are the earlier
-images' and say so.
+the browser"). Linux on one and on four out-of-order cores was run
+again on this image on 2026-12-17, by hand: one core passed ("Measured");
+four failed at the session's end on a race in the shutdown's output
+("Several harts"), so their passing figures are still the earlier
+image's and say so.
 
 With the legacy ptys, measured 2026-12-15 on the image of that day (with
 networking):
@@ -378,6 +380,22 @@ not run again and is the image before that (fifty-first run, md5
 | reference model | 580,151,929 instructions | (1.02 s) | (0.30 s) | not a measurement: the model's time counts every hart's instructions |
 | four pipelines, Verilator | 206,064,600 clock cycles | 1.88 s | 0.54 s | **3.48** |
 | four out-of-order cores, Verilator (by hand), **the earlier image** | 173,663,144 clock cycles | 0.78 s | 0.24 s | **3.25** |
+| four out-of-order cores, Verilator (by hand, 2026-12-17), **this image: the session FAILED at its end** (below) | 134,205,499 clock cycles | 0.78 s | 0.24 s | 3.25 |
+
+**Four out-of-order cores on this image (backup builder, 2026-12-17):
+`make linux-smp-ooo` failed, on a race in the shutdown's output and
+nothing else.** Run twice (the second with `-v` to keep the console;
+Verilator is deterministic, the same count both times), 53 minutes each
+on an idle machine: "FAILED after 134205499 clock cycles / differs from
+smp.expected at line 34: got '$ ', expected ''". It booted 4 CPUs, ran
+the session to the end with `nproc` 4 and the four jobs right both
+ways, lost no byte and powered off; the speed-up of that row is from its
+`TIMES 78 24`. After `poweroff` the shell's prompt came before init's
+"Sent SIGTERM" where the model's comes before "Sent SIGKILL": the race
+the main builder found in the browser's four-hart page and avoided there
+with `poweroff -f` ("In the browser"). Evidence and the fix proposed:
+`REQUESTS.md`, 6. Until that is done, the row above it stays the
+passing figure, from the earlier image.
 
 The times are the system's own (`/proc/uptime`, hundredths of a second
 at the board's 27 MHz), in simulated time, so the same every run. The
@@ -414,7 +432,10 @@ speed-up by itself.
   session, Lua and the SLIP exchange (197,448,552 clock cycles, 0 bytes
   lost; "Measured"; 13 minutes of wall-clock time on an idle machine).
 - Four out-of-order cores under Linux are not in a gate either (`make
-  linux-smp-ooo`, by hand: "Several harts").
+  linux-smp-ooo`, by hand: "Several harts"); on this image the session
+  ends differently from the model's in where one prompt falls among the
+  shutdown's lines (`REQUESTS.md`, 6), so `make linux-smp-ooo` fails as
+  it stands.
 - No disk and no framebuffer under Linux; no drivers were written. The
   network is UDP over SLIP on the console's line, with a fixed host
   ("Networking"); no TCP, no live host.
