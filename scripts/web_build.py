@@ -60,10 +60,14 @@ LINUX_TRY = """Click the terminal and type, once Linux has booted (a minute or t
 OS_BUTTONS = """<div class="box buttons" id="buttons">
     <h2>One click</h2>
     <button id="b-game" type="button">Play the game, drawn by the GPU</button>
+    <button id="b-race" type="button">Race in 3D (GPU v2)</button>
     <button id="b-pictures" type="button">Show the GPU's and the framebuffer's pictures</button>
     <button id="b-compile" type="button">Compile a C program and run it</button>
     <span id="doing"></span>
     <p>A button types commands at the console below, as you could: <code>lamps -g</code> for the game;
+    <code>racer3d</code> for the race, three laps of a circuit with hills, drawn as textured triangles by
+    this machine's second GPU (its keys appear under the picture; it moves one step for each key, and how
+    fast that looks is your browser's affair and no measurement of the Verilog);
     <code>gputest draw</code> and <code>fbtest paint</code> for the pictures. The third shows
     <code>/home/fib.c</code>, compiles it with <code>rcc</code> (this project's C compiler, itself compiled
     by itself, running inside this system), turns the assembly into a program with <code>as</code> (the
@@ -157,7 +161,7 @@ def build(out, linux=False):
     os_hex = (out / "os.hex").read_text()
     page = make_page(js, os_hex, disk.read_bytes(), RAM, "rv32 reference model",
                      "A RISC-V machine and its operating system, in the browser", OS_TRY,
-                     OS_BUTTONS + ("\n  " + linux4_words(OS_LINK) if linux else ""))
+                     OS_BUTTONS + ("\n  " + linux4_words(OS_LINK) if linux else ""), gpu2=1)
     (out / "index.html").write_text(page)
     print(f"web: {out / 'index.html'} ({len(page) // 1024} KiB; OS image {size} bytes, "
           f"disk {DISK_BLOCKS} blocks, built from {commit()})")
@@ -172,7 +176,7 @@ def commit():
     return c + (" with changes not committed" if dirty else "")
 
 
-def make_page(js, hex_text, disk, ram, title, heading, try_text, buttons="", harts=1, boot=0):
+def make_page(js, hex_text, disk, ram, title, heading, try_text, buttons="", harts=1, boot=0, gpu2=0):
     """web/index.html with its parts filled in: the model, an image for it
     to boot (hex words) and a disk, the RAM it boots with, the words."""
     # RAM is zero when the model starts (calloc), so the zero words at the
@@ -197,6 +201,7 @@ def make_page(js, hex_text, disk, ram, title, heading, try_text, buttons="", har
         "@DISK_GZ@": blob(disk),
         "@RAM@": str(ram),
         "@HARTS@": str(harts),
+        "@GPU2@": str(gpu2),
         "@BOOT@": str(boot),
         "@COMMIT@": commit(),
     }

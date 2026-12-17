@@ -624,11 +624,20 @@ builder's track is done and the second builder is paused until
      with the reason. If the time does not reach all of them, the table says
      which verdicts are from an older core; nothing is called 285 of 285
      that is not.
-   - **What was "not run again" is run:** `make linux-smp-ooo` (about an
-     hour) and Linux on one out-of-order core, on the image of today, and
-     their figures in `docs/LINUX.md` and the README brought up to date; then
-     any other "not run yet", "not gated" or "earlier image" left in README
-     or `docs/` (rule 5 above).
+   - **What was "not run again" is run.** *The second builder's (owner,
+     2026-12-17), the first thing in its next run, before N2's timing and
+     over any other order it was given:* `make linux-smp-ooo` (about an
+     hour) and Linux on one out-of-order core, on the image of today (the
+     same one-hart and four-hart images as X10's and W3's, nothing new
+     fetched or built beyond them), with nothing heavy beside them. Their
+     figures go into `docs/LINUX.md` and the README's Linux rows in place of
+     the "earlier image" ones, and come to `claude/dev` with its next merge.
+     If a run fails or ends differently from the expected session, that is
+     recorded as it is, with the evidence in `REQUESTS.md`; the old figures
+     stay, marked as the earlier image's. The main builder does not run
+     these.
+     *The main builder's, after G2c:* any other "not run yet", "not gated"
+     or "earlier image" left in README or `docs/` (rule 5 above).
    - **Last, on the final tree:** `make check` and `make check-long` green,
      the long gate in a run that does little else (rule 7). It has to have
      G2c in it.
@@ -964,7 +973,13 @@ of the turning object `scene3d` first asked for here.)*
      machine has by default, in the RTL and in the model (`+gpu2=1`,
      `build/os2`). Injected bugs for these checks (`tests/os_mutants.txt`:
      address, page, bounds, size, length), all caught.
-  2. **The game,** `os/bin/racer3d.c`, integers and fixed point only, built
+  2. *(Done 2026-12-17, sixty-sixth run: merged with step 3 as `adc12d4`,
+     one quick gate on that commit for both. Sessions `racer` (model and
+     RTL), `racer_keys`, `racer_lap`, `racer_g1`; 14 injected bugs
+     `g_racer_`, all caught; `rcc`'s build with the same pictures by hand,
+     `make cc-test` itself not run. The affine mode stretches the line under
+     the camera badly: that is the mode, not a fault.)*
+     **The game,** `os/bin/racer3d.c`, integers and fixed point only, built
      by gcc and by `rcc` (`make cc-test`) with the same pictures. A closed
      circuit with hills and sweeping curves; textured asphalt with a dashed
      centre line and red and white curbs; grass shoulders; a chequered start
@@ -981,17 +996,24 @@ of the turning object `scene3d` first asked for here.)*
      `racer3d --demo <frames>` drives itself, always the same way, for the
      recording and the measurements. On a machine without GPU v2 it says so
      in one line and ends.
-  3. **The page** (`web/`): a button **"Race in 3D (GPU v2)"** that starts it,
+  3. *(Done 2026-12-17, sixty-sixth run: merged as `adc12d4`; `make
+     web-test` clicks the button and compares 13 pictures with the model's;
+     two faults put in by hand, both caught. No person has clicked it.)*
+     **The page** (`web/`): a button **"Race in 3D (GPU v2)"** that starts it,
      as W3's buttons do, with its keys under the 160 x 120 picture. The
      page's model has GPU v2 switched on; the buttons and pictures that are
      there stay as they are. No frames a second are shown as if measured (W3,
      "What the page may say").
-  4. **The rest of the world:** three rival cars or more with the player's
+  4. *(Written and tested on the model, not gated, 2026-12-17:
+     `claude/wip-racer-world`; PROGRESS, sixty-sixth run, item 6.)*
+     **The rest of the world:** three rival cars or more with the player's
      position counted among them, overhead arches at the start and at a
      checkpoint, trees and pylons beside the road, mountains on the horizon.
      Sixteen colours and 160 x 120 pixels are what there is: what cannot be
      told apart at that size is left out, and said.
-  5. **Figures and recording:** `racer3d --demo` on the RTL: cycles and
+  5. *(Begun, not gated, same branch: the recording and the measuring
+     script; no figures yet.)*
+     **Figures and recording:** `racer3d --demo` on the RTL: cycles and
      frames a second at 27 MHz for `gpu2.v` and for 1, 2 and 4 cores
      (`gpu_mc.v`), with how much of a frame is the processor's (geometry, the
      driver) and how much the GPU's, in `docs/GPU.md` and the README.
@@ -1028,8 +1050,8 @@ of the turning object `scene3d` first asked for here.)*
 
 ### N2's timing, added by the owner (2026-12-17): second builder, if a run is free
 
-No box: it is extra, and the planted bugs go first ("The injected bugs, shared
-without overlap"). The second builder (its pause lifted by the owner,
+No box: it is extra. The injected bugs (done, 2026-12-17) and Linux on the
+out-of-order cores ("The final sweep") go first. The second builder (its pause lifted by the owner,
 2026-12-17) may lay the
 neural engine out once more so that **its hold times are met at the fast
 corner** (now -0.136 ns; for example a larger hold margin in the repair, or a

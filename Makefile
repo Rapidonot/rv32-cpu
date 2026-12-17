@@ -250,7 +250,7 @@ q-gpu: gpu-test gpu-soc-test
 # shell's sessions on the model, one session at the shell and one with
 # pictures on the RTL. Left to check-long: the filesystem and the other
 # sessions on the RTL, the graphics sessions on the model, Lua.
-Q_GFX ?= console,gpu,gpu2
+Q_GFX ?= console,gpu,gpu2,racer,racer_keys,racer_g1
 # The filesystem's power cuts: 6 with a restart and 12 checked on the
 # host (check-long: 24 and 40; the first quick gate spent most of q-os's
 # 24 minutes in them).
@@ -265,8 +265,9 @@ q-os: ref os-verilator fp-host malloc-host
 	python3 scripts/os_fs_test.py --cuts $(Q_FS_CUTS) --quick-cuts $(Q_FS_QUICK_CUTS)
 	python3 scripts/os_session.py
 	python3 scripts/os_session.py --on verilator --only hello
+	python3 scripts/racer_track.py
 	python3 scripts/os_gfx.py --only $(Q_GFX)
-	@# The SoC with GPU v2 (gpu/rtl/gpu2.v), for the session gpu2 (ROADMAP G2c).
+	@# The SoC with GPU v2 (gpu/rtl/gpu2.v), for the sessions gpu2 and racer (ROADMAP G2c).
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA)" GPU_RTL=gpu/rtl/gpu2.v sim-soc
 	python3 scripts/os_gfx.py --on verilator --only $(Q_GFX)
 
@@ -569,6 +570,8 @@ web: $(BUILD)/cc/rcc
 # pictures against the model typed what they must type (tests/web_game.txt,
 # tests/web_pictures.txt).
 web-test: ref os-verilator $(BUILD)/cc/rcc
+	@# The page's machine has GPU v2 (ROADMAP G2c): the RTL its console is compared with has gpu/rtl/gpu2.v.
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA)" GPU_RTL=gpu/rtl/gpu2.v sim-soc
 	python3 scripts/web_test.py
 
 os-check: ref os-verilator
@@ -605,6 +608,8 @@ gfx-test: ref
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
 	@# The same SoC with GPU v2 (gpu/rtl/gpu2.v), for the sessions with a file NAME.gpu2 (ROADMAP G2c).
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA)" GPU_RTL=gpu/rtl/gpu2.v sim-soc
+	@# The racer's circuit: the table in os/bin/racer3d.c is one a road can be laid on (ROADMAP G2c).
+	python3 scripts/racer_track.py
 	python3 scripts/os_gfx.py
 	python3 scripts/os_gfx.py --on verilator
 	python3 scripts/os_gfx.py --docs --check

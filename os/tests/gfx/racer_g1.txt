@@ -1,0 +1,5 @@
+## The racer on a machine whose GPU is G1: one line, and no picture.
+racer3d
+racer3d --demo 5
+echo done
+exit

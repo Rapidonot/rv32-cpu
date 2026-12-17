@@ -1551,3 +1551,88 @@
 @os/bin/pe.c
 -if (cpu(CPU_KINDS, 0, 0) < 0) return 1;
 +if (cpu(CPU_KINDS, 1, 0) < 0) return 1;
+
+# The racer (os/bin/racer3d.c; ROADMAP G2c step 2, sixty-sixth run): judged
+# by the sessions racer and racer_lap on GPU v2's machine and racer_g1 on
+# G1's (os/tests/gfx).
+== g_racer_no_near_cut: polygons are not cut at the near plane
+@os/bin/racer3d.c
+-    case 0:  return a->z - NEAR;
++    case 0:  return 1;
+
+== g_racer_no_guard_band: polygons are not cut at the guard band's left side
+@os/bin/racer3d.c
+-    case 1:  return GUARD * a->z + a->x;
++    case 1:  return 1;
+
+== g_racer_cut_as_it_comes: a corner made on an edge is worked out from the edge's first end, not its inner one
+@os/bin/racer3d.c
+-            if (ga < 0) { const struct vtx *t = a; a = b; b = t; int g = ga; ga = gb; gb = g; }
++            ;
+-            int t = (int)(((unsigned)ga << 12) / (unsigned)(ga - gb));     /* 0 to 4095 of 4096, from the inner end */
++            int t = (ga << 12) / (ga - gb);
+
+== g_racer_car_after_its_own_piece: the car is drawn after the piece its middle is in, though its back end may be in the one before
+@os/bin/racer3d.c
+-        if (!bumper && i == (me.off < 470 ? (me.seg + NSEG - 1) % NSEG : me.seg)) car_draw(&me, C_CAR, C_CAR2);
++        if (!bumper && i == me.seg) car_draw(&me, C_CAR, C_CAR2);
+
+# Tried and not in the list (sixty-sixth run): g_racer_no_cull, "a box's
+# faces are drawn whichever way they look" (polygon(..., 0, 1) to
+# polygon(..., 0, 0) in box()). It survived all 778 pictures the four
+# sessions had then, and by reasoning it changes no pixel here: the only boxes are
+# the player's car, the camera is always behind it, and the faces are
+# drawn front, left, right, top, back, so a face that looks away is drawn
+# before the faces that cover it. It costs the GPU's time and nothing
+# else. When step 4 puts rivals on the road, seen from the side in a
+# curve, it must come back with a picture that catches it.
+
+== g_racer_affine_always: p changes the word on the picture and not the textures
+@os/bin/racer3d.c
+-        int with_q = tex && persp;
++        int with_q = 0;
+
+== g_racer_curves_do_not_push: a curve does not push a car outwards
+@os/bin/racer3d.c
+-    c->side += turned * c->v / 25600;
++    (void)turned;
+
+== g_racer_grass_as_fast: the grass does not slow a car
+@os/bin/racer3d.c
+-    if (out > CURB && c->v > VGRASS) c->v -= (c->v - VGRASS) / 4 + 1;
++    (void)out;
+
+== g_racer_no_edge: a car can leave the grass sideways
+@os/bin/racer3d.c
+-    if (c->side > OFFMAX) c->side = OFFMAX;
++    if (c->side > OFFMAX + 3 * M) c->side = OFFMAX + 3 * M;
+
+== g_racer_lap_one_too_many: the first crossing of the line counts as a lap done
+@os/bin/racer3d.c
+-    me.lap = -1;                    /* crossing it the first time begins lap 1 */
++    me.lap = 0;
+
+== g_racer_arrows_swapped: the up and down arrows are each other's
+@os/bin/racer3d.c
+-    return c == 'A' ? 'w' : c == 'B' ? 's' : c == 'C' ? 'd' : c == 'D' ? 'a' : 0;
++    return c == 'A' ? 's' : c == 'B' ? 'w' : c == 'C' ? 'd' : c == 'D' ? 'a' : 0;
+
+== g_racer_restart_keeps_speed: r puts the car back at the start with the speed it had
+@os/bin/racer3d.c
+-    memset(&me, 0, sizeof me);
++    me.off = me.side = me.dist = 0;
+
+== g_racer_brake_is_roll: s does what a key that is none does
+@os/bin/racer3d.c
+-    else if (key == 's') me.v -= 250;
++    else if (key == 's') me.v -= me.v / 40;
+
+== g_racer_runs_on_g1: the racer does not ask whether the GPU has triangles by their corners
+@os/bin/racer3d.c
+-    if (gpu(list_words, list.n) != 0) {
++    if (gpu(list_words, list.n) != 0 && argc > 5) {
+
+== g_racer_textured_far: the asphalt's texture is used on every piece drawn
+@os/bin/racer3d.c
+-                polygon(quad, 4, C_ROAD, i == 0 ? tex_line : k < TEXTURED ? tex_road : 0, 0);
++                polygon(quad, 4, C_ROAD, i == 0 ? tex_line : tex_road, 0);

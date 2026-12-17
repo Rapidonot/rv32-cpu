@@ -47,8 +47,8 @@
   #pad { width: 192px; height: 192px; background: #000; border: 1px solid var(--line); border-radius: 4px;
          display: block; margin: 0 0 8px; touch-action: none; cursor: crosshair; }
   #doing { font: 13px ui-monospace, Menlo, Consolas, monospace; color: var(--muted); }
-  #keys { margin: 8px 0 0; font-size: 13px; max-width: 480px; }
-  #keys kbd { font: 12px ui-monospace, Menlo, Consolas, monospace; border: 1px solid var(--line);
+  #keys, #keys3d { margin: 8px 0 0; font-size: 13px; max-width: 480px; }
+  #keys kbd, #keys3d kbd { font: 12px ui-monospace, Menlo, Consolas, monospace; border: 1px solid var(--line);
               border-radius: 3px; padding: 0 4px; }
   footer { margin-top: 18px; color: var(--muted); font-size: 13px; max-width: 75ch; }
   code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.92em; }
@@ -80,6 +80,12 @@
         <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> or the arrow keys walk left, down, up, right;
         <kbd>x</kbd> or the space bar sets down a lamp; <kbd>r</kbd> starts the level again;
         <kbd>q</kbd> leaves. Light every street before the shades catch you.</div>
+      <div id="keys3d" hidden><strong>The racer's keys</strong> (click the console first):
+        <kbd>w</kbd> <kbd>s</kbd> or up and down are gas and brake; <kbd>a</kbd> <kbd>d</kbd> or left and
+        right steer; <kbd>p</kbd> switches the textures between affine and perspective-correct;
+        <kbd>c</kbd> the camera between behind the car and its bumper; <kbd>r</kbd> starts again;
+        <kbd>q</kbd> leaves. <strong>The race moves one step for each key</strong>: hold a key down and
+        it repeats. Three laps.</div>
     </div>
   </div>
   <footer>Built by <code>make web</code> from commit @COMMIT@. Machine: RV32IMAC with
@@ -98,6 +104,7 @@ const OS_HEX_GZ = "@OS_HEX_GZ@";
 const DISK_GZ = "@DISK_GZ@";
 const RAM = @RAM@;
 const HARTS = @HARTS@;      // processors (the model's +harts)
+const GPU2 = @GPU2@;        // 1: the machine's GPU is GPU v2 (the model's +gpu2=1)
 // Instructions from the start to the shell's first prompt, as measured when
 // the page was built into the repository (scripts/web_build.py says by which
 // command); 0: no bar. Only the bar below the console uses it.
@@ -142,7 +149,8 @@ window.rv = {
 // says the picture is complete, so that the picture can be looked at.
 const QUIET_MS = 400, PICTURE_MS = 1500;
 const SCRIPTS = {
-  "b-game": { steps: [{ cmd: "lamps -g" }], keys: true },
+  "b-game": { steps: [{ cmd: "lamps -g" }], keys: "keys" },
+  "b-race": { steps: [{ cmd: "racer3d" }], keys: "keys3d" },
   "b-pictures": { steps: [{ cmd: "gputest draw" }, { key: " " }, { cmd: "fbtest paint" }, { key: " " }, { key: " " }] },
   "b-compile": { steps: [{ cmd: "cd /home" }, { cmd: "cat fib.c" }, { cmd: "rcc -I/include -o fib.s fib.c" },
                          { cmd: "as -l /lib/libc.elf /lib/libc.sym -o fib fib.s" }, { cmd: "./fib" }] },
@@ -238,7 +246,7 @@ if (pad) {
   document.getElementById("b-clear").addEventListener("click", () => { strokes.length = 0; paint(); setButtons(); });
 }
 const doingEl = document.getElementById("doing");
-let script = null, lastByteAt = 0, typedMarks = 0;
+let script = null, scriptKeys = null, lastByteAt = 0, typedMarks = 0;
 const marks = () => (term.text.match(/[$\f]/g) || []).length;
 function setButtons() {
   for (const id in SCRIPTS) {
@@ -256,6 +264,10 @@ function pump() {
     return;
   }
   typedMarks = marks();
+  // The keys of what the button starts, under the picture, from when its
+  // command is typed; the other game's are put away.
+  if (scriptKeys) for (const k of ["keys", "keys3d"]) document.getElementById(k).hidden = k !== scriptKeys;
+  scriptKeys = null;
   window.rv.type(step.cmd !== undefined ? step.cmd + "\r" : step.key);
   lastByteAt = performance.now();
   script.shift();
@@ -268,7 +280,7 @@ for (const id in SCRIPTS) {
     if (script || result) return;
     const steps = SCRIPTS[id].steps;
     script = (typeof steps === "function" ? steps() : steps).slice();
-    if (SCRIPTS[id].keys) document.getElementById("keys").hidden = false;
+    scriptKeys = SCRIPTS[id].keys || null;
     setButtons();
     termEl.focus();
     pump();
@@ -378,7 +390,7 @@ termEl.addEventListener("blur", () => { focused = false; term.dirty = true; term
   mod.FS.writeFile("/disk.img", disk);
   started = performance.now();
   termEl.focus();
-  mod._web_start(RAM, HARTS);
+  mod._web_start(RAM, HARTS, GPU2);
 })().catch((err) => { statusEl.textContent = "could not start: " + err; });
 </script>
 </body>

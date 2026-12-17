@@ -1,0 +1,9 @@
+rv32 kernel: 4096 KiB of RAM, <n> pages free
+disk: 2048 blocks, 256 inodes
+$ fbcon on
+$ racer3d
+<0x0c><0x0c><0x0c><0x0c><0x0c><0x0c><0x0c><0x0c>racer3d: 4 m in 7 steps, 0 laps of 3 done
+$ fbcon
+framebuffer console on, 20 lines of 40
+$ <0x0c>exit
+init exited, status 0: stopping

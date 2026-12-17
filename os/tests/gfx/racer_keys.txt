@@ -1,0 +1,49 @@
+## The racer's keys, reference model only (racer_keys.refonly: long for
+## the RTL, a million idle clock cycles a key): the first picture, gas
+## until the line is crossed, both ways round the wheel by letters and by
+## arrow keys, the textures affine and back, the bumper camera and back, a
+## key that is none (the car rolls), the brake by an arrow and by a
+## letter, to the right for a while, r, and q. Then it drives itself for
+## twelve pictures, and two wrong command lines. The console has its
+## screen back afterwards.
+fbcon on
+racer3d
+w^.
+w^.
+w^.
+w^.
+a^.
+a^.
+d^.
+^[[A^.
+^[[D^.
+^[[C^.
+^[[C^.
+p^.
+w^.
+c^.
+w^.
+p^.
+a^.
+c^.
+x^.
+^[[B^.
+s^.
+d^.
+d^.
+d^.
+d^.
+d^.
+d^.
+d^.
+w^.
+w^.
+r^.
+w^.
+q^.
+racer3d --demo 12
+racer3d --demo
+racer3d 3
+fbcon
+^L^.
+exit

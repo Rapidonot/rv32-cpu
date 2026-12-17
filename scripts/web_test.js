@@ -60,6 +60,7 @@ async function main() {
                                                                window.rv.bar())).catch(() => null),
                   footer: await page.textContent("footer").catch(() => null),
                   keys: await page.isVisible("#keys").catch(() => null),
+                  keys3d: await page.isVisible("#keys3d").catch(() => null),
                   buttons: await page.$$eval("#buttons button", (bs) => bs.map((b) => b.id)).catch(() => []) };
     if (process.env.WEB_SCREENSHOT) await page.screenshot({ path: process.env.WEB_SCREENSHOT, fullPage: true });
     await browser.close();
