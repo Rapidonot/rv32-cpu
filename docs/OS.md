@@ -821,12 +821,17 @@ because someone read them, not because a second implementation agrees.
 The RTL and the model agreeing says the kernel computes the same on both,
 not that the font is pretty. Mutants whose names start with `g_`
 (`tests/os_mutants.txt`) are judged by these sessions, on the reference
-model: 98 of them, 15 in the GPU's driver (`g_gpu_`), 11 in what it does for
+model: 105 of them, 15 in the GPU's driver (`g_gpu_`), 11 in what it does for
 GPU v2's triangles (`g_gpu2_`), 6 in the game's
-drawing with the GPU (`g_lampsgpu_`) and 28 in the racer (`g_racer_`: its
+drawing with the GPU (`g_lampsgpu_`) and 34 in the racer (`g_racer_`: its
 cuts, the order of drawing, back faces, the textures' mode, the physics,
 the keys, the question to the kernel, the rivals, the player's place,
-arches, trees, mountains). The reference
+arches, trees, mountains; and G2d's six: a key after the finish leaving
+the game, with a step for each key and in the race that runs by itself,
+the race waiting for keys, the gas never let go, the capital letter
+ignored, no wait on the grid), and one in the console's `CONS_AVAIL`
+(`g_cons_avail_none`; its refusal, `cons_avail_any_arg`, is judged by the
+kernel's tests). The reference
 model's GPU is never busy, so a driver that does not wait for it is not
 among them; that bug was put in by hand once and the session on the RTL
 caught it (PROGRESS.md, fourteenth run).

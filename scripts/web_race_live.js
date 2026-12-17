@@ -14,8 +14,8 @@
 //           pictures have come (or RUN_MS have passed).
 //   hold    the up arrow held down for HOLD_MS (two minutes if not given):
 //           the pictures, how often the page drew its screen and in how
-//           many of those the row y = 112 was one colour from edge to edge
-//           (rv.rows()), and what the console showed since the command.
+//           many of those the screen was not the picture at the last form
+//           feed (rv.rows()), and what the console showed since the command.
 //   again   r: the pictures taken in the AGAIN_MS after the grid's picture.
 //   leave   q, then the shell's prompt; exit, and the run's result.
 "use strict";
@@ -91,7 +91,7 @@ async function main() {
   const ended = !(await until("the two minutes of gas", async () => false, HOLD_MS)) ? null : "?";
   await page.keyboard.up("ArrowUp");
   const r1 = await page.evaluate(() => window.rv.rows());
-  out.hold = { pictures: (await pictures()) - h0, draws: r1.draws - r0.draws, flat: r1.flat - r0.flat, ended,
+  out.hold = { pictures: (await pictures()) - h0, draws: r1.draws - r0.draws, unlike: r1.unlike - r0.unlike, ended,
                since: (await shown()).slice(at), up: await page.evaluate(() => window.rv.keysUp()) };
 
   // again: r, the grid's picture, and then nothing moves

@@ -1,6 +1,6 @@
 # The system in a web page (ROADMAP S6, W2, W3)
 
-`make web` writes `build/web/index.html`: one file, 755 KiB (with the C compiler on its disk and the racer; 541 KiB before the compiler), that
+`make web` writes `build/web/index.html`: one file, 770 KiB (with the C compiler on its disk and the racer; 541 KiB before the compiler), that
 boots this project's operating system in a browser, with a terminal on the
 UART and the framebuffer drawn on a canvas. It needs no other file and no
 network, so it can be opened from disk or put on any static host. It is not
@@ -157,9 +157,12 @@ headless Chromium clicks the button; for three seconds no key, and no
 picture may come after the grid's; `w` down and up, then no key until 40
 more pictures have come; the up arrow held for two minutes, in which the
 console may get nothing but form feeds (no prompt, no `w` at a shell),
-and in none of the times the page drew its screen may the row y = 112 be
-one colour from edge to edge (in a whole picture with the camera behind
-the car that row has the car in it); `r`, then the grid's picture and no
+and every time the page draws its screen in those two minutes, the
+screen must be, pixel for pixel, the picture at the last form feed (so no
+picture is shown while it is drawn; the owner's sign of the fault, the
+row y = 112 grass from edge to edge, would not do as the test: with the
+gas alone the car ends far out on the grass, where a whole picture has
+that row all grass too); `r`, then the grid's picture and no
 more; `q`, and the racer's last line must be "0 m in 0 steps"; `exit`. No
 picture is compared: which picture a key meets depends on the browser's
 speed. Whether the two minutes reach the finish depends on it too (here
@@ -168,9 +171,12 @@ they do not); the finish with keys coming after it is tested on the model
 
 Deliberate fault, tried by hand and put back (2026-12-17): the page
 showing the framebuffer as it is (`whole_shown()` in `web/ref_web.c`
-always 0): "in 71 of the 263 times the page drew its screen while the gas
-was held, the row y = 112 was one colour from edge to edge: a half-drawn
-picture was shown", "web test: FAILED" (with the gas held 20 s).
+always 0), with the gas held 20 s: "in 196 of the 640 times the page drew
+its screen while the gas was held, the screen was not the picture at the
+last form feed: a half-drawn picture was shown", "web test: FAILED".
+Without the fault: 0 of 1,010 in 30 s. (The first form of the check,
+the row y = 112 of one colour, caught the fault too, 71 of 263, and then
+failed without it, 2,391 of 3,863 in two minutes, for the reason above.)
 
 **A step for each key, tested as before** (`tests/web_race.txt`): headless
 Chromium types `racer3d --step`, presses eight keys (gas,

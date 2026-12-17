@@ -282,9 +282,9 @@ def live(page, hold_ms=LIVE_HOLD_MS):
             failed.append("with the gas held the program no longer has the terminal")
         if hold["draws"] < 100:
             failed.append(f"the page drew its screen only {hold['draws']} times while the gas was held")
-        if hold["flat"]:
-            failed.append(f"in {hold['flat']} of the {hold['draws']} times the page drew its screen while the gas was held, "
-                          "the row y = 112 was one colour from edge to edge: a half-drawn picture was shown")
+        if hold["unlike"]:
+            failed.append(f"in {hold['unlike']} of the {hold['draws']} times the page drew its screen while the gas was held, "
+                          "the screen was not the picture at the last form feed: a half-drawn picture was shown")
     elif got["ok"]:
         failed.append("no report of the two minutes of gas")
     if again and (again["came"] < 1 or again["after"] != again["before"]):
@@ -300,7 +300,7 @@ def live(page, hold_ms=LIVE_HOLD_MS):
     if hold and tap:
         print(f"web page, live race: on the grid {grid.get('after')} picture(s) and no more in 3 s; one tap, then "
               f"{tap['after'] - tap['before']} pictures in {tap['ms']} ms with no key; gas held {got['hold_ms'] // 1000} s: "
-              f"{hold['pictures']} pictures, the screen drawn {hold['draws']} times, {hold['flat']} of them half-drawn; "
+              f"{hold['pictures']} pictures, the screen drawn {hold['draws']} times, {hold['unlike']} of them not a whole picture; "
               f"r, q, exit; {got.get('status')}")
     return [f"live: {f}" for f in failed]
 

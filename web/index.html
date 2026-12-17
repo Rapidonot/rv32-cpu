@@ -140,13 +140,13 @@ window.rv = {
   boot: () => booted,                   // the first prompt: instructions and milliseconds from the start, or null
   bar: () => barSeen,                   // the bar's values while it was shown: the first, the last, how many differed
   // The screen as the page showed it, each time it was drawn: how often,
-  // and in how many of those the row y = 112 was one colour from edge to
-  // edge (a half-drawn picture of the racer: the grass is there and the
-  // road is not yet; ROADMAP G2d, 2).
-  rows: () => ({ draws: rowDraws, flat: rowFlat }),
+  // and in how many of those it was not, pixel for pixel, the picture at
+  // the last form feed (a picture shown while it was being drawn: the
+  // racer's grass is there and its road is not yet; ROADMAP G2d, 2).
+  rows: () => ({ draws: rowDraws, unlike: rowUnlike }),
   keysUp: () => term.keysUp === true,   // a program has asked to be told when a key is let go
 };
-let rowDraws = 0, rowFlat = 0;
+let rowDraws = 0, rowUnlike = 0, lastWhole = null;
 
 // The buttons (ROADMAP W3). A click does nothing a visitor could not do at
 // the keyboard: it types commands at the terminal, where they are seen. A
@@ -308,10 +308,12 @@ function drawScreen() {
     d[4 * i + 2] = (p & 15) * 17;
     d[4 * i + 3] = 255;
   }
-  let flat = true;
-  for (let x = 1; x < 160 && flat; x++) flat = fb[112 * 160 + x] === fb[112 * 160];
   rowDraws++;
-  if (flat) rowFlat++;
+  if (lastWhole) {
+    let same = true;
+    for (let i = 0; i < 160 * 120 && same; i++) same = fb[i] === lastWhole[i];
+    if (!same) rowUnlike++;
+  }
   screen.putImageData(image, 0, 0);
 }
 
@@ -411,7 +413,9 @@ termEl.addEventListener("blur", () => {
       // model's +frames takes its picture at the same moment): draw it and
       // keep what the canvas then holds, as rrggbb per pixel.
       if (b === 12) {
+        lastWhole = null;       // this draw is the whole picture itself
         drawScreen();
+        lastWhole = new Uint8Array(mod.HEAPU8.buffer, mod._web_fb(), 160 * 120).slice();
         const d = screen.getImageData(0, 0, 160, 120).data;
         let hex = "";
         for (let i = 0; i < d.length; i += 4)
