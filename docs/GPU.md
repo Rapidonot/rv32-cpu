@@ -1121,7 +1121,12 @@ alone and asks only that the game ends as on the model).
   takes to draw, not how the game feels.
 - One run of 200 pictures, one circuit, 160 x 120 pixels. The counts are
   clock cycles of a simulation and do not depend on the machine.
-- **Shown to fail** (PROGRESS.md, sixty-seventh run): SHOWN_TO_FAIL
+- **Shown to fail** by a bug put into `gpu_mc.v` by hand and taken out
+  again: triangles given by their corners no longer taken for triangles
+  by the dispatcher (`is_tri` true for `TRI` alone). The GPU stays busy
+  for ever on the game's first list and the script says "FAILED, os2c1
+  with 1 pictures did not end as it should". What else was tried against
+  the script's other checks is in PROGRESS.md (sixty-seventh run).
 
 ## What G1 leaves undone
 
