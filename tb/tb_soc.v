@@ -177,12 +177,16 @@ module tb_soc (
     // cycles such a request stood before its answer. S_TRI_TEX is state 9
     // in gpu.v and in gpu2.v.
     integer    gpu_bus;
-    reg [63:0] gb_texels, gb_req, gb_wait;
+    reg [63:0] gb_texels, gb_req, gb_wait, gb_busy;
     initial begin
-        gb_texels = 64'd0; gb_req = 64'd0; gb_wait = 64'd0;
+        gb_texels = 64'd0; gb_req = 64'd0; gb_wait = 64'd0; gb_busy = 64'd0;
         if (!$value$plusargs("gpu_bus=%d", gpu_bus)) gpu_bus = 0;
     end
     always @(posedge clk) begin
+        // The clock cycles in which the GPU is at work on a list (its busy
+        // bit), whichever GPU it is: scripts/racer_bench.py takes the
+        // GPU's share of a picture from it.
+        if (!rst && soc.gpu.busy) gb_busy <= gb_busy + 64'd1;
 `ifndef GPU_MC      // several cores (gpu/rtl/gpu_mc.v): not counted
         if (!rst && soc.gpu.state == 4'd9) begin
             if (soc.gpu.m_ok)                  gb_texels <= gb_texels + 64'd1;
@@ -199,6 +203,8 @@ module tb_soc (
 `ifdef SOC_GPU
             if (gpu_bus != 0)
                 $display("GPU BUS texels=%0d requests=%0d waited=%0d", gb_texels, gb_req, gb_wait);
+            if (gpu_bus != 0)
+                $display("GPU BUSY cycles=%0d", gb_busy);
 `endif
             if (disk_there && disk_out_there) $writememh(disk_out_file, disk);
             $finish;

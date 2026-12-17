@@ -170,7 +170,7 @@ VFLAGS   += -DTB_OOO
 override IVTOP += -DTB_OOO
 endif
 
-.PHONY: gpu-verts-test gpu-persp-test npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants as-test as-os-test as-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures npu-chip npu-chip-layout npu-pictures board-demo web web-test web-linux-test linux linux-boot linux-smp linux-smp-ooo ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-par ooo-mp-table ooo-l2s q-ooo-l2s ooo-mp-table-l2s ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu2-mutants gpu-mc-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp q-pe pe-soc pe pe-synth-stat sim-pe-soc sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean chip-padring-check
+.PHONY: racer-bench gpu-verts-test gpu-persp-test npu-soc-test q-npu-soc npu-test npu-mutants npu-demo npu-train npu-synth-stat cc-test cc-rtl cc-bench cc-mutants as-test as-os-test as-mutants chip chip2 chip2-layout chip2-pictures chip-layout chip-layout-selftest chip-transistors chip-pictures npu-chip npu-chip-layout npu-pictures board-demo web web-test web-linux-test linux linux-boot linux-smp linux-smp-ooo ooo ooo-rob64 ooo-small ooo-late ooo-mulp ooo-nomdp ooo-noload2 ooo-nost2 ooo-memlat ooo-smode-memlat ooo-l2 ooo-mp ooo-mp-lat ooo-mp-par ooo-mp-table ooo-l2s q-ooo-l2s ooo-mp-table-l2s ooo-bench-lat check-long q-core q-smode q-soc q-board q-formal q-gpu q-os q-web q-cc q-mp q-ooo q-ooo-smode q-ooo-smode-run q-ooo-builds q-ooo-soc q-ooo-mp q-ooo-mp-run q-soc-test q-ooo-bench ooo-where ooo-ablate ooo-ablate-table ooo-synth-stat ooo-bench ooo-os ooo-mutants gpu-test gpu-mutants gpu2-mutants gpu-mc-mutants gpu-soc-test gpu-bench gpu-demo gpu-synth-stat gfx-test lamps-host lua-test lua-rtl lua-test-full malloc-host fp-host os-test os-check os-verilator os-mutants smode smode-verilator random-paging-verilator random-paging-iverilog fallback-test fallback-synth fallback-gate sim-board-fallbacks january january-test demo demo-quick video-test sim-vboard blinky synth board-test board-gate sim-board sim-board-iverilog formal coverage random-long check lint profile mutants-apply mulslow norvc synth-stat bench soc-test hello sim-soc sim-soc-iverilog sim sim-iverilog ref isa isa-iverilog isa-ref mp-ref mp mp-verilator mp-iverilog mp-soc os-mp q-pe pe-soc pe pe-synth-stat sim-pe-soc sim-mp sim-mp-iverilog sim-mp-soc sim-mp-soc-iverilog directed directed-verilator directed-iverilog random random-verilator random-iverilog stall stall-verilator stall-iverilog mutants clean chip-padring-check
 
 $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 	python3 scripts/ooo_csr.py $< $@
@@ -747,6 +747,20 @@ gpu-soc-test: ref sim-soc
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2c2 VEXTRA="$(OS_VEXTRA) -DGPU_MC -DGPU_CORES=2" GPU_RTL="gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v" sim-soc
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2c4 VEXTRA="$(OS_VEXTRA) -DGPU_MC -DGPU_CORES=4" GPU_RTL="gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v" sim-soc
 	python3 scripts/gpu_bench.py --cores
+
+# The racer on the RTL (ROADMAP G2c, step 5; scripts/racer_bench.py):
+# racer3d --demo on the SoC with GPU v2 and with 1, 2 and 4 rasterisers:
+# clock cycles a picture, the GPU's share of them, and that the game ends
+# as on the reference model on each. docs/racer-bench.md must be what
+# this measures. RACER_BENCH: the script's switches (the quick gate asks
+# for fewer pictures and no table).
+RACER_BENCH ?= --docs --check
+racer-bench: ref
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA)" GPU_RTL=gpu/rtl/gpu2.v sim-soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2c1 VEXTRA="$(OS_VEXTRA) -DGPU_MC -DGPU_CORES=1" GPU_RTL="gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v" sim-soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2c2 VEXTRA="$(OS_VEXTRA) -DGPU_MC -DGPU_CORES=2" GPU_RTL="gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v" sim-soc
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2c4 VEXTRA="$(OS_VEXTRA) -DGPU_MC -DGPU_CORES=4" GPU_RTL="gpu/rtl/gpu2.v gpu/rtl/gpu_mc.v" sim-soc
+	python3 scripts/racer_bench.py $(RACER_BENCH)
 
 # Not a check: yosys synth_gowin cell counts for the GPU alone, without
 # place and route (so no clock frequency, and the counts are before packing).

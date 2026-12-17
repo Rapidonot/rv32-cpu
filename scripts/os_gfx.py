@@ -259,7 +259,16 @@ def host_game():
 
 # The pictures in docs/ and the README: file, session, picture number.
 DOCS = [("os-console.png", "console", 0), ("os-editor.png", "boot", 1), ("os-lamps.png", "lamps_all", 150)]
-DOCS_GIF = ("os-lamps.gif", "lamps_all", range(1, 79))   # the first level, from the first step to the last lamp
+# Animations: file, session, pictures, hundredths of a second a picture.
+# The game's first level, from the first step to the last lamp. The racer
+# driving itself (ROADMAP G2c, step 5): the grid and the rivals, the first
+# lap with its hills and curves, and into the second, where the textures go
+# from perspective-correct to affine at picture 200 and back at 300 (the
+# words on the top line say which). A step of its physics is an eighth of
+# a second, so 12 is nearly its own pace; that is the game's clock, not a
+# measurement of the Verilog.
+DOCS_GIFS = [("os-lamps.gif", "lamps_all", range(1, 79), 18),
+             ("gpu2-racer.gif", "racer_lap", range(0, 330), 12)]
 
 
 def docs(hexf, base, check):
@@ -268,7 +277,7 @@ def docs(hexf, base, check):
     there). Returns the exit status."""
     out, bad, made = run_os.isa.ROOT / "docs", 0, {}
     pics = {}
-    for name in sorted({d[1] for d in DOCS} | {DOCS_GIF[1]}):
+    for name in sorted({d[1] for d in DOCS} | {g[1] for g in DOCS_GIFS}):
         problems, _, _ = run_gfx(name, hexf, disk_for(name, hexf, base), "ref")
         if problems:
             print(f"OS pictures {name} (reference model): FAILED\n  " + problems[0])
@@ -281,8 +290,9 @@ def docs(hexf, base, check):
     for fname, name, n in DOCS:
         video.write_png(work / fname, pics[name][n], 4)
         made[fname] = (work / fname).read_bytes()
-    video.write_gif(work / DOCS_GIF[0], [pics[DOCS_GIF[1]][n] for n in DOCS_GIF[2]], delay_cs=18, scale=2)
-    made[DOCS_GIF[0]] = (work / DOCS_GIF[0]).read_bytes()
+    for fname, name, frames, delay in DOCS_GIFS:
+        video.write_gif(work / fname, [pics[name][n] for n in frames], delay_cs=delay, scale=2)
+        made[fname] = (work / fname).read_bytes()
     for fname, data in made.items():
         if not check:
             (out / fname).write_bytes(data)
