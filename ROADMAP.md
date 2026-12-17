@@ -908,7 +908,7 @@ unchanged.
   every scene and random list, with and without wait states
   (`scripts/gpu_test.py --v2 --cores <n>`: 1, 2, 4 on Verilator, 2 on
   Icarus, in `make gpu-test`, so in both gates; the SoC with 1, 2, 4 in
-  `make gpu-bench` and `gpu-soc-test`); @@MUTROAD@@; the table is in the
+  `make gpu-bench` and `gpu-soc-test`); 37 injected bugs for the dispatcher, the queues, the turns and the banks, all caught with four cores and 36 of 36 with two, six more judged no faults and kept in the file as comments with their reasons (`tests/gpu_mc_mutants.txt`, `make gpu-mc-mutants`, not in the gates); the table is in the
   README and in `docs/GPU.md` ("GPU v2, several cores on tiles"):
   **191.2, 268.8 and 328.8 frames a second for 139.6**, with what limits
   it (the set-up, one unit a core; the clear, one core's). A fault found
