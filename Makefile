@@ -621,6 +621,10 @@ gfx-test: ref
 # Step 3, the texture cache: the testbench counts the requests for texture
 # words and writes memory between lists (the scene texcache); the same
 # cases once more on gpu2.v built without the cache.
+# Several rasterisers (ROADMAP G2b; docs/GPU.md, "GPU v2, several cores on
+# tiles"): the same cases with --cores 1, 2 and 4 (gpu2.v as that many of
+# gpu_mc.v's cores), 2 on Icarus too. gpu-mc-mutants (not in the gate):
+# tests/gpu_mc_mutants.txt.
 gpu-test: gpu-verts-test gpu-persp-test
 	python3 scripts/gpu_test.py --docs --check
 	python3 scripts/gpu_test.py --sim iverilog --random 4
@@ -632,6 +636,10 @@ gpu-test: gpu-verts-test gpu-persp-test
 	python3 scripts/gpu_test.py --v2 --cores 2 --random 12
 	python3 scripts/gpu_test.py --v2 --cores 4 --random 12
 	python3 scripts/gpu_test.py --v2 --cores 2 --sim iverilog --random 1
+	@# Every injected bug still names a line that is there once (the runs themselves are gpu-mutants, gpu2-mutants, gpu-mc-mutants).
+	python3 scripts/gpu_test.py --mutants --check
+	python3 scripts/gpu_test.py --v2 --mutants --check
+	python3 scripts/gpu_test.py --v2 --cores 4 --mutants --check
 	python3 scripts/gpu_test.py --v2 --mutants --check
 
 # GPU v2 (ROADMAP G2a, step 1): the model's triangle setup (the command
