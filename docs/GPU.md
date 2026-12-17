@@ -1078,6 +1078,51 @@ gpu-synth-stat` is good to about one part in eight, and the tables of
 steps 1 to 3 are left as they were measured, on the file as it was
 then. Without the cache the file gives 9,448 today (9,290 in step 3).
 
+## The racer on the RTL (`make racer-bench`, ROADMAP G2c)
+
+`racer3d` (`os/bin/racer3d.c`; [OS.md](OS.md), "The racer") is the one
+program a visitor can start that uses GPU v2: a 3D racer in the operating
+system, through the kernel's driver. `scripts/racer_bench.py` runs
+`racer3d --demo 201` (the game driving itself, reading no key: a little
+more than its first lap among three rivals, the textures affine for a
+sixth of the pictures and the bumper camera for another sixth) on the RTL
+of the operating system's SoC in Verilator, with `gpu2.v` and with
+`gpu_mc.v` of 1, 2 and 4 cores. Each is run for 1 picture and for 201 and
+the difference taken, so that the boot and the first picture are not in
+the figures. The testbench counts the clock cycles in which the GPU's busy
+bit is set (`tb/tb_soc.v`, `+gpu_bus=1`); the processor waits while the
+GPU works, so the rest of a picture is the processor's: the game's
+geometry and cuts, the kernel's driver copying and checking the list, the
+console's form feed. The game must end with the reference model's line on
+every GPU ("1194 m in 200 steps, 1 lap of 3 done, place 1 of 4"), two
+cores must take fewer cycles a picture than one and four fewer than two,
+and `docs/racer-bench.md` must be what the run measures (`make
+check-long`; the quick gate's `q-os` runs twelve pictures on `gpu2.v`
+alone and asks only that the game ends as on the model).
+
+| GPU | clock cycles a picture | of them the GPU's | the processor's | pictures a second at 27 MHz |
+|---|---|---|---|---|
+| GPU v2 (`gpu2.v`) | 1,390,624 | 614,103 (44%) | 776,521 (56%) | 19.4 |
+| `gpu_mc.v`, 1 core | 1,347,323 | 570,796 (42%) | 776,527 (58%) | 20.0 |
+| `gpu_mc.v`, 2 cores | 1,098,278 | 321,745 (29%) | 776,534 (71%) | 24.6 |
+| `gpu_mc.v`, 4 cores | 990,065 | 213,528 (22%) | 776,537 (78%) | 27.3 |
+
+- **The processor's part is the larger one, and no GPU changes it:**
+  776.5 thousand clock cycles a picture, 56% of the picture with `gpu2.v`
+  and 78% with four cores. Four cores draw 2.9 times faster than one
+  rasteriser and the picture comes 1.4 times as often. More cores would
+  gain little; less work in the game's geometry or the driver would.
+- **19 to 27 pictures a second is a division, not something seen.** The
+  SoC's clock on the board is 27 MHz; that `gpu2.v` or `gpu_mc.v` meets it
+  in an FPGA has not been shown (they were never placed and routed), and
+  neither fits the Tang Nano 9K. Nothing here has been on a board.
+- **The game does not run at that pace by itself.** It moves one step for
+  each key (`--demo` presses its own); the figures say how long a step
+  takes to draw, not how the game feels.
+- One run of 200 pictures, one circuit, 160 x 120 pixels. The counts are
+  clock cycles of a simulation and do not depend on the machine.
+- **Shown to fail** (PROGRESS.md, sixty-seventh run): SHOWN_TO_FAIL
+
 ## What G1 leaves undone
 
 1. In the browser demo through the C model: with roadmap S6, which is the

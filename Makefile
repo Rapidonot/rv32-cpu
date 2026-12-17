@@ -180,7 +180,7 @@ $(OOO_CSR): $(RTL_DIR)/rv32_csr.v scripts/ooo_csr.py
 # about two hours as five pieces side by side (scripts/gate.sh --long). It
 # runs on claude/dev at least once a day and before a milestone's box is
 # ticked.
-CHECK_LONG := lint mutants-apply mp ooo isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test pe os-check web-test linux-boot web-linux-test linux-smp board-demo chip chip-layout-selftest chip-padring-check cc-test cc-rtl npu-test npu-soc-test
+CHECK_LONG := lint mutants-apply mp ooo isa-ref mp-ref isa isa-iverilog directed random coverage stall mulslow norvc smode soc-test video-test demo-quick bench board-test formal board-gate january-test gpu-test gpu-soc-test pe os-check web-test linux-boot web-linux-test linux-smp board-demo chip chip-layout-selftest chip-padring-check cc-test cc-rtl npu-test npu-soc-test racer-bench
 check-long: $(CHECK_LONG)
 	@echo "CHECK-LONG PASSED"
 
@@ -270,6 +270,9 @@ q-os: ref os-verilator fp-host malloc-host
 	@# The SoC with GPU v2 (gpu/rtl/gpu2.v), for the sessions gpu2 and racer (ROADMAP G2c).
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA)" GPU_RTL=gpu/rtl/gpu2.v sim-soc
 	python3 scripts/os_gfx.py --on verilator --only $(Q_GFX)
+	@# The racer driving itself on the RTL with gpu2.v, 12 pictures: it must end as on the model
+	@# (the four GPUs, the 200 pictures and the table of docs/racer-bench.md are check-long's: racer-bench).
+	python3 scripts/racer_bench.py --pictures 12 --only os2
 
 # The browser test, as in check-long. Linux's boots are check-long's.
 q-web: web-test
