@@ -742,7 +742,7 @@ recording one whole frame can take two.
 | `gpu2` | the same driver on a machine with GPU v2 (the file `gpu2.gpu2`: the model with `+gpu2=1`, the RTL with `gpu/rtl/gpu2.v`). `gputest v2`: one scene three times, by `TRI`, by `TRI_VERTS` and by `TRI_PERSP` with a w of 1: two shaded triangles through each other (one with a corner below the screen), two textured ones (a whole page of texture, and 32 x 32 texels from an odd byte in the middle of a page), 257 small flat triangles between pixels (3,855 words by their corners: four of the kernel's pages); **the three pictures must be the same and the GPU must count the same pixels**, and the textures' texels are compared one by one with what the program computes. Then a floor in perspective, two triangles whose near corners are 40 pixels off the screen to either side and 16 below it: one stored picture, the model's, which the RTL's must equal. `gputest refuse2`, each leaving the screen as it was: for both commands a texture in the kernel, across two pages, of two pages, nowhere, in the video device; command 7 after a fill of the screen (refused by the kernel with the fill not drawn, not by the GPU's error bit after it); `TRI_VERTS` in 14 words, `TRI_PERSP` in 17 and in 15; and, not refused, both without a texture's flag and with any address. `gputest refuse`: G1's refusals hold here too |
 | `racer` | the racer (`racer3d`) on a machine with GPU v2 (`racer.gpu2`), short enough for the RTL: the first picture, gas twice, the wheel by a letter and by an arrow key, `p`, `c`, the brake, `q`; then the console has the screen back. 9 pictures, all stored, on the model and on the RTL. `racer3d --demo` is not run on the RTL here: it does not wait between pictures, and the testbench needs a whole frame after each |
 | `racer_keys` | every key, reference model only (it is long for the RTL: a million idle clock cycles a key beside the drawing): gas over the line; the wheel both ways by letters and by arrow keys; `p` and back; `c` and back; a key that is none; the brake; `r`; `q`; then `racer3d --demo 12`, and two wrong command lines. 46 pictures, every one hashed and nine kept whole |
-| `racer_lap` | the racer for longer, reference model only: by hand to full speed, on to the grass until it has slowed the car and the car is as far out as it gets, back across the road, the brake to a stop (83 pictures); then `racer3d --demo 640`: three laps, the finish, both switches twice. 723 pictures, every one hashed, 13 kept whole |
+| `racer_lap` | the racer for longer, reference model only: by hand to full speed, on to the grass until it has slowed the car and the car is as far out as it gets (twelve metres: the last keys to the right move it no further), back across the road, the brake to a stop (103 pictures); then `racer3d --demo 640`: three laps, the finish, both switches twice. 743 pictures, every one hashed, 15 kept whole |
 | `racer_g1` | the racer on G1's machine: one line saying that it needs GPU v2, no picture |
 | `novideo` | the reference model without the device (`+video=0`): `/etc/fbcon`, `fbcon`, `fbtest` and `gputest` say so and nothing breaks. Not run on the RTL, whose testbench always has the device |
 
@@ -762,11 +762,13 @@ because someone read them, not because a second implementation agrees.
 The RTL and the model agreeing says the kernel computes the same on both,
 not that the font is pretty. Mutants whose names start with `g_`
 (`tests/os_mutants.txt`) are judged by these sessions, on the reference
-model: 85 of them, 15 in the GPU's driver (`g_gpu_`), 11 in what it does for
+model: 84 of them, 15 in the GPU's driver (`g_gpu_`), 11 in what it does for
 GPU v2's triangles (`g_gpu2_`), 6 in the game's
-drawing with the GPU (`g_lampsgpu_`) and 15 in the racer (`g_racer_`: its
-cuts, the order of drawing, the car's faces, the textures' mode, the
-physics, the keys, the question to the kernel). The reference
+drawing with the GPU (`g_lampsgpu_`) and 14 in the racer (`g_racer_`: its
+cuts, the order of drawing, the textures' mode, the physics, the keys,
+the question to the kernel; a fifteenth, back faces drawn too, changes no
+pixel while the only car is seen from behind and is kept in the file as a
+comment, not counted). The reference
 model's GPU is never busy, so a driver that does not wait for it is not
 among them; that bug was put in by hand once and the session on the RTL
 caught it (PROGRESS.md, fourteenth run).

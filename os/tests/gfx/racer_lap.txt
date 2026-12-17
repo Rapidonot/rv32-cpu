@@ -1,6 +1,7 @@
 ## The racer for longer (racer_lap.refonly: on the model alone). By hand:
 ## gas to full speed and over the line, then to the right until the car
-## is on the grass and slowed by it and as far out as it gets, back
+## is on the grass and slowed by it and as far out as it gets (twelve
+## metres: the last keys to the right move it no further), back
 ## across the road to the other side, the brake to a stop, q. Then it
 ## drives itself: 640 pictures, three laps and the finish. Hashes of all
 ## the pictures, a few kept whole.
@@ -23,6 +24,26 @@ w^.
 w^.
 w^.
 w^.
+d^.
+d^.
+d^.
+d^.
+d^.
+d^.
+d^.
+d^.
+d^.
+d^.
+d^.
+d^.
+d^.
+d^.
+d^.
+d^.
+d^.
+d^.
+d^.
+d^.
 d^.
 d^.
 d^.
