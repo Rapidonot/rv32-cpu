@@ -950,7 +950,10 @@ of the turning object `scene3d` first asked for here.)*
   can start uses it. Original work: track, cars, name and pictures are this
   project's own, none taken from an existing game. Five steps, each whole by
   itself: gated and merged before the next is begun.
-  1. **The driver** (`os/kernel/gpu.c`) takes `TRI_VERTS` and `TRI_PERSP`.
+  1. *(Done 2026-12-17, sixty-fifth run: merged as `c7fc443`, quick gate on
+     that commit; 11 injected bugs `g_gpu2_`, all caught; the session `gpu2`
+     on the model and the RTL. The cost is counted but no test sees it.)*
+     **The driver** (`os/kernel/gpu.c`) takes `TRI_VERTS` and `TRI_PERSP`.
      Every field that can make the GPU read memory or hold it for long is
      checked as `TRI`'s is: the texture's address (translated, in one page,
      the caller's own), its size, the command's length, and the cost counted
