@@ -5,6 +5,57 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-17, twenty-fifth backup run (10:44 to about 13:05 UTC): N2's timing, the first chip laid out again on today's flow with every check passing: every corner met at 19.23 MHz; its pictures and transistor count redone; `--hold-margin` for the engine; not gated, not merged
+
+- **Lock:** OPUSLOCK taken 10:44Z; `claude/dev` merged in: already up to
+  date (`7f0b2b4`). The sweep's lists are all judged (last run), so this
+  run is N2's timing, alone on the machine (no runner, no gate beside it).
+- **The first chip, `make chip-layout NPROC=4`** on a fresh machine
+  (setup, micromamba/OpenROAD and the PDK fetched by the scripts, `make
+  chip`): OpenROAD 10:47 to 11:04, **router 0 violations**; **DRC 0** in
+  the 53 tables (no connectivity rules, as before); the deck's extraction,
+  wells and substrate tie fine; **KLayout's comparer was still comparing
+  at 12:47 (70 minutes) when my background job's 2-hour limit stopped
+  `make`**. So LVS was finished by **Netgen** on the same extraction
+  (`chip_lvs.py --reuse-extraction --comparer netgen`, 174 s): **netlists
+  match**. Then the make target's remaining steps by hand: the routed
+  netlist's cells checked against the PDK, `sw/tiny` 327,270 cycles and
+  `sw/chipcheck` 1,357,212 cycles, both as expected; `chip_layout.py
+  report`; `chip_transistors.py --chip chip`: **968,745 MOS, 1,162
+  diodes**, the two counts agreeing (33 `clkbuf_1`, as before).
+- **Timing** (`chip_layout.py sta`, identical to the picosecond to last
+  run's layout: the flow is deterministic): 40 ns slow −11.622 (19.4 MHz
+  at most); 50 ns slow −1.622, not met; **52 ns (19.23 MHz): typical
+  +23.499, slow +0.378, fast +33.799, hold +0.558, +1.295, +0.234: every
+  corner met.**
+- **So this layout replaces the one of 2026-12-10** (whose files are
+  gone and which today's flow no longer makes): `docs/CHIP.md`, "Laid out
+  again on today's flow" (its table), the pictures (`make chip-pictures`'s
+  step, GDS md5 `a8512a63...`; the dense block now in the upper half, the
+  text says so), the transistor table, "Beside well-known processors",
+  `docs/STATUS.md`'s two rows and my README row. Worse than before in two
+  known limits: antenna 208 nets (was 189), 4 outputs over their load
+  capacitance (was 1); better in fan-out (312, was 736). New section
+  **"The clock at which every corner is met"**: first chip 19.23 MHz,
+  second chip 13.89 MHz, the engine none yet.
+- **`scripts/chip_layout.py --hold-margin`** (`HOLD_MARGIN` in
+  `asic/layout.tcl`, default 0.1 as before): shown to act on the
+  self-test block (2.0: 90 hold buffers, which that small block then
+  cannot place; 0.1: none); `make chip-layout-selftest` passes.
+- **Not done:** the gate and the merge (the quick gate is about 80
+  minutes and did not fit after the layout); the engine's layout.
+- **Measured:** above. **Blocked:** nothing.
+- **Next:** (1) the gate on this branch's head (quick gate, `scripts/gate.sh`),
+  then merge into `claude/dev` (N2's timing is due merged by
+  2026-12-20T00:00Z); (2) the engine: `make npu-chip`, then
+  `scripts/chip_layout.py --chip npu run --threads 4 --hold-margin 0.4`
+  (about 2 h 30 min with DRC and LVS), `sta` at 50 ns and at the slow
+  corner's period, the routed netlist's 21 cases; it replaces the
+  published layout only if router 0, 21 of 21, DRC 0, LVS matching, then
+  pictures and counts again; else a line on what was tried. Not beside the
+  gate. (3) If KLayout's comparer is to stay `make chip-layout`'s for the
+  first chip, note that it takes over 70 minutes now; Netgen took 3.
+
 ## 2026-12-17, twenty-fourth backup run (07:44 to about 10:35 UTC): the last 17 injected bugs judged on today's core, 17 caught; every list judged, the table in `docs/OOO.md`; gated and merged (`abce710`); N2's timing begun (the first chip laid out again: every corner met at 52 ns, not yet at 50)
 
 - **Lock:** OPUSLOCK taken 07:44Z; `claude/dev` merged in (57cb463, no

@@ -1052,6 +1052,25 @@ more than one run on a fresh machine.
 
 ![25 um at the second chip's centre, in the ring](chip3-closeup.png)
 
+## The clock at which every corner is met (ROADMAP, "N2's timing")
+
+Setup and hold at the typical, slow and fast corners, from
+`scripts/chip_layout.py [--chip ...] sta --period <ns>` on each routed
+layout (a fresh OpenROAD session, the wires extracted). "Timing met at
+every corner at that clock" is all it says: the antenna, fan-out and slew
+limits listed with each layout stay known limits.
+
+- **First chip (X3): 19.23 MHz (52 ns)**, slow corner +0.378 ns, hold
+  +0.558, +1.295, +0.234 ns (the layout of 2026-12-17; at 20 MHz the slow
+  corner misses by 1.622 ns).
+- **Second chip (X6): 13.89 MHz (72 ns)**, slow corner +1.172 ns, hold
+  +0.388, +0.950, +0.140 ns ("Laid out again, 2026-12-14" above).
+- **Neural engine (N2): none yet.** Its hold at the fast corner is
+  −0.136 ns at any clock (hold does not depend on it). A layout with a
+  larger hold margin in the repair (`scripts/chip_layout.py --chip npu
+  run --hold-margin <ns>`, added 2026-12-17) is the next trial; it
+  replaces the published layout only if it is as good in everything else.
+
 ## How many transistors (`make chip-transistors`)
 
 Counted on 2026-12-11 (eleventh backup run; the first chip's column again on 2026-12-17, on its layout of that day) by
