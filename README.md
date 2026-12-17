@@ -91,8 +91,8 @@ the racer `racer3d` driving itself, as the reference model's GPU v2 draws
 it (`scripts/os_gfx.py --docs`; the animation's pace is the game's own
 clock of an eighth of a second a step, not a measurement: the game moves
 one step for each picture it draws; [docs/OS.md](docs/OS.md), "The racer"; on the RTL in
-simulation a picture of that drive takes 1,390,624 clock cycles with
-`gpu2.v` and 990,065 with four GPU cores, 776.5 thousand of them the
+simulation a picture of that drive takes 1,390,663 clock cycles with
+`gpu2.v` and 990,104 with four GPU cores, 776.5 thousand of them the
 processor's either way, which would be 19.4 and 27.3 pictures a second
 at 27 MHz if the GPUs met that clock, which has not been shown: `make
 racer-bench`, [docs/GPU.md](docs/GPU.md), "The racer on the RTL");
