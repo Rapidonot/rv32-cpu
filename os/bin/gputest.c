@@ -11,6 +11,18 @@
  *   gputest refuse  lists the kernel must not pass on: addresses that are
  *                   not this program's, commands that do not exist or are
  *                   cut off. Each must fail and leave the screen alone.
+ *   gputest v2      GPU v2's triangles by their corners (TRI_VERTS and
+ *                   TRI_PERSP; docs/GPU.md): the same scene by TRI, by
+ *                   TRI_VERTS and by TRI_PERSP with a w of 1 must be the
+ *                   same picture, pixel for pixel (257 small triangles
+ *                   among them: more words than one of the kernel's pages
+ *                   holds); textures whose texels are computed here; then
+ *                   a floor in perspective with corners off the screen,
+ *                   form feed and a key.
+ *   gputest refuse2 lists with those commands that the kernel must not
+ *                   pass on.
+ *                   On a machine whose GPU is G1 both say so in one line
+ *                   (the kernel answers -2 and draws nothing of the list).
  *   gputest         whether there is a GPU
  */
 #include <stdio.h>
@@ -24,8 +36,10 @@
 #define KERNEL 0x80004000u          /* the kernel's image is here */
 
 static volatile unsigned *pix;
-static uint32_t words[2048];
+static uint32_t words[8192];
 static uint8_t  tex[4096] __attribute__((aligned(4096)));   /* 64 x 64, in one page */
+static uint8_t  tex2[4096] __attribute__((aligned(4096)));  /* 32 x 32 from its byte 2055 */
+#define TEX2 (tex2 + 2055)
 
 static int key(void) {
     char c;
@@ -157,6 +171,131 @@ static int draw(void) {
     return 0;
 }
 
+#define CASE(text, build) do { \
+        unsigned start_ = l.n; build; \
+        cases[n].what = text; cases[n].list = words + start_; cases[n].len = l.n - start_; n++; \
+    } while (0)
+
+/* A triangle as TRI (how 0), TRI_VERTS (1) or TRI_PERSP with a w of 1 (2). */
+static unsigned tri3(gpu_list *l, int how, unsigned flags, const gpu_vertex *a, const gpu_vertex *b,
+                     const gpu_vertex *c, unsigned colour, uint32_t t, unsigned lw, unsigned lh) {
+    static const uint32_t one[3] = { 0x10000, 0x10000, 0x10000 };
+    if (how == 0) return gpu_tri(l, flags, a, b, c, colour, 0, t, lw, lh);
+    if (how == 1) return gpu_tri_verts(l, flags, a, b, c, colour, 0, t, lw, lh);
+    return gpu_tri_persp(l, flags, a, b, c, one, colour, 0, t, lw, lh);
+}
+
+/* The scene of `gputest v2`, drawn one of the three ways. Returns the
+ * pixels the GPU says it wrote, or what the kernel answered if less than 0. */
+static int scene(int how) {
+    gpu_list l = { words, 0, 8192 };
+    gpu_fill(&l, GPU_FILL_COLOUR | GPU_FILL_DEPTH, 0, 0, W - 1, H - 1, 1, 0xffff);
+    /* Two shaded ones that pass through each other, one with a corner off the screen. */
+    gpu_vertex p0 = { 16 * 10, 16 * 60, 10000, 16, 0, 0 }, p1 = { 16 * 100, 16 * 64, 50000, 240, 0, 0 },
+               p2 = { 16 * 40, 16 * 112, 10000, 120, 0, 0 };
+    gpu_vertex q0 = { 16 * 20, 16 * 110, 60000, 250, 0, 0 }, q1 = { 16 * 90, 16 * 58, 5000, 30, 0, 0 },
+               q2 = { 16 * 100, 16 * 135, 30000, 140, 0, 0 };
+    unsigned shaded = GPU_TRI_GOURAUD | GPU_TRI_DITHER | GPU_TRI_ZTEST | GPU_TRI_ZWRITE;
+    tri3(&l, how, shaded, &p0, &p1, &p2, 0, 0xdeadbeef, 0, 0);      /* no texture: the address is nothing */
+    tri3(&l, how, shaded, &q0, &q1, &q2, 0, KERNEL, 15, 15);
+    /* Two textured ones whose texels are the pixels' own coordinates: a
+     * whole page of texture, and one that begins at an odd byte. */
+    gpu_vertex t0 = { 16 * 96, 16 * 30, 100, 0, 0, 0 }, t1 = { 16 * 156, 16 * 30, 100, 0, 60 << 16, 0 },
+               t2 = { 16 * 96, 16 * 90, 100, 0, 0, 60 << 16 };
+    gpu_vertex s0 = { 16 * 10, 16 * 5, 100, 0, 0, 0 }, s1 = { 16 * 40, 16 * 5, 100, 0, 30 << 16, 0 },
+               s2 = { 16 * 10, 16 * 35, 100, 0, 0, 30 << 16 };
+    tri3(&l, how, GPU_TRI_TEX | GPU_TRI_ZTEST | GPU_TRI_ZWRITE, &t0, &t1, &t2, 0, (uint32_t)tex, 6, 6);
+    tri3(&l, how, GPU_TRI_TEX | GPU_TRI_ZTEST | GPU_TRI_ZWRITE, &s0, &s1, &s2, 0, (uint32_t)TEX2, 5, 5);
+    /* 257 small flat ones, between pixels and behind the textured two:
+     * 3,855 words by their corners. */
+    for (unsigned i = 0; i < 300; i++) {
+        int x = 16 * 8 * (int)(i % 20) + (int)(i * 3 % 16), y = 16 * 8 * (int)(i / 20) + (int)(i * 5 % 16);
+        gpu_vertex a = { x + 14, y + 20, 40000, 0, 0, 0 }, b = { x + 110, y + 33, 40000, 0, 0, 0 },
+                   c = { x + 50, y + 118, 40000, 0, 0, 0 };
+        if (i % 7 != 3) tri3(&l, how, GPU_TRI_ZTEST, &a, i & 1 ? &b : &c, i & 1 ? &c : &b, 1 + i % 15, 0, 0, 0);
+    }
+    return gpu(words, l.n);                                 /* no END: the list's length ends it */
+}
+
+static int v2draw(void) {
+    for (unsigned y = 0; y < 64; y++)
+        for (unsigned x = 0; x < 64; x++) tex[y * 64 + x] = (uint8_t)dot(3, x, y);
+    for (unsigned y = 0; y < 32; y++)
+        for (unsigned x = 0; x < 32; x++) TEX2[y * 32 + x] = (uint8_t)(0x50 | dot(4, x, y));
+    int n0 = scene(0);
+    unsigned sum0 = screen_sum();
+    printf("by TRI: %d pixels\n", n0);
+    int n1 = scene(1);
+    printf("by TRI_VERTS: %d pixels, the picture %s\n", n1, screen_sum() == sum0 ? "the same" : "DIFFERENT");
+    gpu_list l = { words, 0, 8192 };
+    gpu_fill(&l, GPU_FILL_COLOUR, 0, 0, W - 1, H - 1, 9, 0);
+    gpu(words, l.n);                                        /* so that the third cannot pass by drawing nothing */
+    int n2 = scene(2);
+    printf("by TRI_PERSP with a w of 1: %d pixels, the picture %s\n", n2, screen_sum() == sum0 ? "the same" : "DIFFERENT");
+    int bad = 0;
+    for (unsigned y = 0; y < 60; y++)
+        for (unsigned x = 0; x + y < 59; x++) bad += (pix[(30 + y) * W + 96 + x] & 15) != dot(3, x, y);
+    for (unsigned y = 0; y < 30; y++)
+        for (unsigned x = 0; x + y < 29; x++) bad += (pix[(5 + y) * W + 10 + x] & 15) != dot(4, x, y);
+    printf("texels: %d wrong\n", bad);
+
+    /* A floor in perspective over the lower part: its near corners are 40
+     * pixels off the screen to either side and 16 below it, w is 1 there
+     * and 6 at the far edge. Two triangles; the kernel counts their cost
+     * from corners that are not on the screen. */
+    uint32_t qn = 0x10000, qf = 0x10000 / 6;
+    gpu_vertex f0 = { 16 * -40, 16 * 136, 1000, 0, 0, 0 }, f1 = { 16 * 200, 16 * 136, 1000, 0, 64 << 16, 0 },
+               f2 = { 16 * 100, 16 * 70, 6000, 0, 64 << 16, 384 << 16 }, f3 = { 16 * 60, 16 * 70, 6000, 0, 0, 384 << 16 };
+    uint32_t qa[3] = { qn, qn, qf }, qb[3] = { qn, qf, qf };
+    l.n = 0;
+    gpu_tri_persp(&l, GPU_TRI_TEX | GPU_TRI_ZTEST | GPU_TRI_ZWRITE, &f0, &f1, &f2, qa, 0, 0, (uint32_t)tex, 6, 6);
+    gpu_tri_persp(&l, GPU_TRI_TEX | GPU_TRI_ZTEST | GPU_TRI_ZWRITE, &f0, &f2, &f3, qb, 0, 0, (uint32_t)tex, 6, 6);
+    gpu_end(&l);
+    printf("a floor in perspective: %d pixels\n", gpu(words, l.n));
+    return n0 < 0 || n1 < 0 || n2 < 0;
+}
+
+/* Lists with GPU v2's commands that must be refused, the screen left alone. */
+static int refuse2(void) {
+    gpu_list l = { words, 0, 8192 };
+    static const uint32_t one[3] = { 0x10000, 0x10000, 0x10000 };
+    gpu_vertex t0 = { 16 * 10, 16 * 10, 100, 0, 0, 0 }, t1 = { 16 * 70, 16 * 10, 100, 0, 60 << 16, 0 },
+               t2 = { 16 * 10, 16 * 70, 100, 0, 0, 60 << 16 };
+    unsigned before = screen_sum(), n = 0;
+    struct { const char *what; const uint32_t *list; unsigned len; } cases[16];
+    CASE("corners, a texture in the kernel", gpu_tri_verts(&l, GPU_TRI_TEX, &t0, &t1, &t2, 0, 0, KERNEL, 6, 6));
+    CASE("corners, a texture across two pages", gpu_tri_verts(&l, GPU_TRI_TEX, &t0, &t1, &t2, 0, 0, (uint32_t)tex + 1, 6, 6));
+    CASE("corners, a texture of two pages", gpu_tri_verts(&l, GPU_TRI_TEX, &t0, &t1, &t2, 0, 0, (uint32_t)tex, 7, 6));
+    CASE("corners, a texture nowhere", gpu_tri_verts(&l, GPU_TRI_TEX, &t0, &t1, &t2, 0, 0, 0x2000, 2, 2));
+    CASE("corners, a texture in the video device", gpu_tri_verts(&l, GPU_TRI_TEX, &t0, &t1, &t2, 0, 0, FB_UVA, 6, 6));
+    CASE("perspective, a texture in the kernel", gpu_tri_persp(&l, GPU_TRI_TEX, &t0, &t1, &t2, one, 0, 0, KERNEL, 6, 6));
+    CASE("perspective, a texture across two pages",
+         gpu_tri_persp(&l, GPU_TRI_TEX, &t0, &t1, &t2, one, 0, 0, (uint32_t)tex + 1, 6, 6));
+    CASE("perspective, a texture of two pages", gpu_tri_persp(&l, GPU_TRI_TEX, &t0, &t1, &t2, one, 0, 0, (uint32_t)tex, 7, 6));
+    CASE("perspective, a texture nowhere", gpu_tri_persp(&l, GPU_TRI_TEX, &t0, &t1, &t2, one, 0, 0, 0x2000, 2, 2));
+    CASE("perspective, a texture in the video device",
+         gpu_tri_persp(&l, GPU_TRI_TEX, &t0, &t1, &t2, one, 0, 0, FB_UVA, 6, 6));
+    /* With a fill of the screen before it: the kernel must refuse it itself,
+     * with the fill not yet drawn, and not leave that to the GPU's error bit. */
+    CASE("a fill, then command 7", (gpu_fill(&l, GPU_FILL_COLOUR, 0, 0, W - 1, H - 1, ~pix[0] & 15, 0),
+                                    gpu_tri_persp(&l, 0, &t0, &t1, &t2, one, 3, 0, 0, 0, 0), words[start_ + 4] += 1));
+    CASE("corners in 14 words", (gpu_tri_verts(&l, 0, &t0, &t1, &t2, 3, 0, 0, 0, 0), l.n--));
+    CASE("perspective in 17 words", (gpu_tri_persp(&l, 0, &t0, &t1, &t2, one, 3, 0, 0, 0, 0), l.n--));
+    CASE("perspective in 15 words", (gpu_tri_persp(&l, 0, &t0, &t1, &t2, one, 3, 0, 0, 0, 0), l.n -= 3));
+    for (unsigned i = 0; i < n; i++) {
+        int r = gpu(cases[i].list, cases[i].len);
+        printf("%s: %s\n", cases[i].what, r == -1 && screen_sum() == before ? "refused" : "NOT REFUSED");
+    }
+    /* And what is not: the same triangles whole and without a texture's
+     * flag, whatever their address word says. */
+    l.n = 0;
+    gpu_tri_verts(&l, GPU_TRI_ZTEST, &t0, &t1, &t2, 3, 0, KERNEL, 15, 15);
+    gpu_tri_persp(&l, GPU_TRI_ZTEST, &t0, &t1, &t2, one, 3, 0, 0x2000, 15, 15);
+    int r = gpu(words, l.n);
+    printf("no texture, whatever the address: %d pixels%s\n", r, screen_sum() != before ? "" : ", NOTHING DRAWN");
+    return 0;
+}
+
 /* Every list here must be refused, and the screen must stay as it is. */
 static int refuse(void) {
     gpu_list l = { words, 0, 2048 };
@@ -166,10 +305,6 @@ static int refuse(void) {
     uint32_t top = 0x7ffff000u;                             /* the first page after the stack */
     struct { const char *what; const uint32_t *list; unsigned len; } cases[16];
 
-#define CASE(text, build) do { \
-        unsigned start_ = l.n; build; \
-        cases[n].what = text; cases[n].list = words + start_; cases[n].len = l.n - start_; n++; \
-    } while (0)
     CASE("a picture in the kernel", gpu_blit(&l, KERNEL, 0, 0, 16, 16, -1));
     CASE("a picture at the kernel's address for a device", gpu_blit(&l, 0xf0800000u, 0, 0, 16, 16, -1));
     CASE("a picture nowhere", gpu_blit(&l, 0x1000, 0, 0, 16, 16, -1));
@@ -233,13 +368,35 @@ int main(int argc, char **argv) {
     if (pix == (void *)-1) { printf("gputest: no video device\n"); return 1; }
     volatile unsigned *reg = (volatile unsigned *)FB_UREG;
     if (strcmp(what, "refuse") == 0) return refuse();
-    if (strcmp(what, "draw") != 0) { fprintf(stderr, "usage: gputest [draw|refuse]\n"); return 2; }
+    int v2 = strcmp(what, "v2") == 0;
+    if (v2 || strcmp(what, "refuse2") == 0) {
+        /* Whether the GPU has the commands: a fill of the whole screen and a
+         * triangle without area. GPU v2 draws the fill (here: the colour
+         * that is there, asked for nowhere); on G1 the kernel answers -2
+         * and must have drawn nothing. */
+        gpu_list l = { words, 0, 8192 };
+        gpu_vertex o = { 0, 0, 0, 0, 0, 0 };
+        unsigned before = screen_sum();
+        gpu_fill(&l, GPU_FILL_COLOUR, 0, 0, W - 1, H - 1, ~pix[0] & 15, 0);
+        gpu_tri_verts(&l, 0, &o, &o, &o, 0, 0, 0, 0, 0);
+        int r = gpu(words, l.n);
+        if (r == -2) {
+            printf("gputest: the GPU here is G1's, it has no triangles by their corners (the screen %s)\n",
+                   screen_sum() == before ? "as it was" : "CHANGED");
+            return 1;
+        }
+        if (r != W * H) { printf("gputest: a fill and a triangle without area: %d\n", r); return 1; }
+        if (!v2) return refuse2();
+    } else if (strcmp(what, "draw") != 0) {
+        fprintf(stderr, "usage: gputest [draw|refuse|v2|refuse2]\n");
+        return 2;
+    }
 
     int was = consctl(CONS_FB, 0), mode = consctl(CONS_GETMODE, 0);
     consctl(CONS_SETMODE, CONS_RAW);
     /* A ramp from dark blue to white, which is what shading walks along. */
     for (unsigned i = 0; i < 16; i++) reg[16 + i] = (i << 8) | (i << 4) | (i < 8 ? 2 * i + 1 : 15);
-    int r = draw();
+    int r = v2 ? v2draw() : draw();
     putchar('\f'); fflush(stdout);
     key();
     consctl(CONS_SETMODE, mode);

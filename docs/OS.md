@@ -188,7 +188,7 @@ repair.
 | `procinfo(slot, &info)` | one entry of the process table, for `ps`: pid, parent, group, state, pages, name |
 | `cpu(op, a, b)` | the machine's processors (`docs/MP.md`, "Fast cores and small cores"): `CPU_INFO` copies out, for at most `a` of them at one moment, whether each is a fast core and the pid running on it, and returns how many there are; `CPU_KINDS` makes the scheduler heed the two kinds of core (`a` = 1) or not (0), returns what it was, and fails in a machine of one kind |
 | `fbmap()` | the video device in the caller's address space: returns `FB_UVA` (`0x7800_0000`), where the pixels are, one word each; the registers and the palette are at `FB_UVA + 0x2_0000`, as in physical memory (`docs/SOC.md`). -1 on a machine without the device. A child made by `fork` has it too; `exec` takes it away |
-| `gpu(list, nwords)` | the GPU draws a command list of the caller's (`docs/GPU.md`), up to its `END` or its last word; at most 65,536 words. Returns when everything is drawn, with the number of pixels written. -1 on a machine without the GPU, and for a list the kernel refuses ("The GPU" below) |
+| `gpu(list, nwords)` | the GPU draws a command list of the caller's (`docs/GPU.md`), up to its `END` or its last word; at most 65,536 words. Returns when everything is drawn, with the number of pixels written. -1 on a machine without the GPU, and for a list the kernel refuses ("The GPU" below); -2 for a list with a command of GPU v2 on a machine whose GPU is G1 |
 | `npu(cmds, n)` | the neural engine carries out a list of at most 64 commands of the caller's (`docs/NPU.md`): copies between the caller's memory and the engine's memories, and products. Returns `n`; -1 on a machine without the engine and at the first command that is refused, the ones before it done ("The neural engine" below) |
 
 `consctl` has two more operations for the screen: `CONS_FB` (1: draw the
@@ -387,7 +387,7 @@ any address the list names into pixels, which every program can read back
 through `fbmap()`. A program that could reach its registers could read
 the kernel and every other process. So the registers are mapped for the
 kernel only, and a program hands its list to the kernel with the system
-call `gpu(list, nwords)`. The driver is `os/kernel/gpu.c` (193 lines).
+call `gpu(list, nwords)`. The driver is `os/kernel/gpu.c` (250 lines).
 What the GPU runs is a list the kernel writes:
 
 - **Copied.** Each command is copied into a page of the kernel's before
@@ -410,7 +410,28 @@ What the GPU runs is a list the kernel writes:
   that is contiguous over several pages to copy a texture into. This is
   the driver's limit, not the GPU's. Without the texture flag the address
   word is not passed on.
-- **Refused:** a command number above 4, a command cut off by the end of
+- **`TRI_VERTS` and `TRI_PERSP`** (GPU v2, `gpu/rtl/gpu2.v`: a triangle
+  by its three corners, the second with a perspective-correct texture;
+  ROADMAP G2c, step 1). The texture is checked and translated exactly as
+  `TRI`'s: its address is the command's last word but one, wherever that
+  is (word 13 of 15, word 16 of 18). The corners may be anywhere in their
+  sixteen bits, far off the screen too; what the command costs is counted
+  from the box of pixels the GPU will visit, worked out as the GPU's
+  set-up works it out and never more than the screen: three cycles a
+  pixel, seventeen for a textured pixel of `TRI_PERSP`, and 1,400 for the
+  set-up itself (273 small triangles fit in a page of the kernel's: their
+  set-ups alone are four time slices).
+- **Which GPU the machine has** the kernel does not know until a program
+  sends one of these two commands. Then it asks, once: the GPU is given a
+  `TRI_VERTS` whose corners are all the same point. GPU v2 reads it and
+  draws nothing; G1 answers with its error bit. On G1 a list is refused
+  **with -2** at its first such command, and nothing of what stood in the
+  kernel's page before it is drawn. A program finds out by sending such a
+  triangle alone (`gputest v2` and the racer do). A machine whose
+  programs use G1's commands only is never asked, and runs as it did.
+  The default machine has G1, in the RTL and in the model; GPU v2 is the
+  model's `+gpu2=1` and the SoC of `build/os2`.
+- **Refused:** a command number above 6, a command cut off by the end of
   the list, more than 65,536 words, a list that cannot be read.
 
 The page is run when it is full (1,023 words) or holds about a time slice
@@ -671,7 +692,8 @@ recording one whole frame can take two.
 | `lamps_gpu` | `lamps -g`, the game drawn by the GPU, with the keys of `lamps`. It stores no pictures: each of its 51 must be the picture `lamps` has at that place (`lamps_gpu.same`), which the processor drew. On the model and on the RTL, where the script also prints how many clock cycles the two sessions differ by |
 | `lamps_all_gpu` | the same for the whole game: 374 pictures that must be those of `lamps_all`. Reference model only |
 | `lamps_all` | the whole game with the planner's keys: three levels cleared, the last page, 374 pictures, 369 moves. Reference model only: on the RTL each key costs a million clock cycles |
-| `gpu` | the GPU through the kernel's driver (`gputest`). **Drawn and read back by the program**, which computes what it can: a picture of 100 x 50 from heap pages that were touched in reverse order, so that neighbours are not neighbours in physical memory, starting five bytes before a page ends; one of 300 x 20 of which 50 columns are on the screen; one whose rows below the screen are past the end of the heap; arrows with a key colour, from read-only memory and from a copy that a page boundary cuts in a row; two shaded triangles with depth that pass through each other, and one whose texture's texels are compared one by one; a copy; 400 fills in one list, more than a page of the kernel's; twelve whole-screen copies, more than a time slice. The numbers of pixels the GPU reports are in the expected output. One picture, on the model and on the RTL. **Refused**, each leaving the screen as it was: pictures and textures in the kernel, at the kernel's address for a device, nowhere, past the end of the stack, in the video device's pages, at the top of the address space; a texture across two pages and one of two pages; commands 5 and 255; a `FILL` of three words and a `TRI` of 25; lists in the kernel, nowhere, past the stack, of 65,537 words, of 2^32 - 1. Then `free`: no page is lost |
+| `gpu` | the GPU through the kernel's driver (`gputest`). **Drawn and read back by the program**, which computes what it can: a picture of 100 x 50 from heap pages that were touched in reverse order, so that neighbours are not neighbours in physical memory, starting five bytes before a page ends; one of 300 x 20 of which 50 columns are on the screen; one whose rows below the screen are past the end of the heap; arrows with a key colour, from read-only memory and from a copy that a page boundary cuts in a row; two shaded triangles with depth that pass through each other, and one whose texture's texels are compared one by one; a copy; 400 fills in one list, more than a page of the kernel's; twelve whole-screen copies, more than a time slice. The numbers of pixels the GPU reports are in the expected output. One picture, on the model and on the RTL. **Refused**, each leaving the screen as it was: pictures and textures in the kernel, at the kernel's address for a device, nowhere, past the end of the stack, in the video device's pages, at the top of the address space; a texture across two pages and one of two pages; commands 5 and 255; a `FILL` of three words and a `TRI` of 25; lists in the kernel, nowhere, past the stack, of 65,537 words, of 2^32 - 1. **G1's machine:** `gputest v2` and `gputest refuse2` each say in one line that this GPU has no triangles by their corners: the kernel answered -2 to a fill of the whole screen followed by such a triangle, and the screen is as it was. Then `free`: no page is lost |
+| `gpu2` | the same driver on a machine with GPU v2 (the file `gpu2.gpu2`: the model with `+gpu2=1`, the RTL with `gpu/rtl/gpu2.v`). `gputest v2`: one scene three times, by `TRI`, by `TRI_VERTS` and by `TRI_PERSP` with a w of 1: two shaded triangles through each other (one with a corner below the screen), two textured ones (a whole page of texture, and 32 x 32 texels from an odd byte in the middle of a page), 257 small flat triangles between pixels (3,855 words by their corners: four of the kernel's pages); **the three pictures must be the same and the GPU must count the same pixels**, and the textures' texels are compared one by one with what the program computes. Then a floor in perspective, two triangles whose near corners are 40 pixels off the screen to either side and 16 below it: one stored picture, the model's, which the RTL's must equal. `gputest refuse2`, each leaving the screen as it was: for both commands a texture in the kernel, across two pages, of two pages, nowhere, in the video device; command 7 after a fill of the screen (refused by the kernel with the fill not drawn, not by the GPU's error bit after it); `TRI_VERTS` in 14 words, `TRI_PERSP` in 17 and in 15; and, not refused, both without a texture's flag and with any address. `gputest refuse`: G1's refusals hold here too |
 | `novideo` | the reference model without the device (`+video=0`): `/etc/fbcon`, `fbcon`, `fbtest` and `gputest` say so and nothing breaks. Not run on the RTL, whose testbench always has the device |
 
 The game's sessions have too many pictures to store: every picture's
@@ -690,7 +712,8 @@ because someone read them, not because a second implementation agrees.
 The RTL and the model agreeing says the kernel computes the same on both,
 not that the font is pretty. Mutants whose names start with `g_`
 (`tests/os_mutants.txt`) are judged by these sessions, on the reference
-model: 59 of them, 15 in the GPU's driver (`g_gpu_`) and 6 in the game's
+model: 70 of them, 15 in the GPU's driver (`g_gpu_`), 11 in what it does for
+GPU v2's triangles (`g_gpu2_`) and 6 in the game's
 drawing with the GPU (`g_lampsgpu_`). The reference
 model's GPU is never busy, so a driver that does not wait for it is not
 among them; that bug was put in by hand once and the session on the RTL

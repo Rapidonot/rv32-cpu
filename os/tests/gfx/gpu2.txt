@@ -1,0 +1,10 @@
+## GPU v2 through the kernel's driver, on a machine that has it (the file
+## gpu2.gpu2): triangles by their corners (TRI_VERTS, TRI_PERSP) must draw
+## what TRI draws, a floor in perspective is the stored picture, and lists
+## that must be refused are. G1's lists run here as on its own machine.
+gputest v2
+x^.
+gputest refuse2
+gputest refuse
+echo done
+exit

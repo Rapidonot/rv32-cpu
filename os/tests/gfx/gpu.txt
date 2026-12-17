@@ -1,10 +1,14 @@
 ## The GPU through the kernel's driver (the system call gpu): a program
 ## draws and reads back what it can compute, then lists that must be
 ## refused. The picture is the reference model's; the RTL's must equal it.
+## This machine's GPU is G1: the triangles by their corners (GPU v2) are
+## refused, and the program is told why (the session gpu2 has them).
 gputest
 gputest draw
 x^.
 gputest refuse
+gputest v2
+gputest refuse2
 free
 echo done
 exit

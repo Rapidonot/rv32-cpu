@@ -31,6 +31,10 @@ a list that runs past the stack: refused
 a list of 65537 words: refused
 a list of -1 words: refused
 an empty list: 0; pictures off the screen: 0; the screen as it was
+$ gputest v2
+gputest: the GPU here is G1's, it has no triangles by their corners (the screen as it was)
+$ gputest refuse2
+gputest: the GPU here is G1's, it has no triangles by their corners (the screen as it was)
 $ free
 910 pages free (3640 KiB)
 $ echo done

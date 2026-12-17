@@ -250,7 +250,7 @@ q-gpu: gpu-test gpu-soc-test
 # shell's sessions on the model, one session at the shell and one with
 # pictures on the RTL. Left to check-long: the filesystem and the other
 # sessions on the RTL, the graphics sessions on the model, Lua.
-Q_GFX ?= console,gpu
+Q_GFX ?= console,gpu,gpu2
 # The filesystem's power cuts: 6 with a restart and 12 checked on the
 # host (check-long: 24 and 40; the first quick gate spent most of q-os's
 # 24 minutes in them).
@@ -266,6 +266,8 @@ q-os: ref os-verilator fp-host malloc-host
 	python3 scripts/os_session.py
 	python3 scripts/os_session.py --on verilator --only hello
 	python3 scripts/os_gfx.py --only $(Q_GFX)
+	@# The SoC with GPU v2 (gpu/rtl/gpu2.v), for the session gpu2 (ROADMAP G2c).
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA)" GPU_RTL=gpu/rtl/gpu2.v sim-soc
 	python3 scripts/os_gfx.py --on verilator --only $(Q_GFX)
 
 # The browser test, as in check-long. Linux's boots are check-long's.
@@ -601,6 +603,8 @@ os-test: ref fp-host malloc-host
 # signals in the next whole frame.
 gfx-test: ref
 	$(MAKE) --no-print-directory BUILD=$(BUILD)/os VEXTRA="$(OS_VEXTRA)" sim-soc
+	@# The same SoC with GPU v2 (gpu/rtl/gpu2.v), for the sessions with a file NAME.gpu2 (ROADMAP G2c).
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA)" GPU_RTL=gpu/rtl/gpu2.v sim-soc
 	python3 scripts/os_gfx.py
 	python3 scripts/os_gfx.py --on verilator
 	python3 scripts/os_gfx.py --docs --check

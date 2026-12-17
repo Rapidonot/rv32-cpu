@@ -166,10 +166,11 @@ def build_disk(hexf, blocks=2048, extra=None, tests=True):
 
 def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None, disk_cut=0, cut_block=None, idle=0,
         prompts="$", idle_unasked=0, timeout=3000, frames=None, video=True, harts=None, interleave=None,
-        extra=(), big=None):
+        extra=(), big=None, gpu2=False):
     """idle: type the lines of typed the other way (tb/tb_soc.v, +uart_idle):
     when the last thing printed was one of prompts and nothing for idle
-    cycles."""
+    cycles. gpu2: the machine's GPU is GPU v2 (the model's +gpu2=1; on
+    Verilator the SoC of `make gfx-test`, build/os2, with gpu/rtl/gpu2.v)."""
     harts = HARTS if harts is None else harts
     interleave = INTERLEAVE if interleave is None else interleave
     big = BIG if big is None else big
@@ -211,6 +212,8 @@ def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None, disk_cut=0, 
     if on == "ref":
         if not video:
             args.append("+video=0")     # a machine without the video device (the testbench always has it)
+        if gpu2:
+            args.append("+gpu2=1")
         cmd = [str(isa.BUILD / "ref/rv32_ref"), "+soc=1", "+smode=1", f"+ram={ram}"] + args
         if harts > 1:
             cmd.append(f"+harts={harts}")
@@ -221,7 +224,7 @@ def run(hexf, on, typed, max_cycles, ram, disk=None, disk_out=None, disk_cut=0, 
     elif on == "verilator":
         # (Several cores: `make BUILD=build/os VEXTRA="$(OS_VEXTRA)" sim-mp-soc`.)
         # (Two kinds of core: `make BUILD=build/os VEXTRA="$(OS_VEXTRA)" sim-pe-soc PE_SOCS=4b2`.)
-        sim = "os/sim_soc" if harts == 1 else f"os/pe/soc{harts}b{big}" if big else f"os/mp/soc{harts}"
+        sim = "os2/sim_soc" if gpu2 else "os/sim_soc" if harts == 1 else f"os/pe/soc{harts}b{big}" if big else f"os/mp/soc{harts}"
         cmd = [str(isa.BUILD / sim / "Vtb_soc")] + args
     else:
         cmd = ["vvp", "-n", str(isa.BUILD / "os/sim_soc_iverilog/tb.vvp")] + args

@@ -93,7 +93,11 @@
  * and translates them (docs/OS.md, "The GPU"). A BLIT's picture may be
  * anywhere in the caller's memory; a texture must lie within one page of
  * 4096 bytes. Returns when everything is drawn, with the number of pixels
- * written; -1 without the GPU, or for a list that is refused or fails. */
+ * written; -1 without the GPU, or for a list that is refused or fails.
+ * TRI_VERTS and TRI_PERSP (GPU v2) are passed on likewise where the
+ * machine's GPU has them; where it is G1, a list with one is refused with
+ * -2 and nothing of what stood just before it is drawn (send a triangle
+ * without area alone to find out). */
 #define GPU_MAX_WORDS 65536u
 
 /* npu(cmds, n): have the neural engine (docs/NPU.md) carry out n commands,

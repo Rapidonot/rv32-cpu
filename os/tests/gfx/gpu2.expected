@@ -1,0 +1,49 @@
+rv32 kernel: 4096 KiB of RAM, <n> pages free
+disk: 2048 blocks, 256 inodes
+$ gputest v2
+by TRI: 29010 pixels
+by TRI_VERTS: 29010 pixels, the picture the same
+by TRI_PERSP with a w of 1: 29010 pixels, the picture the same
+texels: 0 wrong
+a floor in perspective: 5482 pixels
+<0x0c>$ gputest refuse2
+corners, a texture in the kernel: refused
+corners, a texture across two pages: refused
+corners, a texture of two pages: refused
+corners, a texture nowhere: refused
+corners, a texture in the video device: refused
+perspective, a texture in the kernel: refused
+perspective, a texture across two pages: refused
+perspective, a texture of two pages: refused
+perspective, a texture nowhere: refused
+perspective, a texture in the video device: refused
+a fill, then command 7: refused
+corners in 14 words: refused
+perspective in 17 words: refused
+perspective in 15 words: refused
+no texture, whatever the address: 2940 pixels
+$ gputest refuse
+a picture in the kernel: refused
+a picture at the kernel's address for a device: refused
+a picture nowhere: refused
+a picture that runs past the stack: refused
+a picture in the video device: refused
+a picture at the top of what a program can have: refused
+a texture in the kernel: refused
+a texture across two pages: refused
+a texture of two pages: refused
+a texture nowhere: refused
+command 5: refused
+command 255: refused
+a fill of three words: refused
+a triangle of 25 words: refused
+a list in the kernel: refused
+a list nowhere: refused
+a list that runs past the stack: refused
+a list of 65537 words: refused
+a list of -1 words: refused
+an empty list: 0; pictures off the screen: 0; the screen as it was
+$ echo done
+done
+$ exit
+init exited, status 0: stopping

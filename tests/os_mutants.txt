@@ -1059,13 +1059,13 @@
 
 == g_gpu_texture_untranslated: a texture is checked, but the GPU gets the program's address
 @os/kernel/gpu.c
--                c[24] = readable(p, c[24], 1u << ((c[25] & 15) + ((c[25] >> 4) & 15)));
-+                if (!readable(p, c[24], 1u << ((c[25] & 15) + ((c[25] >> 4) & 15)))) c[24] = 0;
+-                c[t] = readable(p, c[t], 1u << ((c[t + 1] & 15) + ((c[t + 1] >> 4) & 15)));
++                if (!readable(p, c[t], 1u << ((c[t + 1] & 15) + ((c[t + 1] >> 4) & 15)))) c[t] = 0;
 
 == g_gpu_cut_off_command: a command may run past the end of the list as given
 @os/kernel/gpu.c
--        if (cmd > CMD_TRI || words[cmd] > nwords - at) break;
-+        if (cmd > CMD_TRI) break;
+-        if (cmd > CMD_PERSP || words[cmd] > nwords - at) break;
++        if (cmd > CMD_PERSP) break;
 
 == g_gpu_end_ignored: END does not end a list
 @os/kernel/gpu.c
@@ -1096,6 +1096,68 @@
 @os/kernel/gpu.c
 -        present = fb_present() && kprobe(&GPU_REG[GPU_CTRL], &v);
 +        present = 1; (void)v;
+
+# The driver for GPU v2's triangles by their corners (ROADMAP G2c, step 1;
+# sixty-fifth run): judged by the session os/tests/gfx/gpu2 on a machine
+# with GPU v2 (gputest v2, gputest refuse2) and, for G1's machine, by the
+# last lines of the session gpu.
+
+== g_gpu2_texture_unchecked: the texture of a triangle by its corners goes to the GPU as the program wrote it
+@os/kernel/gpu.c
+-            if (c[0] & TRI_TEX) {
++            if (cmd != CMD_TRI) { } else if (c[0] & TRI_TEX) {
+
+== g_gpu2_texture_size_not_looked_at: the texture of a triangle by its corners need only begin in the caller's memory
+@os/kernel/gpu.c
+-                c[t] = readable(p, c[t], 1u << ((c[t + 1] & 15) + ((c[t + 1] >> 4) & 15)));
++                c[t] = readable(p, c[t], cmd != CMD_TRI ? 1 : 1u << ((c[t + 1] & 15) + ((c[t + 1] >> 4) & 15)));
+
+== g_gpu2_persp_texture_where_verts_has_it: TRI_PERSP's texture is looked for in the words where TRI_VERTS has it
+@os/kernel/gpu.c
+-            uint32_t t = words[cmd] - 2u;               /* the texture's address; its size is the word after */
++            uint32_t t = cmd == CMD_TRI ? 24 : 13;
+
+== g_gpu2_persp_length: TRI_PERSP is taken to be as long as TRI_VERTS
+@os/kernel/gpu.c
+-    static const uint8_t words[7] = { 1, 4, 4, 4, TRI_WORDS, 15, 18 };
++    static const uint8_t words[7] = { 1, 4, 4, 4, TRI_WORDS, 15, 15 };
+
+== g_gpu2_verts_length: TRI_VERTS is taken to be a word shorter
+@os/kernel/gpu.c
+-    static const uint8_t words[7] = { 1, 4, 4, 4, TRI_WORDS, 15, 18 };
++    static const uint8_t words[7] = { 1, 4, 4, 4, TRI_WORDS, 14, 18 };
+
+== g_gpu2_command_7: a command after TRI_PERSP is let through to the GPU
+@os/kernel/gpu.c
+-    static const uint8_t words[7] = { 1, 4, 4, 4, TRI_WORDS, 15, 18 };
++    static const uint8_t words[8] = { 1, 4, 4, 4, TRI_WORDS, 15, 18, 18 };
+-        if (cmd > CMD_PERSP || words[cmd] > nwords - at) break;
++        if (cmd > CMD_PERSP + 1 || words[cmd] > nwords - at) break;
+
+== g_gpu2_assumed: the GPU is not asked whether it has the triangles by their corners
+@os/kernel/gpu.c
+-        if (cmd >= CMD_VERTS && !gpu_v2()) { r = -2; break; }
++        (void)gpu_v2;
+
+== g_gpu2_never: the GPU's answer to the trial is not looked at: no machine has them
+@os/kernel/gpu.c
+-        v2 = !(GPU_REG[GPU_CTRL] & CTRL_ERROR);
++        v2 = 0;
+
+== g_gpu2_always: the GPU's answer to the trial is not looked at: every machine has them
+@os/kernel/gpu.c
+-        v2 = !(GPU_REG[GPU_CTRL] & CTRL_ERROR);
++        v2 = 1;
+
+== g_gpu2_drawn_before_refusal: on G1's machine, what stands before the refused command is drawn first
+@os/kernel/gpu.c
+-        if (cmd >= CMD_VERTS && !gpu_v2()) { r = -2; break; }
++        if (cmd >= CMD_VERTS && !gpu_v2()) { r = run(&j) < 0 ? -1 : -2; break; }
+
+== g_gpu2_refusal_as_any: on G1's machine the program is not told why its list was refused
+@os/kernel/gpu.c
+-    return r < 0 ? r : (int)(j.pixels & 0x7fffffffu);
++    return r < 0 ? -1 : (int)(j.pixels & 0x7fffffffu);
 
 == g_font_glyph: one pixel of one letter is wrong
 @os/include/font3x5.h

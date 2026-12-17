@@ -40,6 +40,10 @@ for the host (os/tests/lampshost.c) and checked there: each rule on a small
 town, and the keys of os/tests/lamps_solution.txt must clear every level
 (--host does only this).
 
+If os/tests/gfx/NAME.gpu2 exists, the session is for a machine whose GPU
+is GPU v2: the reference model is run with +gpu2=1, and the RTL is the SoC
+built with gpu/rtl/gpu2.v (build/os2; `make gfx-test` builds it).
+
 A session with a file NAME.same (another session's name) stores no
 pictures: its pictures must be that session's, one for one.
 
@@ -110,7 +114,8 @@ def run_gfx(name, hexf, disk, on, update=False, verbose=False, png=None, gfx=Non
     dout = out / f"gfx.{name}.{on}.img"
     result, output = run_os.run(hexf, on, typed, os_session.MAX_CYCLES * CYCLES_FACTOR, run_os.DEFAULT_RAM, disk, dout, idle=IDLE,
                                 prompts="$\f", idle_unasked=os_session.IDLE_UNASKED, frames=prefix,
-                                video=not (gfx / f"{name}.novideo").exists())
+                                video=not (gfx / f"{name}.novideo").exists(),
+                                gpu2=(gfx / f"{name}.gpu2").exists())
     if verbose:
         sys.stdout.write(os_session.visible(output))
     problems = []
@@ -205,7 +210,7 @@ CYCLES_FACTOR = 1
 
 # --rcc: sessions not run, because what they show depends on the size of
 # the programs' code (the free memory that `free` prints, and draws).
-RCC_NOT_COMPARABLE = ("boot", "gpu")
+RCC_NOT_COMPARABLE = ("boot", "gpu", "gpu2")
 
 
 def build(rcc=None, rcc_skip=()):

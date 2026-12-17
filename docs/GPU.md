@@ -414,9 +414,19 @@ known.
 Roadmap G2a, its first step of three. G1 as described above is unchanged,
 and `gpu/rtl/gpu.v` is the same file to the byte: GPU v2 is a second file,
 `gpu/rtl/gpu2.v`, with the same module name and ports, which a build takes
-in place of `gpu.v`. Nothing takes it but GPU v2's own tests and benchmark:
-the board designs, the second chip, the operating system's SoC and the
-page in the browser have G1, where command 5 is an error as before.
+in place of `gpu.v`. Nothing takes it but GPU v2's own tests and benchmark
+and, since 2026-12-17, one session of the operating system's on a machine
+built with it (below): the board designs, the second chip, the operating
+system's SoC as it is built by default and the page in the browser have
+G1, where command 5 is an error as before.
+
+**In the operating system** (ROADMAP G2c, step 1; `docs/OS.md`, "The
+GPU"): the kernel's driver passes `TRI_VERTS` and `TRI_PERSP` on to a GPU
+that has them, with the texture checked and translated as `TRI`'s, and
+refuses them with -2 on a machine whose GPU is G1; it asks the GPU once
+which it is, with a `TRI_VERTS` without area. The session `gpu2` of `make
+gfx-test` runs on the model with `+gpu2=1` and on the SoC built with
+`gpu2.v` (`build/os2`).
 
 **Why a file and not a parameter**, which is what the roadmap asked for
 ("behind parameters that are off by default ... `make chip2` must give the

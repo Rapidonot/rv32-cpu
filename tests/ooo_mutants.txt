@@ -723,9 +723,23 @@
 -    wire [3:0]  rf_idle  = ~rf_busy & ((4'd1 << NF) - 4'd1);
 +    wire [3:0]  rf_idle  = ~rf_has_todo & ((4'd1 << NF) - 4'd1);
 
-== fl_parked_forever: a load is set aside in the cycle the last thing that would wake it happens
+# (fl_parked_forever, "a load is set aside in the cycle the last thing
+# that would wake it happens", was m_park without its `&& !rf_wake` and
+# nothing else. It survived the runner twice (REQUESTS.md 5, the second
+# builder's sixteenth and twenty-second runs), and by reading it is not
+# the bug its name says: the queue's own line,
+#   q_pk <= (q_pk || (m_park && ...)) && !rf_wake,
+# has the term a second time, so no load is set aside in such a cycle
+# with or without it. All that changed is the one other use of m_park:
+# a prefetch's refill of the load's line is made a waited-for one
+# (rf_st, rf_base, rf_fresh) in that cycle instead of the next time the
+# load comes by: the order and turn of a refill's reads, no result.
+# The bug the name meant takes the term out of both lines:)
+== fl_parked_in_wake_cycle: a load is set aside in the cycle the last thing that would wake it happens
 -    wire m_park   = m_miss && (rf_coming || rf_start_all) && !rf_wake;
 +    wire m_park   = m_miss && (rf_coming || rf_start_all);
+-                    q_pk[n[QB-1:0]]  <= (q_pk[i] || (m_park && sel_mem == i[QB:0])) && !rf_wake;
++                    q_pk[n[QB-1:0]]  <= (q_pk[i] && !rf_wake) || (m_park && sel_mem == i[QB:0]);
 
 == fl_write_does_not_wake: a load set aside for a word is not woken when a store to that word gives the word up
 -    wire          rf_wake  = rf_rsp || dcw_en || dcw2_en || (hd_rsp && da_rsp_err);
