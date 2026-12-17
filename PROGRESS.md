@@ -3,7 +3,7 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
-## 2026-12-17 - sixty-third scheduled run (2026-12-16 23:14 to 2026-12-17 02:06 UTC): **G2b done, gated, merged and ticked: GPU v2 with 1, 2 or 4 rasterisers on tiles, the model's picture pixel for pixel, 191.2, 268.8 and 328.8 frames a second for 139.6**; **a real fault found by a new scene and fixed (a set-up unit left running by a stopped list wrote into the next list's commands)**; **37 of 37 injected bugs caught with four cores, 36 of 36 with two**; gate on arrival taken from `282c0db`
+## 2026-12-17 - sixty-third scheduled run (2026-12-16 23:14 to 2026-12-17 02:00 UTC): **G2b done, gated, merged and ticked: GPU v2 with 1, 2 or 4 rasterisers on tiles, the model's picture pixel for pixel, 191.2, 268.8 and 328.8 frames a second for 139.6**; **a real fault found by a new scene and fixed (a set-up unit left running by a stopped list wrote into the next list's commands)**; **37 of 37 injected bugs caught with four cores, 36 of 36 with two**; gate on arrival taken from `282c0db`
 
 **State:** G2b ticked (merged as `5c79c27`; quick gate on `a44f189`; on the merge all of it but `q-gpu`). The first unfinished thing is now the final sweep (ROADMAP, "From here on", 5). `REQUESTS.md` empty. **The long gate has not run on the tree with G2a or G2b in it** (it last passed on `51cda4e`). Nothing has been on a board.
 
