@@ -899,8 +899,8 @@ unchanged.
   with the frames a second and where the cycles go (57.5; 139.6; 97.2);
   `docs/gpu-persp.png`; the sizes above. Two things stay as said under
   step 1 (a second file, not a parameter; the bugs in
-  `tests/gpu2_mutants.txt`). The long gate has not run on the tree with
-  G2a in it.
+  `tests/gpu2_mutants.txt`). The long gate passed on the tree with
+  G2a in it (`bb247ed`, 2026-12-17, sixty-fourth run).
   *Dates:* begun only when W2 and W3 are merged and closed, and not after
   2026-12-18T00:00Z; otherwise to "Set aside". A step not merged by
   2026-12-19T00:00Z is split off by rule 4.
@@ -938,7 +938,7 @@ unchanged.
   default build has none of it (`gpu.v` is untouched, and `gpu2.v`
   without `GPU_MC` is the same text after the preprocessor). Not done in
   it: nothing in the operating system, the page or a board uses it; the
-  long gate has not run on the tree with it.
+  long gate passed on the tree with it (`bb247ed`, 2026-12-17).
 
 ### G2c, added by the owner (2026-12-17): Fable track, after G2b, the last new item
 
