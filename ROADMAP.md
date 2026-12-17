@@ -652,6 +652,10 @@ untried lists ("Less time lost", 4), from the first list in `docs/OOO.md` on;
 the main builder, when it comes to 6, takes them from the last list back.
 Each names the list it is starting in its log and pushes that first.
 Survivors go to the main builder through `REQUESTS.md`.
+*(Owner, 2026-12-17:* the second builder works again from now on, so it begins
+the sweep's bugs at once, while the main builder is on G2c: the untried ones
+first, less what the main builder's newest entries name as judged or being
+judged.*)*
 
 N2 stays the second builder's (begun earlier than planned, see N2). Whatever of W2 and W3
 is not merged by then stays with the main builder; the second builder does
@@ -1022,7 +1026,8 @@ of the turning object `scene3d` first asked for here.)*
 ### N2's timing, added by the owner (2026-12-17): second builder, if a run is free
 
 No box: it is extra, and the planted bugs go first ("The injected bugs, shared
-without overlap"). From 2026-12-18T09:00Z the second builder may lay the
+without overlap"). The second builder (its pause lifted by the owner,
+2026-12-17) may lay the
 neural engine out once more so that **its hold times are met at the fast
 corner** (now -0.136 ns; for example a larger hold margin in the repair, or a
 repair with the wires' extracted delays before the router ends), `npu/npu.v`
@@ -1055,7 +1060,7 @@ and the 8 x 8 grid unchanged. Not beside the mutant runner or the gate.
   now the main builder's. *Start moved forward (owner, 2026-12-16):*
   the second builder works on N2 in the night of 2026-12-16, until
   2026-12-17T02:42Z, is then paused again, and goes on from
-  2026-12-18T09:00Z. Not begun by 2026-12-19T06:30Z, it goes to "Set aside"
+  2026-12-18T09:00Z (the owner lifted that pause on 2026-12-17). Not begun by 2026-12-19T06:30Z, it goes to "Set aside"
   with the reason.
   1. **Size first:** synthesize for the PDK's cells as `asic/synth2.ys`
      does. Over 120,000 cells (the second chip was 97,537): smaller
