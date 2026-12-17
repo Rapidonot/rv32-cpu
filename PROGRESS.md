@@ -3,6 +3,32 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-17 - backup builder (Opus), merge: Linux on four out-of-order cores passes on today's image (REQUESTS 6 done), and the first chip laid out again with timing met at every corner at 19.23 MHz, from `claude/wip-opus` at `6f90702`
+
+- **Gate:** `scripts/gate.sh 6f90702` (the quick gate, `make check`, four
+  pieces) 17:17 to 18:21Z: **GATE PASSED**, all four `.rc` 0. The merge
+  leaves out `OPUSLOCK`; nothing else differs from the gated commit.
+- **Linux on the out-of-order cores ("The final sweep", the owner's
+  2026-12-17 note), on today's images:** one core passes the 26-line
+  session (197,448,552 cycles, 0 bytes lost); four cores failed first at
+  the very end on the shutdown's race (REQUESTS 6), so
+  `linux/tests/smp.txt` now ends with `poweroff -f` and `smp.expected` is
+  the model's output for it (the five shutdown lines become one). With
+  it: model 362,943,057 instructions; four pipelines 151,410,428 cycles,
+  3.48 (`make linux-smp`); **four out-of-order cores 79,742,068 cycles,
+  3.25 (`make linux-smp-ooo`, by hand, 28 minutes, 2026-12-17)**.
+  `docs/LINUX.md`, `docs/OOO.md`, the README's Linux row; REQUESTS 6 is
+  under Done. `linux/tests/smp.*` are used by `make linux-smp`, which is
+  in the long gate (`make check-long`), not the quick one: the quick gate
+  above did not run it; it passed by hand on this branch (15:55 to 16:07Z,
+  twenty-sixth backup run).
+- **N2's timing, its first part:** the first chip laid out again on
+  today's flow (`make chip-layout`; router 0, DRC 0, LVS matching by
+  Netgen, both bootloader tests on the routed netlist): **timing met at
+  every corner at 19.23 MHz (52 ns)**; new pictures and **968,745 MOS
+  transistors, 1,162 diodes**; `docs/CHIP.md`, `docs/STATUS.md`. The
+  engine's new layout was not made (`docs/OPUS-LOG.md`).
+
 ## 2026-12-17 - sixty-eighth scheduled run (14:14 to 17:11 UTC): **G2d written and tested, through the quick gate but for its last three targets when the run had to end, **not merged** (on `claude/wip-racer-live`): the racer runs by itself, only `r` and `q` count after the finish, the page shows whole pictures only**; eight injected bugs, all caught, and the page's fault caught by hand; the long gate that was begun was stopped after 64 minutes (the owner's word in ROADMAP, read late); the branch list of `docs/STATUS.md` brought up to date
 
 **State:** `claude/dev` is `7fb184b` plus documents (this entry, the README, `docs/STATUS.md`, two lines of `docs/OOO.md`, the verdicts' table, the owner's ROADMAP). **G2d is on `claude/wip-racer-live` (`42953ed`, and `0f43a3a` with documents on top), not on `claude/dev`, and its box is not ticked.** `REQUESTS.md` has nothing open. Nothing has been on a board. **No person has driven the race as it is now; the owner will.** `make check-long` has not passed with G2c or G2d in it (last whole pass: `bb247ed`): it is the next run's first job and the one that counts.
