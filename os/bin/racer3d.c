@@ -454,7 +454,8 @@ static void picture(void) {
                 polygon(quad, 4, j == 1 || j == 3 ? (i & 1 ? C_RED : C_WHITE) : ((i >> 1) & 1 ? C_GRASS2 : C_GRASS), 0, 0);
             }
         }
-        if (!bumper && i == me.seg) car_draw(&me, C_CAR, C_CAR2);
+        /* After the piece its back end is in: a nearer piece, drawn later, would cover it. */
+        if (!bumper && i == (me.off < 470 ? (me.seg + NSEG - 1) % NSEG : me.seg)) car_draw(&me, C_CAR, C_CAR2);
         memcpy(far, near, sizeof far);
     }
 
