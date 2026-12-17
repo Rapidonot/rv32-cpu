@@ -5,7 +5,7 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
-## 2026-12-17, twenty-third backup run (04:44 UTC): under way
+## 2026-12-17, twenty-third backup run (04:44 UTC): 138 of the 155 injected bugs whose last verdict was from an older core judged again on today's core, 138 caught; 17 left (`st2_`, `stf_whole_line`)
 
 - **Lock:** OPUSLOCK taken 04:44Z (0b30216); `claude/dev` merged in
   (5a073b1: the owner's ROADMAP notes of 2026-12-17, no conflicts).
@@ -39,6 +39,43 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   (`stf_whole_line`, `st2_`...). Runner: `scripts/run_mutants.py --ooo
   --first --beside -j 3 --match <the 155>` in a worktree of `5a073b1`,
   from 04:52Z.
+
+- **The runner** (04:52 to 07:27, `-j 3`, nothing else heavy beside it):
+  baseline "the unchanged RTL passes every check here" (about 05:40).
+  **138 judged, 138 caught, none survived**, by the first check that
+  failed: isa 69, directed 28, bench 12, memlat 10, stall 9, smode 6,
+  random 3, rob64 1. Caught only by the budgets (`bench`):
+  `o_history_not_restored`, `o_trained_backwards`,
+  `o_return_stack_not_restored`, `o_wide_store_sent_for_wrong`,
+  `o_alu2_stays_queued`, `g_two_branches`, `g_never_past_branch`,
+  `f_jump_word_not_kept`, `st_address_waits_for_data`,
+  `sb_sent_ahead_too`, `sb_never`, `rf_asked_twice`. Worth noting:
+  `sb_fencei_does_not_wait`, last judged on its text before `b40c45d`
+  rewrote it, is now caught on its present text (directed); the six `s_`
+  ones by the supervisor build. Each name's row in
+  `docs/ooo-mutant-verdicts.tsv` now says so (run, commit `5a073b1`, the
+  check, and the verdict it had before). Stopped at 07:27 for the end of
+  the run.
+- **Left (17, older core):** `st2_` 16 (from `st2_never` in the file's
+  order) and `stf_whole_line`, last judged on `908b43f`; `st2_not_held`
+  then survived the runner and was caught by hand by a budget. **With
+  them done, all 285 have a verdict on today's core** but
+  `fl_parked_forever` (survives; REQUESTS 5; the main builder judged it no
+  bug by reading on `claude/wip-fl-parked`, not merged) and
+  `bt_stack_behind_call` (survived on `b811bf9`, costs only time).
+- **Not merged:** the gate (an hour) did not fit beside the runner.
+  Merging matters this time: the main builder's sixty-fourth run named
+  the `ld2_` and `md_` lists as untried, and they are not (above).
+- **Also:** at the start of this run a push notification with no content
+  of use was sent by mistake.
+- **Measured:** above. **Blocked:** nothing.
+- **Next:** the runner over the 17 (`--match
+  '^(st2_.*|stf_whole_line)$'`, worktree of the head, baseline about 50
+  minutes beside `-j 3`); then the quick gate on this branch with
+  `claude/dev` merged in, and the merge with a PROGRESS entry that says
+  the lists are judged and where the table is; then the table for
+  `docs/OOO.md` (ROADMAP, "The final sweep") from the TSV, if the main
+  builder has not written it; then N2's timing.
 
 ## 2026-12-16/17, twenty-second backup run (23:44 UTC): N2 gated and merged; 21 of the out-of-order core's untried injected bugs judged, 20 caught, `fl_parked_forever` survives again (REQUESTS 5)
 
