@@ -562,7 +562,7 @@ no "not run yet". Fewer things, each whole:
    then X11. Second builder: X7, L2, W2, then W3 and, on a
    condition, N2 (both added by the owner later the same day; below). On
    2026-12-16 the owner gave W2 and W3 to the main builder and added G2a and
-   G2b to its track (below). The items under "Set aside" below are not to be
+   G2b to its track, and on 2026-12-17 G2c, the last one (below). The items under "Set aside" below are not to be
    started. No new items of your own.
 2. **One item at a time.** Finish, gate, merge and tick one before starting
    the next. X11 is begun only once X9 and X10 are merged and ticked, and
@@ -612,9 +612,26 @@ builder's track is done and the second builder is paused until
    `claude/wip-opus` itself.
 3. **W3**, its parts in their order, each gated and merged before the next.
 4. **G2a**, then **G2b** (below), by their dates.
-5. The final sweep: the long gate whole, on the tree with all of the above
-   in it, and the out-of-order core's injected bugs in lists. The long
-   gate's "once a day" still holds: run it between two parts.
+5. **G2c** (below; owner, 2026-12-17), merged by 2026-12-18T12:00Z. The long
+   gate and the list of injected bugs that the sixty-fourth run has begun may
+   end first; no other list is begun before G2c is merged or set aside.
+6. **The final sweep,** straight after G2c:
+   - **All 285 bugs of `tests/ooo_mutants.txt` judged on the core as it is at
+     the end** (`rtl_ooo/` has changed since many were tried): the untried
+     ones first, then those whose last verdict is from an older core. Shared
+     between the builders as below. One table in `docs/OOO.md` says for each
+     list how many were judged, on which commit, caught, and judged no fault
+     with the reason. If the time does not reach all of them, the table says
+     which verdicts are from an older core; nothing is called 285 of 285
+     that is not.
+   - **What was "not run again" is run:** `make linux-smp-ooo` (about an
+     hour) and Linux on one out-of-order core, on the image of today, and
+     their figures in `docs/LINUX.md` and the README brought up to date; then
+     any other "not run yet", "not gated" or "earlier image" left in README
+     or `docs/` (rule 5 above).
+   - **Last, on the final tree:** `make check` and `make check-long` green,
+     the long gate in a run that does little else (rule 7). It has to have
+     G2c in it.
 
 **In W2, a quick win (owner, 2026-12-16): the 512 legacy ptys.** `make
 linux-boottime` gives `pty_init` 54% of the instructions to the first
@@ -632,7 +649,7 @@ configuration as it is and write one line on what broke.
 **The injected bugs, shared without overlap:** the second builder, once N2
 is done or set aside, spends the rest of its runs on the out-of-order core's
 untried lists ("Less time lost", 4), from the first list in `docs/OOO.md` on;
-the main builder, when it comes to 5, takes them from the last list back.
+the main builder, when it comes to 6, takes them from the last list back.
 Each names the list it is starting in its log and pushes that first.
 Survivors go to the main builder through `REQUESTS.md`.
 
@@ -918,6 +935,59 @@ unchanged.
   without `GPU_MC` is the same text after the preprocessor). Not done in
   it: nothing in the operating system, the page or a board uses it; the
   long gate has not run on the tree with it.
+
+### G2c, added by the owner (2026-12-17): Fable track, after G2b, the last new item
+
+- [ ] **G2c - An interactive 3D demo on GPU v2, in the OS and in the browser
+  playground.** GPU v2 is finished but nothing that a visitor can start uses
+  it. Four parts:
+  1. **The driver** (`os/kernel/gpu.c`) takes `TRI_VERTS` and `TRI_PERSP`.
+     Their texture's address is checked and translated as `TRI`'s is, with
+     the size and the place of the word that these commands have; a program
+     must not be able to make the GPU read memory that is not its own. On a
+     machine with G1 the two commands are refused and the program is told so
+     (for example by one trial command the first time a program uses them, so
+     that sessions with G1's commands alone run as before). G1 stays what the
+     machine has by default, in the RTL and in the model (`+gpu2=1`,
+     `build/os2`).
+  2. **The program,** `os/bin/scene3d.c`: a lit, textured object turning over
+     a textured floor that goes away from the viewer, drawn with `TRI_PERSP`
+     (light as texel plus shade, which the GPU has). Keys: turn and orbit;
+     one key that switches between affine and perspective-correct while it
+     runs, with the mode written on the picture; `q` leaves and gives the
+     console its screen back. For the tests the same keys must give the same
+     pictures, as in `lamps`: a picture a key, or a key that plays a fixed
+     number of pictures; if it also turns by itself between keys, that is a
+     mode the tests do not use. On a machine without GPU v2 it says so in one
+     line and ends.
+  3. **The page** (`web/`): a button that starts it, as W3's buttons do, its
+     keys shown under the picture; the page's model has GPU v2 switched on,
+     and the buttons and pictures that are there stay as they are. The page
+     shows no frames a second as if measured (W3, "What the page may say");
+     a figure from the RTL is quoted as that.
+  4. **The recording,** `docs/gpu2-demo.gif`, under 3 MB, from simulation
+     output by a script in the repository, in the README. It shows the switch
+     between affine and perspective-correct once, so that the difference is
+     seen.
+
+  *Stays whole:* commands 0 to 4, `gpu/rtl/gpu.v`, `asic/` (`make chip2`
+  still 97,537 cells), `lamps -g`, the January kit and every expected
+  picture that is there now.
+  *Done when:* a typed session with the keys above gives the same console and
+  the same pictures on the model and on the RTL with `gpu2.v` (a short one in
+  `make gfx-test`, the whole in `make check-long`); headless Chromium clicks
+  the button, sends keys and its console and pictures equal the command-line
+  model's (`make web-test`); the driver's refusals are tested (a texture not
+  the caller's, one that crosses a page, a command cut off, G1's machine);
+  injected bugs for the driver's new checks and for the page are caught; the
+  quick gate has passed on it and it is merged; `docs/OS.md`, `docs/GPU.md`,
+  `web/README.md` and the README say what is there, with the demo's cycles and
+  frames a second on the RTL at 27 MHz.
+  *Whose:* the main builder's, `web/` included; the second builder does not
+  work on it. Branch `claude/wip-gpu-demo` until it is gated.
+  *Dates:* merged by 2026-12-18T12:00Z. If it is not whole by then, the parts
+  that are gated are merged and ticked under their own words (rule 4), the
+  rest goes to "Set aside", and the final sweep begins.
 
 ### N2, added by the owner (2026-12-15): second builder, its first item
 
