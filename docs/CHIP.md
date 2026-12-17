@@ -74,7 +74,7 @@ design would be the first change.
 | | |
 |---|---|
 | Process, cells | GF180MCU (gf180mcuC), `gf180mcu_fd_sc_mcu7t5v0`, 5 V |
-| Cells | 40,139, of which 6,508 flip-flops (39,644 until 2026-12-14, when the pipeline got its ports for several cores, tied off here; the layout below is of the 39,644) |
+| Cells | 40,139, of which 6,508 flip-flops (39,644 until 2026-12-14, when the pipeline got its ports for several cores, tied off here; the layout of 2026-12-10 was of the 39,644, the one of 2026-12-17 is of the 40,139) |
 | Cell area | 1.048 mm² (1.040 before) (40% flip-flops). Not the die: a layout adds rows not fully used (typically 50 to 70% density), power rings and the pads |
 | Worst path estimated before layout, typical (25 °C, 5.0 V) | 29.3 ns: at most **34.1 MHz** |
 | Estimated, slow (125 °C, 4.5 V) | 50.9 ns: at most 19.7 MHz |
@@ -244,10 +244,10 @@ from 37,000 violations and had 16,900 after its second pass; at 30%, from
 yellow, Metal3 magenta, Metal4 cyan, Metal5 orange, in that order, so the
 upper layers cover the lower), because every cell layer drawn at this
 scale is a uniform wash. The power ring runs round the edge and the straps
-of the power grid cross the die on Metal4 and Metal5. The block on the left
-where Metal4 and Metal5 are dense is where the placer put the most tightly
-connected logic (its wires climb to the upper layers to cross it); the
-looser regions on the right are wired mostly on Metal2 and Metal3. The dark
+of the power grid cross the die on Metal4 and Metal5. The block in the
+upper half where Metal4 and Metal5 are dense is where the placer put the
+most tightly connected logic (its wires climb to the upper layers to cross
+it); the looser regions below are wired mostly on Metal2 and Metal3. The dark
 margins are filler cells with no wiring over them.
 
 ![A close-up of 25 um at the centre of the die](chip-closeup.png)
@@ -272,9 +272,49 @@ same GDS gives the same files byte for byte). `make chip-layout` writes the
 same two into `build/chip_layout`, beside `chip_full.png` and
 `chip_corner.png` (the die and its lower left 80 um in the PDK's own
 colours, which show little at either scale). The ones here are from the
-GDS of 2026-12-10's run (md5 `e433e38f240a969248d5ea47b43891f4`).
+GDS of 2026-12-17's run (md5 `a8512a6366f916849ae54640d3fa7480`; "Laid
+out again on today's flow" below); until then they were of 2026-12-10's
+(md5 `e433e38f240a969248d5ea47b43891f4`), whose dense block lay on the
+left.
 
 ## Layout figures (`make chip-layout`, `build/chip_layout/report.txt`)
+
+### Laid out again on today's flow (2026-12-17, twenty-fifth backup run): every corner met at 19.23 MHz
+
+The flow (`asic/layout.tcl`) has changed since the layout of 2026-12-10
+described further down: clock sink clusters of at most 10 and the repairs
+after the clock tree (`3df31df`, 2026-12-15), among others. So the layout
+`make chip-layout` makes today is not that one, and the earlier layout's
+files are no longer on any machine of this project. This one, made by
+`make chip-layout NPROC=4` on commit `7f0b2b4`'s tree (OpenROAD 10:47 to
+11:04 UTC), replaces it: it is as good in every check the earlier one
+passed, and these are now its figures and its pictures.
+
+| | |
+|---|---|
+| Instances | 168,378: 42,465 logic cells (buffers, clock tree, antenna diodes) and 125,913 taps, end caps, fillers and decoupling cells |
+| Die | **1,891.9 x 1,891.9 um = 3.579 mm²** (core at 30% utilisation, the power ring; no pads) |
+| Cells' area | 1.541 mm², 44% of the core |
+| Added by the layout | 492 buffers and 12,164 cells resized before the clock tree; a clock tree of 901 buffers (sink clusters of 10); after it 36 buffers, 682 cells resized and 3 hold buffers |
+| Routing | Metal2 to Metal5, 7.6 m of wire; **0 violations** left by the detailed router |
+| Timing after routing at 40 ns (`scripts/chip_layout.py sta --period 40`, a fresh session, 0 drivers unannotated) | typical +11.499 ns (at most 35.1 MHz), **slow −11.622 ns (at most 19.4 MHz)**, fast +21.799 ns (54.9 MHz); hold +0.558, +1.295, +0.234 ns |
+| At 50 ns (20 MHz) | slow −1.622 ns: **not met**; the rest met |
+| **At 52 ns (19.23 MHz)** | typical +23.499, **slow +0.378**, fast +33.799 ns setup; hold +0.558, +1.295, +0.234 ns: **timing met at every corner at 19.23 MHz** |
+| Electrical rules (OpenROAD, as before) | no slew over its limit; 312 outputs drive more than 10 inputs (was 736); 4 over their load capacitance (was 1): known limits, not repaired |
+| Antenna (OpenROAD's check after routing) | 208 nets over the ratios (was 189): a known limit, as before |
+| Design rules (KLayout, the PDK's deck, variant C, without its connectivity rules) | **0 violations** in the 53 rule tables |
+| LVS | **netlists match** (the deck's extraction, wells and substrate tie checked by `scripts/chip_lvs.py`; then Netgen, 174 s, on the extracted netlist with `--reuse-extraction --comparer netgen`). KLayout's comparer, which `make chip-layout` uses for this chip, was still comparing after 70 minutes when the run's time limit stopped it; Netgen is the comparer of the second chip and of the engine and is in the gate's self-test |
+| The routed netlist in simulation | `sw/tiny` (327,270 cycles) and `sw/chipcheck` (1,357,212 cycles) through the bootloader: as expected, the same cycle counts as before |
+| Transistors (`scripts/chip_transistors.py --chip chip`) | **968,745 MOS** as drawn, 1,162 diodes (the two counts agree; "How many transistors" below) |
+
+**The one line N2's timing asks for (ROADMAP):** the first chip meets
+setup and hold at every corner at **19.23 MHz (52 ns)**; at 20 MHz the
+slow corner misses by 1.6 ns. "Timing met at every corner at that
+clock" is all it is: the antenna and fan-out limits above stay known
+limits. (The earlier layout's −9.67 ns at 40 ns would have put it at
+20.1 MHz; that layout cannot be timed again, its files being gone.)
+
+### The layout of 2026-12-10 (replaced on 2026-12-17; its files are gone)
 
 From the run of 2026-12-10 (backup run, Opus): OpenROAD's part took about
 22 minutes on the cloud machine's four cores shared with the gate
@@ -1014,7 +1054,7 @@ more than one run on a fresh machine.
 
 ## How many transistors (`make chip-transistors`)
 
-Counted on 2026-12-11 (eleventh backup run) by
+Counted on 2026-12-11 (eleventh backup run; the first chip's column again on 2026-12-17, on its layout of that day) by
 [`scripts/chip_transistors.py`](../scripts/chip_transistors.py), two
 independent ways that must agree:
 
@@ -1046,16 +1086,16 @@ switch nothing but are transistors on the die.
 
 | | first chip (X3) | second chip (X6) |
 |---|---|---|
-| **MOS transistors, as drawn** | **961,499** (479,901 n-channel, 481,598 p-channel) | **2,957,709** (1,476,685 n-channel, 1,481,024 p-channel) |
-| **diodes** | **1,212** | **2,338** |
-| from the routed netlist times the PDK's cells | 961,532 MOS, 1,212 diodes: 33 more, the 33 `clkbuf_1` above | 2,957,749 MOS, 2,338 diodes: 40 more, its 40 `clkbuf_1` |
-| of which decoupling capacitors | 410,048 | 1,355,278 |
-| without them (the transistors that switch) | 551,451 | 1,602,431 |
-| flip-flops and latches | 159,326 | 559,546 |
-| logic gates | 297,434 | 806,328 |
-| buffers, inverters, clock tree | 94,691 | 236,557 |
-| memories in flip-flops | RAM 4,096 bits: 99,590 | RAM 8,192 bits: 196,612; framebuffer 2,048 bits: 49,368; depth buffer 8,192 bits: 196,608; together 442,588 |
-| **estimate with the memories as 6-transistor SRAM** | **about 886,000** (961,499 − 99,590 + 4,096 × 6 = 886,485); without the decoupling capacitors about 476,000 (476,437) | **about 2,626,000** (2,957,709 − 442,588 + 18,432 × 6 = 2,625,713); without the decoupling capacitors about 1,270,000 (1,270,435) |
+| **MOS transistors, as drawn** | **968,745** (483,353 n-channel, 485,392 p-channel) | **2,957,709** (1,476,685 n-channel, 1,481,024 p-channel) |
+| **diodes** | **1,162** | **2,338** |
+| from the routed netlist times the PDK's cells | 968,778 MOS, 1,162 diodes: 33 more, the 33 `clkbuf_1` above | 2,957,749 MOS, 2,338 diodes: 40 more, its 40 `clkbuf_1` |
+| of which decoupling capacitors | 409,268 | 1,355,278 |
+| without them (the transistors that switch) | 559,477 | 1,602,431 |
+| flip-flops and latches | 159,744 | 559,546 |
+| logic gates | 294,414 | 806,328 |
+| buffers, inverters, clock tree | 105,319 | 236,557 |
+| memories in flip-flops | RAM 4,096 bits: 99,904 | RAM 8,192 bits: 196,612; framebuffer 2,048 bits: 49,368; depth buffer 8,192 bits: 196,608; together 442,588 |
+| **estimate with the memories as 6-transistor SRAM** | **about 893,000** (968,745 − 99,904 + 4,096 × 6 = 893,417); without the decoupling capacitors about 484,000 (484,149) | **about 2,626,000** (2,957,709 − 442,588 + 18,432 × 6 = 2,625,713); without the decoupling capacitors about 1,270,000 (1,270,435) |
 
 **The SRAM estimate is an estimate**, not a measurement: it takes off each
 memory's storage flip-flops (found by the register's name on their Q
@@ -1075,7 +1115,7 @@ stay the same on a smaller die.
 | Intel386 DX | 1985 | 275,000 | the same |
 | Intel486 DX | 1989 | 1,200,000 (Intel's rounding) | the same |
 | Pentium (P5, 60/66 MHz) | 1993 | 3,100,000 | the same |
-| this project's first chip (X3) | 2026 | 961,499 MOS (551,451 without decoupling capacitors) + 1,212 diodes | `make chip-transistors`, above |
+| this project's first chip (X3) | 2026 | 968,745 MOS (559,477 without decoupling capacitors) + 1,162 diodes | `make chip-transistors`, above |
 | this project's second chip (X6) | 2026 | 2,957,709 MOS (1,602,431 without decoupling capacitors) + 2,338 diodes | `make chip-transistors`, above |
 
 The published figures are Intel's own, as Intel rounds them; they were
