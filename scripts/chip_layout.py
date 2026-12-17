@@ -119,6 +119,7 @@ def run(a):
     env = dict(os.environ, PDK=str(PDK), OUT=str(OUT), UTIL=str(UTIL), PERIOD=str(PERIOD), DRT_ITERS=str(DRT_ITERS),
                GRT_ADJ_M2=str(GRT_ADJ_M2), GRT_ADJ=str(GRT_ADJ),
                THREADS=str(a.threads), HOLD_MARGIN=f"{a.hold_margin:g}", **chip_env(),
+               **({"HOLD_GRT_MARGIN": f"{a.hold_grt_margin:g}"} if a.hold_grt_margin is not None else {}),
                RCX_RULES=str(PDK / "libs.tech/openlane/rules.openrcx.gf180mcuC.nom"))
     log = OUT / "layout.log"
     # OpenROAD reads its script as it goes: a change to asic/layout.tcl
@@ -410,6 +411,8 @@ def main():
     ap.add_argument("--no-regions", action="store_true", help="npu: no regions (a trial, to compare)")
     ap.add_argument("--hold-margin", type=float, default=0.1,
                     help="run: the hold slack (ns) the repair after the clock tree aims for (asic/layout.tcl)")
+    ap.add_argument("--hold-grt-margin", type=float,
+                    help="repair hold once more after the global route, to this margin in ns (asic/layout.tcl)")
     ap.add_argument("--util", type=int, help="the core's utilisation in percent (default 30)")
     ap.add_argument("--out", type=Path, help="another directory for the layout than build/<chip>_layout (a trial beside it)")
     ap.add_argument("--chip", choices=["chip", "chip2", "chip3", "npu"], default="chip")
