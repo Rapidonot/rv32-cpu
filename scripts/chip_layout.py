@@ -157,7 +157,7 @@ def run(a):
             print("  " + line)
     # The timing figures come from a fresh session (asic/sta.tcl explains
     # why the routing session's own are not used).
-    sta(argparse.Namespace(period=PERIOD))
+    sta(argparse.Namespace(period=PERIOD, partial_net=a.partial_net))
     check(a)
 
 
