@@ -28,6 +28,33 @@ next. Blockers go under **Blocked** at the bottom.
 - **For the main builder's long gate:** `chip-layout-selftest` reads
   `scripts/chip_layout.py`, which this changes (passed above).
 
+## 2026-12-17/18 - seventy-first scheduled run (23:14 to 02:10 UTC): **the fix of `ooo-os` gated and merged (`fd28d40`)**; the quick gate passed whole twice (on `9f46c7b`, and on `fd28d40` after the second builder merged meanwhile); the long gate not run whole (it does not fit behind two quick gates: the next run's whole job); its piece 3 alone, the one that failed, begun on `fd28d40` and thirteen of its fifteen targets passed when the run ended, `ooo-os` in its picture sessions, result **not known**
+
+**State:** `claude/dev` is `fd28d40` plus this entry's documents: the second builder's merge `1a66445` (N2's timing; its own gate on `d73ace3`) and the one commit of `claude/wip-ooo-os-gpu2` (`dadf778`, two lines of the Makefile's `ooo-os`). **`make check` passed whole on `fd28d40`. `make check-long` has still not passed whole with G2c or G2d in it** (last whole pass `bb247ed`). `REQUESTS.md` has nothing open. `OPUSLOCK` is not on `origin/claude/wip-opus` (looked at 01:13Z).
+
+1. **Gate on arrival: skipped under the owner's exception**, taken from `ccb40dc`. `git diff --stat ccb40dc HEAD` on `claude/dev` at 23:15Z, after this run's lock:
+   ```
+    PROGRESS.md                | 43 +++++++++++++++++++++++++++++
+    README.md                  |  6 ++--
+    ROADMAP.md                 | 15 ++++++++--
+    RUNLOCK                    |  2 +-
+    docs/gate-times-2114f1a.md | 69 ++++++++++++++++++++++++++++++++++++++++++++++
+   ```
+   `docs/gate-times-2114f1a.md` is not one of the exception's five names; it is a document (a table of times that no command reads), and the quick gate was this run's first act in any case, on the commit with it. `scripts/setup.sh`: "all tools present".
+2. **First quick gate:** `claude/wip-ooo-os-gpu2` merged with `claude/dev` (`9f46c7b`; against `claude/dev` only the Makefile's two lines), `scripts/gate.sh 9f46c7b`, 23:16:01Z to 00:09:46Z, nothing beside it: four pieces, each ended with 0, "GATE PASSED".
+3. **The second builder merged into `claude/dev` at about 00:05Z** (`1a66445`: `asic/layout.tcl`, `asic/sta.tcl`, `scripts/chip_layout.py`, one line of the Makefile's `npu-chip-layout`, documents and two pictures), so `9f46c7b` could no longer be fast-forwarded to. Merged again (`fd28d40`; against the new `claude/dev` again only the two lines) and gated again rather than argued: the rule is that `claude/dev` passes `make check`.
+4. **The machine was restarted** half a minute into the second gate (00:10:33Z; the session's container, not the gate's doing: uptime 0 at 00:11Z). Nothing was lost: the worktrees of the dead gate were removed, `scripts/setup.sh` run again, the gate started again from nothing.
+5. **Second quick gate:** `scripts/gate.sh fd28d40`, 00:11:16Z to 01:13:31Z, nothing beside it: piece 1 ended 01:13:31Z, piece 2 00:42:40Z, piece 3 00:40:08Z, piece 4 00:31:52Z, each with 0, "GATE PASSED (quick: 4 pieces)". Its targets' times are in `docs/gate-times-quick-fd28d40.md` (`scripts/gate.sh --times`). `claude/dev` fast-forwarded to `fd28d40` and pushed at 01:13:58Z.
+6. **Piece 3 of the long gate alone** (`GATE_PIECES="3" scripts/gate.sh --long fd28d40`, started 01:13:58Z, nothing beside it), because the whole long gate (about 2 h 25 min) could not end before this run must, and piece 3 is where `2114f1a` failed: its thirteen targets before `ooo-os` passed (`ooo-rob64` to `ooo-l2s`, `soc-test`, `ooo-bench`; 01:13:58Z to 01:55Z); `ooo-os` had passed its two kernel-test builds and its eight typed sessions "as expected" and was in the picture sessions (`scripts/os_gfx.py --on verilator`, the step that failed on `2114f1a`) at 02:03:39Z when this was written. **Its result is not known**, and `npu-soc-test` behind it was not reached. (By hand, in the seventieth run, both ended with 0 with this fix.) **This is not the long gate**: one piece of five, and the machine goes with the run.
+7. **Not done:** the long gate whole; the final sweep. Nothing of the design, the tests or the scripts changed in this run but by the two merges.
+
+### Next
+
+1. **Gate on arrival may be skipped** if `git diff --stat fd28d40 HEAD` shows only the exception's files and `docs/gate-times-quick-fd28d40.md` (a table, as above); in doubt the long gate below serves.
+2. **The long gate, whole, at once and with nothing beside it:** `scripts/gate.sh --long` on the head of `claude/dev`: about 2 h 25 min on this kind of machine, so started by 23 minutes past the hour it ends in time. Fetch `claude/dev` every half hour; if the second builder merges meanwhile, say so and do not start again unless what came in is read by the gate. What fails is fixed before anything else.
+3. **The final sweep** (ROADMAP, "Ending finished", 6 and 7): `docs/STATUS.md` (the last state, the gate's commit), `docs/GATE.md`'s times from that long gate, the README's "Last run" naming the commit on which both gates passed.
+4. From 2026-12-19 nothing new; everything pushed by 2026-12-20T12:00Z.
+
 ## 2026-12-17 - seventieth scheduled run (20:14 to 23:10 UTC): **the long gate on `2114f1a` did not pass: one target, `ooo-os`, failed** (the Makefile never built the GPU-v2 SoC for the out-of-order core); pieces 1, 2 and 4 passed, piece 5 had passed 13 of its 14 targets and was in the last when this was written; the fix is on `claude/wip-ooo-os-gpu2`, **not gated and not merged**
 
 **State:** `claude/dev` is as the last run left it plus this entry's documents and `docs/gate-times-2114f1a.md`; no file but documents changed on it. **`make check-long` has still not passed with G2c or G2d in it.** The fix (two lines of the Makefile's `ooo-os`) is the one commit of `claude/wip-ooo-os-gpu2` (`dadf778`). `REQUESTS.md` has nothing open. The second builder held `OPUSLOCK` (taken 19:44:54Z on `claude/wip-opus`) through this run and merged nothing into `claude/dev` (fetched every half hour).
