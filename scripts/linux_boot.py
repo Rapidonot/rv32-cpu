@@ -169,7 +169,7 @@ def main():
         elif a.update and on == "ref":
             expected.write_text(shown, newline="")
         else:
-            want = expected.read_text(newline="")
+            want = open(expected, newline="").read()
             if shown != want:
                 got_l, want_l = shown.splitlines(), want.splitlines()
                 i = next((i for i, (g, w) in enumerate(zip(got_l, want_l)) if g != w), min(len(got_l), len(want_l)))
