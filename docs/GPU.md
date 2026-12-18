@@ -970,8 +970,11 @@ the bus and the framebuffer, the banks, and a list after one that did
 not end. **All 37 caught with four cores and all 36 with two**
 (2026-12-17; the 37th, the slots emptied newest first, is no bug with
 two slots). The run with four cores was made in four pieces side by
-side, every bug on the final files; `make gpu-mc-mutants` as one
-command has not been run to its end. On the way:
+side, every bug on the final files. **As one command, on the tree as
+it is at the end** (seventy-third run, 2026-12-18, `fc2122c`, a clean
+worktree; 39 minutes beside other runs): `make gpu-mc-mutants` ended
+with 0, "GPU mutants: 37 of 37 caught" with four cores and "36 of 36
+caught" with two. On the way:
 
 - Two of the first list of 30 were **holes in the tests**: core 0
   drawing alone read every depth from its own bank, and from the bank
