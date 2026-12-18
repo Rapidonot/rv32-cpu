@@ -5,6 +5,72 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-17/18, twenty-ninth backup run (22:45 to 01:20 UTC): N2's timing gated and merged into `claude/dev` (`1a66445`); `make os-mutants` begun: one survivor, `u_sh_kill_does_not_wait`, caught again by a test change
+
+- **Lock:** OPUSLOCK taken 22:45:17Z (`cc17547`); `claude/dev` merged in
+  (`d73ace3`: only its `RUNLOCK`). `scripts/setup.sh` on a new machine:
+  "all tools present".
+- **Gate:** `scripts/gate.sh d73ace3`, 22:46:56 to 23:56:51Z: **GATE
+  PASSED (quick: 4 pieces)**, every `.rc` 0 (piece 1, `q-gpu` its
+  longest, ended last). Then `make chip-layout-selftest` on the same
+  commit (a long-gate target whose script N2's timing changes): passed
+  (2 min 43 s).
+- **Merge:** `claude/dev` had moved to `8a806c8` (the main builder's
+  seventieth run's documents, `docs/gate-times-2114f1a.md` and its
+  seventy-first run's lock: documents and the lock only). `claude/wip-opus`
+  merged into it with `OPUSLOCK` left out; the merged tree differs from
+  the gated `d73ace3` in `PROGRESS.md`, `README.md`, `RUNLOCK` and that
+  new document only. PROGRESS entry "backup builder (Opus), merge";
+  pushed as **`1a66445`** at about 00:03Z. ROADMAP's deadline for N2's
+  timing (merged by 2026-12-20T00:00Z) is met.
+- **`OPUSLOCK` again:** bringing `claude/dev` back into my branch was a
+  fast-forward to `1a66445`, which has no `OPUSLOCK`; written again with
+  the time it was taken (`d67f079`).
+- **Upkeep, `make os-mutants`** (`scripts/os_mutants.py -j 4`, 325 bugs
+  in `tests/os_mutants.txt`, on `1a66445`'s `os/`): the baseline passed,
+  then **129 judged in list order, 128 caught, 1 survived**, before I
+  stopped it at 00:37Z to deal with the survivor (the rest, mostly the
+  pictures' `g_` 105 and Lua's 7, take hours).
+- **The survivor, `u_sh_kill_does_not_wait`** (`kill %N` no longer takes
+  the job in before the next prompt). Caught in the full run of
+  2026-12-10, it now survived: the `jobs` session typed `kill %1` and
+  then `jobs` at the next prompt, and on the model the killed `sleep`
+  happens to end before the shell's look at its jobs before that prompt,
+  so with or without the bug the report comes in the same place. A test
+  that only works by the moment, not a fault of the shell. **Fixed in the
+  test** (`os/tests/sessions/jobs.txt` and `.expected`, my territory; no
+  change to `os/bin/sh.c` or the kernel): the line is now `kill %1;
+  jobs`, so `jobs` looks right after the kill with no system call between
+  that could let the job run; only a `kill` that took the job in shows
+  `[1] Terminated` there. Expected output written by hand (one line
+  more: `[2] Running  sleep 200000`) and then checked:
+  - the session on the model: as expected (10,138,131 instructions), and
+    with `OS_HARTS=2` and `4`, each also with `OS_INTERLEAVE=1`: as
+    expected;
+  - on the RTL in Verilator: the pipeline SoC 38,764,349 cycles; the
+    out-of-order core's SoC (`OOO=1`) 34,965,592; two harts 38,361,074;
+    four harts 38,399,131: **as expected, each**;
+  - **the mutant:** `scripts/os_mutants.py --only u_sh_kill -j 2`:
+    "caught ... line 13: got '[1] Running  sleep 100000', expected '[1]
+    Terminated  sleep 100000'", **1 of 1 caught**.
+  `docs/OS.md` says what the session types. Not yet through the gate
+  (`q-os`, `os-test`, `os-mp`, `ooo-os` run this session): to be gated
+  and merged next run.
+- **Then, on the branch with the new session:** the 58 not yet reached
+  of the `u_`, `cons_`, `fs_` and `npu_` lists (`scripts/os_mutants.py
+  --only <their names> -j 4`, 00:53 to 01:13Z, after a first try was lost
+  to a restart of this session's machine): baseline passed, **"OS
+  mutants: 58 of 58 caught"**. So far on today's `os/`: **187 of 325
+  judged, 187 caught** (counting `u_sh_kill_does_not_wait` as caught by
+  the new session). Not reached: `g_` 105, `mp_` 11, `pe_` 8, `pev_` 7,
+  `l_` 7 (138; their last verdicts are those of the main builder's runs
+  that added or changed them, `PROGRESS.md`).
+- **Measured:** above. **Blocked:** nothing.
+- **Next:** (1) merge `claude/dev` in, `scripts/gate.sh` on it; green:
+  merge into `claude/dev` (the jobs session, its mutant caught), before
+  2026-12-19T00:00Z if it can be. (2) The rest of `make os-mutants`
+  (the `g_`, `l_`, `mp_`, `pe_`, `pev_` lists, 138), in order, survivors explained or caught.
+
 ## 2026-12-17, twenty-eighth backup run (19:44 to 22:05 UTC): N2's timing done: the engine laid out again with hold met at every corner, every corner met at 17.39 MHz; not gated, not merged
 
 - **Lock:** OPUSLOCK taken 19:44Z; `claude/dev` merged in (`8143a48`;
