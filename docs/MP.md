@@ -573,6 +573,12 @@ been judged by the runner, and all 24 were caught**, in three runs on
 three states of the RTL (the thirty-eighth, the thirty-ninth and this
 one); they have not been run again together on the RTL as it is.
 
+**All 24 together, on the tree as it is at the end (seventy-third run,
+2026-12-18, `fc2122c`):** `scripts/run_mutants.py --first --beside -j 2
+--match '^mp_'` in a clean worktree, the baseline passing in the same
+run: "Mutants: 24 of 24 caught, 0 survived, 0 broken" (19 by `mp`, the
+five `mp_soc_...` by `mpsoc`; 8 minutes).
+
 ## Not done
 
 - (Done since: the out-of-order core in a system of several, X9:
