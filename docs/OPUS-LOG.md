@@ -5,6 +5,48 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-18, thirty-second backup run (07:44 to about 09:55 UTC): two gated merges of documents into `claude/dev` (`a6d7a43`, `bf0265b`); stale figures mended; nothing of the Opus track left
+
+- **Lock:** OPUSLOCK taken 07:44:55Z; `claude/dev` merged in (`7ac95b6`:
+  the main builder's `docs/gate-laptop-de17aee.md`, `docs/GPU.md`,
+  `docs/MP.md`, its lock). `scripts/setup.sh`: "all tools present".
+  `rtl_ooo/` unchanged since every verdict of `docs/OOO.md`'s table and
+  `os/` unchanged since `faf6c49` (judged after it), so upkeep.
+- **Gate and merge 1:** `scripts/gate.sh 7ac95b6`, 07:46:42Z to 08:42:56Z:
+  **GATE PASSED (quick: 4 pieces)**. `claude/dev` had not moved; merged
+  with `OPUSLOCK` left out as **`a6d7a43`**: the thirty-first run's
+  documents (os-mutants 325 of 325 in README known issue 6, `STATUS.md`,
+  `OS.md`).
+- **Stale figures found and mended** (`7555632`): `docs/OOO.md`'s
+  final-sweep table still had the `fl_` row of the old name
+  `fl_parked_forever` (9 caught, 1 survived; all 283 and 2) though the
+  file has `fl_parked_in_wake_cycle` in its place, caught on `6e925bf`
+  (`git diff 6e925bf 515a768 -- rtl_ooo/` and `515a768 HEAD`: empty):
+  now `fl_` 10 of 10, all **284 caught, 1 explained survivor**, as the
+  README row said. The README's "Do the checks catch bugs?" row and
+  `STATUS.md`'s operating-system row still said OS 237 of 237 of
+  2026-12-10: now 325 of 325 on the `os/` of 2026-12-18.
+- **Gate and merge 2:** `scripts/gate.sh 7555632`, 08:47:43Z to
+  09:46:14Z: **GATE PASSED (quick: 4 pieces)**. `claude/dev` had moved to
+  `4b76266` (the main builder's seventy-third run's documents and its
+  lock): one conflict, in the README row above, resolved by keeping the
+  main builder's row with only the OS figure changed; merged as
+  **`bf0265b`**, PROGRESS entry "backup builder (Opus), merge".
+- **On the branch, not merged:** `bf5d003`, `docs/CHIP.md`: the neural
+  engine (N2) added to the table beside well-known processors (2,350,104
+  MOS, 1,121,730 without decoupling capacitors, 13,640 diodes: N2's own
+  table's figures, `scripts/chip_transistors.py --chip npu`). A document
+  outside README/ROADMAP/PROGRESS, so it needs a quick gate (about an
+  hour), which does not fit before this run's end.
+- `scripts/os_mutants.py --check`: "all 325 apply". `claude/wip-*`
+  branches ahead of `claude/dev`: all in `docs/STATUS.md` but
+  `claude/wip-linux-py312` (the main builder's, made 08:02Z today; not
+  mine to list or touch).
+- **Measured:** the two gates above. **Blocked:** nothing.
+- **Next:** (1) gate the branch (`bf5d003` or later) and merge the CHIP.md
+  row. (2) Nothing of the Opus track is left; upkeep, or, if "Ending
+  finished" 7 is reached, stop without changing anything.
+
 ## 2026-12-18, thirty-first backup run (04:44 to 07:36 UTC): `q-pe` under twelve orders gated and merged into `claude/dev` (`4fac50a`); `make os-mutants` finished on today's `os/`: **325 of 325 judged, all caught**
 
 - **Lock:** OPUSLOCK taken 04:44:45Z; `claude/dev` had not moved since my

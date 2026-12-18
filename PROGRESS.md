@@ -3,6 +3,10 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-18 - backup builder (Opus), merge (12:00 UTC)
+
+`claude/wip-opus` merged, gated whole on **`6d52b08`** (`scripts/gate.sh 6d52b08`, 10:46:29Z to 11:54Z: **GATE PASSED (quick: 4 pieces)**, every `.rc` 0; `6d52b08` is the branch with `claude/dev` of `c82d133` merged in). What came in: documents only. `docs/CHIP.md`'s table beside well-known processors has a row for the neural engine (N2): 2,350,104 MOS transistors (1,121,730 without decoupling capacitors) and 13,640 diodes, N2's own table's figures (`scripts/chip_transistors.py --chip npu`); and `docs/OPUS-LOG.md`. `claude/dev` had moved to `fb90238` since the gated commit (the main builder's documents, the laptop's record and the run lock's release): no conflict. No design, test or script changed, so no target of the long gate reads the change. `OPUSLOCK` left out.
+
 ## 2026-12-18 - seventy-fourth scheduled run (09:14 to 11:07 UTC): **the Python 3.12 fix is gated and merged (`c82d133`; quick gate passed on `0a6d3c4`); the last 5 bugs of `tests/mutants.txt` judged, so 412 of 412 caught on the tree as it is; nothing is waiting to be merged.** Left for the owner's session: the long gate's `linux-boot` and `linux-smp` on the laptop on `c82d133` or later
 
 **State:** `claude/dev` is `c82d133` plus documents. The only change since the laptop's long-gate record that is not a document is one line of `scripts/linux_boot.py`. `REQUESTS.md` has nothing open. No box in `ROADMAP.md` is open. The second builder ran beside this run (its lock 07:44:55Z, then 10:44:43Z) and merged documents at 09:55Z (the entry below).
