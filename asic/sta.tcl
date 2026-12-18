@@ -69,3 +69,20 @@ foreach c {tt ss ff} {
     puts "chip-sta: wns $c [sta::format_time [sta::worst_slack_corner [sta::find_corner $c] max] 3]"
     puts "chip-sta: hold_wns $c [sta::format_time [sta::worst_slack_corner [sta::find_corner $c] min] 3]"
 }
+# THROUGH_NETS (scripts/chip_layout.py sta --partial-net): the worst setup
+# and hold slack of the paths through each named net, at each corner; for
+# a net whose wires the extraction left in pieces (docs/CHIP.md, the
+# neural engine's layout of 2026-12-17).
+if {[info exists ::env(THROUGH_NETS)]} {
+    foreach n $::env(THROUGH_NETS) {
+        foreach c {tt ss ff} {
+            foreach d {max min} {
+                set s none
+                foreach x [find_timing_paths -through [get_nets $n] -path_delay $d -corner $c -group_count 1] {
+                    set s [sta::format_time [$x slack] 3]
+                }
+                puts "chip-sta: through $n $c $d $s"
+            }
+        }
+    }
+}

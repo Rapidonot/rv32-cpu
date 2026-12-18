@@ -1158,6 +1158,14 @@ and the 8 x 8 grid unchanged. Not beside the mutant runner or the gate.
   antenna, fan-out and slew limits listed there stay known limits.
 - Merged by 2026-12-20T00:00Z, or left out. The tools are those approved for
   N2, for this and nothing else.
+- *Done (twenty-eighth backup run, 2026-12-17; docs/CHIP.md, "The clock
+  at which every corner is met"):* the engine laid out again with hold
+  repaired once more after the global route (1 buffer); router 0, the
+  routed netlist 21 of 21, design rules 0, LVS matching, pictures and
+  counts made again (2,350,104 transistors); **every corner met at 17.39
+  MHz** (fast-corner hold +0.003 ns). First chip 19.23 MHz, second chip
+  13.89 MHz. One net's extraction is in pieces and is cleared by a check
+  that can fail (`sta --partial-net`, docs/CHIP.md).
 
 ### N2, added by the owner (2026-12-15): second builder, its first item
 

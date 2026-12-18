@@ -257,6 +257,18 @@ set_global_routing_layer_adjustment Metal3-Metal5 $::env(GRT_ADJ)
 set grt_opts [expr {[info exists ::env(GRT_OPTS)] ? $::env(GRT_OPTS) : ""}]
 global_route -congestion_report_file $out/congestion.rpt {*}$grt_opts
 estimate_parasitics -global_routing
+# HOLD_GRT_MARGIN (ns; unset: no such repair): hold repaired once more,
+# now with the global route's wires in the delays. The repair after the
+# clock tree sees only the placement's estimates, and the neural engine's
+# routed wires were 0.24 ns worse than those at the fast corner (-0.136
+# against +0.1); a larger margin there (0.4) added 8,324 hold buffers that
+# the router could not finish in 45 minutes (twenty-seventh backup run).
+# The buffers added here are placed by the detailed placement below and
+# routed by the second global route.
+if {[info exists ::env(HOLD_GRT_MARGIN)]} {
+    repair_timing -hold -hold_margin $::env(HOLD_GRT_MARGIN)
+    puts "chip-layout: hold repaired after the global route, margin $::env(HOLD_GRT_MARGIN)"
+}
 repair_antennas ${lib}__antenna
 if {[info exists ::env(REGIONS)]} { adopt_new_cells }
 detailed_placement

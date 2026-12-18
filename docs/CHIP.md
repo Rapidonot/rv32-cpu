@@ -647,12 +647,15 @@ the die's centre), written by `make chip2-pictures` from the GDS.
 
 Roadmap N2 asks for the neural engine of N1 (`npu/npu.v`, read only) laid
 out as a block of its own on GF180, its 64 multiply-accumulate units seen
-as the grid they are. **State on 2026-12-16 (twenty-first backup run):
-laid out with every unit in a region of its own, routed with 0
-violations, the routed netlist passing the engine's 21 cases**;
-design rules 0 and LVS matching; not met: the slow corner's timing at
-20 MHz (17.7 MHz at most), hold at the fast corner, and 1,032 nets over
-the antenna ratios (below). A die shot, not a chip ready to make. Its progress is in
+as the grid they are. **State on 2026-12-17 (twenty-eighth backup run,
+laid out again for "N2's timing"): laid out with every unit in a region
+of its own, routed with 0 violations, the routed netlist passing the
+engine's 21 cases, design rules 0 and LVS matching; setup and hold met
+at every corner at 17.39 MHz (57.5 ns)**, hold at the fast corner by
+3 ps; not met: the slow corner's setup at 20 MHz (17.5 MHz at most), and
+1,023 nets over the antenna ratios (below). The layout of 2026-12-16
+(twenty-first backup run) missed hold at the fast corner by 0.136 ns; it
+is replaced. A die shot, not a chip ready to make. Its progress is in
 [`docs/OPUS-LOG.md`](OPUS-LOG.md).
 
     make npu-chip          # synthesis and the netlist's tests, about 10 minutes
@@ -712,28 +715,59 @@ twenty-first runs. The same netlist placed flat without regions also
 routes, and met 20 MHz at every corner (a trial); the regions cost speed
 at the slow corner (below).
 
-### Layout figures (2026-12-16, `scripts/chip_layout.py --chip npu run`, built for 20 MHz)
+### Layout figures (2026-12-17, `make npu-chip-layout`, built for 20 MHz)
+
+**What changed from the layout of 2026-12-16: one hold repair more.**
+The repair after the clock tree sees only the placement's estimates of
+the wires; with its margin of 0.1 ns the routed layout's fast corner
+missed hold by 0.136 ns. A larger margin there (0.4 ns, twenty-seventh
+backup run) found 8,268 endpoints and added 8,324 hold buffers, and the
+global route had not ended 45 minutes later. Instead the hold is now
+repaired once more right after the first global route, with its wires
+in the delays (`--hold-grt-margin 0.15`, `asic/layout.tcl`): it found
+**1 endpoint and added 1 buffer**, and the routed layout meets hold at
+every corner (fast +0.003 ns). Nothing else of the flow, `npu/npu.v` or
+the grid changed.
+
+**One net's extraction is in pieces.** In the SPEF that OpenRCX wrote,
+`net672` (a `buf_12` at (1,181, 1,911) um driving a copy of
+`g_row[3].g_col[7].ain[4]` to one load beside it and 14 near (2,890,
+890) um: about 2.7 mm of wire) reaches 1 of its 15 loads
+from its driver: OpenSTA calls its driver "partially unannotated", and
+`chip_layout.py sta` refuses such a layout. Its routed wires in the DEF
+are one connected piece reaching all 16 pins, and LVS matches, so the
+layout is connected and the fault is the extraction's. `sta
+--partial-net net672` clears the net only if (1) its DEF wires are one
+piece with a Metal1 via for each pin and (2) at every corner the worst
+setup slack through it, less 5 x its whole R x C (1,179 ohm x 0.541 pF
+= 0.637 ns, a bound on the wire delay left out), is still above the
+design's worst; at the slow corner it is +8.548 against −7.044 ns. Both
+rules were shown to fail: a copy of the DEF with one of the net's wires
+removed gave "2 pieces, NOT cleared", and `net41`, on the slow corner's
+worst path, "NOT cleared". Leaving wire delay out can only lower a hold
+figure, and the hold through the net is +1.240 ns at the fast corner.
 
 | | |
 |---|---|
 | Die | 2,993.9 x 2,993.9 um = **8.963 mm²** (core and power ring; no pads) |
-| Cells | 3.157 mm², 36% of the core after buffering and resizing; 93,911 logic cells (buffers, 1,925 clock buffers and 6,820 antenna diodes included) and 267,301 taps, end caps and fillers |
+| Cells | 3.157 mm², 36% of the core after buffering and resizing; 93,912 logic cells (buffers, 1,925 clock buffers, 6,820 antenna diodes and 1 hold buffer included) and 267,298 taps, end caps and fillers |
 | Regions | 76 (64 units, 8 row readouts, memories A, W, O, control); after the layout's buffering each unit has 627 to 683 cells, of which 0 to 9 lie just outside its region; memories O, A, W: 0, 0 and 3 outside (`scripts/chip_layout.py --chip npu report`) |
 | Clock tree | 13,207 flip-flops, 1,925 buffers, 7 to 8 in each path |
-| Router | **0 violations** (66,256 after its first pass, 2,995 after the third optimisation pass, 37 after the tenth, 0 after the seventeenth) |
-| Timing after routing at 50 ns, a fresh session (`asic/sta.tcl`) | typical: +20.20 ns (at most 33.6 MHz); fast: +24.37 ns (39.0 MHz); **slow (125 °C, 4.5 V): −6.42 ns, not met: at most 17.7 MHz**. Hold: met at typical (+0.09 ns) and slow (+0.60 ns), **not met at the fast corner (−0.136 ns)**. Known limits, not repaired: the flat trial met both at every corner, so the regions' longer wires cost this |
-| Electrical rules (`report_check_types`) | 732 pins over the maximum slew, 691 over the fan-out limit of 10, 109 over their load capacitance |
-| Antenna (OpenROAD's check after routing) | 1,032 nets (1,393 pins) over the ratios: diodes inserted after global routing only, as for the second chip |
+| Router | **0 violations** (67,335 after its first pass, 907 after the fourth optimisation pass, 38 after the tenth, 0 after the eighteenth); 1 hour of OpenROAD in all on four threads |
+| Timing after routing at 50 ns, a fresh session (`chip_layout.py --chip npu sta --period 50 --partial-net net672`) | typical: +19.870 ns (at most 33.2 MHz); fast: +24.390 ns (39.0 MHz); **slow (125 °C, 4.5 V): −7.044 ns, not met: at most 17.5 MHz**. Hold: **met at all three**, +0.256, +0.843 and +0.003 ns. The flat trial met 20 MHz at every corner, so the regions' longer wires cost this |
+| **At 57.5 ns (17.39 MHz)** (`sta --period 57.5 --partial-net net672`) | typical +26.120, **slow +0.456**, fast +28.890 ns setup; hold +0.256, +0.843, +0.003 ns: **timing met at every corner at 17.39 MHz** |
+| Electrical rules (`report_check_types`) | 665 pins over the maximum slew, 691 over the fan-out limit of 10, 115 over their load capacitance |
+| Antenna (OpenROAD's check after routing) | 1,023 nets (1,429 pins) over the ratios: diodes inserted after global routing only, as for the second chip |
 | Design rules (KLayout, the GF180MCU deck, variant C, without its connectivity rules, as for the other chips) | **0 violations** in 53 rule tables (56 minutes on three threads) |
-| LVS | **netlists match** (`scripts/chip_lvs.py --comparer netgen`: the deck's extraction about 20 minutes on one thread, Netgen 713 s): 127 kinds of cell and the top cell; every transistor's body on its supply (2,350,094 checked), the substrate's 58,749 tap shapes all on VSS. The netlist has two output ports on one net (`m_addr[1:0]`, both 0, driven by one tie cell): the extraction names that net `m_addr[0]|m_addr[1]`, one pin, and `chip_lvs.py`, which refused such a netlist before, now names the schematic's net the same way (twenty-first backup run). That this joining can fail is shown on a small netlist in `scripts/lvs_prepare_test.py` (`make chip-layout-selftest`): two output ports joined by an assign become one pin `a|b`, which Netgen matches against a layout with that pin and does not match against a layout with the two ports apart; with the naming removed from `chip_lvs.py` its checks fail (twenty-second backup run) |
-| Transistors | **2,350,094 MOS transistors** (1,172,988 n-channel, 1,177,106 p-channel) and 13,640 diodes, counted on the layout's extraction and agreeing with the routed netlist times the PDK's cell netlists (`scripts/chip_transistors.py --chip npu`; one clock buffer drawn with two devices merged). Of them 1,228,384 are decoupling capacitors (fillcap), so **1,121,710 that switch**: logic gates 564,258, flip-flops 344,230, buffers, inverters and clock tree 213,222. With the 1 KiB of memories as 6-transistor SRAM cells instead of flip-flops (an estimate): about 2,202,596 |
+| LVS | **netlists match** (`scripts/chip_lvs.py --comparer netgen`: the deck's extraction about 20 minutes on one thread, Netgen 725 s): 127 kinds of cell and the top cell; every transistor's body on its supply, the substrate's 58,749 tap shapes all on VSS. The netlist has two output ports on one net (`m_addr[1:0]`, both 0, driven by one tie cell): the extraction names that net `m_addr[0]|m_addr[1]`, one pin, and `chip_lvs.py`, which refused such a netlist before, now names the schematic's net the same way (twenty-first backup run). That this joining can fail is shown on a small netlist in `scripts/lvs_prepare_test.py` (`make chip-layout-selftest`): two output ports joined by an assign become one pin `a|b`, which Netgen matches against a layout with that pin and does not match against a layout with the two ports apart; with the naming removed from `chip_lvs.py` its checks fail (twenty-second backup run) |
+| Transistors | **2,350,104 MOS transistors** (1,172,993 n-channel, 1,177,111 p-channel) and 13,640 diodes, counted on the layout's extraction and agreeing with the routed netlist times the PDK's cell netlists (`scripts/chip_transistors.py --chip npu`; one clock buffer drawn with two devices merged). Of them 1,228,374 are decoupling capacitors (fillcap), so **1,121,730 that switch**: logic gates 564,258, flip-flops 344,230, buffers, inverters and clock tree 213,242. With the 1 KiB of memories as 6-transistor SRAM cells instead of flip-flops (an estimate): about 2,202,606 |
 | Routed netlist (`npu_test.py --netlist`, Verilator, cell models checked against the PDK's) | **21 of 21 cases pass**: the directed cases, 12 shape cases, 6 random, each with the bus granting at once and refusing about half |
 
 The pictures: [`docs/npu-layout.png`](npu-layout.png) (the whole die,
 routing layers, each region's box with its name and its count of the
 netlist's cells, from `regions.txt`) and
 [`docs/npu-closeup.png`](npu-closeup.png) (25 um at the die's centre),
-written by `make npu-pictures` from the GDS. The layout pictured: router 0, design rules 0, LVS matching, the routed netlist 21 of 21 cases.
+written by `make npu-pictures` from the GDS (again on 2026-12-17, from this layout). The layout pictured: router 0, design rules 0, LVS matching, the routed netlist 21 of 21 cases.
 
 ![The neural engine: 64 multiply-accumulate units as an 8 x 8 grid, each row's readout to its left, memories A, W, O and the control beside them; design rules 0, LVS matching](npu-layout.png)
 
@@ -1065,11 +1099,12 @@ limits listed with each layout stay known limits.
   corner misses by 1.622 ns).
 - **Second chip (X6): 13.89 MHz (72 ns)**, slow corner +1.172 ns, hold
   +0.388, +0.950, +0.140 ns ("Laid out again, 2026-12-14" above).
-- **Neural engine (N2): none yet.** Its hold at the fast corner is
-  −0.136 ns at any clock (hold does not depend on it). A layout with a
-  larger hold margin in the repair (`scripts/chip_layout.py --chip npu
-  run --hold-margin <ns>`, added 2026-12-17) is the next trial; it
-  replaces the published layout only if it is as good in everything else.
+- **Neural engine (N2): 17.39 MHz (57.5 ns)**, slow corner +0.456 ns,
+  hold +0.256, +0.843, +0.003 ns (the layout of 2026-12-17, with the hold
+  repaired again after the global route; `net672` cleared by
+  `--partial-net`, above; at 20 MHz the slow corner misses by 7.044 ns).
+  The layout before it missed hold at the fast corner by 0.136 ns at any
+  clock.
 
 ## How many transistors (`make chip-transistors`)
 

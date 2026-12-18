@@ -119,6 +119,7 @@ def run(a):
     env = dict(os.environ, PDK=str(PDK), OUT=str(OUT), UTIL=str(UTIL), PERIOD=str(PERIOD), DRT_ITERS=str(DRT_ITERS),
                GRT_ADJ_M2=str(GRT_ADJ_M2), GRT_ADJ=str(GRT_ADJ),
                THREADS=str(a.threads), HOLD_MARGIN=f"{a.hold_margin:g}", **chip_env(),
+               **({"HOLD_GRT_MARGIN": f"{a.hold_grt_margin:g}"} if a.hold_grt_margin is not None else {}),
                RCX_RULES=str(PDK / "libs.tech/openlane/rules.openrcx.gf180mcuC.nom"))
     log = OUT / "layout.log"
     # OpenROAD reads its script as it goes: a change to asic/layout.tcl
@@ -156,7 +157,7 @@ def run(a):
             print("  " + line)
     # The timing figures come from a fresh session (asic/sta.tcl explains
     # why the routing session's own are not used).
-    sta(argparse.Namespace(period=PERIOD))
+    sta(argparse.Namespace(period=PERIOD, partial_net=a.partial_net))
     check(a)
 
 
@@ -166,11 +167,15 @@ def sta(a):
     for one clock achieves at another. Writes OUT/sta_<period>.txt."""
     if not (OUT / "chip.odb").exists() or not (OUT / "chip.spef").exists():
         sys.exit(f"chip_layout: no {OUT / 'chip.odb'} and chip.spef: run the layout first")
+    partial = getattr(a, "partial_net", None) or []
     env = dict(os.environ, PDK=str(PDK), OUT=str(OUT), PERIOD=f"{a.period:g}",
-               **({"IO": "1"} if CHIP == "chip3" else {}))
+               **({"IO": "1"} if CHIP == "chip3" else {}),
+               **({"THROUGH_NETS": " ".join(partial)} if partial else {}))
     r = subprocess.run([str(OPENROAD), "-exit", "-no_init", str(ROOT / "asic/sta.tcl")],
                        cwd=OUT, env=env, capture_output=True, text=True)
-    lines = [l for l in r.stdout.splitlines() if l.startswith("chip-sta:")]
+    through = [l for l in r.stdout.splitlines() if l.startswith("chip-sta: through ")]
+    lines = [l for l in r.stdout.splitlines() if l.startswith("chip-sta:") and l not in through]
+    partial_ok, partial_notes = check_partial(partial, r.stdout, lines, through)
     unann = re.findall(r"Found (\d+) unannotated drivers", r.stdout)
     # Unannotated drivers are allowed only where their net has no load
     # (nothing to time; no wire, so nothing in the SPEF), checked in the
@@ -200,9 +205,14 @@ def sta(a):
             uses = re.findall(r"\.(\w+)\(" + re.escape(p) + r"\)", v)
             if not (CHIP == "chip3" and re.search(r"\binput\s+" + re.escape(p) + r"\s*;", v) and uses == ["PAD"]):
                 loaded.append(p)
+    # Drivers of the nets that check_partial has cleared (below) pass.
+    loaded = [p for p in loaded if p not in partial_ok]
     if loaded:
         print("chip_layout: unannotated drivers with a load: " + " ".join(loaded[:10]))
-    if unann and int(unann[0]) != len(pins) + len(ports):
+    # The list holds the unannotated drivers and the partially annotated
+    # ones (each followed by its unreached loads, indented further).
+    part = re.findall(r"Found (\d+) partially unannotated drivers", r.stdout)
+    if unann and int(unann[0]) + (int(part[0]) if part else 0) != len(pins) + len(ports):
         loaded.append("the list of unannotated drivers")
     if r.returncode != 0 or len(lines) != 6 or len(unann) != 1 or loaded:
         print(r.stdout[-3000:], r.stderr[-2000:])
@@ -215,8 +225,109 @@ def sta(a):
         hold = next(l for l in lines if l.startswith(f"chip-sta: hold_wns {c} ")).split()[-1]
         out.append(f"  {what}: worst setup slack {wns:.3f} ns (at most {1000 / (a.period - wns):.1f} MHz), "
                    f"worst hold slack {hold} ns{'' if wns >= 0 and float(hold) >= 0 else '  VIOLATED'}")
+    out += partial_notes
     (OUT / f"sta_{a.period:g}.txt").write_text("\n".join(out) + "\n")
     print("\n".join(out))
+
+
+def def_net_pieces(net):
+    """The routed DEF's wires of one net as pieces that touch (segments on
+    one layer sharing a point, vias joining their two layers at a point):
+    (the number of pieces, the number of the net's pins, the number of
+    distinct Metal1-to-Metal2 vias, by which every pin of these cells is
+    reached)."""
+    text = (OUT / "chip.def").read_text()
+    m = re.search(r"^\s+- " + re.escape(net) + r" (.*?);\s*$", text, flags=re.M | re.S)
+    if not m:
+        sys.exit(f"chip_layout: net {net} not in the routed DEF")
+    body = m.group(1)
+    npins = len(re.findall(r"\( \S+ \S+ \)", body.split("+ ROUTED")[0]))
+    segs, vias = [], []
+    for g in re.finditer(r"(?:ROUTED|NEW) Metal(\d) \( (\d+) (\d+) \)(?: \( (\S+) (\S+) \))?(?: (Via\w+))?", body):
+        lay, x, y = int(g.group(1)), int(g.group(2)), int(g.group(3))
+        if g.group(4):
+            x2 = x if g.group(4) == "*" else int(g.group(4))
+            y2 = y if g.group(5) == "*" else int(g.group(5))
+            segs.append((lay, x, y, x2, y2))
+        elif g.group(6):
+            vias.append((lay, x, y))
+    items = [("s",) + t for t in segs] + [("v",) + t for t in vias]
+    par = list(range(len(items)))
+
+    def find(i):
+        while par[i] != i:
+            par[i] = par[par[i]]
+            i = par[i]
+        return i
+
+    def on(sg, lay, x, y):
+        return sg[1] == lay and min(sg[2], sg[4]) <= x <= max(sg[2], sg[4]) and min(sg[3], sg[5]) <= y <= max(sg[3], sg[5])
+
+    def touch(p, q):
+        if p[0] == "v" and q[0] == "s":
+            p, q = q, p
+        if p[0] == "s" and q[0] == "s":
+            return any(on(p, q[1], *pt) for pt in (q[2:4], q[4:6])) or any(on(q, p[1], *pt) for pt in (p[2:4], p[4:6]))
+        if p[0] == "s":                     # q a via from layer q[1] to q[1] + 1
+            return on(p, q[1], q[2], q[3]) or on(p, q[1] + 1, q[2], q[3])
+        return p[2:4] == q[2:4] and abs(p[1] - q[1]) <= 1
+    for i in range(len(items)):
+        for j in range(i + 1, len(items)):
+            if touch(items[i], items[j]):
+                par[find(i)] = find(j)
+    return len({find(i) for i in range(len(items))}), npins, len({v for v in vias if v[0] == 1})
+
+
+def spef_net_rc(net):
+    """A net's total capacitance (pF) and the sum of its resistances (ohm)
+    in the SPEF: R x C bounds the Elmore delay to any of its pins."""
+    text = (OUT / "chip.spef").read_text()
+    idx = re.search(r"^(\*\d+) " + re.escape(net) + r"$", text, flags=re.M).group(1)
+    m = re.search(r"^\*D_NET " + re.escape(idx) + r" (\S+)\n(.*?)^\*END", text, flags=re.M | re.S)
+    res = m.group(2).split("*RES", 1)[1]
+    return float(m.group(1)), sum(float(l.split()[3]) for l in res.splitlines() if len(l.split()) >= 4)
+
+
+def check_partial(nets, stdout, lines, through):
+    """sta --partial-net NET: a net whose extracted wires (the SPEF) are in
+    pieces, so that some of its loads are not reached from its driver
+    ("partially unannotated"). It passes only if (1) its routed wires in the
+    DEF are one piece reaching a Metal1 via for each load, so the fault is
+    the extraction's, and LVS (chip_layout.py check) judges the layout's
+    connection independently; and (2) at every corner, the worst setup slack
+    of the paths through it, less five times its whole R x C (a bound on the
+    wire delay the extraction left out, with room for the slew it changes),
+    is still above the design's worst setup slack, so it sets none of the
+    figures. Its hold slack is reported; leaving wire delay out can only
+    make a hold figure lower. Returns the cleared drivers and the lines for
+    the report."""
+    ok, notes = [], []
+    for net in nets:
+        pieces, npins, v1 = def_net_pieces(net)
+        cap, res = spef_net_rc(net)
+        bound = res * cap * 1e-3            # ohm x pF = ps; in ns
+        drv = re.search(r"^ (\S+/\w+)$", stdout, flags=re.M)
+        good = pieces == 1 and v1 >= npins - 1
+        note = [f"  net {net} (named by --partial-net): routed wires in the DEF {pieces} piece(s), "
+                f"{npins} pins, {v1} pin vias; R {res:.0f} ohm, C {cap:.3f} pF, R x C {bound:.3f} ns"]
+        for c in ("tt", "ss", "ff"):
+            wns = float(next(l for l in lines if l.startswith(f"chip-sta: wns {c} ")).split()[-1])
+            smax = next(l for l in through if l.startswith(f"chip-sta: through {net} {c} max ")).split()[-1]
+            smin = next(l for l in through if l.startswith(f"chip-sta: through {net} {c} min ")).split()[-1]
+            if smax != "none" and float(smax) - 5 * bound <= wns:
+                good = False
+            note.append(f"    {c}: worst setup slack through it {smax} ns (the design's {wns:.3f}), hold {smin} ns")
+        note[0] += ": cleared" if good else ": NOT cleared"
+        notes += note
+        if good and drv:
+            # Its driver, as asic/sta.tcl lists the partially annotated ones.
+            for p in re.findall(r"^ (\S+/\w+)$", stdout, flags=re.M):
+                v = (OUT / "chip_layout.v").read_text()
+                inst, pin = p.split("/")
+                m = re.search(r"(?:\\)?" + re.escape(inst) + r"\s+\((.*?)\);", v, flags=re.S)
+                if m and re.search(r"\." + pin + r"\(" + re.escape(net) + r"\)", m.group(1)):
+                    ok.append(p)
+    return ok, notes
 
 
 def check(a):
@@ -410,6 +521,10 @@ def main():
     ap.add_argument("--no-regions", action="store_true", help="npu: no regions (a trial, to compare)")
     ap.add_argument("--hold-margin", type=float, default=0.1,
                     help="run: the hold slack (ns) the repair after the clock tree aims for (asic/layout.tcl)")
+    ap.add_argument("--hold-grt-margin", type=float,
+                    help="repair hold once more after the global route, to this margin in ns (asic/layout.tcl)")
+    ap.add_argument("--partial-net", action="append", metavar="NET",
+                    help="sta: a net the extraction left in pieces, cleared only by the checks of check_partial")
     ap.add_argument("--util", type=int, help="the core's utilisation in percent (default 30)")
     ap.add_argument("--out", type=Path, help="another directory for the layout than build/<chip>_layout (a trial beside it)")
     ap.add_argument("--chip", choices=["chip", "chip2", "chip3", "npu"], default="chip")
