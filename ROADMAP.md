@@ -618,6 +618,23 @@ builder's track is done and the second builder is paused until
    **Then G2d** (below; owner, 2026-12-17): three faults of the racer, found
    when the owner played it, merged by 2026-12-18T18:00Z and before the long
    gate that counts.
+   **The long gate runs on the owner's laptop (owner, 2026-12-18, 05:50Z).**
+   Three runs in a row could not finish it on a four-processor cloud machine
+   (about ten hours of processor time; nothing failed). From now on the main
+   builder does **not** start `scripts/gate.sh --long` and does not run its
+   pieces; the owner's session runs it on the laptop (14 processors, Ubuntu
+   24.04 in a container, the repository's own `scripts/setup.sh` and
+   `scripts/gate.sh --long`), first on `de17aee`, and pushes the result to
+   `claude/dev` as `docs/gate-laptop-<commit>.md`: the commit, every
+   target's status and times, and any failure with its log. That file is the
+   long gate's record for rule 7 and the README's "Last run"; take it as
+   such. A target it reports failed is fixed by the builder whose files it
+   is, as for any red gate. If a commit that changes more than documents is
+   merged after it, the owner's session runs the targets that read it again
+   on the new head and says which. **The main builder's runs meanwhile:** the
+   quick gate where a merge needs it, and the final sweep's documents.
+   **The second builder:** merge into `claude/dev` only what it has gated;
+   say in its merge entry which of the long gate's targets read the change.
 6. **The final sweep,** straight after G2d:
    - **All 285 bugs of `tests/ooo_mutants.txt` judged on the core as it is at
      the end** (`rtl_ooo/` has changed since many were tried): the untried
