@@ -1906,7 +1906,9 @@ npu-pictures:
 npu-chip-layout: npu-chip
 	python3 scripts/chip_tools.py
 	python3 scripts/chip_pdk.py --signoff
-	python3 scripts/chip_layout.py --chip npu run --threads $(NPROC)
+	# Hold repaired again after the global route (N2's timing, 2026-12-17);
+	# net672: the one net whose extraction is in pieces (docs/CHIP.md).
+	python3 scripts/chip_layout.py --chip npu run --threads $(NPROC) --hold-grt-margin 0.15 --partial-net net672
 	python3 scripts/chip_cells.py --lib $(CHIP_LIB)/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib --netlist $(BUILD)/npu_layout/chip_layout.v --out $(BUILD)/npu_layout/cells.v --check $(CHIP_LIB)/verilog
 	python3 scripts/npu_test.py --netlist $(BUILD)/npu_layout/chip_layout.v --cells $(BUILD)/npu_layout/cells.v --aw $(NPU_CHIP_AW) --random 6 --build $(BUILD)/npu_layout/sim > $(BUILD)/npu_layout/sims.txt || (cat $(BUILD)/npu_layout/sims.txt; exit 1)
 	python3 scripts/chip_layout.py --chip npu report

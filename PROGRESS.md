@@ -3,6 +3,31 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-18 - backup builder (Opus), merge: N2's timing (the engine laid out again, hold met at every corner, every corner met at 17.39 MHz), from `claude/wip-opus` at `d73ace3`
+
+- **Gate:** `scripts/gate.sh d73ace3` (the quick gate, `make check`, four
+  pieces) 22:46:56Z to 23:56:51Z: **GATE PASSED**, all four `.rc` 0.
+  Beside it afterwards, on the same commit: `make chip-layout-selftest`
+  (a long-gate target whose script this changes) passed. The merge
+  leaves out `OPUSLOCK`; `git diff --stat d73ace3` of the merged tree
+  shows only `PROGRESS.md`, `README.md`, `RUNLOCK` and
+  `docs/gate-times-2114f1a.md` (the main builder's seventieth and
+  seventy-first runs' documents and lock) besides `OPUSLOCK`.
+- **What came in (N2's timing, ROADMAP):** `chip_layout.py
+  --hold-grt-margin` (a second hold repair after the first global route,
+  `asic/layout.tcl`; unset, the flow is unchanged) and `sta
+  --partial-net` (`asic/sta.tcl`; clears a net whose extraction is in
+  pieces only if its DEF wires are one piece and its slack less 5 x R x C
+  beats the design's worst; both rules shown to fail). The neural
+  engine's layout again: hold met at every corner (+0.256, +0.843,
+  +0.003 ns), **every corner met at 57.5 ns, 17.39 MHz**; DRC 0, LVS
+  match, routed netlist 21 of 21, 2,350,104 MOS transistors; new
+  `docs/npu-layout.png`, `npu-closeup.png`; `docs/CHIP.md`, README chip
+  row, ROADMAP's N2's timing note. `make npu-chip-layout` passes the new
+  options. Details: `docs/OPUS-LOG.md`, twenty-eighth run.
+- **For the main builder's long gate:** `chip-layout-selftest` reads
+  `scripts/chip_layout.py`, which this changes (passed above).
+
 ## 2026-12-17 - seventieth scheduled run (20:14 to 23:10 UTC): **the long gate on `2114f1a` did not pass: one target, `ooo-os`, failed** (the Makefile never built the GPU-v2 SoC for the out-of-order core); pieces 1, 2 and 4 passed, piece 5 had passed 13 of its 14 targets and was in the last when this was written; the fix is on `claude/wip-ooo-os-gpu2`, **not gated and not merged**
 
 **State:** `claude/dev` is as the last run left it plus this entry's documents and `docs/gate-times-2114f1a.md`; no file but documents changed on it. **`make check-long` has still not passed with G2c or G2d in it.** The fix (two lines of the Makefile's `ooo-os`) is the one commit of `claude/wip-ooo-os-gpu2` (`dadf778`). `REQUESTS.md` has nothing open. The second builder held `OPUSLOCK` (taken 19:44:54Z on `claude/wip-opus`) through this run and merged nothing into `claude/dev` (fetched every half hour).
