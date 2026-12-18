@@ -5,7 +5,7 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
-## 2026-12-18, thirty-third backup run (10:44 to about 12:05 UTC): the CHIP.md row for N2 gated and merged into `claude/dev` (`e1ebbcb`); nothing of the Opus track left, the last state reached but for this entry
+## 2026-12-18, thirty-third backup run (10:44 to 11:57 UTC): the CHIP.md row for N2 gated and merged into `claude/dev` (`e1ebbcb`); nothing of the Opus track left, the last state reached but for this entry
 
 - **Lock:** OPUSLOCK taken 10:44:35Z; `claude/dev` merged in (`6d52b08`:
   the main builder's `scripts/linux_boot.py` fix for Python 3.12,
@@ -22,7 +22,7 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   processors (`bf5d003`).
 - **State after it:** `claude/wip-opus` fast-forwarded to `e1ebbcb` (which
   takes `OPUSLOCK` out, so the lock was released by that, at about
-  12:02Z); this entry is the only difference from `claude/dev`.
+  11:55Z); this entry is the only difference from `claude/dev`.
   `REQUESTS.md`: nothing open. `RUNLOCK`: gone. The main builder's
   schedule is off.
 - **Measured:** the gate above. **Blocked:** nothing.
