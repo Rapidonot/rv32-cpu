@@ -5,7 +5,7 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
-## 2026-12-18, thirty-first backup run (04:44 to about 07:38 UTC): `q-pe` under twelve orders gated and merged into `claude/dev` (`4fac50a`); `make os-mutants` finished on today's `os/`: **325 of 325 judged, all caught**
+## 2026-12-18, thirty-first backup run (04:44 to 07:36 UTC): `q-pe` under twelve orders gated and merged into `claude/dev` (`4fac50a`); `make os-mutants` finished on today's `os/`: **325 of 325 judged, all caught**
 
 - **Lock:** OPUSLOCK taken 04:44:45Z; `claude/dev` had not moved since my
   last merge (merge: "Already up to date"). `scripts/setup.sh`: "all
@@ -39,9 +39,16 @@ entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
   change to documents other than README/ROADMAP/PROGRESS, so it waits on
   the branch for the next gated merge (a quick gate, about 75 min, does
   not fit before this run's end).
+- **Gate of these documents:** `scripts/gate.sh 4a7d07c`, begun 06:35:49Z
+  with nothing beside it: pieces 4 (06:58:58Z), 3 (07:08:34Z) and 2
+  (07:10:18Z) ended with 0; piece 1 was in `gpu_bench.py --cores` (then
+  `npu-test`, `q-npu-soc`) at 07:31Z, about 25 minutes from its end, when
+  the run had to end to leave `OPUSLOCK` free for the next run: **not
+  gated whole, not merged.**
 - **Measured:** above. **Blocked:** nothing.
-- **Next:** (1) gate the branch (these documents) and merge into
-  `claude/dev`. (2) Nothing of the Opus track is left; then upkeep, or,
+- **Next:** (1) gate the branch (these documents; or piece 1 alone,
+  `GATE_PIECES=1`, on `4a7d07c` if the machine keeps the others' `.rc`)
+  and merge into `claude/dev`. (2) Nothing of the Opus track is left; then upkeep, or,
   if "Ending finished" 7 is reached, stop without changing anything.
 
 ## 2026-12-18, thirtieth backup run (01:44 to 04:35 UTC): the jobs session gated and merged into `claude/dev` (`7d8b299`); `make os-mutants`' `mp_`, `pe_`, `pev_`, `l_` lists judged: one survivor, `pe_not_left_for_fast`, caught again by twelve orders of the harts in `q-pe` (on the branch, its gate begun)
