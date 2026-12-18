@@ -268,7 +268,8 @@ process group of its own and the console is told which is in front, so
 control-C ends that one and not the shell; `&` leaves a job behind, and
 `jobs`, `fg %N`, `wait` and `kill %N` deal with those (`kill %N` lets
 the job run and takes it in before the next prompt, so that its end is
-reported there and not a command later, depending on the moment). A loop of the
+reported there and not a command later, depending on the moment; the
+`jobs` session types `kill %1; jobs` on one line, which shows it). A loop of the
 shell's own (`while true; do :; done`) is stopped by control-C too: the
 shell asks the console on its way round. A command ended by a signal is
 reported (`Segmentation fault`) and its status is 128 plus the signal.
@@ -722,7 +723,7 @@ the script.
 |---|---|
 | `hello` | one pipeline and `exit`: the one Icarus runs |
 | `shell` | every tool, pipes, redirection, quoting, variables, patterns, arithmetic, `if`, `while`, `for`, exit statuses, a command over three lines, a syntax error, a copy of the shell made with `cp` and run |
-| `jobs` | `&`, `jobs`, `kill %1`, `fg` and control-C, `wait`, control-C at `sleep`, at a pipeline of three, at a loop of the shell's own, and at the prompt; `cat` reading the console to control-D; programs ended by signals 11 and 9 |
+| `jobs` | `&`, `jobs`, `kill %1; jobs`, `fg` and control-C, `wait`, control-C at `sleep`, at a pipeline of three, at a loop of the shell's own, and at the prompt; `cat` reading the console to control-D; programs ended by signals 11 and 9 |
 | `script` | scripts run with `sh`, by name and with `.`; arguments, `"$@"`, `shift`, `exit`; `break` and `continue`; a script written at the console with `cat >`; one that loops forever into `head` |
 | `env` | the environment: `export`, what a child and its child see, a changed and an unset exported variable, `export` alone, a script, `PATH` pointing nowhere and back; and empty quoted words, which crashed the shell until the eleventh run |
 | `libc` | `os/bin/libtest.c`, the C library tested from the inside: fifteen groups of checks (strings and memory at every alignment, `ctype`, `strtol` and friends, `qsort`, `malloc`/`realloc`/`free` under churn and that freed memory is used again, 40 `printf` formats and `snprintf`'s limits, `setjmp`/`longjmp`, `stdio` on files with seeking and more open files than there are slots, directories, `rename`, `getcwd`, `dup2`, doubles to text and back, the exact functions of `math.h`, dates against strings the host's `strftime` wrote, locale, `signal`, `system`, temporary files, `freopen`, `setvbuf`, streams used the wrong way, the environment through `exec`), then the `atexit` functions and the flush at exit |

@@ -9,8 +9,9 @@ $ jobs
 [2] Running  sleep 200000
 $ ps | grep -c sleep
 2
-$ kill %1
+$ kill %1; jobs
 [1] Terminated  sleep 100000
+[2] Running  sleep 200000
 $ jobs
 [2] Running  sleep 200000
 $ ps | grep -c sleep

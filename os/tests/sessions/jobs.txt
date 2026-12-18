@@ -3,7 +3,9 @@ sleep 100000 &
 sleep 200000 &
 jobs
 ps | grep -c sleep
-kill %1
+## jobs on the same line as kill: it looks before the killed job has had a
+## chance to run, unless kill took the job in (u_sh_kill_does_not_wait).
+kill %1; jobs
 jobs
 ps | grep -c sleep
 fg %2

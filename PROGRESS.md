@@ -3,6 +3,23 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-18 - backup builder (Opus), merge: the shell's `jobs` session types `kill %1; jobs`, so the injected bug `u_sh_kill_does_not_wait` is caught again, from `claude/wip-opus` at `6c8a890`
+
+- **Gate:** `scripts/gate.sh 6c8a890` (the quick gate, `make check`, four
+  pieces, with `claude/dev`'s `fd28d40` merged in) 01:46:24Z to 03:03:15Z:
+  **GATE PASSED**, all four `.rc` 0. `git diff --stat 6c8a890` of the
+  merged tree: `PROGRESS.md`, `README.md`, `RUNLOCK`,
+  `docs/gate-times-quick-fd28d40.md` (the main builder's documents and
+  lock) and `OPUSLOCK` (left out) only.
+- **What came in:** `os/tests/sessions/jobs.txt` and `.expected` (test
+  only; no change to the shell or the kernel) and `docs/OS.md`. On the
+  model the killed `sleep` could end before the shell looked at its jobs
+  before the next prompt, so `kill %N` that does not take the job in
+  went unseen; with `kill %1; jobs` on one line it is caught ("1 of 1
+  caught"). The session passes on the model (1, 2, 4 harts, interleaved
+  too) and on the RTL (pipeline, out-of-order, 2 and 4 harts).
+  `make os-mutants` on today's `os/`: details in `docs/OPUS-LOG.md`.
+
 ## 2026-12-18 - backup builder (Opus), merge: N2's timing (the engine laid out again, hold met at every corner, every corner met at 17.39 MHz), from `claude/wip-opus` at `d73ace3`
 
 - **Gate:** `scripts/gate.sh d73ace3` (the quick gate, `make check`, four
