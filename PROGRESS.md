@@ -28,7 +28,7 @@ next. Blockers go under **Blocked** at the bottom.
 - **For the main builder's long gate:** `chip-layout-selftest` reads
   `scripts/chip_layout.py`, which this changes (passed above).
 
-## 2026-12-17/18 - seventy-first scheduled run (23:14 to 02:10 UTC): **the fix of `ooo-os` gated and merged (`fd28d40`)**; the quick gate passed whole twice (on `9f46c7b`, and on `fd28d40` after the second builder merged meanwhile); the long gate not run whole (it does not fit behind two quick gates: the next run's whole job); its piece 3 alone, the one that failed, begun on `fd28d40` and thirteen of its fifteen targets passed when the run ended, `ooo-os` in its picture sessions, result **not known**
+## 2026-12-17/18 - seventy-first scheduled run (23:14 to 02:05 UTC): **the fix of `ooo-os` gated and merged (`fd28d40`)**; the quick gate passed whole twice (on `9f46c7b`, and on `fd28d40` after the second builder merged meanwhile); the long gate not run whole (it does not fit behind two quick gates: the next run's whole job); its piece 3 alone, the one that failed, begun on `fd28d40` and thirteen of its fifteen targets passed when the run ended, `ooo-os` in its picture sessions, result **not known**
 
 **State:** `claude/dev` is `fd28d40` plus this entry's documents: the second builder's merge `1a66445` (N2's timing; its own gate on `d73ace3`) and the one commit of `claude/wip-ooo-os-gpu2` (`dadf778`, two lines of the Makefile's `ooo-os`). **`make check` passed whole on `fd28d40`. `make check-long` has still not passed whole with G2c or G2d in it** (last whole pass `bb247ed`). `REQUESTS.md` has nothing open. `OPUSLOCK` is not on `origin/claude/wip-opus` (looked at 01:13Z).
 
