@@ -146,3 +146,19 @@ that is the last state's long gate.
 
 Nothing else changed between `de17aee` and `b0f524a` but documents and
 `RUNLOCK`.
+
+## Run again on `6a0c2c2`: the two targets of the Python 3.12 fix
+
+The fix asked for above was merged as `c82d133` (one line of
+`scripts/linux_boot.py`); `6a0c2c2` is that and documents. The long gate's
+two targets that run the changed line, each in a clean worktree of
+`6a0c2c2`, in the same arm64 container, **on the system's Python 3.12.3**,
+side by side, started 2026-12-18T11:20:36Z:
+
+| target | result | wall s | what it said |
+|---|---|---|---|
+| `linux-boot` | passed | 303 | 26 lines typed, powered off; model 71,261,567 instructions, RTL 227,496,555 clock cycles |
+| `linux-smp` | passed | 501 | four harts, 7 lines typed, powered off; model 362,943,057 instructions, RTL 151,410,428 clock cycles, speed-up 3.48 |
+
+The README's figures to the cycle. **With these, every target of the long
+gate has passed on what `6a0c2c2` holds.**

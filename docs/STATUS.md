@@ -39,10 +39,9 @@ this file.
   one line of `scripts/linux_boot.py` so that it runs on Python 3.12
   (asked for by the laptop's record). The quick gate passed on
   `0a6d3c4`, which holds it; `make linux-boot` and `make linux-smp`
-  pass on `c82d133` on a cloud machine (Python 3.13). **Not done:** the
-  long gate's two targets that run that script (`linux-boot`,
-  `linux-smp`) on the laptop on that commit; the laptop's record is of
-  the script before the fix.
+  pass on `c82d133` on a cloud machine (Python 3.13), and again on the
+  laptop on `6a0c2c2` (that line and documents) on Python 3.12.3: the
+  record's last section.
 - **Never done:** anything on a board (January 2027, the owner's).
 
 ## The status table
