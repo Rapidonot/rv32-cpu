@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rv32-cpu: A Full-Stack RISC-V Computer from 180 nm Silicon to 4-Core Linux</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    padding: 0;
+    background: #ffffff;
+    color: #1a1a1a;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 16px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  main {
+    max-width: 820px;
+    margin: 0 auto;
+    padding: 56px 24px 88px;
+  }
+
+  header {
+    text-align: center;
+    padding-bottom: 32px;
+    border-bottom: 1px solid #e5e5e5;
+    margin-bottom: 36px;
+  }
+
+  h1 {
+    font-size: clamp(1.75rem, 3.6vw, 2.35rem);
+    line-height: 1.2;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    margin: 0 0 14px;
+    color: #111111;
+  }
+
+  .author {
+    font-size: 1rem;
+    color: #333333;
+    margin: 0 0 6px;
+  }
+
+  .meta-line {
+    font-size: 0.875rem;
+    color: #666666;
+    margin: 0 0 24px;
+  }
+
+  .meta-line a {
+    color: #0b57d0;
+    text-decoration: none;
+  }
+  .meta-line a:hover { text-decoration: underline; }
+
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+  }
+
+  .links a {
+    display: inline-block;
+    padding: 8px 16px;
+    border-radius: 6px;
+    font-size: 0.875rem;
+    font-weight: 500;
+    text-decoration: none;
+    border: 1px solid #d4d4d4;
+    color: #1a1a1a;
+    background: #fafafa;
+    transition: background-color 0.15s, border-color 0.15s;
+  }
+  .links a:hover {
+    background: #f0f0f0;
+    border-color: #999999;
+  }
+  .links a.primary {
+    background: #1a1a1a;
+    border-color: #1a1a1a;
+    color: #ffffff;
+  }
+  .links a.primary:hover {
+    background: #333333;
+  }
+
+  h2 {
+    font-size: 1.35rem;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    margin: 48px 0 14px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid #ececec;
+    color: #111111;
+  }
+
+  p {
+    margin: 0 0 16px;
+    color: #262626;
+  }
+
+  a {
+    color: #0b57d0;
+    text-decoration: none;
+  }
+  a:hover { text-decoration: underline; }
+
+  ul {
+    margin: 0 0 18px;
+    padding-left: 22px;
+    color: #262626;
+  }
+  li {
+    margin-bottom: 8px;
+  }
+
+  code, .mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.88em;
+  }
+  code {
+    background: #f4f4f4;
+    padding: 1px 5px;
+    border-radius: 3px;
+    color: #111111;
+  }
+
+  figure {
+    margin: 26px 0 30px;
+  }
+  .fig-grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    align-items: start;
+  }
+  .fig-grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+    align-items: start;
+  }
+  .img-box {
+    border: 1px solid #e5e5e5;
+    background: #0b0b0c;
+    padding: 8px;
+    border-radius: 4px;
+  }
+  .img-box.light {
+    background: #ffffff;
+    padding: 6px;
+  }
+  .img-box img {
+    width: 100%;
+    height: auto;
+    display: block;
+  }
+  .img-box.zoomable {
+    cursor: zoom-in;
+  }
+  .img-sub {
+    font-size: 0.78rem;
+    color: #666666;
+    margin-top: 6px;
+    text-align: center;
+  }
+  figcaption {
+    font-size: 0.875rem;
+    line-height: 1.5;
+    color: #555555;
+    margin-top: 10px;
+  }
+  figcaption strong {
+    color: #222222;
+    font-weight: 600;
+  }
+
+  .fig-narrow {
+    max-width: 520px;
+    margin: 24px auto 28px;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 20px 0 28px;
+    font-size: 0.9rem;
+    border-top: 2px solid #222222;
+    border-bottom: 2px solid #222222;
+  }
+  th {
+    text-align: left;
+    font-weight: 600;
+    padding: 9px 10px;
+    border-bottom: 1px solid #888888;
+    color: #111111;
+    white-space: nowrap;
+  }
+  td {
+    padding: 9px 10px;
+    border-bottom: 1px solid #ececec;
+    vertical-align: top;
+    color: #262626;
+  }
+  tr:last-child td { border-bottom: none; }
+  td.num, th.num {
+    text-align: right;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.85rem;
+    white-space: nowrap;
+  }
+
+  dialog#lightbox {
+    padding: 12px;
+    border: 1px solid #333333;
+    border-radius: 6px;
+    background: #0d0d0e;
+    color: #f0f0f0;
+    max-width: min(94vw, 1080px);
+    max-height: 92vh;
+  }
+  dialog#lightbox::backdrop {
+    background: rgba(0, 0, 0, 0.72);
+  }
+  dialog#lightbox img {
+    display: block;
+    max-width: 100%;
+    max-height: 80vh;
+    width: auto;
+    height: auto;
+    margin: 0 auto;
+  }
+  .lb-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    margin-top: 10px;
+    font-size: 0.85rem;
+    color: #cccccc;
+  }
+  .lb-bar button {
+    background: #262626;
+    color: #ffffff;
+    border: 1px solid #444444;
+    border-radius: 4px;
+    padding: 4px 10px;
+    font-size: 0.8rem;
+    cursor: pointer;
+  }
+
+  footer {
+    margin-top: 56px;
+    padding-top: 18px;
+    border-top: 1px solid #e5e5e5;
+    font-size: 0.84rem;
+    color: #666666;
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  @media (max-width: 680px) {
+    main { padding: 36px 18px 64px; }
+    .fig-grid-2, .fig-grid-3 { grid-template-columns: 1fr; }
+    table { font-size: 0.82rem; }
+    th, td { padding: 7px 6px; }
+  }
+</style>
+</head>
+<body>
+
+<main>
+  <header>
+    <h1>rv32-cpu: A Full-Stack RISC-V Computer from 180 nm Silicon Layouts to 4-Core Linux</h1>
+    <p class="author">Deeptanshu Raj</p>
+    <p class="meta-line">
+      Source &amp; reproducible checks at <a href="https://github.com/Rapidonot/rv32-cpu" target="_blank" rel="noopener">github.com/Rapidonot/rv32-cpu</a> (all 64/64 <code>make check-long</code> targets passing)
+    </p>
+    <nav class="links" aria-label="Live demos and source">
+      <a class="primary" href="./playground/index.html">Live OS, 3D Racer &amp; NPU</a>
+      <a href="./playground/linux.html">Boot Linux 6.12 (~7.6 s)</a>
+      <a href="./playground/linux4.html">Boot 4-Core Linux</a>
+      <a href="https://github.com/Rapidonot/rv32-cpu/blob/claude/dev/docs/TOUR.md" target="_blank" rel="noopener">Full Tour</a>
+      <a href="https://github.com/Rapidonot/rv32-cpu" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+  </header>
+
+  <figure>
+    <div class="fig-grid-2">
+      <div>
+        <div class="img-box zoomable" data-full="./docs/chip3-layout.png" data-cap="Chip 3: Full RV32IMAC CPU + 3D GPU core (2,957,709 MOS transistors, 10.814 mm²) inside a GF180 I/O bond-pad ring.">
+          <img src="./docs/chip3-layout.png" alt="Chip 3 CPU and GPU layout inside GF180 I/O pad ring">
+        </div>
+        <div class="img-sub">Chip 3: 180 nm CPU + GPU inside GF180 pad ring (click to enlarge)</div>
+      </div>
+      <div>
+        <div class="img-box">
+          <img src="./docs/gpu2-racer.gif" alt="racer3d running live on the 4-core hardware GPU">
+        </div>
+        <div class="img-sub">racer3d running live on the custom OS and 4-core GPU</div>
+      </div>
+    </div>
+    <figcaption>
+      <strong>Figure 1.</strong> Left: routed GF180MCU silicon layout of the RV32IMAC processor and hardware 3D rasterizer inside an I/O pad ring (0 DRC, LVS clean). Right: the <code>racer3d</code> 3D demo running inside the repository's custom OS and browser playground on the 4-core GPU.
+    </figcaption>
+  </figure>
+
+  <p>
+    <strong>rv32-cpu</strong> builds an entire modern computer from scratch in one repository and connects the parts together: 5-stage Efficiency cores, a 4-wide out-of-order Performance core, a 4-core 3D GPU, an 8×8 neural engine, a custom preemptive Unix-like OS, 4-core mainline Linux 6.12, a self-hosting optimizing C compiler, and three DRC/LVS-clean 180 nm physical chip layouts. Every number on this page comes from a reproducible command in the repository.
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Layer</th>
+        <th>Summary</th>
+        <th class="num">Measured Result</th>
+        <th>Code</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Browser &amp; Linux</strong></td>
+        <td>Mainline Linux 6.12 + OpenSBI + BusyBox + musl + Lua 5.4.7 in WebAssembly</td>
+        <td class="num">~7.6 s boot · 3.48× SMP</td>
+        <td><a class="mono" href="https://github.com/Rapidonot/rv32-cpu/tree/claude/dev/web" target="_blank" rel="noopener">web/</a></td>
+      </tr>
+      <tr>
+        <td><strong>C Compiler</strong></td>
+        <td>~4,000-line self-hosting C99 compiler (<code>rcc</code>) + 611-line in-OS assembler</td>
+        <td class="num">1.85× gcc -O2</td>
+        <td><a class="mono" href="https://github.com/Rapidonot/rv32-cpu/tree/claude/dev/cc" target="_blank" rel="noopener">cc/</a></td>
+      </tr>
+      <tr>
+        <td><strong>Custom OS</strong></td>
+        <td>Preemptive Sv32 virtual memory, fork/exec/pipes, 4-core SMP, P/E scheduler</td>
+        <td class="num">97.5% @ 53% LUT</td>
+        <td><a class="mono" href="https://github.com/Rapidonot/rv32-cpu/tree/claude/dev/os" target="_blank" rel="noopener">os/</a></td>
+      </tr>
+      <tr>
+        <td><strong>GPU &amp; NPU</strong></td>
+        <td>4-core perspective-correct 3D GPU + cache-snooped 8×8 int8 systolic NPU</td>
+        <td class="num">328.8 FPS · 79.25×</td>
+        <td><a class="mono" href="https://github.com/Rapidonot/rv32-cpu/tree/claude/dev/rtl" target="_blank" rel="noopener">rtl/</a></td>
+      </tr>
+      <tr>
+        <td><strong>CPU Cores</strong></td>
+        <td>5-stage RV32IMAC E-core (9.1k LUT6) + 4-wide OoO P-core (ROB64, TAGE, L1/L2)</td>
+        <td class="num">7.85 CM/MHz</td>
+        <td><a class="mono" href="https://github.com/Rapidonot/rv32-cpu/tree/claude/dev/rtl_ooo" target="_blank" rel="noopener">rtl_ooo/</a></td>
+      </tr>
+      <tr>
+        <td><strong>180 nm Silicon</strong></td>
+        <td>Three routed GF180MCU chips (Chip 1, Chip 2/3, Chip N2), 0 DRC, LVS clean</td>
+        <td class="num">6.28M FETs</td>
+        <td><a class="mono" href="https://github.com/Rapidonot/rv32-cpu/tree/claude/dev/asic" target="_blank" rel="noopener">asic/</a></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>1. Evolution of the Processors</h2>
+  <p>
+    The project starts with a compact 5-stage RV32IMAC pipeline with Sv32 virtual memory (<code>1.176</code> DMIPS/MHz, <code>2.541</code> CoreMark/MHz, <code>9,094</code> LUT6) and scales up to a 4-wide superscalar out-of-order core with a 64-entry reorder buffer, 128 physical registers, TAGE branch prediction, memory-dependence prediction, dual load/store pipes, and L1/L2 caches. That core reaches <code>3.794</code> DMIPS/MHz and <code>7.851</code> CoreMark/MHz with ideal memory, and holds <code>3.695</code> DMIPS/MHz and <code>7.836</code> CoreMark/MHz behind realistic 30-cycle main memory with L2 caching.
+  </p>
+
+  <figure>
+    <div class="img-box light">
+      <img src="./docs/chart-ooo-progression.svg" alt="Out-of-order core ablation chart from 2.54 to 7.85 CoreMark/MHz">
+    </div>
+    <figcaption>
+      <strong>Figure 2.</strong> Step-by-step ablation from the 5-stage pipeline (<code>2.54</code> CoreMark/MHz) through the 4-wide out-of-order milestones to <code>7.85</code> CoreMark/MHz (3.09× CoreMark, 3.23× Dhrystone).
+    </figcaption>
+  </figure>
+
+  <p>
+    Because one 4-wide out-of-order Performance core uses 17.8× the logic area of a 5-stage Efficiency core (<code>161,802</code> vs. <code>9,094</code> LUT6), the multi-core SoC supports mixing two Performance cores and two Efficiency cores (<code>MP_BIG=2</code>). With P/E-aware scheduling in the custom OS, a mixed compute-and-waiter workload finishes in <code>40</code> ticks compared to <code>39</code> ticks on four Performance cores, reaching 97.5% of 4P speed in 53% of the logic area, and running 43% faster than blind scheduling (<code>57</code> ticks). In telemetry runs, <code>71/78</code> (91%) of compute turns land on Performance cores and <code>63/64</code> (98%) of waiters land on Efficiency cores.
+  </p>
+
+  <figure>
+    <div class="img-box light">
+      <img src="./docs/chart-biglittle-pareto.svg" alt="Performance plus Efficiency cores vs 4 Performance cores area and speed comparison">
+    </div>
+    <figcaption>
+      <strong>Figure 3.</strong> Area-vs-speed comparison across 4E, blind 2P+2E, P/E-aware 2P+2E, and 4P configurations on RTL simulation.
+    </figcaption>
+  </figure>
+
+  <figure class="fig-narrow">
+    <div class="img-box">
+      <img src="./docs/os-lamps.gif" alt="Live custom OS scheduler visualization on P and E cores">
+    </div>
+    <figcaption>
+      <strong>Figure 4.</strong> Live custom OS puzzle game running on the framebuffer and hardware GPU.
+    </figcaption>
+  </figure>
+
+  <h2>2. 4-Core 3D GPU and 8×8 Neural Engine</h2>
+  <p>
+    Graphics throughput progresses from <code>8.0</code> FPS on the CPU alone to <code>57.5</code> FPS on the first single-core hardware rasterizer (G1), <code>139.6</code> FPS with command-queue DMA, bilinear filtering, and perspective-correct texturing (G2a, cutting CPU triangle setup 20× from 376k to 18.5k cycles and cutting texture bus reads by 94%), and <code>328.8</code> FPS flat (<code>228.3</code> FPS perspective-correct) across 4 GPU cores (G2b).
+  </p>
+  <p>
+    Alongside the GPU sits an 8×8 int8 systolic neural engine (64 MACs) with scratchpad memories, DMA, and hardware ReLU/requantization, wired directly into the SoC bus with cache snooping and exposed to OS programs through <code>/dev/npu</code>. On a 256→32→10 digit classifier, it achieves <code>94.95%</code> accuracy on held-out test digits and <code>91.10%</code> on unseen fonts, running <code>79.25×</code> faster than the SoC pipeline CPU and <code>27.37×</code> faster than the 4-wide out-of-order core.
+  </p>
+
+  <figure>
+    <div class="fig-grid-2">
+      <div>
+        <div class="img-box">
+          <img src="./docs/gpu-persp.png" alt="Perspective-correct bilinear textured 3D render">
+        </div>
+        <div class="img-sub">Hardware 1/w perspective-correct bilinear texturing</div>
+      </div>
+      <div>
+        <div class="img-box">
+          <img src="./docs/npu-digits.png" alt="8x8 systolic neural engine digit classification grid">
+        </div>
+        <div class="img-sub">8×8 systolic NPU digit classification (94.95% held-out)</div>
+      </div>
+    </div>
+    <figcaption>
+      <strong>Figure 5.</strong> Left: perspective-correct bilinear texturing rendered by the hardware GPU pipeline. Right: digit inference grid executed on the 8×8 int8 systolic NPU.
+    </figcaption>
+  </figure>
+
+  <figure>
+    <div class="img-box light">
+      <img src="./docs/chart-scaling.svg" alt="Multi-core SMP, 4-core GPU, and 8x8 NPU scaling benchmarks">
+    </div>
+    <figcaption>
+      <strong>Figure 6.</strong> Scaling across 4-core SMP OS and Linux 6.12 (<code>3.81×</code>–<code>3.89×</code> OS, <code>3.48×</code> Linux), 1/2/4-core GPU throughput, and 8×8 NPU acceleration.
+    </figcaption>
+  </figure>
+
+  <h2>3. Custom OS, Self-Hosting C Compiler, and 4-Core Linux 6.12</h2>
+  <p>
+    The software stack includes a custom preemptive Sv32 Unix-like OS (<code>fork</code>/<code>exec</code>, pipes, crash-consistent filesystem, 4-core SMP, and P/E core scheduling), a ~4,000-line optimizing C99 compiler (<code>rcc</code>, narrowed from 7.23× down to <code>1.85×</code> of <code>gcc -O2</code>) paired with a 611-line in-OS RV32 assembler/linker that compiles all 31 OS binaries and rebuilds itself to a fixed point inside the OS, and mainline Linux 6.12 with OpenSBI 1.5.1, BusyBox 1.36.1, musl, Lua 5.4.7, and UDP networking over SLIP. Linux runs on both the pipeline and out-of-order RTL, single-core and 4-core SMP (<code>nproc = 4</code>, <code>3.48×</code> parallel speedup on pipelines). Disabling <code>CONFIG_LEGACY_PTYS</code> cut boot from 62.8M to 32.8M instructions, letting single-core Linux boot in roughly 7.6 seconds inside a browser tab.
+  </p>
+
+  <h2>4. Three 180 nm Silicon Layouts (GF180MCU)</h2>
+  <p>
+    Three separate subsystems were taken through full Verilog-to-GDSII place-and-route on the open 180 nm GlobalFoundries PDK, totaling <code>6.28M</code> MOS transistors. All three pass 0 DRC, LVS match, and worst-corner static timing.
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Chip</th>
+        <th>Contents</th>
+        <th class="num">MOS FETs</th>
+        <th class="num">Die Area</th>
+        <th class="num">Clock (All / Typ)</th>
+        <th>Signoff</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Chip 1 (X3)</strong></td>
+        <td>RV32IMAC 5-stage SoC</td>
+        <td class="num">968,745</td>
+        <td class="num">3.579 mm²</td>
+        <td class="num">19.23 / 35.1 MHz</td>
+        <td>0 DRC · LVS clean</td>
+      </tr>
+      <tr>
+        <td><strong>Chip 2 / 3 (X6, X7a)</strong></td>
+        <td>RV32IMAC CPU + 3D GPU + pad ring</td>
+        <td class="num">2,957,709</td>
+        <td class="num">10.814 mm²</td>
+        <td class="num">13.89 / 26.0 MHz</td>
+        <td>0 DRC · LVS clean</td>
+      </tr>
+      <tr>
+        <td><strong>Chip N2</strong></td>
+        <td>8×8 systolic NPU (64 MAC grid)</td>
+        <td class="num">2,350,104</td>
+        <td class="num">8.963 mm²</td>
+        <td class="num">17.39 / 33.2 MHz</td>
+        <td>0 DRC · LVS clean · 21/21 sim</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <figure>
+    <div class="fig-grid-3">
+      <div>
+        <div class="img-box zoomable" data-full="./docs/chip2-layout.png" data-cap="Chip 2: Labeled CPU and GPU macro regions (2,957,709 MOS transistors, 10.814 mm²).">
+          <img src="./docs/chip2-layout.png" alt="Chip 2 labeled floorplan">
+        </div>
+        <div class="img-sub">Chip 2: Labeled regions</div>
+      </div>
+      <div>
+        <div class="img-box zoomable" data-full="./docs/npu-layout.png" data-cap="Chip N2: 8×8 systolic neural engine physical grid (2,350,104 MOS transistors, 8.963 mm²).">
+          <img src="./docs/npu-layout.png" alt="Chip N2 8x8 NPU layout">
+        </div>
+        <div class="img-sub">Chip N2: 8×8 NPU grid</div>
+      </div>
+      <div>
+        <div class="img-box zoomable" data-full="./docs/chip3-closeup.png" data-cap="25 µm closeup of individual 180 nm CMOS standard cells and metal routing layers.">
+          <img src="./docs/chip3-closeup.png" alt="25 micrometer transistor closeup">
+        </div>
+        <div class="img-sub">25 µm transistor closeup</div>
+      </div>
+    </div>
+    <figcaption>
+      <strong>Figure 7.</strong> Routed GF180MCU GDSII layouts (click any die shot to inspect at full resolution).
+    </figcaption>
+  </figure>
+
+  <p>
+    The reason why the full 4-core out-of-order + 4-core GPU + NPU SoC is not on one 180 nm die is physical area: because this open flow builds memory out of standard-cell flip-flops (~24–32 transistors/bit instead of 6T SRAM macros) on a 1999-era 180 nm process, flattening all ~12M+ cells onto one die would span roughly ~1,300 mm², which is 1.5× larger than the ~858 mm² photolithography reticle limit of a real chip factory.
+  </p>
+
+  <h2>5. Verification and Fault Injection</h2>
+  <p>
+    With AI-assisted engineering, the main problem is knowing that the code actually works. Every subsystem in this repo is gated by lockstep differential testing against a C reference model (<code>33.7M+</code> random instructions), <code>146/146</code> official RISC-V ISA tests with zero skips, <code>62/62</code> <code>riscv-formal</code> checks, all <code>64/64</code> targets of <code>make check-long</code>, and a fault-injection suite that deliberately plants <code>1,438</code> bugs across the RTL, GPU, NPU, compiler, and OS and verifies that the tests fail on each one: <code>1,437</code> of <code>1,438</code> injected bugs are caught (<code>99.93%</code>, with <code>1</code> explained performance-only survivor and <code>0</code> unexplained survivors).
+  </p>
+
+  <figure>
+    <div class="img-box light">
+      <img src="./docs/chart-verification.svg" alt="Verification and deliberate bug injection scorecard catching 1,437 of 1,438 bugs">
+    </div>
+    <figcaption>
+      <strong>Figure 8.</strong> Deliberate bug-injection scorecard across the pipeline/SoC/SMP (<code>412/412</code>), custom OS (<code>325/325</code>), 4-wide out-of-order core (<code>284/285</code>), 4-core GPU (<code>279/279</code>), <code>rcc</code> C compiler (<code>103/103</code>), and 8×8 NPU (<code>34/34</code>).
+    </figcaption>
+  </figure>
+
+  <h2>6. How This Was Built</h2>
+  <p>
+    This project was orchestrated by me and was split into 2 tracks. Both agents mostly ran on the cloud machine committing directly to GitHub, with some tests running locally on an M4 Max MacBook Pro.
+  </p>
+  <ul>
+    <li><strong>Fable track:</strong> Designed and verified the heavier microarchitecture work, including the 4-wide out-of-order core, multi-core cache coherence, 4-core Linux SMP, Performance + Efficiency core scheduling, and the 4-core perspective-correct 3D GPU.</li>
+    <li><strong>Opus track:</strong> Built and verified the rest of the vertical stack, including the custom Unix-like OS, the self-hosting C compiler (<code>rcc</code>), single-core and browser Linux 6.12, the WebAssembly playground, the 8×8 neural engine, the three GF180 silicon chip layouts, and the fault-injection test sweeps.</li>
+    <li><strong>Human Direction &amp; Rules:</strong> Every milestone, architectural pivot, feature freeze, and quality constraint was set by me in <a href="https://github.com/Rapidonot/rv32-cpu/blob/claude/dev/CLAUDE.md" target="_blank" rel="noopener">CLAUDE.md</a> and <a href="https://github.com/Rapidonot/rv32-cpu/blob/claude/dev/ROADMAP.md" target="_blank" rel="noopener">ROADMAP.md</a>: never weaken a test, never edit <code>third_party/</code>, prove every new feature catches deliberate injected bugs, report every latency honestly across realistic memory models, and keep <code>make check</code> and <code>make check-long</code> green on every merge.</li>
+  </ul>
+
+  <h2>7. Limits</h2>
+  <ul>
+    <li><strong>No physical hardware runs yet:</strong> Neither the FPGA bitstreams nor the GF180 GDSII layouts have been run on real silicon yet. Every figure comes from RTL simulation, post-route gate-level simulation, or open-source physical signoff tools.</li>
+    <li><strong>Browser speed comes from the C reference model:</strong> The browser demos run the lockstep-verified C model compiled to WebAssembly rather than simulating Verilog gates in JavaScript.</li>
+    <li><strong>Standard-cell RAM in ASIC:</strong> The three 180 nm layouts use flip-flop memories rather than foundry SRAM macros, keeping frequencies in the 14–19 MHz worst-corner range.</li>
+  </ul>
+
+  <footer>
+    <span>Deeptanshu Raj · rv32-cpu</span>
+    <span>
+      <a href="https://github.com/Rapidonot/rv32-cpu" target="_blank" rel="noopener">GitHub</a> ·
+      <a href="https://github.com/Rapidonot/rv32-cpu/blob/claude/dev/README.md" target="_blank" rel="noopener">README</a> ·
+      <a href="https://github.com/Rapidonot/rv32-cpu/blob/claude/dev/ROADMAP.md" target="_blank" rel="noopener">ROADMAP</a>
+    </span>
+  </footer>
+</main>
+
+<dialog id="lightbox">
+  <img id="lb-img" src="" alt="">
+  <div class="lb-bar">
+    <span id="lb-cap"></span>
+    <button id="lb-close" type="button">Close</button>
+  </div>
+</dialog>
+
+<script>
+(() => {
+  'use strict';
+  const lb = document.getElementById('lightbox');
+  const lbImg = document.getElementById('lb-img');
+  const lbCap = document.getElementById('lb-cap');
+  const lbClose = document.getElementById('lb-close');
+
+  document.querySelectorAll('.img-box.zoomable').forEach(box => {
+    box.addEventListener('click', () => {
+      lbImg.src = box.dataset.full;
+      lbImg.alt = box.dataset.cap || '';
+      lbCap.textContent = box.dataset.cap || '';
+      lb.showModal();
+    });
+  });
+
+  lbClose.addEventListener('click', () => lb.close());
+  lb.addEventListener('click', (e) => { if (e.target === lb) lb.close(); });
+})();
+</script>
+</body>
+</html>

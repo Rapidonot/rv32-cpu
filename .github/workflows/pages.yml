@@ -1,0 +1,80 @@
+name: Build and Deploy GitHub Pages
+
+on:
+  push:
+    branches:
+      - claude/dev
+    paths:
+      - "docs/pages-index.html"
+      - "docs/*.svg"
+      - "docs/*.png"
+      - "docs/*.gif"
+      - "web/**"
+      - "os/**"
+      - "cc/**"
+      - "ref/**"
+      - "gpu/model/**"
+      - "linux/**"
+      - "scripts/web_build.py"
+      - "scripts/linux_build.py"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies for make web
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            make python3 gcc g++ \
+            gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf \
+            emscripten \
+            clang-15 lld-15 llvm-15 flex bison bc device-tree-compiler
+
+      - name: Cache built Linux images
+        uses: actions/cache@v4
+        with:
+          path: build/linux
+          key: linux-v1-${{ hashFiles('linux/**', 'scripts/linux_build.py', 'third_party/lua/**') }}
+
+      - name: Build WebAssembly playground (OS + Linux 6.12 + 4-core Linux)
+        run: make web
+
+      - name: Assemble GitHub Pages site
+        run: |
+          rm -rf _site
+          mkdir -p _site/docs _site/playground
+          cp docs/pages-index.html _site/index.html
+          cp docs/*.png docs/*.gif docs/*.svg _site/docs/
+          cp build/web/index.html build/web/linux.html build/web/linux4.html _site/playground/
+          touch _site/.nojekyll
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

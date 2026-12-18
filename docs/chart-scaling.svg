@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 464" width="960" height="464">
+
+  <style>
+    .bg { fill: #ffffff; }
+    .panel { fill: #f8fafc; stroke: #e2e8f0; stroke-width: 1; }
+    .grid { stroke: #e2e8f0; stroke-width: 1; stroke-dasharray: 3,3; }
+    .axis { stroke: #94a3b8; stroke-width: 1.2; }
+    .title { font: 700 17px system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #0f172a; }
+    .subtitle { font: 400 11.5px system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #475569; }
+    .sect { font: 700 12.5px system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #1e293b; }
+    .lbl { font: 500 11px system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #334155; }
+    .tick { font: 400 10.5px ui-monospace, Menlo, Consolas, monospace; fill: #64748b; }
+    .val { font: 700 11px ui-monospace, Menlo, Consolas, monospace; fill: #0f172a; }
+    .val-w { font: 700 10.5px ui-monospace, Menlo, Consolas, monospace; fill: #ffffff; }
+    .foot { font: 400 10px system-ui, -apple-system, 'Segoe UI', sans-serif; fill: #64748b; }
+  </style>
+
+<rect class="bg" width="960" height="464" rx="10"/>
+<text class="title" x="28" y="34">Parallel Scaling Across the SoC: CPU SMP, Multi-Core GPU &amp; 8×8 NPU</text>
+<text class="subtitle" x="28" y="54">All speedups and frame rates measured directly on Verilator RTL (docs/MP.md, docs/OOO.md, docs/GPU.md, docs/NPU.md).</text>
+<rect class="panel" x="28" y="76" width="444" height="198" rx="6"/>
+<text class="sect" x="40" y="98">A. 4-Core CPU &amp; Linux 6.12 Speedup (vs. 1 Core)</text>
+<line x1="418" y1="108" x2="418" y2="260" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3,3"/>
+<text class="tick" x="418" y="269" text-anchor="middle">4.0× ideal</text>
+<text class="lbl" x="226" y="125" text-anchor="end">4× OoO OS (compute, 30-cyc+L2)</text>
+<rect x="234" y="114" width="178.9" height="15" rx="3" fill="#0f766e"/>
+<text class="val" x="418.9" y="125">3.89×</text>
+<text class="lbl" x="226" y="149" text-anchor="end">4× Pipeline OS (compute)</text>
+<rect x="234" y="138" width="175.3" height="15" rx="3" fill="#0d9488"/>
+<text class="val" x="415.3" y="149">3.81×</text>
+<text class="lbl" x="226" y="173" text-anchor="end">4× Pipeline Linux 6.12 SMP</text>
+<rect x="234" y="162" width="160.1" height="15" rx="3" fill="#2563eb"/>
+<text class="val" x="400.1" y="173">3.48×</text>
+<text class="lbl" x="226" y="197" text-anchor="end">4× OoO Linux 6.12 SMP</text>
+<rect x="234" y="186" width="149.5" height="15" rx="3" fill="#3b82f6"/>
+<text class="val" x="389.5" y="197">3.25×</text>
+<text class="lbl" x="226" y="221" text-anchor="end">4× OoO mem (Private L2, 33t)</text>
+<rect x="234" y="210" width="96.1" height="15" rx="3" fill="#0f766e"/>
+<text class="val" x="336.1" y="221">2.09×</text>
+<text class="lbl" x="226" y="245" text-anchor="end">4× OoO mem (Shared L2, 47t)</text>
+<rect x="234" y="234" width="67.6" height="15" rx="3" fill="#d97706"/>
+<text class="val" x="307.6" y="245">1.47×</text>
+<rect class="panel" x="28" y="288" width="444" height="156" rx="6"/>
+<text class="sect" x="40" y="310">B. 8×8 Int8 Systolic NPU Speedup (Digit Inference)</text>
+<text class="subtitle" x="40" y="327">256→32→10 int8 net, 64 digits (94.95% held-out / 91.10% unseen)</text>
+<text class="lbl" x="208" y="359" text-anchor="end">vs. SoC Pipeline (iter mul)</text>
+<rect x="216" y="346" width="179.0" height="18" rx="3" fill="#7c3aed"/>
+<text class="val" x="401.0" y="359">79.25×</text>
+<text class="lbl" x="208" y="389" text-anchor="end">vs. Pipeline (fast mul)</text>
+<rect x="216" y="376" width="105.0" height="18" rx="3" fill="#8b5cf6"/>
+<text class="val" x="327.0" y="389">46.50×</text>
+<text class="lbl" x="208" y="419" text-anchor="end">vs. 4-Wide OoO Core</text>
+<rect x="216" y="406" width="61.8" height="18" rx="3" fill="#a78bfa"/>
+<text class="val" x="283.8" y="419">27.37×</text>
+<rect class="panel" x="488" y="76" width="444" height="368" rx="6"/>
+<text class="sect" x="500" y="98">C. GPU Evolution &amp; Multi-Core Scaling (FPS @ 27 MHz)</text>
+<text class="subtitle" x="500" y="115">3D cube + textured floor scene (make gpu-bench, RTL)</text>
+<rect x="500" y="126" width="11" height="11" rx="2" fill="#0284c7"/>
+<text class="lbl" x="516" y="135">Affine floor</text>
+<rect x="600" y="126" width="11" height="11" rx="2" fill="#0f766e"/>
+<text class="lbl" x="616" y="135">Perspective-correct floor (per-px divide)</text>
+<text class="lbl" x="588" y="167" text-anchor="end">CPU Alone</text>
+<rect x="596" y="156" width="6.2" height="18" rx="3" fill="#0284c7"/>
+<text class="val" x="608.2" y="172">8.0</text>
+<text class="lbl" x="588" y="211" text-anchor="end">G1 (SW Setup)</text>
+<rect x="596" y="200" width="44.7" height="18" rx="3" fill="#0284c7"/>
+<text class="val" x="646.7" y="216">57.5</text>
+<text class="lbl" x="588" y="255" text-anchor="end">G2a (HW Setup)</text>
+<rect x="596" y="238" width="108.5" height="14" rx="3" fill="#0284c7"/>
+<text class="val" x="710.5" y="250">139.6</text>
+<rect x="596" y="254" width="75.5" height="14" rx="3" fill="#0f766e"/>
+<text class="val" x="677.5" y="266" fill="#0f766e">97.2</text>
+<text class="lbl" x="588" y="299" text-anchor="end">G2b · 1 Core</text>
+<rect x="596" y="282" width="148.6" height="14" rx="3" fill="#0284c7"/>
+<text class="val" x="750.6" y="294">191.2</text>
+<rect x="596" y="298" width="86.6" height="14" rx="3" fill="#0f766e"/>
+<text class="val" x="688.6" y="310" fill="#0f766e">111.4</text>
+<text class="lbl" x="588" y="343" text-anchor="end">G2b · 2 Cores</text>
+<rect x="596" y="326" width="208.9" height="14" rx="3" fill="#0284c7"/>
+<text class="val" x="810.9" y="338">268.8</text>
+<rect x="596" y="342" width="133.3" height="14" rx="3" fill="#0f766e"/>
+<text class="val" x="735.3" y="354" fill="#0f766e">171.5</text>
+<text class="lbl" x="588" y="387" text-anchor="end">G2b · 4 Cores</text>
+<rect x="596" y="370" width="255.5" height="14" rx="3" fill="#0284c7"/>
+<text class="val" x="857.5" y="382">328.8</text>
+<rect x="596" y="386" width="177.4" height="14" rx="3" fill="#0f766e"/>
+<text class="val" x="779.4" y="398" fill="#0f766e">228.3</text>
+<text class="foot" x="500" y="432">G2a: 20× less CPU setup (376k→18.5k cyc); tex cache cuts bus reads 94%.</text>
+</svg>

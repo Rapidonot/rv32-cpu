@@ -3,6 +3,8 @@
 A RISC-V CPU built from scratch in Verilog, verified against the official
 RISC-V test suite, with a small operating system as the stretch goal. The work is done through a scheduled claude agent through 2 tracks, Fable and Opus
 
+**Start here:** [Live Project Page & Browser Playground](https://rapidonot.github.io/rv32-cpu/) · [Plain-English Tour & Verified Charts](docs/TOUR.md)
+
 ## Status
 
 <!-- STATUS:BEGIN (the agent rewrites this block at the end of every run) -->
