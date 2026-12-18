@@ -8,6 +8,43 @@ run measured what it states. Later changes are in the [README](../README.md)
 and in the file of the item (`docs/OOO.md`, `docs/MP.md`, `docs/GATE.md` and
 the others), which are newer where they differ from this file.
 
+## The last state (written 2026-12-18, the main builder's seventy-third run)
+
+For ROADMAP.md, "Ending finished", 7. Newer than everything below it in
+this file.
+
+- **The long gate:** all 64 targets of `make check-long` passed on
+  `de17aee`, and `pe` and `os-check`, the two that read what was merged
+  after it, again on `b0f524a`; run by the owner's session on a laptop
+  (14 processors), not by a scheduled run:
+  [gate-laptop-de17aee.md](gate-laptop-de17aee.md).
+- **The quick gate** (`make check`): last passed on `7ac95b6`
+  (2026-12-18, 07:46 to 08:42Z, the second builder's), which has
+  everything but documents written since.
+- **Injected bugs judged on the tree as it is at the end:** the
+  out-of-order core's 285 (284 caught, one explained survivor;
+  [OOO.md](OOO.md), "The final sweep"); `tests/mutants.txt`, 407 of 412
+  through the runner on `fc2122c`, all caught, 5 not reached (below);
+  GPU v2 with several rasterisers 37 of 37 and 36 of 36 (`make
+  gpu-mc-mutants` as one command, `fc2122c`). The operating system's
+  325: all caught, the second builder's count of 2026-12-18
+  ([OPUS-LOG.md](OPUS-LOG.md), [OS.md](OS.md)).
+- **The 5 of `tests/mutants.txt` not reached on 2026-12-18** (each was
+  caught on the RTL of 2026-12-10; `rtl/` has since gained the ports for
+  several cores, 2026-12-13): `soc_video_reg_as_gpio`,
+  `banks_fetch_wrong_bank`, `banks_write_every_bank`,
+  `banks_read_bank0`, `lutram_lane1`. The run ended before the runner
+  came to them (two bugs before them are caught only by a limit of 20
+  million cycles on Icarus Verilog, three quarters of an hour each
+  beside other runs).
+- **Not merged:** `claude/wip-linux-py312`, one line of
+  `scripts/linux_boot.py` so that it runs on Python 3.12 (asked for by
+  the laptop's record). `make linux-boot` and `make linux-smp` pass with it; not through
+  the quick gate. When it is merged, the long gate's targets that run
+  that script (`linux-boot`, `linux-smp`) are to be run again on that
+  commit.
+- **Never done:** anything on a board (January 2027, the owner's).
+
 ## The status table
 
 | | |
@@ -275,6 +312,13 @@ the same count.)* Besides the three above, two branches are ahead:
 
 `claude/wip-runner-par`, named here on 2026-12-15 as waiting, was merged
 on 2026-12-16 (`b7485a4`) and is no longer ahead.
+
+*(Counted again 2026-12-18, the seventy-third run, on a full clone:)* the
+same five are ahead and no others, but for
+`claude/wip-linux-py312` (one commit, this run's: the fix named under
+"The last state" above, waiting for its gate). `claude/wip-opus` is the
+second builder's working branch (five commits ahead at 08:35Z, its run
+of the hour).
 
 ## The neural engine (N1; merged 2026-12-14 by the backup builder)
 

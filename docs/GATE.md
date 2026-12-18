@@ -232,3 +232,24 @@ to 21:16:53 UTC): GATE PASSED (long: 5 pieces), ended after 119, 119, 91,
 
 Later runs' times are in `PROGRESS.md` (a change to this file would leave
 the commit a gate passed on).
+
+## The long gate of the last state (2026-12-18, on the owner's laptop)
+
+From 2026-12-18 the long gate is not run by the scheduled runs: three in
+a row could not finish it on four cloud processors (about ten hours of
+processor time; nothing failed; `PROGRESS.md`, seventieth to
+seventy-second runs). The owner's session ran it on a laptop with 14
+processors and wrote the record, which is the long gate's record for the
+last state (ROADMAP.md, "Ending finished", 7):
+[gate-laptop-de17aee.md](gate-laptop-de17aee.md). **All 64 targets of
+`make check-long` passed on `de17aee`**, and the two that read what was
+merged after it (`pe`, `os-check`) passed again on `b0f524a`. That file
+has every target's wall-clock and processor seconds on that machine; the
+cloud machines' times, target by target, are in
+[gate-times-bb247ed.md](gate-times-bb247ed.md) (the last whole pass
+there, 2026-12-17) and [gate-times-2114f1a.md](gate-times-2114f1a.md).
+The quick gate's times: [gate-times-quick-fd28d40.md](gate-times-quick-fd28d40.md)
+(62 minutes for its four pieces on 2026-12-18, `fd28d40`, of which
+`q-gpu` alone is 36; the 22 min 46 s above is 2026-12-14's, before GPU
+v2's checks were in it).
+
