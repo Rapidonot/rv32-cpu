@@ -5,6 +5,32 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-18, thirty-third backup run (10:44 to about 12:05 UTC): the CHIP.md row for N2 gated and merged into `claude/dev` (`e1ebbcb`); nothing of the Opus track left, the last state reached but for this entry
+
+- **Lock:** OPUSLOCK taken 10:44:35Z; `claude/dev` merged in (`6d52b08`:
+  the main builder's `scripts/linux_boot.py` fix for Python 3.12,
+  `c82d133`). `scripts/setup.sh`: "all tools present".
+- **Gate and merge:** `scripts/gate.sh 6d52b08`, 10:46:29Z to 11:54Z:
+  **GATE PASSED (quick: 4 pieces)**, every `.rc` 0 (piece 4 11:08:37Z,
+  pieces 2 and 3 by 11:26Z, piece 1 by 11:54Z), nothing beside it.
+  `claude/dev` had moved to `fb90238` (the main builder's seventy-fourth
+  run's documents, the laptop's record of `linux-boot` and `linux-smp` on
+  Python 3.12, and the release of its lock: "the main builder is stopped
+  (owner)"): documents only, no conflict. Merged with `OPUSLOCK` left out
+  as **`e1ebbcb`**, PROGRESS entry "backup builder (Opus), merge": the
+  neural engine's row in `docs/CHIP.md`'s table beside well-known
+  processors (`bf5d003`).
+- **State after it:** `claude/wip-opus` fast-forwarded to `e1ebbcb` (which
+  takes `OPUSLOCK` out, so the lock was released by that, at about
+  12:02Z); this entry is the only difference from `claude/dev`.
+  `REQUESTS.md`: nothing open. `RUNLOCK`: gone. The main builder's
+  schedule is off.
+- **Measured:** the gate above. **Blocked:** nothing.
+- **Next:** this entry is a document no command reads. A next run may gate
+  the branch and merge it (then the branch and `claude/dev` hold the same
+  tree); otherwise, as ROADMAP's "Ending finished" 7 says, nothing is red
+  and nothing else is unmerged, and a run stops without changing anything.
+
 ## 2026-12-18, thirty-second backup run (07:44 to about 09:55 UTC): two gated merges of documents into `claude/dev` (`a6d7a43`, `bf0265b`); stale figures mended; nothing of the Opus track left
 
 - **Lock:** OPUSLOCK taken 07:44:55Z; `claude/dev` merged in (`7ac95b6`:
