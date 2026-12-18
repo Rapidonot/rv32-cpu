@@ -1171,6 +1171,7 @@ stay the same on a smaller die.
 | Pentium (P5, 60/66 MHz) | 1993 | 3,100,000 | the same |
 | this project's first chip (X3) | 2026 | 968,745 MOS (559,477 without decoupling capacitors) + 1,162 diodes | `make chip-transistors`, above |
 | this project's second chip (X6) | 2026 | 2,957,709 MOS (1,602,431 without decoupling capacitors) + 2,338 diodes | `make chip-transistors`, above |
+| this project's neural engine (N2) | 2026 | 2,350,104 MOS (1,121,730 without decoupling capacitors) + 13,640 diodes | `scripts/chip_transistors.py --chip npu`, N2's table above |
 
 The published figures are Intel's own, as Intel rounds them; they were
 not fetched again in this run (the cloud machine's network policy allows
