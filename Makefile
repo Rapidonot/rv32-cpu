@@ -982,12 +982,13 @@ $(BUILD)/pe/soc%/Vtb_soc: $(PESOC_SRC) tb/sim_soc.cpp
 	$(MAKE) -s -C $(BUILD)/pe/soc$* -f Vtb_soc.mk -j $(NPROC) > $(BUILD)/pe/soc$*/compile.log 2>&1 || (cat $(BUILD)/pe/soc$*/compile.log; exit 1)
 # The model's part of it and the short part on the RTL, for the quick
 # gate: the kernel's tests on a machine of two fast cores and two small,
-# and the mixed workload on 2 + 2 and 2 + 4 under four orders of the
+# and the mixed workload on 2 + 2 and 2 + 4 under twelve orders of the
 # harts, the busy processes' turns on fast cores and the waiters' on small
 # ones (scripts/os_pe.py; PE_REF is also what scripts/os_mutants.py judges
-# the pe_ bugs by); then pe-soc, below. Left to check-long (`make pe`):
+# the pe_ bugs by; four orders let pe_not_left_for_fast through on
+# 2026-12-18, on 2 + 2 it fails at orders 5 and 10); then pe-soc, below. Left to check-long (`make pe`):
 # the operating system on the RTL of such a machine.
-PE_REF := --machines 4b2,6b2 --interleave 0,1,2,3 --min-share 0.85 --min-waiters 0.85
+PE_REF := --machines 4b2,6b2 --interleave 0,1,2,3,4,5,6,7,8,9,10,11 --min-share 0.85 --min-waiters 0.85
 # The command `pe` (os/bin/pe.c) typed at the shell on 2 + 2: the workload
 # with the scheduler blind to the kinds and then aware, and the pictures
 # of what is on each core (scripts/os_pe.py --view; PEV_REF is also what

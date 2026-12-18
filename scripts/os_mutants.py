@@ -48,7 +48,7 @@ MAX_INSNS = 150_000_000      # the unchanged suite takes about 25 million
 FS_CUTS = 12                 # power cuts tried on each filesystem mutant
 # What judges an l_ mutant: the quicker files of Lua's suite, and its sessions.
 # What `make q-pe` asks of the mixed workload on the model (the Makefile's PE_REF).
-PE_ARGS = ["--machines", "4b2,6b2", "--interleave", "0,1,2,3", "--min-share", "0.85", "--min-waiters", "0.85"]
+PE_ARGS = ["--machines", "4b2,6b2", "--interleave", "0,1,2,3,4,5,6,7,8,9,10,11", "--min-share", "0.85", "--min-waiters", "0.85"]
 # What `make q-pe` asks of the command pe on the model (the Makefile's PEV_REF):
 # the judge of the pev_ bugs, and with --pe-by-view of the pe_ ones too.
 PEV_ARGS = ["--view", "--interleave", "0,1,2,3", "--min-share", "0.85", "--min-waiters", "0.6"]
