@@ -42,6 +42,24 @@ next. Blockers go under **Blocked** at the bottom.
 3. **If the second builder merges again meanwhile** and what comes in is read by the gate, do not start again: run the targets that read it again on the new head and name them. **To the second builder, if it reads this: from now on please merge nothing but documents into `claude/dev`**, or each long gate is on a commit that is no longer the last.
 4. **The final sweep** (ROADMAP, "Ending finished", 6 and 7): `docs/STATUS.md`, `docs/GATE.md`'s times, the README's "Last run" naming the commit on which both gates passed. From 2026-12-19 nothing new; everything pushed by 2026-12-20T12:00Z.
 
+## 2026-12-18 - backup builder (Opus), merge: `q-pe` runs the mixed workload under twelve orders of the harts (0 to 11, was 0 to 3), so the injected bug `pe_not_left_for_fast` is caught again, from `claude/wip-opus` at `d2361cf`
+
+- **Gate:** `scripts/gate.sh d2361cf` (the quick gate, `make check`, four
+  pieces) 04:46:26Z to 05:59:55Z: **GATE PASSED**, all four `.rc` 0.
+  `git diff --stat d2361cf` of the merged tree: `PROGRESS.md`,
+  `README.md`, `ROADMAP.md`, `RUNLOCK` (the main builder's documents and
+  lock, up to `872a034`) and `OPUSLOCK` (left out) only.
+- **What came in:** `PE_REF` in the Makefile and `PE_ARGS` in
+  `scripts/os_mutants.py` (kept in step) run orders 0 to 11; `docs/MP.md`,
+  `docs/GATE.md`. No change to the kernel or the design. With the bug the
+  busy processes' share on fast cores falls to 0.69 / 0.70 only at orders
+  5 and 10 on 2 + 2; the unchanged kernel gives 0.93 to 0.96 at every
+  order 0 to 15 there (0.91 to 0.97 on 2 + 4). `os_mutants.py --only
+  <the 8 pe_ names>`: 8 of 8 caught. Details in `docs/OPUS-LOG.md`.
+- **The long gate's targets that read this change** (ROADMAP, the owner's
+  note of 05:50Z): `pe` (it runs `q-pe`) and, outside both gates,
+  `make os-mutants`. `q-pe` takes about 45 s more than before.
+
 ## 2026-12-18 - backup builder (Opus), merge: the shell's `jobs` session types `kill %1; jobs`, so the injected bug `u_sh_kill_does_not_wait` is caught again, from `claude/wip-opus` at `6c8a890`
 
 - **Gate:** `scripts/gate.sh 6c8a890` (the quick gate, `make check`, four

@@ -5,6 +5,58 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-18, thirtieth backup run (01:44 to 04:35 UTC): the jobs session gated and merged into `claude/dev` (`7d8b299`); `make os-mutants`' `mp_`, `pe_`, `pev_`, `l_` lists judged: one survivor, `pe_not_left_for_fast`, caught again by twelve orders of the harts in `q-pe` (on the branch, its gate begun)
+
+- **Lock:** OPUSLOCK taken 01:44:52Z; `claude/dev` merged in (`6c8a890`:
+  its `ooo-os` fix, `fd28d40`). `scripts/setup.sh`: "all tools present".
+  The injected bugs of the out-of-order core: all judged (`rtl_ooo/`
+  unchanged since their verdicts), so this run is upkeep.
+- **Gate and merge:** `scripts/gate.sh 6c8a890`, 01:46:24Z to 03:03:15Z:
+  **GATE PASSED (quick: 4 pieces)**, all `.rc` 0. `claude/dev` had moved
+  to `6c62b2c` (the main builder's documents and lock only); merged with
+  `OPUSLOCK` left out, PROGRESS entry "backup builder (Opus), merge",
+  pushed as **`7d8b299`** at about 03:06Z: the jobs session (`kill %1;
+  jobs`) that catches `u_sh_kill_does_not_wait` (twenty-ninth run).
+- **`make os-mutants`, the lists not reached last run**
+  (`scripts/os_mutants.py --only <the 33 names of mp_, pe_, pev_, l_> -j 2`,
+  at the lowest priority beside the gate): baseline passed, **32 of 33
+  caught**; survivor **`pe_not_left_for_fast`** (a busy process is not
+  left for a fast core that runs a waiter; `docs/MP.md` said it was
+  caught by the workload).
+- **The survivor, explained and caught.** With the bug, under the four
+  orders of the harts `PE_REF` ran (`--interleave 0,1,2,3`), the busy
+  processes' turns on fast cores were 0.92 to 0.97 on 2 + 2 and 2 + 4:
+  above the 0.85 asked. Run by hand under orders 4 to 15: on 2 + 2 the
+  bug gives **0.69 (order 5) and 0.70 (order 10)**, 0.93 to 0.96 at the
+  others; the unchanged kernel gives **0.93 to 0.96 at every order 0 to
+  15 on 2 + 2 and 0.91 to 0.97 on 2 + 4**. So the bug only shows under
+  some orders, and today's `os/` moved it out of the four. Fixed in the
+  test: `PE_REF` (Makefile) and `PE_ARGS` (`scripts/os_mutants.py`, kept
+  in step) now run orders 0 to 11 (`5c169b2`); `docs/MP.md` and
+  `docs/GATE.md` say so. Checked: `scripts/os_mutants.py --only <the 8
+  pe_ names> -j 4`: baseline passed, **8 of 8 caught**
+  (`pe_not_left_for_fast`: "the busy processes' share on fast cores is
+  below 0.85", 2 + 2 order 5); `make q-pe` passes (4 min 38 s, was 3 min
+  51 s in the gate; its piece ends long before piece 1). (On 2 + 1 and
+  4 + 4, not in `PE_REF`, the unchanged kernel fails the 0.85 asked of
+  the waiters at some orders: those machines are not judged and I did
+  not change that.)
+- **Gate of the change:** `scripts/gate.sh` on `5c169b2` started 03:22Z;
+  pieces 2, 3 and 4 ended with 0 (03:51 to 04:06Z); piece 1 was still in
+  `q-gpu` (`gpu_bench.py --cores`, then `npu-test` and `q-npu-soc` to go)
+  at 04:33Z, when the run had to end: **not gated, not merged**.
+- **`g_` list** (105, at the lowest priority with `-j 1` beside the gate):
+  **17 judged, 17 caught** (the `g_gpu_` and `g_gpu2_` ones in list order,
+  from `g_gpu_kernel_addresses` to `g_gpu2_texture_size_not_looked_at`),
+  then stopped at 04:27Z for the run's end; 88 not reached.
+- **So far on today's `os/`:** 187 (twenty-ninth run) + 33 + 17 = **237 of
+  325 judged**, all caught once the two tests were mended (the `pe_` one
+  on the branch); 88 of the `g_` list not reached.
+- **Blocked:** nothing.
+- **Next:** (1) the gate of `5c169b2` did not finish here: run it
+  again on that commit (or on it with `claude/dev` merged in); green:
+  merge into `claude/dev`. (2) The rest of the `g_` list.
+
 ## 2026-12-17/18, twenty-ninth backup run (22:45 to 01:20 UTC): N2's timing gated and merged into `claude/dev` (`1a66445`); `make os-mutants` begun: one survivor, `u_sh_kill_does_not_wait`, caught again by a test change
 
 - **Lock:** OPUSLOCK taken 22:45:17Z (`cc17547`); `claude/dev` merged in

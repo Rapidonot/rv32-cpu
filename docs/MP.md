@@ -508,7 +508,12 @@ Injected bugs, on the model. The eight `pe_` bugs of the scheduler
 judged by this check instead of their own (`scripts/os_mutants.py
 --pe-by-view --only pe_`): **7 of 8 caught**; `pe_not_left_for_fast`
 survives it (it is caught by the workload as the first process, under
-the machine of 2 + 4). Seven new ones in the system call and the command
+the machine of 2 + 4). (On 2026-12-18, on the `os/` of that day, the workload under the four
+orders it was run with then no longer caught it: the busy processes'
+turns on fast cores were 0.92 to 0.97 with the bug. Under orders 0 to 15
+on 2 + 2 the unchanged kernel gives 0.93 to 0.96 and the bug 0.69 and
+0.70 at orders 5 and 10; so `PE_REF` runs orders 0 to 11 since, and
+catches it.) Seven new ones in the system call and the command
 (`tests/os_mutants.txt`, names `pev_...`: the switch that changes
 nothing, the one that cannot be switched back on, the kernel naming no
 process on any core, naming the next core's, calling the small cores
