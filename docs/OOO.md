@@ -2427,7 +2427,7 @@ names' prefix. **Every commit named has `rtl_ooo/` as it is today** apart
 from `ooo_l2s.v`, `ooo_memlat2.v` and 28 lines under `` `ifdef OOO_L2S ``,
 which X9 added later and the default build does not have (`git diff
 --stat <commit> 515a768 -- rtl_ooo/`: empty for `2601f19`, `a88f4b4`,
-`2e8bc3f`, `3f8a909`, `abe6e5e`, `5a073b1`, `claude/wip-ooo-l2s`; those
+`2e8bc3f`, `3f8a909`, `abe6e5e`, `5a073b1`, `6e925bf`, `claude/wip-ooo-l2s`; those
 three files only for `9012195`, `b811bf9`, `f371760`). The `l2s_` list
 is judged on the build with `OOO_L2S`, as the branch it was run on had
 it, whose `rtl_ooo/` is today's.
@@ -2444,7 +2444,7 @@ it, whose `rtl_ooo/` is today's.
 | `sb_` | 13 | `5a073b1`: 13 | 13 | 0 |
 | `rf_` | 7 | `5a073b1`: 7 | 7 | 0 |
 | `fp_` | 5 | `5a073b1`: 1, `9012195`: 4 | 5 | 0 |
-| `fl_` | 10 | `9012195`: 8, `2601f19`: 2 | 9 | 1 (`fl_parked_forever`) |
+| `fl_` | 10 | `9012195`: 8, `2601f19`: 1, `6e925bf`: 1 | 10 | 0 |
 | `pf_` | 2 | `2601f19`: 2 | 2 | 0 |
 | `l2_` | 15 | `2601f19`: 11, `a88f4b4`: 4 | 15 | 0 |
 | `bt_` | 9 | `2601f19`: 4, `b811bf9`: 5 | 8 | 1 (`bt_stack_behind_call`) |
@@ -2455,9 +2455,9 @@ it, whose `rtl_ooo/` is today's.
 | `stf_` | 1 | `515a768`: 1 | 1 | 0 |
 | `xmp_` | 13 | `a88f4b4`: 12, `2e8bc3f`: 1 | 13 | 0 |
 | `l2s_` | 24 | `claude/wip-ooo-l2s`: 24 | 24 | 0 |
-| all | 285 | | 283 | 2 |
+| all | 285 | | 284 | 1 |
 
-**The two survivors, explained (neither changes a result):**
+**The survivor, and the name it replaced, explained (neither changes a result).** The table is of the file as it is today, whose `fl_` list has `fl_parked_in_wake_cycle` (caught by `directed`, main builder's sixty-fifth run, on `6e925bf`) where `fl_parked_forever` was; until 2026-12-18 its row was the old name's (9 caught, 1 survived) and the whole 283 and 2:
 
 - `fl_parked_forever` (twice through the runner, 2026-12-14 and
   `2601f19`): it takes `&& !rf_wake` from `m_park`, but the queue's line
@@ -2471,7 +2471,7 @@ it, whose `rtl_ooo/` is today's.
   "Done", item 5). The file's 285 names now have it where
   `fl_parked_forever` was (kept there as a comment), so of the 285 in
   the file today 284 are caught and one, `bt_stack_behind_call`, is the
-  explained survivor below; this table's row `fl_` is the old name's.
+  explained survivor below.
 - `bt_stack_behind_call` (`b811bf9`): costs only time, and only when a
   trap or interrupt drops everything just behind an instruction renamed
   behind a call in the call's group; a return is then predicted wrong
