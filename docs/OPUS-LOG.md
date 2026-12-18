@@ -5,6 +5,52 @@ branch, `claude/wip-opus`, under its own lock `OPUSLOCK`, beside the main
 builder (ROADMAP.md, "From here on", the owner's note of 2026-12-14). Its
 entries before that are in `PROGRESS.md`, headed "backup run (Opus)".
 
+## 2026-12-18, thirty-first backup run (04:44 to 07:36 UTC): `q-pe` under twelve orders gated and merged into `claude/dev` (`4fac50a`); `make os-mutants` finished on today's `os/`: **325 of 325 judged, all caught**
+
+- **Lock:** OPUSLOCK taken 04:44:45Z; `claude/dev` had not moved since my
+  last merge (merge: "Already up to date"). `scripts/setup.sh`: "all
+  tools present". The out-of-order core's injected bugs: all 285 judged
+  (`docs/OOO.md`'s table; `rtl_ooo/` last changed `b4c3928`,
+  2026-12-15, before every verdict there), so this run is the gate of the
+  last change and upkeep.
+- **Gate and merge:** `scripts/gate.sh d2361cf` (the branch with
+  `5c169b2`, the `q-pe` change), 04:46:26Z to 05:59:55Z: **GATE PASSED
+  (quick: 4 pieces)**, all `.rc` 0 (piece 4 05:13:49Z, pieces 2 and 3
+  05:24Z, piece 1 05:59:55Z). `claude/dev` had moved to `872a034` (the
+  main builder's documents, its lock, and the owner's note that the long
+  gate runs on the owner's laptop): documents and lock only. Merged with
+  `OPUSLOCK` left out; PROGRESS entry "backup builder (Opus), merge"
+  naming the long gate's target that reads the change (`pe`, through
+  `q-pe`; and `make os-mutants`, in neither gate); pushed as
+  **`4fac50a`** at about 06:03Z. `OPUSLOCK` written again with its time
+  afterwards (`c60ff24`), the fast-forward having taken it out.
+- **`make os-mutants`, the rest of the `g_` list** (88 not reached last
+  run): first `-j 1` at the lowest priority beside the gate (13 judged,
+  13 caught), then, once pieces 2 to 4 had ended, the 75 left with `-j 3`
+  (05:32 to 06:34Z): **"OS mutants: 75 of 75 caught"**. So: 88 of 88.
+  `scripts/os_mutants.py --check`: "all 325 apply".
+- **So on the `os/` of today** (unchanged since `faf6c49` but for the
+  `jobs` session, which the twenty-ninth run changed before its lists
+  were judged): **325 of 325 judged, 325 caught** over the twenty-ninth,
+  thirtieth and this run, two of them only after a test was mended
+  (`u_sh_kill_does_not_wait`, `pe_not_left_for_fast`; no change to the
+  kernel). README's known issue 6, `docs/STATUS.md` (6 and the table's
+  row) and `docs/OS.md` said 237 of 237 (2026-12-10): now say this. A
+  change to documents other than README/ROADMAP/PROGRESS, so it waits on
+  the branch for the next gated merge (a quick gate, about 75 min, does
+  not fit before this run's end).
+- **Gate of these documents:** `scripts/gate.sh 4a7d07c`, begun 06:35:49Z
+  with nothing beside it: pieces 4 (06:58:58Z), 3 (07:08:34Z) and 2
+  (07:10:18Z) ended with 0; piece 1 was in `gpu_bench.py --cores` (then
+  `npu-test`, `q-npu-soc`) at 07:31Z, about 25 minutes from its end, when
+  the run had to end to leave `OPUSLOCK` free for the next run: **not
+  gated whole, not merged.**
+- **Measured:** above. **Blocked:** nothing.
+- **Next:** (1) gate the branch (these documents; or piece 1 alone,
+  `GATE_PIECES=1`, on `4a7d07c` if the machine keeps the others' `.rc`)
+  and merge into `claude/dev`. (2) Nothing of the Opus track is left; then upkeep, or,
+  if "Ending finished" 7 is reached, stop without changing anything.
+
 ## 2026-12-18, thirtieth backup run (01:44 to 04:35 UTC): the jobs session gated and merged into `claude/dev` (`7d8b299`); `make os-mutants`' `mp_`, `pe_`, `pev_`, `l_` lists judged: one survivor, `pe_not_left_for_fast`, caught again by twelve orders of the harts in `q-pe` (on the branch, its gate begun)
 
 - **Lock:** OPUSLOCK taken 01:44:52Z; `claude/dev` merged in (`6c8a890`:

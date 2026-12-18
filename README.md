@@ -65,7 +65,7 @@ the same number):
 3. The board designs' timing depends on the placement's luck (39.33 and 39.82 MHz now; 31.17 and 33.37 before).
 4. SymbiYosys could not be installed; `make formal` does not need it.
 5. The twenty-first run's gate passed in parts, not in one invocation.
-6. `make os-mutants`: 237 of 237 on 2026-12-10.
+6. `make os-mutants`: 325 of 325 caught on the `os/` of 2026-12-18 (judged in parts over the backup runs of 2026-12-17/18; two survivors were caught again by mending a test each; docs/OPUS-LOG.md).
 7. The game `lamps` has never been played by a person.
 8. The GPU: triangle setup is the program's in G1; a texture must lie in one page; G1 is ticked with the browser step open. **New (2026-12-16): GPU v2 is a second file (`gpu/rtl/gpu2.v`), not a parameter of `gpu.v`, so that the second chip keeps its 97,537 cells; yours to overrule** (PROGRESS.md, sixtieth run, item 4; not yet in docs/STATUS.md). **New (2026-12-17): yosys' LUT counts for the GPU move by one part in eight with nothing changed but the file's lines** (9,210 and 10,376 for the same circuit; docs/GPU.md, the last "How big"), so read every such count in this table that way.
 9. X1: a testbench rule was changed for the out-of-order core (speculative reads are marked); two more points in the full text.

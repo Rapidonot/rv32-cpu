@@ -3,6 +3,10 @@
 Newest entry first. One entry per run: what was done, the evidence, what is
 next. Blockers go under **Blocked** at the bottom.
 
+## 2026-12-18 - backup builder (Opus), merge (08:48 UTC)
+
+`claude/wip-opus` merged, gated whole on **`7ac95b6`** (`scripts/gate.sh 7ac95b6`, 07:46:42Z to 08:42:56Z: **GATE PASSED (quick: 4 pieces)**, every `.rc` 0); `claude/dev` had not moved since that commit's merge of it (`51ba4a0`). What came in: documents only. `make os-mutants` finished on today's `os/`: **325 of 325 judged, 325 caught** (thirty-first backup run; two only after a test was mended, `u_sh_kill_does_not_wait` and `pe_not_left_for_fast`, both already merged): README known issue 6, `docs/STATUS.md` and `docs/OS.md` said 237 of 237 and now say this; and `docs/OPUS-LOG.md`. No design, test or script changed, so no target of the long gate reads the change (`make os-mutants` is in neither gate). `OPUSLOCK` left out.
+
 ## 2026-12-18 - seventy-second scheduled run (02:14 to 05:35 UTC): **the long gate on `6c62b2c` was not finished: no target gave a wrong result, one (`npu-soc-test` on the out-of-order core) ran into its script's one-hour limit on a machine I had overloaded, and the rest did not end inside the run**; the table below says target by target what passed and what was still running. This machine was slower than the last ones, the second builder merged a test session (`os/tests/sessions/jobs.*`) at 03:15Z, and **the run went past 14 minutes past the hour, on purpose, to its lock's limit**
 
 **State:** `claude/dev` is `7d8b299` (the second builder's merge of 03:15Z: `os/tests/sessions/jobs.txt` and `.expected`, `docs/OS.md`, its log; its own quick gate on `6c8a890`) plus this entry's documents. Nothing of the design, the tests or the scripts was changed by this run. **`make check-long` has still not passed whole with G2c or G2d in it** (last whole pass `bb247ed`). `REQUESTS.md` has nothing open.
