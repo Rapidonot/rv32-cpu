@@ -8,6 +8,43 @@ run measured what it states. Later changes are in the [README](../README.md)
 and in the file of the item (`docs/OOO.md`, `docs/MP.md`, `docs/GATE.md` and
 the others), which are newer where they differ from this file.
 
+## The last state (written 2026-12-18, the main builder's seventy-third run)
+
+For ROADMAP.md, "Ending finished", 7. Newer than everything below it in
+this file.
+
+- **The long gate:** all 64 targets of `make check-long` passed on
+  `de17aee`, and `pe` and `os-check`, the two that read what was merged
+  after it, again on `b0f524a`; run by the owner's session on a laptop
+  (14 processors), not by a scheduled run:
+  [gate-laptop-de17aee.md](gate-laptop-de17aee.md).
+- **The quick gate** (`make check`): last passed on `7ac95b6`
+  (2026-12-18, 07:46 to 08:42Z, the second builder's), which has
+  everything but documents written since.
+- **Injected bugs judged on the tree as it is at the end:** the
+  out-of-order core's 285 (284 caught, one explained survivor;
+  [OOO.md](OOO.md), "The final sweep"); `tests/mutants.txt`, 407 of 412
+  through the runner on `fc2122c`, all caught, 5 not reached (below);
+  GPU v2 with several rasterisers 37 of 37 and 36 of 36 (`make
+  gpu-mc-mutants` as one command, `fc2122c`). The operating system's
+  325: all caught, the second builder's count of 2026-12-18
+  ([OPUS-LOG.md](OPUS-LOG.md), [OS.md](OS.md)).
+- **The 5 of `tests/mutants.txt` not reached on 2026-12-18** (each was
+  caught on the RTL of 2026-12-10; `rtl/` has since gained the ports for
+  several cores, 2026-12-13): `soc_video_reg_as_gpio`,
+  `banks_fetch_wrong_bank`, `banks_write_every_bank`,
+  `banks_read_bank0`, `lutram_lane1`. The run ended before the runner
+  came to them (two bugs before them are caught only by a limit of 20
+  million cycles on Icarus Verilog, three quarters of an hour each
+  beside other runs).
+- **Not merged:** `claude/wip-linux-py312`, one line of
+  `scripts/linux_boot.py` so that it runs on Python 3.12 (asked for by
+  the laptop's record). `make linux-boot` and `make linux-smp` pass with it; not through
+  the quick gate. When it is merged, the long gate's targets that run
+  that script (`linux-boot`, `linux-smp`) are to be run again on that
+  commit.
+- **Never done:** anything on a board (January 2027, the owner's).
+
 ## The status table
 
 | | |
@@ -47,7 +84,7 @@ Nothing that blocks the work. To know, not to do:
 3. **The board designs' timing still depends on luck** (what follows is the tenth run's text; since the fortieth run's rebuild for the core's new ports the figures are 39.33 MHz plain and 39.82 with HDMI, luck again, in the other direction). The figures were then unchanged (31.17 MHz plain, 33.37 MHz with HDMI, against 27 needed), because the bitstreams were: `make january` rebuilt all eight and got the same checksums. But on the way there I had the GPU in the SoC as a parameter that was 0 for the board. The logic for the board was the same; synthesis and placement were not: the plain design came out at 36.63 MHz, the HDMI one at 33.54, and **the half-clock fallback at 26.49, below the 27 it is checked against** (it had 37.84). So a change to `soc/rv32_soc.v` that alters nothing can move a design by ten MHz either way. I took the parameter out and put the GPU's lines behind a macro (`SOC_GPU`), so that the board builds read the same source as before; that avoids the problem for the GPU and does not solve it. The next real change to the SoC for the board may land on the wrong side. Trying several seeds and keeping the best, or constraining the half-clock design at its real 13.5 MHz, would; neither is done.
 4. The standard SymbiYosys flow for the formal checks could not be installed on the cloud machines (see Blocked in PROGRESS.md); `make formal` does not need it.
 5. **`make check` in this run** (2026-12-11, twenty-first run): **every target passed on the merged tree, but not in one invocation, and the gate on arrival was stopped unfinished.** The gate on arrival ran 43 minutes (lint, the injected bugs' check and most of `make ooo` passed, nothing failed) and was stopped to give the machine to the gate on the merged tree, which contains the arrival tree. That one passed `lint` to `smode` in one invocation and was then stopped by the harness's two-hour limit on a background job; its remaining five targets, and the thirteen from `formal` on in two more checkouts of the same commit, were run by name and passed. A gate in one piece, alone on the machine, now takes about two hours of a three-hour run. PROGRESS.md, top entry, item 5, has the times and a suggestion (split the gate)
-6. `make os-mutants` was run on 2026-12-10 (sixth backup run) on the operating system as it is: 237 of 237 caught.
+6. `make os-mutants` was run on 2026-12-10 (sixth backup run): 237 of 237 caught. On the operating system of 2026-12-18 (`os/` as at `4fac50a`) all 325 bugs of `tests/os_mutants.txt` were judged again, in parts (`--only`) over the twenty-ninth to thirty-first backup runs: **325 of 325 caught**. Two had survived and were caught again by mending a test, not the kernel: `u_sh_kill_does_not_wait` (the `jobs` session types `kill %1; jobs`) and `pe_not_left_for_fast` (`q-pe` runs twelve orders of the harts). `docs/OPUS-LOG.md` has each part.
 7. The game `lamps` has never been played by a person; its levels are known to be solvable (a planner's keys clear them, and the gate replays those), not known to be any good.
 8. **The GPU, yours to decide** (PROGRESS.md, top entry). Triangle setup is still done by the program, not by the GPU (80% of a frame on the benchmark's scene). In the operating system a texture must lie in one page of memory (64 x 64) and the kernel waits for the GPU with interrupts off. G1 is ticked with one step open, the GPU in the browser demo, which belongs to S6: untick it if you want it to wait for that. **Since 2026-12-16 (GPU v2, roadmap G2a, first step) the set-up is also in hardware, in a second file:** `gpu/rtl/gpu2.v` has the command `TRI_VERTS` (a triangle by its corners) and the benchmark's scene goes from 57.5 to 132.8 frames a second with it; nothing used it but its own tests and benchmark until 2026-12-17, when the operating system's driver began to pass its two commands on (ROADMAP G2c, step 1; `docs/OS.md`, "The GPU"). **Yours to overrule:** the roadmap asked for parameters of `gpu.v` that are off by default, with `make chip2` giving the same 97,537 cells. Both cannot be had: with the set-up behind a parameter that was off, `make chip2` gave 97,464 cells (yosys' result moves with any change to the file; the logic was the same), and the second chip's layout belongs to the netlist of 97,537. So `gpu.v` is unchanged to the byte, G1's lines are in the repository twice, and `scripts/gpu2_same.py` (in `make lint`) keeps the two files in step. The other way is the parameter and the second chip synthesized and laid out again. `docs/GPU.md`, "GPU v2, step 1"; PROGRESS.md, sixtieth run, item 4. **All three steps of G2a are in that file since 2026-12-16:** the set-up, perspective-correct textures (`TRI_PERSP`) and a texture cache of eight words; the benchmark's scene at 139.6 frames a second with affine textures and 97.2 with the floor perspective-correct (57.5 by G1), 94% fewer requests for texture words on the memory bus with the cache than without. `docs/GPU.md`, "GPU v2, step 3".
 9. **X1, the out-of-order core, is done and is here; three things about it are yours to judge.** (a) **A test was changed for it**: the testbench's rule that every read on the data bus belongs to a retiring instruction cannot hold for a core that reads memory speculatively; with `OOO=1` it is kept for all writes and for reads the core does not mark as speculative, and a marked read outside RAM is an error. For the pipeline nothing changed. If you would rather the rule stood, X1's "speculative loads" would have to go. (b) **`make check` is longer**: `make ooo` repeats for the second core nearly everything the pipeline's stages do. This run's gate took 111 minutes on four processors with other work beside it; the run before measured 65 minutes without the second core and with nothing beside it. (c) **It is big**: 76,743 six-input LUTs against 10,605 before branch prediction was added (not counted again since). Whether out-of-order pays is X4's question; items 10 and 11 are the answer so far.
@@ -216,7 +253,7 @@ every memory in flip-flops (24 to 32 transistors a bit).
 | `make gfx-test` | the console drawn on the framebuffer, the video device in a program's address space and the game: sessions typed at the booted system, every picture compared with a stored one, from the reference model's framebuffer and from the RTL's video signals (`scripts/os_gfx.py`); the game's rules on the host |
 | `make os-test` | sessions at the shell: the system boots from its disk, lines are typed at it (pipes, redirection, scripts, jobs, control-C, the editor), and the console output must equal `os/tests/sessions/*.expected`, on the reference model and on the RTL |
 | `make lua-test` | Lua's own test suite inside the operating system (31 files on the reference model, 6 on the RTL) and two sessions with Lua on the disk; `make lua-test-full` (not in the gate) runs `testes/all.lua` in one go on the reference model |
-| `make os-mutants` | not in the gate (well over an hour: the filesystem ones each run power cuts): each of the 237 bugs in `tests/os_mutants.txt` must make the kernel's tests, the filesystem's tests, the sessions or Lua's test suite fail |
+| `make os-mutants` | not in the gate (well over an hour: the filesystem ones each run power cuts): each of the 325 bugs in `tests/os_mutants.txt` must make the kernel's tests, the filesystem's tests, the sessions or Lua's test suite fail |
 | `make norvc` | the same on the core built without the C extension and with the one-bit multiplier (`RVC=0 MUL_FAST=0 MUL_BITS=1`), including the tests that only apply without C |
 | `make formal` | riscv-formal: 62 instruction checks and 5 consistency checks by bounded model checking, and that each instruction check is not empty ([docs/FORMAL.md](FORMAL.md)); about eight minutes, skipped if nothing it depends on changed since it last passed |
 | `make board-test` | the Tang Nano 9K design as RTL: programs loaded through its UART bootloader at the real bit rate, after every kind of bad frame; the design with HDMI showing `sw/fbtest`'s pictures, decoded from its HDMI pins by a DVI receiver in the testbench; the three fallback designs (`make fallback-test`); the upload tool against a stand-in board; the diagnostic design |
@@ -275,6 +312,13 @@ the same count.)* Besides the three above, two branches are ahead:
 
 `claude/wip-runner-par`, named here on 2026-12-15 as waiting, was merged
 on 2026-12-16 (`b7485a4`) and is no longer ahead.
+
+*(Counted again 2026-12-18, the seventy-third run, on a full clone:)* the
+same five are ahead and no others, but for
+`claude/wip-linux-py312` (one commit, this run's: the fix named under
+"The last state" above, waiting for its gate). `claude/wip-opus` is the
+second builder's working branch (five commits ahead at 08:35Z, its run
+of the hour).
 
 ## The neural engine (N1; merged 2026-12-14 by the backup builder)
 
