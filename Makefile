@@ -1504,6 +1504,8 @@ ooo-mp-where:
 
 ooo-os: ref os-verilator
 	python3 scripts/os_session.py --on verilator
+	@# The sessions with a file NAME.gpu2 want the SoC with GPU v2, as gfx-test builds it (seventieth run: the long gate failed here for want of it).
+	$(MAKE) --no-print-directory BUILD=$(BUILD)/os2 VEXTRA="$(OS_VEXTRA)" GPU_RTL=gpu/rtl/gpu2.v sim-soc
 	python3 scripts/os_gfx.py --on verilator
 
 # The core with supervisor and user modes and paging (SUPERVISOR=1), in its
