@@ -6,6 +6,14 @@
 
 ---
 
+
+
+
+https://github.com/user-attachments/assets/81f528d3-886a-4caa-8a0b-7f8c155ddd33
+
+
+
+
 ## What Is This Project?
 
 Most computer engineering projects focus on a single layer: a small CPU, a tiny kernel, or a toy compiler. **`rv32-cpu` builds the entire vertical stack of a modern computer in one repository and connects the parts together:**
